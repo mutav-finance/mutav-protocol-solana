@@ -19,6 +19,27 @@ macro_rules! caps_fields {
     };
 }
 
+/// The current `Caps`: v1 with `max_cover_adjust_bps` carved from the front
+/// of `_reserved` (ADR 0032).
+macro_rules! caps_current_fields {
+    ($t:ty) => {
+        $crate::spans!($t;
+            "max_tvl" => max_tvl,
+            "max_cover_per_guarantee" => max_cover_per_guarantee,
+            "max_claim_per_call" => max_claim_per_call,
+            "max_claim_per_period" => max_claim_per_period,
+            "min_request" => min_request,
+            "max_request" => max_request,
+            "max_nav_move_bps" => max_nav_move_bps,
+            "stress_buffer" => stress_buffer,
+            "max_queue_wait_secs" => max_queue_wait_secs,
+            "max_reinstate_age" => max_reinstate_age,
+            "max_cover_adjust_bps" => max_cover_adjust_bps,
+            "_reserved" => _reserved,
+        )
+    };
+}
+
 macro_rules! vault_config_fields {
     ($t:ty) => {
         $crate::spans!($t;
@@ -118,6 +139,33 @@ macro_rules! guarantee_fields {
             "registered_at" => registered_at,
             "closed_at" => closed_at,
             "close_reason" => close_reason,
+            "_reserved" => _reserved,
+        )
+    };
+}
+
+/// The current `Guarantee`: v1 with `cover_adjusted_at` carved from the
+/// front of `_reserved` (ADR 0032).
+macro_rules! guarantee_current_fields {
+    ($t:ty) => {
+        $crate::spans!($t;
+            "version" => version,
+            "bump" => bump,
+            "id" => id,
+            "agency_id" => agency_id,
+            "refs_hash" => refs_hash,
+            "default_cover" => default_cover,
+            "exit_cover" => exit_cover,
+            "default_paid" => default_paid,
+            "exit_paid" => exit_paid,
+            "provision_default" => provision_default,
+            "provision_exit" => provision_exit,
+            "open_claims" => open_claims,
+            "status" => status,
+            "registered_at" => registered_at,
+            "closed_at" => closed_at,
+            "close_reason" => close_reason,
+            "cover_adjusted_at" => cover_adjusted_at,
             "_reserved" => _reserved,
         )
     };

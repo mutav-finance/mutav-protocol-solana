@@ -834,11 +834,11 @@ fn claim_padding_is_preserved_in_place() {
     x._reserved = [0x3c; 190];
     f.write_claim_filing(&c, &x);
     let mut gg = f.guarantee(&g.id);
-    gg._reserved = [0xc3; 203];
+    gg._reserved = [0xc3; 195];
     f.write_guarantee(&gg);
     f.pay_claim(c).unwrap();
     assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 190]);
-    assert_eq!(f.guarantee(&g.id)._reserved, [0xc3; 203]);
+    assert_eq!(f.guarantee(&g.id)._reserved, [0xc3; 195]);
     let mut p = f.payout(&c);
     p._reserved = [0x77; 190];
     f.write_claim_filing(&c, &p);

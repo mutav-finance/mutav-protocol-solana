@@ -11,7 +11,7 @@ use litesvm_token::MintTo;
 use mutav::{
     constants::*,
     state::{ClaimFiling, Guarantee, IncomeReceipt},
-    RegisterGuaranteeArgs,
+    AdjustCoverArgs, RegisterGuaranteeArgs,
 };
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -296,6 +296,31 @@ impl Fixture {
             }
             .to_account_metas(None),
         )
+    }
+
+    pub fn adjust_cover_ix(&self, signer: &Pubkey, id: [u8; 32], args: AdjustCoverArgs) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::AdjustCover { id, args }.data(),
+            mutav::accounts::AdjustCover {
+                operator: *signer,
+                config,
+                state: self.pdas.state,
+                guarantee: guarantee_pda(&config, &id),
+                reserve: self.pdas.reserve,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `adjust_cover` signed by the operator.
+    pub fn adjust_cover(&mut self, id: [u8; 32], args: AdjustCoverArgs) -> TransactionResult {
+        let op = self.operator.insecure_clone();
+        let ix = self.adjust_cover_ix(&op.pubkey(), id, args);
+        self.send(ix, &op)
     }
 
     /// `register_guarantee` signed by the operator.

@@ -28,7 +28,8 @@ use anchor_spl::token_interface::TokenAccount;
 
 use crate::{
     constants::{
-        field, AUTHORITY_SEED, BPS_DENOMINATOR, MAX_COVERAGE_RATIO_BPS, MAX_FEE_TAKE_BPS,
+        field, AUTHORITY_SEED, BPS_DENOMINATOR, MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS,
+        MAX_FEE_TAKE_BPS,
         MIN_COVERAGE_RATIO_BPS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
     },
     errors::MutavError,
@@ -110,6 +111,10 @@ pub(crate) fn validate_config(c: &VaultConfig) -> Result<()> {
     require!(k.stress_buffer <= k.max_tvl, MutavError::InvalidParameter);
     require!(
         k.max_queue_wait_secs >= 0 && k.max_reinstate_age >= 0,
+        MutavError::InvalidParameter
+    );
+    require!(
+        k.max_cover_adjust_bps <= MAX_COVER_ADJUST_BPS,
         MutavError::InvalidParameter
     );
     require_keys_neq!(

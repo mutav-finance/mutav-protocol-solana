@@ -99,6 +99,14 @@ pub const MAX_COVERAGE_RATIO_BPS: u16 = 10_000;
 /// any other mint, so every cap keeps its meaning in R$.
 pub const RESERVE_DECIMALS: u8 = 6;
 
+/// Highest `caps.max_cover_adjust_bps` (ADR 0032): a typo guard above the
+/// 2021 IGP-M peak (about 37%).
+pub const MAX_COVER_ADJUST_BPS: u16 = 5_000;
+
+/// Shortest time between two cover adjustments of one guarantee: a lease
+/// index clause runs at most yearly (Lei 10.192/2001 art. 2 §1; ADR 0032).
+pub const COVER_ADJUST_INTERVAL_SECS: i64 = 365 * 86_400;
+
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
 /// fewer settable fields than this, and duplicates are refused.
 pub const MAX_CONFIG_PARAMS: usize = 16;
@@ -290,6 +298,8 @@ pub mod field {
     pub const CAPS_STRESS_BUFFER: u16 = 110;
     pub const CAPS_MAX_QUEUE_WAIT_SECS: u16 = 111;
     pub const CAPS_MAX_REINSTATE_AGE: u16 = 112;
+    /// ADR 0032 carve.
+    pub const CAPS_MAX_COVER_ADJUST_BPS: u16 = 113;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -375,6 +385,7 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::CAPS_STRESS_BUFFER, "caps.stress_buffer"),
     f(field::CAPS_MAX_QUEUE_WAIT_SECS, "caps.max_queue_wait_secs"),
     f(field::CAPS_MAX_REINSTATE_AGE, "caps.max_reinstate_age"),
+    f(field::CAPS_MAX_COVER_ADJUST_BPS, "caps.max_cover_adjust_bps"),
 ];
 
 #[cfg(test)]

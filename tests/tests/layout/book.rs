@@ -8,7 +8,7 @@ use mutav::{
     state::{ClaimFiling, Guarantee, IncomeReceipt},
 };
 
-use crate::{pattern, ser, v1::*, zeroed};
+use crate::{carved, pattern, ser, v1::*, zeroed};
 
 /// Re-decodes v1 bytes under the current account type and checks nothing
 /// moved.
@@ -34,8 +34,17 @@ fn guarantee_layout_is_frozen() {
     assert_eq!(8 + GUARANTEE_V1_LEN, GUARANTEE_SIZE);
     assert_eq!(8 + ser(&zeroed::<Guarantee>()).len(), GUARANTEE_SIZE);
     assert_eq!(guarantee_fields!(GuaranteeV1), GUARANTEE_V1.to_vec());
-    assert_eq!(guarantee_fields!(Guarantee), GUARANTEE_V1.to_vec());
+    // `cover_adjusted_at` carved from the front of `_reserved` (ADR 0032):
+    // live v1 guarantees read `0`.
+    assert_eq!(
+        guarantee_current_fields!(Guarantee),
+        carved(GUARANTEE_V1, "cover_adjusted_at", 8)
+    );
     v1_round_trip::<GuaranteeV1, Guarantee>(GUARANTEE_SIZE);
+    let mut v1_bytes = Guarantee::DISCRIMINATOR.to_vec();
+    v1_bytes.extend(ser(&zeroed::<GuaranteeV1>()));
+    let x = Guarantee::try_deserialize(&mut v1_bytes.as_slice()).unwrap();
+    assert_eq!(x.cover_adjusted_at, 0);
     // sha256("account:Guarantee")[..8], computed independently and committed.
     assert_eq!(
         Guarantee::DISCRIMINATOR,

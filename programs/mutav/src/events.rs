@@ -299,6 +299,23 @@ pub struct GuaranteeRegistered {
     pub active_guarantees: u32,
 }
 
+/// `adjust_cover` raised a guarantee's covers after the lease's yearly rent
+/// adjustment (ADR 0032). `refs_hash` is the new commitment.
+#[event]
+pub struct CoverAdjusted {
+    pub config: Pubkey,
+    pub ts: i64,
+    pub id: [u8; 32],
+    pub refs_hash: [u8; 32],
+    pub old_default_cover: u64,
+    pub old_exit_cover: u64,
+    pub default_cover: u64,
+    pub exit_cover: u64,
+    /// Running totals after the adjustment.
+    pub remaining_cover_total: u64,
+    pub coverage_required: u64,
+}
+
 /// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020).
 #[event]
 pub struct GuaranteeClosed {

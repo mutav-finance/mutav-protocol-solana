@@ -103,4 +103,10 @@ pub enum MutavError {
     NoSharesOutstanding,
     #[msg("The claim filing changed since the approval was proposed")]
     ClaimRevisionMismatch,
+    #[msg("Cover adjustments are off")]
+    CoverAdjustmentOff,
+    #[msg("The guarantee's cover was set or adjusted less than a year ago")]
+    CoverAdjustTooSoon,
+    #[msg("New cover is below the current cover or above the adjustment cap")]
+    CoverAdjustmentOutOfBounds,
 }

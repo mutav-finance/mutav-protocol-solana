@@ -148,6 +148,17 @@ pub mod mutav {
         instructions::operator::register_guarantee::handle_register_guarantee(ctx, args)
     }
 
+    /// Raise an active guarantee's covers after the lease's yearly rent
+    /// adjustment, within `caps.max_cover_adjust_bps`, at most once a year
+    /// (ADR 0032). Coverage-gated. Operator.
+    pub fn adjust_cover(
+        ctx: Context<AdjustCover>,
+        id: [u8; 32],
+        args: AdjustCoverArgs,
+    ) -> Result<()> {
+        instructions::operator::adjust_cover::handle_adjust_cover(ctx, id, args)
+    }
+
     /// Close an active guarantee with no open claims, releasing its remaining
     /// cover. `reason`: `CLOSE_RELEASED`, or `CLOSE_VOID` when nothing was
     /// paid (ADR 0020). Operator.

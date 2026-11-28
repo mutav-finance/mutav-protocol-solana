@@ -198,8 +198,12 @@ pub struct Caps {
     pub max_queue_wait_secs: i64,
     /// How long after closing a guarantee may be reinstated. `0` = never.
     pub max_reinstate_age: i64,
+    /// The most one `adjust_cover` may raise each leg, in bps: the higher of
+    /// the IGP-M and IPCA 12-month variation, posted by the admin (ADR 0032).
+    /// `0` = adjustments off. Carved from the front of `_reserved`.
+    pub max_cover_adjust_bps: u16,
     /// Zeroed. Later caps (PC-43) are carved here.
-    pub _reserved: [u8; 32],
+    pub _reserved: [u8; 30],
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +263,7 @@ mod tests {
     #[test]
     fn apply_never_touches_padding() {
         let mut c = zeroed();
-        c.caps._reserved = [7; 32];
+        c.caps._reserved = [7; 30];
         c._reserved = [9; 411];
         // Role carves are not caps.
         c.pending_admin = Pubkey::new_unique();
@@ -274,7 +278,7 @@ mod tests {
             },
             &mut ch,
         );
-        assert_eq!(c.caps._reserved, [7; 32]);
+        assert_eq!(c.caps._reserved, [7; 30]);
         assert_eq!(c._reserved, [9; 411]);
         assert_eq!((c.pending_admin, c.guardians), carved);
         assert_eq!(ch.0.len(), 2);
