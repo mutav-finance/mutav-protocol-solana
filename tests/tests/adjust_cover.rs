@@ -68,7 +68,7 @@ fn adjust_raises_the_covers_and_books_the_increase() {
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
     assert_eq!((e.config, e.ts, e.id), (f.pdas.config, T0 + YEAR, g.id));
-    assert_eq!(e.refs_hash, a.refs_hash);
+    assert_eq!((e.old_refs_hash, e.refs_hash), (g.refs_hash, a.refs_hash));
     assert_eq!((e.old_default_cover, e.old_exit_cover), (D, E));
     assert_eq!((e.default_cover, e.exit_cover), (a.default_cover, a.exit_cover));
     assert_eq!(
@@ -251,17 +251,77 @@ fn a_missed_year_is_not_caught_up() {
 #[test]
 fn an_open_claim_blocks_the_adjustment() {
     let (mut f, g) = setup();
-    let c = Claim::on(&g, BRL);
-    f.file_claim(c).unwrap();
+    f.file_claim(Claim::on(&g, BRL)).unwrap();
     assert_mutav_err(f.adjust_cover(g.id, full()), MutavError::OpenClaims);
-    f.pay_claim(c).unwrap();
-    // Paid and closed out: the guarantee is in good standing again, and the
-    // increase adds to what remains.
-    let before = f.state().remaining_cover_total;
-    f.adjust_cover(g.id, full()).expect("after the payment");
-    assert_eq!(f.state().remaining_cover_total, before + 810 * BRL);
+}
+
+#[test]
+fn a_paid_claim_blocks_every_later_adjustment() {
+    // A paid claim proves a delinquency: no more cover on that lease, on
+    // either leg, even once no claim is open.
+    for leg in [LEG_DEFAULT, LEG_EXIT] {
+        let (mut f, g) = setup();
+        let c = Claim::on(&g, BRL).leg(leg);
+        f.file_claim(c).unwrap();
+        f.pay_claim(c).unwrap();
+        assert_eq!(f.guarantee(&g.id).open_claims, 0);
+        assert_mutav_err(
+            f.adjust_cover(g.id, full()),
+            MutavError::GuaranteeHasPayments,
+        );
+    }
+}
+
+#[test]
+fn claims_after_an_adjustment_use_the_new_cover() {
+    let (mut f, g) = setup();
+    f.adjust_cover(g.id, full()).unwrap();
+    // The default leg is claimable up to 6,270 now, above the old 6,000.
+    let c = Claim::on(&g, D + 100 * BRL);
+    f.file_claim(c).expect("file above the old cover");
+    f.pay_claim(c).expect("pay above the old cover");
     let x = f.guarantee(&g.id);
-    assert_eq!(remaining_cover(&x), 6_270 * BRL + 12_540 * BRL - BRL);
+    assert_eq!(x.default_paid, D + 100 * BRL);
+    assert_eq!(remaining_cover(&x), 6_270 * BRL + 12_540 * BRL - (D + 100 * BRL));
+}
+
+#[test]
+fn close_after_an_adjustment_releases_the_adjusted_cover() {
+    for reason in [CLOSE_RELEASED, CLOSE_VOID] {
+        let (mut f, g) = setup();
+        f.adjust_cover(g.id, full()).unwrap();
+        f.close_guarantee_reason(g.id, reason).unwrap();
+        let s = f.state();
+        assert_eq!((s.remaining_cover_total, s.coverage_required), (0, 0));
+    }
+}
+
+#[test]
+fn the_cap_in_force_at_each_adjustment_applies() {
+    let (mut f, g) = setup();
+    f.adjust_cover(g.id, full()).unwrap();
+    let (d1, e1) = (6_270 * BRL, 12_540 * BRL);
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)]).unwrap();
+    set_time(&mut f.svm, T0 + 2 * YEAR);
+    // 1% of the adjusted cover, not 4.5%.
+    assert_mutav_err(
+        f.adjust_cover(g.id, up(d1 * 10_101 / 10_000, e1)),
+        MutavError::CoverAdjustmentOutOfBounds,
+    );
+    f.adjust_cover(g.id, up(d1 * 10_100 / 10_000, e1 * 10_100 / 10_000))
+        .expect("compounds on the adjusted cover");
+}
+
+#[test]
+fn the_clock_stepping_back_never_opens_an_early_adjustment() {
+    let (mut f, g) = setup();
+    f.adjust_cover(g.id, full()).unwrap();
+    let a = full();
+    set_time(&mut f.svm, T0);
+    assert_mutav_err(
+        f.adjust_cover(g.id, up(a.default_cover + 1, a.exit_cover)),
+        MutavError::CoverAdjustTooSoon,
+    );
 }
 
 #[test]

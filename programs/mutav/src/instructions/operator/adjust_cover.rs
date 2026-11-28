@@ -84,10 +84,15 @@ pub fn handle_adjust_cover(
     let before = coverage_snapshot(config, state)?;
     require!(!before.under_covered(), MutavError::UnderCovered);
 
-    // Rule 2: in good standing.
+    // Rule 2: in good standing. A paid claim proves a delinquency; a change
+    // reported after one is not taken (ADR 0032).
     let g = &mut ctx.accounts.guarantee;
     require!(g.status == GUARANTEE_ACTIVE, MutavError::GuaranteeNotActive);
     require!(g.open_claims == 0, MutavError::OpenClaims);
+    require!(
+        g.default_paid == 0 && g.exit_paid == 0,
+        MutavError::GuaranteeHasPayments
+    );
 
     // Rule 3: the admin has posted an index.
     let cap = config.caps.max_cover_adjust_bps;
@@ -152,7 +157,8 @@ pub fn handle_adjust_cover(
     );
 
     // Effects, in place (spec §14.2 R6).
-    let (old_default_cover, old_exit_cover) = (g.default_cover, g.exit_cover);
+    let (old_default_cover, old_exit_cover, old_refs_hash) =
+        (g.default_cover, g.exit_cover, g.refs_hash);
     g.default_cover = args.default_cover;
     g.exit_cover = args.exit_cover;
     g.refs_hash = args.refs_hash;
@@ -166,6 +172,7 @@ pub fn handle_adjust_cover(
             config: config.key(),
             ts: now,
             id,
+            old_refs_hash,
             refs_hash: args.refs_hash,
             old_default_cover,
             old_exit_cover,

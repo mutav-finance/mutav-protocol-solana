@@ -306,6 +306,7 @@ pub struct CoverAdjusted {
     pub config: Pubkey,
     pub ts: i64,
     pub id: [u8; 32],
+    pub old_refs_hash: [u8; 32],
     pub refs_hash: [u8; 32],
     pub old_default_cover: u64,
     pub old_exit_cover: u64,
