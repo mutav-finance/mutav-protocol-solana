@@ -13,6 +13,8 @@ The design lets the reserve hold BRS and, through capped adapters, other assets,
 
 ## Decision
 
+> **Since ADR 0019.** The text below is kept as decided. ADR 0019 later removed the inline `AdapterEntry` (with its `cap` and the carved `max_share_bps`) and `caps.max_allocated_bps`: in the devnet binary there is no on-chain settlement floor and no per-adapter field, `VaultConfig` has only `adapter_count` and `adapter_bitmap` (both `0`), and per-adapter limits move to the `AdapterState` PDA when the first adapter ships (spec §3.9, §5.7; ADR 0027).
+
 1. **The pilot reserve holds BRS only.** The settlement-token floor (`min_settlement_bps`, see decision 4) is `10_000` (100%) on devnet and in the pilot, stored as `caps.max_allocated_bps = 0` (the field was `caps.max_tesouro_share_bps` until #29). No adapter is whitelisted, and `allocate` / `deallocate` / `whitelist_adapter` / `remove_adapter` stay out of the pilot binary.
 2. **The expansion path stays in place.** The reserved layout is unchanged: `VaultConfig.adapters` (`MAX_ADAPTERS = 8` slots), `VaultState.tesouro_units` / `tesouro_price`, `PriceParams` and the allocation-limit field `caps.max_tesouro_share_bps` (replaced by `min_settlement_bps`, decision 4). The spec keeps the adapter and pricing design, framed as the first adapter candidate. Expanding is an upgrade plus admin proposals, not a migration.
 3. **TESOURO is the first candidate, not a commitment.** It is listed in the app and documents as the first asset an adapter could add, blocked on an Etherfuse BRS path.
