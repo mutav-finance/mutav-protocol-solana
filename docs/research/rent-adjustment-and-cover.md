@@ -135,11 +135,71 @@ The protocol admin looks after the reserve's health through ceilings and **never
 
 **Off-chain (mutav-app):** check the agency's reported rent against the lease's own index and anniversary before submitting. Route anything outside tolerance to staff review. Alert agencies before each anniversary so windows are rarely missed. A raise above the index (renegotiation, revisional action) is not an adjustment: it needs a signed addendum and underwriting.
 
-## 6. One reserve per country
+## 6. One reserve per country, and role splits in production Solana programs
 
-*Research on how production Solana programs configure one protocol for several contexts (markets, assets, regions) is in progress. It will be added here: the account hierarchy, which parameters sit at global, per-reserve and per-guarantee level, and the role split.*
+Audited Solana programs were read on their current main branches: Kamino Lend, marginfi v2, Drift v2, Mango v4, Orca Whirlpools and Squads v4. Jupiter Perps, Marinade and Solend come from memory.
 
-Constraint known today: `VaultConfig` is seeded by `["config", reserve_mint]`, so the program holds one reserve per mint. A second country on the same mint would collide. Changing that seed is a migration once live, so the choice belongs before the external audit and mainnet.
+### How they do it
+
+| Program | Per-context hierarchy | Role split, and what may only tighten |
+|---|---|---|
+| **Kamino Lend** | `GlobalConfig` (`global_admin`) → `LendingMarket` (owner, `emergency_council`, `proposer_authority`) → `Reserve` (`has_one = lending_market`) [V] | `update_reserve_config(mode, value)` routes each mode to one signer. Fees and take rate go to the global admin. The emergency council may only zero the borrow and deposit limits, set emergency mode, or block a price, and unblocking needs the owner. The proposer may configure a reserve only before it holds deposits. Every update re-validates the whole config, and config instructions refuse a transaction carrying an advance-nonce instruction [V] |
+| **marginfi v2** | `MarginfiGroup` → `Bank` per mint [V; seeds M] | A fast `admin` may only move a bank toward Paused or ReduceOnly; restoring Operational needs the time-locked `governance_admin`. Delegates are scoped to one field family (curve, limit, flow, emode, metadata), and a `FREEZE_SETTINGS` bit removes them. Net outflow is limited hourly and daily. The panic pause expires after 6 h (at most 3 a day), and anyone may unpause after expiry [V] |
+| **Drift v2** | `State` → `PerpMarket` / `SpotMarket` by index (`["perp_market", index]`); new markets take the next index [V] | A hot wallet compiled into the program may only clear `market_config` bits and disable kill switches; "only state admin can re-enable". Status bitflags apply per exchange and per market. Oracle guard rails sit on State [V] |
+| **Mango v4** | `Group` → `Bank` (`["Bank", group, token_index, bank_num]`) [V] | `security_admin` "can only make it stricter": any loosening field requires the group admin, and `reduce_only` and `ix_gate` re-enable only by the admin. `fast_listing_admin` lists a limited number per week, and new banks start deposit-only with zero weights and a $5k-a-day net borrow limit [V] |
+| **Orca Whirlpools** | `WhirlpoolsConfig` → `FeeTier` (`["fee_tier", config, tick_spacing]`) → `Whirlpool` [V] | Separate fee, protocol-fee collection and reward authorities on the config; a delegated fee authority per tier sets fees only on that tier's pools [V] |
+| **Squads v4** | `SpendingLimit` accounts: mint, amount, period, remaining, members, destinations [V] | Creating one goes through the time lock, but spending from it skips both vote and time lock [M]. Treat it as a time-lock bypass |
+| **Jupiter Perps** | `Perpetuals` → `Pool` → `Custody` per asset (`["custody", pool, mint]`) [M] | Permissions and pricing limits per custody [M] |
+| **Marinade** | One `State` [M] | Separate admin, validator manager, operational account and pause authority; stake moved per epoch is capped [M] |
+
+**Incidents that turned on these splits**
+- **Drift, 2026-04-01 (about $280M):** durable-nonce pre-signed multisig approvals gave the attacker admin control. It introduced a malicious asset and removed the withdrawal limits; Drift says it was not a contract bug [V, press].
+- **Mango v3, October 2022 ($116M):** oracle manipulation, the lineage of v4's fast-listing limits [M].
+- **Solend, 2022:** a governance vote passed in about 6 hours by one wallet granted emergency powers over a whale account, and was reversed the next day [V, press].
+- **Solend, 2021:** an admin-check bypass in reserve update [M].
+
+### Patterns
+
+1. **Parent config, child per context.** A new market is a new account with its own seeds, with no migration. Every program above does this.
+2. **Two-tier authority.** Global economics (fees, bounds) sit with a global admin; risk settings per market sit with its owner (Kamino, Orca).
+3. **One-way ratchet.** Fast roles may only tighten; loosening or re-enabling needs the slow admin (Kamino, marginfi, Mango, Drift).
+4. **A pause that expires,** rate-limited and released by anyone after expiry (marginfi).
+5. **Delegates scoped to one field family,** with a freeze bit (marginfi, Orca).
+6. **A budget per period** on what a fast key can move (Squads, marginfi, Mango, Kamino).
+7. **A sandbox for new contexts:** a new market starts restricted until the admin promotes it (Mango, Kamino).
+8. **Whole-config validation after every sparse update** (Kamino, Mango; MUTAV already does this).
+9. **No pre-signing:** admin instructions refuse durable-nonce transactions (Kamino; the Drift incident is why).
+
+### What this means for MUTAV
+
+**Hierarchy: one program with per-country reserve accounts, not one deployment per country.** One audit, one upgrade authority and one client; deployments per country would multiply keys and let the audited code drift.
+
+- `["config", reserve_mint]` would become a protocol-level account plus a reserve per country, such as `["reserve_config", country, reserve_mint]`. The name must not collide with today's `RESERVE_SEED`, the reserve token account.
+- Guarantees and claims are seeded under their reserve, with `has_one` checks.
+- If counsel requires separate control per country, each reserve gets its own admin multisig (Kamino's owner per market), with global bounds held at the protocol level.
+- **This changes the seeds of the main config account.** It is cheap now, while only devnet runs, and a migration after mainnet. It needs its own ADR and belongs before the external audit, but not in the `adjust_cover` PR.
+
+**Where parameters sit**
+
+| Level | Parameters |
+|---|---|
+| Protocol | Hard bounds no reserve may exceed (coverage floor 0.10 per ADR 0016, the highest index cap, the 5,000 bps typo guard); guardians; global pause; fee and take rate |
+| Country reserve | The index cap and its valid-until date; adjustment period, window and catch-up rule; coverage ratio; claim caps; a budget for new cover per period (PC-43); status bitflags; the operator |
+| Guarantee | Cover, pre-adjustment cover, anniversary, a pending adjustment |
+
+**Roles for `adjust_cover`.** This confirms the [§5](#5-responsibilities) map and adds one mechanism, a **pending adjustment**:
+
+1. The operator **proposes** the new cover inside the window. The program checks the cap, the window, the per-reserve budget and the coverage gate.
+2. It **takes effect** after a short delay (for example 48 h), finalised by anyone. The coverage gate is checked again then.
+3. **During the delay:** the operator may cancel or correct its own proposal, a guardian may veto it, and claims keep using the old cover.
+4. **After it takes effect,** nothing reverses it inside the program except the next window, or `close_guarantee` and register again.
+
+This one mechanism answers decisions A and D together:
+
+- **Front-running (A):** the raised cover is never claimable in the same transaction or day it is proposed.
+- **Error correction (D):** a mistake is caught during the delay, from the agency confirmation in mutav-app, the operator-activity feed and the guardian watch.
+
+It needs no admin power over a single guarantee, which ADR 0020 rules out. The research suggested an admin `correct_cover` after the effective date; MUTAV leaves it out for that reason.
 
 ## 7. Open decisions
 
@@ -149,7 +209,8 @@ Constraint known today: `VaultConfig` is seeded by `["config", reserve_mint]`, s
 | B | Missed window in Brazil | The step is lost (as in France); mutav-app alerts before each anniversary. Alternative: the next window may compound up to 2 years |
 | C | Stale cap | Valid-until date on the cap |
 | D | Correction | Operator, inside the window (proposed change 2) |
-| E | Per-country reserves | Pending §6 |
+| E | Per-country reserves | One program, a reserve account per country; its own ADR before the external audit (§6) |
+| A + D | Pending adjustment with a delay (§6) | Replaces the 30-day claim approval and the in-window correction with one mechanism: propose → 48 h delay (operator cancels, guardian vetoes, claims use the old cover) → take effect |
 
 ## 8. For counsel
 
@@ -213,3 +274,23 @@ Constraint known today: `VaultConfig` is seeded by `["config", reserve_mint]`, s
 - [ADR 0019: v1 layout for the devnet release](../decisions/0019-v1-layout-for-the-devnet-release.md)
 - [ADR 0020: Operator–admin separation and recovery](../decisions/0020-operator-admin-separation-and-recovery.md)
 - [ADR 0032: The yearly rent adjustment raises a guarantee's cover](../decisions/0032-yearly-rent-adjustment-raises-cover.md) (proposed)
+
+**Solana programs**
+- Kamino klend, `update_reserve_config`: https://github.com/Kamino-Finance/klend/blob/master/programs/klend/src/handlers/handler_update_reserve_config.rs
+- Kamino klend, `update_lending_market`: https://github.com/Kamino-Finance/klend/blob/master/programs/klend/src/handlers/handler_update_lending_market.rs
+- Kamino klend, lending operations: https://github.com/Kamino-Finance/klend/blob/master/programs/klend/src/lending_market/lending_operations.rs
+- Kamino klend, instruction utils: https://github.com/Kamino-Finance/klend/blob/master/programs/klend/src/lending_market/ix_utils.rs
+- Kamino klend, `LendingMarket` state: https://github.com/Kamino-Finance/klend/blob/master/programs/klend/src/state/lending_market.rs
+- marginfi v2, program: https://github.com/mrgnlabs/marginfi-v2/blob/main/programs/marginfi/src/lib.rs
+- marginfi v2, `MarginfiGroup` state: https://github.com/mrgnlabs/marginfi-v2/blob/main/programs/marginfi/src/state/marginfi_group.rs
+- Drift v2, admin instructions: https://github.com/drift-labs/protocol-v2/blob/master/programs/drift/src/instructions/admin.rs
+- Drift v2, `State`: https://github.com/drift-labs/protocol-v2/blob/master/programs/drift/src/state/state.rs
+- Mango v4, `token_edit`: https://github.com/blockworks-foundation/mango-v4/blob/dev/programs/mango-v4/src/instructions/token_edit.rs
+- Mango v4, `token_register_trustless`: https://github.com/blockworks-foundation/mango-v4/blob/dev/programs/mango-v4/src/instructions/token_register_trustless.rs
+- Mango v4, `Group` state: https://github.com/blockworks-foundation/mango-v4/blob/dev/programs/mango-v4/src/state/group.rs
+- Orca Whirlpools, config: https://github.com/orca-so/whirlpools/blob/main/programs/whirlpool/src/state/config.rs
+- Orca Whirlpools, adaptive fee: https://github.com/orca-so/whirlpools/tree/main/programs/whirlpool/src/instructions/adaptive_fee
+- Squads v4, spending limit: https://github.com/Squads-Protocol/v4/blob/main/programs/squads_multisig_program/src/state/spending_limit.rs
+- Drift exploit (2026): https://www.theblock.co/post/396183/drift-280m-exploit-zachxbt-circle
+- Solend whale vote reversed: https://www.theblock.co/post/153011/new-solend-vote-invalidates-governance-decision-to-take-over-whale-account
+- Solend emergency powers reversed: https://www.coindesk.com/business/2022/06/20/defi-protocol-solend-passes-governance-vote-to-reverse-emergency-powers/
