@@ -20,7 +20,8 @@ export function config(over: Partial<VaultConfig> = {}): VaultConfig {
       stressBuffer: 0n,
       maxQueueWaitSecs: 0n,
       maxReinstateAge: 0n,
-      reserved: new Uint8Array(32),
+      maxCoverAdjustBps: 0,
+      reserved: new Uint8Array(30),
     },
     ...over,
   } as unknown as VaultConfig;

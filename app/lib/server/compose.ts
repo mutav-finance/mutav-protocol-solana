@@ -650,7 +650,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         feeTakeBps: req.feeTakeBps ?? c.feeTakeBps,
         featureFlags: c.featureFlags,
         mutavCapitalWallet: c.mutavCapitalWallet,
-        caps: { ...caps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}) },
+        // The /admin forms never edit the cover adjustment cap (CONFIG_FIELD_NOT_EDITED).
+        caps: { ...caps, maxCoverAdjustBps: c.caps.maxCoverAdjustBps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}) },
       });
       if (params.length === 0) throw new ComposeError("nothing to change: every field already has this value");
       const setConfig = getSetConfigInstruction(

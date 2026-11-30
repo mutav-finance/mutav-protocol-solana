@@ -65,7 +65,7 @@ describe("role map", () => {
   });
 
   it("lists each role's instructions", () => {
-    expect(instructionsBy("operator")).toEqual(["register_guarantee", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout"]);
+    expect(instructionsBy("operator")).toEqual(["register_guarantee", "adjust_cover", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout"]);
     expect(instructionsBy("investor")).toEqual(["request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets"]);
     expect(instructionsBy("anyone")).toEqual(["refresh", "advance_queue_head"]);
   });

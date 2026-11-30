@@ -95,6 +95,7 @@ export const INSTRUCTION_ROLE = {
   revoke_operator: "admin",
   // Operator (`is_operator`), spec §5.2–5.4.
   register_guarantee: "operator",
+  adjust_cover: "operator",
   close_guarantee: "operator",
   contribute_fees: "operator",
   sweep_income: "operator",

@@ -43,6 +43,7 @@ export const CONFIG_FIELD_NOT_EDITED: Record<string, string> = {
   stressBuffer: "locked by ADR 0028 (R$19k, DEVNET_LOCKED): the floor inside coverage required, max(c × cover, provisions + min(buffer, unprovisioned)) (ADR 0022)",
   maxQueueWaitSecs: "the exit fallback is off (0) until it is built (ADR 0025)",
   maxReinstateAge: "edited with reinstate_guarantee, a later upgrade (ADR 0020)",
+  maxCoverAdjustBps: "the cover adjustment cap stays off (0) in the pilot; posting the index needs a founder decision on the window and correction rules (ADR 0032)",
 };
 
 // ── General controls ────────────────────────────────────────────────────────

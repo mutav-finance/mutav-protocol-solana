@@ -233,6 +233,13 @@ describe("A3 proposal decoding: set_config", () => {
     expect(detail(d, "caps.max_queue_wait_secs")?.value).toMatch(/exit fallback/);
     expect(detail(d, "caps.max_reinstate_age")?.value).toMatch(/reinstatement/);
   });
+  it("flags any change to the cover adjustment cap, field 113 (0 → non-zero turns adjustments on)", () => {
+    const on = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [450] }]), ctx());
+    expect(warns(on)).toEqual(["caps.max_cover_adjust_bps"]);
+    expect(detail(on, "caps.max_cover_adjust_bps")?.value).toMatch(/^0 → 450 \(changes the cover adjustment cap.*\(0 = adjustments off\)\)$/);
+    const off = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [0] }]), { ...ctx(), config: { ...config, caps: { ...config.caps, maxCoverAdjustBps: 450 } } });
+    expect(warns(off)).toEqual(["caps.max_cover_adjust_bps"]);
+  });
   it("lists a written field equal to on-chain now, labelled, not hidden", () => {
     const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [config.feeTakeBps] }, { __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }]), ctx());
     expect(detail(d, "fee_take_bps")).toEqual({ label: "fee_take_bps", value: `${config.feeTakeBps} (same as on-chain now)` });

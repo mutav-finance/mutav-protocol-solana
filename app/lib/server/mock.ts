@@ -82,6 +82,8 @@ async function build() {
       registeredAt: at,
       closedAt: 0n,
       closeReason: 0,
+      coverAdjustedAt: 0n,
+      coverAnniversaryAt: 0n,
       reserved: zeros(64),
       ...over,
     }));
@@ -207,7 +209,8 @@ async function build() {
       stressBuffer: 19_000n * BRL,
       maxQueueWaitSecs: 0n,
       maxReinstateAge: 0n,
-      reserved: zeros(32),
+      maxCoverAdjustBps: 0,
+      reserved: zeros(30),
     },
     paused: false,
     featureFlags: 0n,

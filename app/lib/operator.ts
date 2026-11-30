@@ -10,7 +10,7 @@
 import { CLAIM_WINDOW_DAYS, claimWindowPaid, type VaultConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
 import { isUnpaid, type ClaimRow } from "./view";
 
-export type OperatorInstruction = "register_guarantee" | "close_guarantee" | "contribute_fees" | "sweep_income" | "file_claim" | "pay_claim" | "settle_payout";
+export type OperatorInstruction = "register_guarantee" | "adjust_cover" | "close_guarantee" | "contribute_fees" | "sweep_income" | "file_claim" | "pay_claim" | "settle_payout";
 
 export type Duty = {
   ix: OperatorInstruction;
@@ -28,6 +28,12 @@ export const DUTIES: Duty[] = [
     today: "Register the lease an agency signed up in the platform, with its default and exit cover.",
     later: "Triggered by the MUTAV platform when a lease is registered.",
     bound: "Not paused, mode Normal; cover ≤ max per guarantee; the new cover must fit in free capital (gated by required coverage).",
+  },
+  {
+    ix: "adjust_cover",
+    today: "Not used in the pilot: the cover adjustment cap is 0 (off).",
+    later: "Triggered by the MUTAV platform when an agency reports the lease's yearly rent readjustment (ADR 0032).",
+    bound: "Same gate as register; guarantee active, no open or paid claims; each leg up only, by at most the posted cap; the first adjustment any time, then once per 30-day window after each anniversary of it; the increase must fit in free capital.",
   },
   {
     ix: "close_guarantee",

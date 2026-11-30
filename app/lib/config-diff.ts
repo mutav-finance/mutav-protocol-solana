@@ -43,6 +43,7 @@ const FIELD: Record<ConfigParam["__kind"], string> = {
   StressBuffer: "caps.stress_buffer",
   MaxQueueWaitSecs: "caps.max_queue_wait_secs",
   MaxReinstateAge: "caps.max_reinstate_age",
+  MaxCoverAdjustBps: "caps.max_cover_adjust_bps",
 };
 
 /**
@@ -86,19 +87,20 @@ export function setConfigValues(data: Uint8Array): { field: string; to: string }
  * more of each guarantee fee out of the reserve to the treasury
  * (`contribute_fees`). `caps.max_request`: larger single requests.
  */
-const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps"]);
+const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps"]);
 /** Risk settings a cut loosens (A-R3-3). `caps.min_request`: smaller requests, more of them in the queue. */
 const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "caps.stress_buffer", "caps.min_request"]);
 /**
  * Fields flagged on any change: a wallet, the feature switches, and the carved
- * fallbacks whose `0` means off (a change from 0 turns on the exit fallback,
- * ADR 0025, or reinstatement, ADR 0020).
+ * fields whose `0` means off (a change from 0 turns on the exit fallback,
+ * ADR 0025, reinstatement, ADR 0020, or cover adjustments, ADR 0032).
  */
 const FLAG_ANY_CHANGE: Record<string, string> = {
   mutav_capital_wallet: "changes a wallet",
   feature_flags: "changes a feature switch",
   "caps.max_queue_wait_secs": "changes the exit fallback wait (0 = off)",
   "caps.max_reinstate_age": "changes the reinstatement window (0 = never)",
+  "caps.max_cover_adjust_bps": "changes the cover adjustment cap, the posted index (0 = adjustments off)",
 };
 
 const big = (v: string): bigint | null => {
