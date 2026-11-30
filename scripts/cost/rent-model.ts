@@ -17,13 +17,17 @@ export type Version = {
   guarantee: number;
   /** ClaimFiling account size in bytes. */
   claim: number;
-  /** Bytes left after a finished guarantee is shrunk; null = never closed or shrunk. */
+  /** Bytes left after a finished guarantee ends: null = never closed, 0 = fully closed, n = tombstone. */
   tombstone: number | null;
+  /** Bytes of one never-closed per-agency account (AgencyBook), if the layout has one. */
+  agencyBook?: number;
 };
 
 export const VERSIONS: Version[] = [
   { name: "current (never closed)", guarantee: 377, claim: 380, tombstone: null },
-  { name: "lean generic (ADR 0036)", guarantee: 512, claim: 224, tombstone: 50 },
+  { name: "lean + tombstone (ADR 0036 first draft)", guarantee: 512, claim: 224, tombstone: 50 },
+  { name: "B closable", guarantee: 192, claim: 160, tombstone: 0 },
+  { name: "B + AgencyBook (ADR 0036)", guarantee: 192, claim: 160, tombstone: 0, agencyBook: 256 },
 ];
 
 export const ASSUMPTIONS = {
@@ -37,6 +41,8 @@ export const ASSUMPTIONS = {
   /** close_delay ≥ max_reinstate_age, before a guarantee may be shrunk. */
   closeDelayMonths: 1,
   claimsPerGuaranteeYear: 0.05,
+  /** Illustrative: active guarantees per agency, to size the number of AgencyBooks. */
+  guaranteesPerAgency: 50,
   rentBrl: 2_000,
   feeRate: 0.1,
   horizonMonths: 120,
@@ -70,12 +76,21 @@ export function lockedLamports(v: Version, s: number[], m: number, a = ASSUMPTIO
   for (let k = 0; k <= m; k++) {
     const age = m - k;
     if (v.tombstone !== null && age >= ended) {
-      total += s[k] * depositLamports(v.tombstone, a.lamportsPerByte); // filings closed
+      // Filings closed; the guarantee is shrunk to a tombstone or fully closed (0).
+      if (v.tombstone > 0) total += s[k] * depositLamports(v.tombstone, a.lamportsPerByte);
     } else {
       const claims = (s[k] * a.claimsPerGuaranteeYear * Math.min(a.leaseMonths, age + 1)) / 12;
       total += s[k] * depositLamports(v.guarantee, a.lamportsPerByte)
         + claims * depositLamports(v.claim, a.lamportsPerByte);
     }
+  }
+  if (v.agencyBook) {
+    // Books are never closed: one per agency ever onboarded, sized by the peak active book.
+    let peak = 0;
+    for (let j = 0; j <= m; j++) {
+      peak = Math.max(peak, s.slice(Math.max(0, j + 1 - a.leaseMonths), j + 1).reduce((x, y) => x + y, 0));
+    }
+    total += Math.ceil(peak / a.guaranteesPerAgency) * depositLamports(v.agencyBook, a.lamportsPerByte);
   }
   return total;
 }
@@ -93,7 +108,7 @@ function main() {
   for (const v of VERSIONS) {
     const g = brl(depositLamports(v.guarantee, a.lamportsPerByte), a);
     const c = brl(depositLamports(v.claim, a.lamportsPerByte), a);
-    const kept = v.tombstone === null ? g : brl(depositLamports(v.tombstone, a.lamportsPerByte), a);
+    const kept = v.tombstone === null ? g : v.tombstone === 0 ? 0 : brl(depositLamports(v.tombstone, a.lamportsPerByte), a);
     console.log(`  ${v.name}: deposit R$ ${g.toFixed(2)}, per claim R$ ${c.toFixed(2)}, kept after end R$ ${kept.toFixed(2)}`);
   }
   for (const target of [10_000, 100_000]) {

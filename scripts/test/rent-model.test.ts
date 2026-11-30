@@ -16,6 +16,16 @@ describe("rent model", () => {
     expect(growth(lean)).toBeLessThan(growth(current) / 3);
   });
 
+  test("closable layouts stop growing once the book is steady; books add a small fixed amount", () => {
+    const s = signings(100_000);
+    const b = VERSIONS.find((v) => v.name === "B closable")!;
+    const book = VERSIONS.find((v) => v.agencyBook)!;
+    const growth = lockedLamports(b, s, 119) / lockedLamports(b, s, 107) - 1;
+    expect(growth).toBeLessThan(0.02);
+    // 100k active / 50 per agency = 2,000 books × (128 + 256) × 5,080 lamports.
+    expect(lockedLamports(book, s, 119) - lockedLamports(b, s, 119)).toBeCloseTo(2_000 * 384 * 5_080, -6);
+  });
+
   test("the steady book holds the target active", () => {
     const s = signings(100_000);
     const active = s.slice(120 - ASSUMPTIONS.leaseMonths).reduce((a, b) => a + b, 0);
