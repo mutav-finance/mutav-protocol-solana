@@ -2,9 +2,12 @@
 //! plan Task 2). Pure functions, no LiteSVM.
 
 use mutav::{
+    constants::NAV_SCALE,
     constants::VIRTUAL_OFFSET as V,
     coverage::is_underwater,
-    math::{assets_for, mul_div, shares_for, Rounding},
+    coverage::nav_per_share,
+    math::{assets_for, conversion_nav, mul_div, shares_for, Rounding},
+    pricing::inflow_nav,
 };
 use proptest::prelude::*;
 
@@ -254,4 +257,44 @@ fn deposit_into_a_zero_nav_reserve_is_refused_upstream() {
     let (s, n, x) = (453_558_799_475_303u64, 0u64, 40_671u64);
     assert!(is_underwater(n, s));
     assert_eq!(minted(x, s, n), None);
+}
+
+// ---------------------------------------------------------------------------
+// Oracles for the other registered rounding sites (`rounding_sites.rs`)
+// ---------------------------------------------------------------------------
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// `conversion_nav = floor((n + 1) × NAV_SCALE / (s + V))`, down.
+    #[test]
+    fn conversion_nav_is_the_floor_of_the_conversion_price((s, n) in reserve()) {
+        let exact = (n as u128 + 1) * NAV_SCALE as u128 / (s as u128 + V as u128);
+        match conversion_nav(s, n) {
+            Ok(q) => prop_assert_eq!(q as u128, exact),
+            Err(_) => prop_assert!(exact > u64::MAX as u128),
+        }
+    }
+
+    /// `nav_per_share = floor(n × NAV_SCALE / s)`, down (0 without shares).
+    #[test]
+    fn nav_per_share_is_the_floor((s, n) in reserve()) {
+        let expected = if s == 0 { 0 } else { n as u128 * NAV_SCALE as u128 / s as u128 };
+        match nav_per_share(n, s) {
+            Ok(q) => prop_assert_eq!(q as u128, expected),
+            Err(_) => prop_assert!(expected > u64::MAX as u128),
+        }
+    }
+
+    /// `inflow_nav = ceil(net × NAV_SCALE / s)`, up, saturating (0 without
+    /// shares).
+    #[test]
+    fn inflow_nav_is_the_ceiling(net: u64, s in 0u64..=1u64 << 50) {
+        let expected = if s == 0 {
+            0
+        } else {
+            (net as u128 * NAV_SCALE as u128).div_ceil(s as u128).min(u64::MAX as u128)
+        };
+        prop_assert_eq!(inflow_nav(net, s) as u128, expected);
+    }
 }
