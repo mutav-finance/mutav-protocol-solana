@@ -8,11 +8,11 @@
 
 | ID | Severity | Finding | Proposed fix | Disposition |
 |---|---|---|---|---|
-| H1 | High | The off-chain stack did not know variant 14 / field 113. The generated client was stale, so CI's client-diff check fails. The proposal decoder would show the change as undecodable. The config diff, `ExpectedCaps`, the devnet expected state and the governance watch would never flag a change, although the ADR says they alert. | Regenerate the client. Add field 113 to `FIELD`, `LOOSER_WHEN_HIGHER` and `FLAG_ANY_CHANGE` (0 → non-zero turns adjustments on), and to the expected state, the watch and the decode tests. | **Open**, in this PR |
+| H1 | High | The off-chain stack did not know variant 14 / field 113. The generated client was stale, so CI's client-diff check fails. The proposal decoder would show the change as undecodable. The config diff, `ExpectedCaps`, the devnet expected state and the governance watch would never flag a change, although the ADR says they alert. | Regenerate the client. Add field 113 to `FIELD`, `LOOSER_WHEN_HIGHER` and `FLAG_ANY_CHANGE` (0 → non-zero turns adjustments on), and to the expected state, the watch and the decode tests. | **Fixed** in this PR: client regenerated, field 113 in the config diff, decoder, `ExpectedCaps`, devnet expected state and watch, with tests |
 | H2 | High | Only `open_claims == 0` was checked. After a paid claim, `open_claims` returns to 0, and the cover of a lease already proven delinquent could be raised. | Refuse when `default_paid` or `exit_paid` is non-zero (`GuaranteeHasPayments`). | **Fixed** (f5e440e), with tests on both legs |
 | M1 | Medium | Front-running. The operator learns of missed rent first. It can adjust and file in one transaction, and a payment under `max_claim_per_call` needs no admin approval. | A claim filed within 30 days of an adjustment needs `approve_claim` for the exact amount. No new account bytes. | **Open**: founder decision A |
-| M2 | Medium | Drift. `cover_adjusted_at = now` and a 365-day minimum let each late adjustment push every later one back, so cover falls a year behind over time. The first year after registration is locked, which protects nothing (registration already sets any cover up to the cap) and blocks leases taken over mid-term. | Anchor to the anniversary with a 30-day window (founder input, 2026-11-29). The first adjustment may happen any time and fixes the anniversary. | **Open**: design agreed in principle; missed-window rule pending (decision B) |
-| M3 | Medium | The spec contradicts the code. §2 rule 7 and §3.5 say no instruction changes the valor afiançado. Invariant 19 says the ceiling is fixed. Invariant 18 lists only register as a source of cover. The `_reserved` sizes and the carved-field lists in §3 and §14 are stale. §5.2, §8, §9 and the error list lack the new items, and §12 Q22 is not updated. When ADR 0012's `contract_cap_hash` lands, `adjust_cover` must rotate it. | Rewrite those sections in this PR, and note the `contract_cap_hash` rotation in ADR 0032. | **Open**, in this PR |
+| M2 | Medium | Drift. `cover_adjusted_at = now` and a 365-day minimum let each late adjustment push every later one back, so cover falls a year behind over time. The first year after registration is locked, which protects nothing (registration already sets any cover up to the cap) and blocks leases taken over mid-term. | Anchor to the anniversary with a 30-day window (founder input, 2026-11-29). The first adjustment may happen any time and fixes the anniversary. | **Fixed** in this PR: `cover_anniversary_at` anchor and 30-day window; the missed-window rule (lost, recommended) still awaits decision B |
+| M3 | Medium | The spec contradicts the code. §2 rule 7 and §3.5 say no instruction changes the valor afiançado. Invariant 19 says the ceiling is fixed. Invariant 18 lists only register as a source of cover. The `_reserved` sizes and the carved-field lists in §3 and §14 are stale. §5.2, §8, §9 and the error list lack the new items, and §12 Q22 is not updated. When ADR 0012's `contract_cap_hash` lands, `adjust_cover` must rotate it. | Rewrite those sections in this PR, and note the `contract_cap_hash` rotation in ADR 0032. | **Fixed** in this PR |
 | L1 | Low | A compromised operator can raise every eligible guarantee by the cap in one block, Σ cover × cap. That uses up free capital, which blocks redemption fills and new registrations. Register can already do this, but this way is quieter. | The PC-43 "new cover per period" cap, counting both register and adjust. | **Deferred** to PC-43 |
 | L2 | Low | The cap has no freshness check. A stale high figure stays in force, and an operator can time adjustments to the month the cap is highest. | Carve `cover_adjust_cap_until: i64` from `Caps._reserved`, set it with the cap, and refuse after expiry. Alternatively, have the watch alert when the cap is older than 45 days. | **Open**: founder decision C |
 | L3 | Low | `refs_hash` was overwritten and the event did not carry the old commitment. | Add `old_refs_hash` to `CoverAdjusted`. | **Fixed** (f5e440e) |
@@ -30,9 +30,13 @@
 - Stepping the clock back never opens an early adjustment.
 - The event asserts `old_refs_hash`.
 
+## Tests added with the window (2026-11-29)
+
+- The first adjustment at any time; the window's edges (the anniversary, its last second, 30 days after); one per window; a late adjustment does not move the next anniversary; a missed window is lost and not caught up; 28 calendar anniversaries across leap years; the clock stepping back never reopens a window.
+- `max_cover_per_guarantee` lowered after registration.
+- Guarantees adjusted until free capital runs out, then a redemption fill refused, and filled once a guarantee closes.
+- idl-compat against the released IDL (`v1.0.0-devnet`): no incompatible change.
+
 ## Still to test
 
-- `max_cover_per_guarantee` lowered after registration.
-- Many guarantees adjusted until free capital runs out, then a redemption fill refused.
-- A run of idl-compat against the released IDL.
-- The window, correction and claim-approval rules once decided.
+- The correction and claim-approval rules once decided (A, D).
