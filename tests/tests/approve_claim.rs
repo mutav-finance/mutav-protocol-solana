@@ -9,8 +9,10 @@ use anchor_lang::prelude::Pubkey;
 use litesvm::types::TransactionResult;
 use mutav::{
     constants::*,
+    coverage::{Coverage, CoverageInputs},
     errors::MutavError,
     events::{ClaimApproved, ClaimPaid},
+    state::{VaultConfig, VaultState},
     ConfigParam, RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
@@ -19,6 +21,17 @@ use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 const OVER: u64 = 10_000 * BRL + 1;
+
+fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+    Coverage::compute(&CoverageInputs {
+        brs_balance: s.brs_balance,
+        remaining_cover_total: s.remaining_cover_total,
+        coverage_ratio_bps: c.coverage_ratio_bps,
+        provisions: s.provisions,
+        stress_buffer: c.caps.stress_buffer,
+    })
+    .unwrap()
+}
 
 /// A reserve holding exactly `capital` with one guarantee of
 /// `default_cover` + `exit_cover` registered.
@@ -532,7 +545,17 @@ proptest! {
             s.remaining_cover_total += extra_cover;
         }
         s.provisions += extra_provisions;
+        if under_covered {
+            // Really under-covered, not only the stored flag: at c ≥ 0.10,
+            // a book over 10× the liquid BRS needs more than it.
+            s.remaining_cover_total = s
+                .remaining_cover_total
+                .max(s.brs_balance.saturating_mul(10).saturating_add(10));
+        }
         f.write_state(&s);
+        if under_covered {
+            prop_assert!(coverage(&f.config(), &f.state()).under_covered());
+        }
 
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));

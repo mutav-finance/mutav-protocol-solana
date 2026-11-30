@@ -771,6 +771,42 @@ fn finalize_rechecks_the_gate() {
     );
 }
 
+/// T1d: the stored `mode == UNDER_COVERED` alone refuses the finalize. The
+/// mode comes from a real `refresh` (while the reserve was frozen, so it
+/// counted as 0 BRS); after the thaw the book, `coverage_required` and the
+/// balance are consistent and the live snapshot is healthy.
+#[test]
+fn finalize_refused_in_stored_under_covered_mode() {
+    let (mut f, g, a) = proposed();
+    let reserve = f.pdas.reserve;
+    f.set_frozen(&reserve, true);
+    f.refresh().expect("refresh");
+    f.set_frozen(&reserve, false);
+    set_time(&mut f.svm, T0 + YEAR + DELAY);
+
+    let s = f.state();
+    assert_eq!(s.mode, MODE_UNDER_COVERED);
+    assert_eq!(s.remaining_cover_total, D + E, "the book");
+    assert_eq!(s.brs_balance, f.balance(&reserve));
+    assert!(
+        s.coverage_required <= s.brs_balance,
+        "snapshot healthy: {} > {}",
+        s.coverage_required,
+        s.brs_balance
+    );
+    assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::UnderCovered);
+
+    // Only the mode blocked it: a refresh restores Normal and it passes.
+    f.refresh().expect("refresh");
+    assert_eq!(f.state().mode, MODE_NORMAL);
+    f.finalize_cover_adjustment(g.id).expect("finalize");
+    let after = f.guarantee(&g.id);
+    assert_eq!(
+        (after.default_cover, after.exit_cover),
+        (a.default_cover, a.exit_cover)
+    );
+}
+
 #[test]
 fn finalize_uses_the_cap_in_force_then() {
     // Lowered below the proposed step.
@@ -1086,62 +1122,6 @@ fn the_cap_is_dated_at_most_45_days_ahead() {
         .expect("an old date never blocks set_config");
 }
 
-// ---------------------------------------------------------------------------
-// Invariant 3 with adjustments in the sequence
-// ---------------------------------------------------------------------------
-
-#[test]
-fn remaining_cover_total_matches_the_book_with_adjustments() {
-    let mut f = Fixture::new();
-    f.fund_reserve(100_000 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(1_000)])
-        .unwrap();
-    let mut now = T0;
-    set_time(&mut f.svm, now);
-    let mut book: Vec<[u8; 32]> = Vec::new();
-    let mut x: u64 = 0x2545_f491;
-    for step in 0..60 {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        match x % 4 {
-            0 if !book.is_empty() => {
-                let id = book.swap_remove((x / 4) as usize % book.len());
-                f.close_guarantee(id).unwrap();
-            }
-            1 | 2 if !book.is_empty() => {
-                let id = book[(x / 4) as usize % book.len()];
-                let g = f.guarantee(&id);
-                let bump = (x >> 16) % 1_000;
-                // Refusals (too soon, over the cap, no room, pending) change
-                // nothing. Odd steps only propose; a later step may finalize.
-                date_cap(&mut f);
-                if g.pending_at != 0 {
-                    let _ = f.finalize_cover_adjustment(id);
-                } else {
-                    let _ = f.adjust_cover(
-                        id,
-                        up(g.default_cover * (10_000 + bump) / 10_000, g.exit_cover),
-                    );
-                }
-            }
-            _ => {
-                let d = (x >> 8) % 5_000 * BRL + 1;
-                let args = guarantee_args(unique_hash(), d, (x >> 24) % 3_000 * BRL);
-                if f.register(args.clone()).is_ok() {
-                    book.push(args.id);
-                }
-            }
-        }
-        now += YEAR / 4;
-        set_time(&mut f.svm, now);
-
-        let total: u64 = book
-            .iter()
-            .map(|id| remaining_cover(&f.guarantee(id)))
-            .sum();
-        let s = f.state();
-        assert_eq!(s.remaining_cover_total, total, "step {step}");
-        assert_eq!(s.coverage_required, total, "step {step} (c = 1.0)");
-    }
-}
+// Invariant 3 with adjustments in any sequence (T1f) is checked after every
+// step, every outcome predicted exactly, by the model in `adjust_cover_props.rs`
+// (A1, A2); the old xorshift test here ignored its refusals.

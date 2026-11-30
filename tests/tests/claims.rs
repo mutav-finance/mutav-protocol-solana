@@ -637,7 +637,17 @@ proptest! {
         s.provisions += extra_provisions;
         // Liquid BRS anywhere between the amount and the whole reserve.
         s.brs_balance = amount + (cover - amount) * drain / 100;
+        if under_covered {
+            // Really under-covered, not only the stored flag: at c ≥ 0.10,
+            // a book over 10× the liquid BRS needs more than it.
+            s.remaining_cover_total = s
+                .remaining_cover_total
+                .max(s.brs_balance.saturating_mul(10).saturating_add(10));
+        }
         f.write_state(&s);
+        if under_covered {
+            prop_assert!(coverage(&f.config(), &f.state()).under_covered());
+        }
 
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));

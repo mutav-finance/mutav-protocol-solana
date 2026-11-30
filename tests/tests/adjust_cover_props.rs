@@ -9,8 +9,11 @@
 //! ends with a wind-down to an empty book. The runs also count outcomes so a
 //! vacuous run (no finalize, a refusal never reached) fails.
 //!
-//! `MUTAV_MODEL_CASES` (default 64) sets the short run's cases,
-//! `MUTAV_MODEL_LONG_CASES` (default 24) the long run's.
+//! `MUTAV_MODEL_CASES` (default 128) sets the short run's cases,
+//! `MUTAV_MODEL_LONG_CASES` (default 40) the long run's,
+//! `MUTAV_MODEL_HUGE_CASES` (default 64) the near-overflow run's.
+//! `MUTAV_MODEL_SEED` picks the seed; CI runs the default and 11, and every
+//! required outcome must be reached on both.
 
 use std::{cell::RefCell, collections::BTreeMap};
 
@@ -49,10 +52,15 @@ const MAX_LIVE: usize = 6;
 // Oracles
 // ---------------------------------------------------------------------------
 
-/// `⌊old × (10,000 + cap) / 10,000⌋` in u128 (the cap the plan fixes; covers
-/// here never reach the u64 edge).
+/// `⌊old × (10,000 + cap) / 10,000⌋` in u128.
+fn oracle128(old: u64, cap: u16) -> u128 {
+    (old as u128) * (10_000 + cap as u128) / 10_000
+}
+
+/// [`oracle128`], saturated to `u64::MAX` (where the program's own
+/// `max_adjusted_cover` fails with `MathOverflow`).
 fn oracle(old: u64, cap: u16) -> u64 {
-    ((old as u128) * (10_000 + cap as u128) / 10_000) as u64
+    oracle128(old, cap).min(u64::MAX as u128) as u64
 }
 
 /// Naive window check: some `k` in `1..=200` with
@@ -111,6 +119,52 @@ enum Bump {
     Cap,
     /// One unit above the cap.
     CapPlus1,
+    /// `old − ⌊old × bps / 10,000⌋`: a decrease (the lower bound).
+    Down(u16),
+    /// One unit below `old`.
+    Minus1,
+}
+
+/// What changes during a proposal's delay, so the finalize re-check (T1d)
+/// refuses it.
+#[derive(Clone, Copy, Debug)]
+enum Disturb {
+    /// A claim filed on the guarantee: `OpenClaims`.
+    File,
+    /// A claim filed and paid: `GuaranteeHasPayments`.
+    FileAndPay,
+    Pause,
+    /// The stored mode forced to under-covered.
+    ForceUnder,
+    /// The free capital used up, then c raised to 1.0: an under-covered
+    /// snapshot under a Normal stored mode.
+    RaiseRatio,
+    Freeze,
+    /// The cap set to 0.
+    CapOff,
+    /// The cap lowered to 1 bp.
+    CapLower,
+    /// The cap's date moved into the past.
+    Expire,
+    /// The per-guarantee cap lowered to R$5k.
+    PerGuaranteeCap,
+    /// The free capital used up by new registrations.
+    UseCapital,
+}
+
+/// A registration sized against the live config, not a fixed amount.
+#[derive(Clone, Copy, Debug)]
+enum Rel {
+    /// Exactly the per-guarantee cap.
+    AtCap,
+    /// One unit over the per-guarantee cap.
+    CapPlus1,
+    /// The largest cover the free capital allows (at most the cap).
+    Free,
+    /// 70% of `Free`: room left for an adjustment under the caps.
+    Near,
+    /// `u64::MAX + 1` in total: the legs' sum overflows.
+    SumOverflow,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,8 +217,18 @@ enum Op {
     Cycle(Index, Bump, Bump, i64),
     /// Finalize a given guarantee (only built by `Cycle`).
     FinalizeAt(usize),
+    /// `Cycle` with the cap's full step, disturbed during the delay: the
+    /// finalize, the undo of the disturbance, the finalize again, and a
+    /// cancel by `Who` (or a close, for `None`) if the proposal still stands.
+    Disturbed(Index, Disturb, Option<Who>),
+    /// Revoke a role (the operator handed over, the pauser revoked, the
+    /// guardian dropped) if it still stands, then cancel with its old key.
+    CancelRevoked(Index, Who),
     Cancel(Index, Who),
     Register(u64, u64),
+    /// A large registration: the `Rel` total, `pct` % of it on the default
+    /// leg.
+    RegisterRel(Rel, u8),
     File(Index, bool, Amount),
     Pay(Index, i8),
     Close(Index),
@@ -196,6 +260,8 @@ struct Weights {
     close: u32,
     set_ratio_stress: u32,
     misc: u32,
+    big: u32,
+    disturb: u32,
 }
 
 const SHORT: Weights = Weights {
@@ -203,20 +269,22 @@ const SHORT: Weights = Weights {
     propose: 15,
     finalize: 15,
     cycle: 12,
-    cancel: 8,
+    cancel: 10,
     register: 8,
     file: 5,
     pay: 5,
     close: 3,
     set_ratio_stress: 2,
     misc: 2,
+    big: 1,
+    disturb: 40,
 };
 
 const LONG: Weights = Weights {
     warp: 20,
     propose: 12,
     finalize: 12,
-    cycle: 30,
+    cycle: 36,
     cancel: 8,
     register: 12,
     file: 10,
@@ -224,13 +292,34 @@ const LONG: Weights = Weights {
     close: 6,
     set_ratio_stress: 4,
     misc: 2,
+    big: 2,
+    disturb: 30,
+};
+
+/// Near the u64 edge: a whale reserve, no claims (their payments would
+/// mint past the supply), mostly large registrations and adjustments.
+const HUGE: Weights = Weights {
+    warp: 15,
+    propose: 15,
+    finalize: 10,
+    cycle: 40,
+    cancel: 4,
+    register: 0,
+    file: 0,
+    pay: 0,
+    close: 8,
+    set_ratio_stress: 1,
+    misc: 1,
+    big: 10,
+    disturb: 0,
 };
 
 fn bump() -> impl Strategy<Value = Bump> {
     prop_oneof![
         2 => (0u16..=1_100).prop_map(Bump::Bps),
-        4 => Just(Bump::Cap),
+        5 => Just(Bump::Cap),
         1 => Just(Bump::CapPlus1),
+        1 => prop_oneof![(1u16..=1_000).prop_map(Bump::Down), Just(Bump::Minus1)],
     ]
 }
 
@@ -330,8 +419,54 @@ fn op(w: Weights) -> BoxedStrategy<Op> {
         ),
         (w.close, ix().prop_map(Op::Close).boxed()),
         (
+            w.disturb,
+            (
+                ix(),
+                prop::sample::select(vec![
+                    Disturb::File,
+                    Disturb::FileAndPay,
+                    Disturb::Pause,
+                    Disturb::ForceUnder,
+                    Disturb::RaiseRatio,
+                    Disturb::Freeze,
+                    Disturb::CapOff,
+                    Disturb::CapLower,
+                    Disturb::Expire,
+                    Disturb::PerGuaranteeCap,
+                    Disturb::UseCapital,
+                ]),
+                prop::option::weighted(0.75, who()),
+            )
+                .prop_map(|(i, d, w)| Op::Disturbed(i, d, w))
+                .boxed(),
+        ),
+        (
+            w.cancel / 4,
+            (
+                ix(),
+                prop::sample::select(vec![Who::OldOperator, Who::Pauser, Who::RemovedGuardian]),
+            )
+                .prop_map(|(i, w)| Op::CancelRevoked(i, w))
+                .boxed(),
+        ),
+        (
+            w.big,
+            (
+                prop_oneof![
+                    3 => Just(Rel::AtCap),
+                    1 => Just(Rel::CapPlus1),
+                    3 => Just(Rel::Free),
+                    3 => Just(Rel::Near),
+                    1 => Just(Rel::SumOverflow),
+                ],
+                prop_oneof![3 => Just(50u8), 1 => Just(0u8), 1 => Just(100u8), 1 => 0u8..=100],
+            )
+                .prop_map(|(r, p)| Op::RegisterRel(r, p))
+                .boxed(),
+        ),
+        (
             w.misc + 1,
-            prop_oneof![0u16..=1_000, Just(5_000u16), Just(5_001u16)]
+            prop_oneof![0u16..=1_000, Just(0u16), Just(5_000u16), Just(5_001u16)]
                 .prop_map(Op::SetCap)
                 .boxed(),
         ),
@@ -372,7 +507,7 @@ fn op(w: Weights) -> BoxedStrategy<Op> {
         // steps where an adjustment can pass.
         (1, Just(Op::Pause).boxed()),
         (w.misc + 3, Just(Op::Unpause).boxed()),
-        (2, Just(Op::Freeze(true)).boxed()),
+        (3, Just(Op::Freeze(true)).boxed()),
         (w.misc + 3, Just(Op::Freeze(false)).boxed()),
         (1, Just(Op::ForceStoredMode(true)).boxed()),
         (w.misc, Just(Op::ForceStoredMode(false)).boxed()),
@@ -390,6 +525,8 @@ struct Setup {
     c: u16,
     cap: u16,
     stress: u64,
+    /// The per-guarantee cap, when not `test_caps()`'s.
+    per_g: Option<u64>,
 }
 
 fn setup() -> impl Strategy<Value = Setup> {
@@ -404,7 +541,21 @@ fn setup() -> impl Strategy<Value = Setup> {
             c,
             cap,
             stress,
+            per_g: None,
         })
+}
+
+/// A whale reserve (u64::MAX / 8 BRS at c = 0.10) under a per-guarantee cap
+/// of ¾ u64::MAX: a guarantee can be large enough that `old × (1 + cap)`
+/// leaves u64, and two legs or two guarantees can overflow their sums.
+fn huge_setup() -> impl Strategy<Value = Setup> {
+    (Just(1_000u16), prop::sample::select(vec![450u16, 5_000])).prop_map(|(c, cap)| Setup {
+        fund: u64::MAX / 8,
+        c,
+        cap,
+        stress: 0,
+        per_g: Some(u64::MAX / 4 * 3),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -600,17 +751,28 @@ impl Model {
             return Err((CoverAdjustmentCapExpired, ""));
         }
         for (old, new) in [(g.d, nd), (g.e, ne)] {
-            if !(old <= new && new <= oracle(old, self.cap)) {
+            if old > new {
+                return Err((CoverAdjustmentOutOfBounds, "(down)"));
+            }
+            if oracle128(old, self.cap) > u64::MAX as u128 {
+                return Err((MathOverflow, "(leg)"));
+            }
+            if new > oracle(old, self.cap) {
                 return Err((CoverAdjustmentOutOfBounds, ""));
             }
         }
-        if nd + ne <= g.d + g.e {
+        let Some(new_total) = nd.checked_add(ne) else {
+            return Err((MathOverflow, "(sum)"));
+        };
+        if new_total <= g.d + g.e {
             return Err((CoverAdjustmentOutOfBounds, "(total)"));
         }
-        if nd + ne > self.per_g_cap {
+        if new_total > self.per_g_cap {
             return Err((GuaranteeCapExceeded, ""));
         }
-        let after = self.total + (nd + ne - g.d - g.e);
+        let Some(after) = self.total.checked_add(new_total - g.d - g.e) else {
+            return Err((MathOverflow, "(total)"));
+        };
         if cov(after, self.c, self.provisions, self.stress) > self.brs() {
             return Err((InsufficientFreeCapital, ""));
         }
@@ -668,6 +830,8 @@ struct H<'a> {
     removed: Keypair,
     old_op: Keypair,
     stranger: Keypair,
+    /// An operator handover happened: `old_op` held the role once.
+    handed_over: bool,
     stats: &'a RefCell<Stats>,
     trace: Vec<String>,
 }
@@ -698,6 +862,9 @@ impl<'a> H<'a> {
             ConfigParam::MaxCoverAdjustBps(s.cap),
             ConfigParam::StressBuffer(s.stress),
             ConfigParam::MaxCoverAdjustUntil(T0 + VALID),
+            ConfigParam::MaxCoverPerGuarantee(
+                s.per_g.unwrap_or(test_caps().max_cover_per_guarantee),
+            ),
         ])
         .expect("setup config");
         let (guardian, removed, old_op, stranger) = (
@@ -720,7 +887,7 @@ impl<'a> H<'a> {
             cap: s.cap,
             until: T0 + VALID,
             until_written_at: T0,
-            per_g_cap: test_caps().max_cover_per_guarantee,
+            per_g_cap: s.per_g.unwrap_or(test_caps().max_cover_per_guarantee),
             c: s.c,
             stress: s.stress,
             paused: false,
@@ -742,6 +909,7 @@ impl<'a> H<'a> {
             removed,
             old_op,
             stranger,
+            handed_over: false,
             stats,
             trace: vec![],
         }
@@ -841,9 +1009,13 @@ impl<'a> H<'a> {
                 };
                 let g = self.m.gs[gi].clone();
                 let leg = |old: u64, b: Bump| match b {
-                    Bump::Bps(bps) => old + ((old as u128 * bps as u128) / 10_000) as u64,
+                    Bump::Bps(bps) => {
+                        old.saturating_add(((old as u128 * bps as u128) / 10_000) as u64)
+                    }
                     Bump::Cap => oracle(old, self.m.cap),
-                    Bump::CapPlus1 => oracle(old, self.m.cap) + 1,
+                    Bump::CapPlus1 => oracle(old, self.m.cap).saturating_add(1),
+                    Bump::Down(bps) => old - ((old as u128 * bps as u128) / 10_000) as u64,
+                    Bump::Minus1 => old.saturating_sub(1),
                 };
                 let (nd, ne) = (leg(g.d, bd), leg(g.e, be));
                 let pred = if by_old {
@@ -905,6 +1077,22 @@ impl<'a> H<'a> {
                 }
                 return Ok(());
             }
+            Op::CancelRevoked(ref i, who) => {
+                self.trace.pop();
+                self.trace.push(format!("{op:?} ->"));
+                match who {
+                    Who::OldOperator if !self.handed_over => self.step(&Op::HandoverOperator)?,
+                    Who::Pauser => self.step(&Op::RevokePauser)?,
+                    Who::RemovedGuardian => self.step(&Op::DropGuardian)?,
+                    _ => {}
+                }
+                return self.step(&Op::Cancel(i.clone(), who));
+            }
+            Op::Disturbed(ref i, d, who) => {
+                self.trace.pop();
+                self.trace.push(format!("{op:?} ->"));
+                return self.disturbed(i, d, who);
+            }
             Op::Finalize(_) | Op::FinalizeAt(_) => {
                 let gi = match *op {
                     Op::FinalizeAt(gi) => Some(gi),
@@ -944,6 +1132,9 @@ impl<'a> H<'a> {
                     if self.m.under || self.m.brs() < self.m.cov_now() {
                         self.stats.borrow_mut().hit("BUG:finalize_ok_under".into());
                     }
+                    if p.d + p.e > u64::MAX / 2 {
+                        self.stats.borrow_mut().hit("finalize_ok_huge".into());
+                    }
                     let mg = &mut self.m.gs[gi];
                     let delta = p.d + p.e - mg.d - mg.e;
                     mg.d = p.d;
@@ -967,50 +1158,40 @@ impl<'a> H<'a> {
                 };
                 self.cancel(gi, who)?;
             }
-            Op::Register(d, e) => {
-                if self.m.gs.iter().filter(|g| g.active).count() >= MAX_LIVE {
-                    return Ok(());
-                }
-                let pred = self.m.entry_checks().and_then(|_| {
-                    if d + e > self.m.per_g_cap {
-                        Err((MutavError::GuaranteeCapExceeded, ""))
-                    } else if cov(
-                        self.m.total + d + e,
-                        self.m.c,
-                        self.m.provisions,
-                        self.m.stress,
-                    ) > self.m.brs()
-                    {
-                        Err((MutavError::InsufficientFreeCapital, ""))
-                    } else {
-                        Ok(())
+            Op::RegisterRel(r, pct) => {
+                let m = &self.m;
+                let free = |cap: u64| {
+                    // The largest t ≤ cap with cov(total + t) ≤ brs.
+                    let room = cap.min(u64::MAX - m.total);
+                    let fits = |t: u64| cov(m.total + t, m.c, m.provisions, m.stress) <= m.brs();
+                    let (mut lo, mut hi) = (0u64, room);
+                    while lo < hi {
+                        let mid = lo + (hi - lo).div_ceil(2);
+                        if fits(mid) {
+                            lo = mid;
+                        } else {
+                            hi = mid - 1;
+                        }
                     }
-                });
-                let args = guarantee_args(unique_hash(), d, e);
-                let raws = self.raws();
-                let res = self.f.register(args.clone());
-                self.expect("register", pred, res, raws)?;
-                if pred.is_ok() {
-                    self.m.total += d + e;
-                    self.m.gs.push(MG {
-                        id: args.id,
-                        agency: args.agency_id,
-                        refs: args.refs_hash,
-                        d,
-                        e,
-                        dp: 0,
-                        ep: 0,
-                        dprov: 0,
-                        eprov: 0,
-                        open: 0,
-                        active: true,
-                        registered_at: now,
-                        closed_at: 0,
-                        pending: None,
-                        adjusted_at: 0,
-                        anchor: 0,
-                    });
-                }
+                    lo
+                };
+                let (d, e) = match r {
+                    Rel::SumOverflow => (u64::MAX, 1),
+                    _ => {
+                        let t = match r {
+                            Rel::AtCap => m.per_g_cap,
+                            Rel::CapPlus1 => m.per_g_cap.saturating_add(1),
+                            Rel::Near => free(m.per_g_cap) / 10 * 7,
+                            _ => free(m.per_g_cap),
+                        };
+                        let d = (t as u128 * pct as u128 / 100) as u64;
+                        (d, t - d)
+                    }
+                };
+                return self.step_register(d, e);
+            }
+            Op::Register(d, e) => {
+                return self.step_register(d, e);
             }
             Op::File(ref i, exit, a) => {
                 if n == 0 {
@@ -1079,7 +1260,20 @@ impl<'a> H<'a> {
                 if n == 0 {
                     return Ok(());
                 }
-                self.close(i.index(n))?;
+                // One in three targets a pending proposal: close clears it.
+                let gi = if i.index(3) == 0 {
+                    self.pick(i, |g| g.active && g.open == 0 && g.pending.is_some())
+                        .unwrap()
+                } else {
+                    i.index(n)
+                };
+                let pending = self.m.gs[gi].pending.is_some();
+                self.close(gi)?;
+                if pending && !self.m.gs[gi].active {
+                    self.stats
+                        .borrow_mut()
+                        .hit("close_with_pending:free".into());
+                }
             }
             Op::SetCap(v) => {
                 let mut next = self.m.clone();
@@ -1177,6 +1371,7 @@ impl<'a> H<'a> {
                 let res = self.f.handover(ROLE_OPERATOR, &new);
                 check!(self, res.is_ok(), "handover: {}", logs(&res));
                 self.old_op = std::mem::replace(&mut self.f.operator, new);
+                self.handed_over = true;
             }
             Op::DropGuardian => {
                 if self.m.removed_is_guardian {
@@ -1196,6 +1391,168 @@ impl<'a> H<'a> {
             }
         }
         self.invariants(&before, finalized)
+    }
+
+    fn step_register(&mut self, d: u64, e: u64) -> R {
+        if self.m.gs.iter().filter(|g| g.active).count() >= MAX_LIVE {
+            return Ok(());
+        }
+        let before: Vec<(u64, u64)> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+        let now = self.m.now;
+        let pred = self.m.entry_checks().and_then(|_| {
+            let m = &self.m;
+            let Some(t) = d.checked_add(e) else {
+                return Err((MutavError::MathOverflow, "(sum)"));
+            };
+            if t == 0 {
+                return Err((MutavError::InvalidParameter, ""));
+            }
+            if t > m.per_g_cap {
+                return Err((MutavError::GuaranteeCapExceeded, ""));
+            }
+            let Some(after) = m.total.checked_add(t) else {
+                return Err((MutavError::MathOverflow, "(total)"));
+            };
+            if cov(after, m.c, m.provisions, m.stress) > m.brs() {
+                return Err((MutavError::InsufficientFreeCapital, ""));
+            }
+            Ok(())
+        });
+        let args = guarantee_args(unique_hash(), d, e);
+        let raws = self.raws();
+        let res = self.f.register(args.clone());
+        self.expect("register", pred, res, raws)?;
+        if pred.is_ok() {
+            self.m.total += d + e;
+            self.m.gs.push(MG {
+                id: args.id,
+                agency: args.agency_id,
+                refs: args.refs_hash,
+                d,
+                e,
+                dp: 0,
+                ep: 0,
+                dprov: 0,
+                eprov: 0,
+                open: 0,
+                active: true,
+                registered_at: now,
+                closed_at: 0,
+                pending: None,
+                adjusted_at: 0,
+                anchor: 0,
+            });
+        }
+        self.invariants(&before, None)
+    }
+
+    /// `Op::Disturbed`: propose the full step in the guarantee's window,
+    /// disturb during the delay, finalize, undo, finalize again, cancel.
+    fn disturbed(&mut self, i: &Index, d: Disturb, who: Option<Who>) -> R {
+        let Some(gi) = self.pick(i, |g| g.active && g.pending.is_none() && g.open == 0) else {
+            return Ok(());
+        };
+        let at = idx(gi, self.m.gs.len());
+        let g = &self.m.gs[gi];
+        if g.anchor != 0 {
+            let last_k = (g.adjusted_at - g.anchor).max(0) / YEAR;
+            let t = g.anchor + (last_k + 1) * YEAR;
+            if t > self.m.now {
+                self.step(&Op::Warp(Warp::By(t - self.m.now), at.clone()))?;
+            }
+        }
+        self.step(&Op::SetUntil(Until::Latest))?;
+        self.step(&Op::Propose(at.clone(), Bump::Cap, Bump::Cap, false))?;
+        if self.m.gs[gi].pending.as_ref().map(|p| p.at) != Some(self.m.now) {
+            return Ok(());
+        }
+        self.stats.borrow_mut().hit(format!("disturbed:{d:?}"));
+        let (cap, per_g, c) = (self.m.cap, self.m.per_g_cap, self.m.c);
+        let target = self.m.gs[gi].d + self.m.gs[gi].e;
+        // A per-guarantee cap this large lets one registration use up all
+        // the free capital (c ≤ 1.0 keeps the totals in u64).
+        let wide = u64::MAX / 4;
+        let pay = Op::Pay(i.clone(), 0);
+        let n = self.m.gs.len();
+        let (disturb, undo): (Vec<Op>, Vec<Op>) = match d {
+            Disturb::File | Disturb::FileAndPay => {
+                let mut v = vec![Op::File(idx(gi, n), false, Amount::Percent(50))];
+                if matches!(d, Disturb::FileAndPay) {
+                    // The new filing is the last open one; pay it when filed.
+                    let open = self.m.filings.iter().filter(|x| x.open).count() + 1;
+                    v.push(Op::Pay(idx(open - 1, open), 0));
+                }
+                (v, vec![])
+            }
+            // A claim payment inside each gate (T3a): never refused for it.
+            Disturb::Pause => (vec![Op::Pause, pay.clone()], vec![Op::Unpause]),
+            Disturb::ForceUnder => (
+                vec![Op::ForceStoredMode(true), pay.clone()],
+                vec![Op::ForceStoredMode(false)],
+            ),
+            Disturb::RaiseRatio => (
+                vec![
+                    Op::SetPerGuaranteeCap(wide),
+                    Op::RegisterRel(Rel::Free, 50),
+                    Op::SetPerGuaranteeCap(per_g),
+                    Op::SetRatio(10_000),
+                    pay.clone(),
+                ],
+                vec![Op::SetRatio(c), Op::Refresh],
+            ),
+            Disturb::Freeze => (vec![Op::Freeze(true)], vec![Op::Freeze(false)]),
+            Disturb::CapOff => (vec![Op::SetCap(0)], vec![Op::SetCap(cap)]),
+            Disturb::CapLower => (vec![Op::SetCap(1)], vec![Op::SetCap(cap)]),
+            Disturb::Expire => (
+                vec![Op::SetUntil(Until::NowMinus1)],
+                vec![Op::SetUntil(Until::Latest)],
+            ),
+            Disturb::PerGuaranteeCap => (
+                vec![Op::SetPerGuaranteeCap(target)],
+                vec![Op::SetPerGuaranteeCap(per_g)],
+            ),
+            Disturb::UseCapital => (
+                vec![
+                    Op::SetPerGuaranteeCap(wide),
+                    Op::RegisterRel(Rel::Free, 50),
+                    Op::SetPerGuaranteeCap(per_g),
+                ],
+                vec![],
+            ),
+        };
+        for o in &disturb {
+            self.step(o)?;
+        }
+        self.step(&Op::Warp(Warp::By(DELAY), at.clone()))?;
+        self.step(&Op::FinalizeAt(gi))?;
+        for o in &undo {
+            self.step(o)?;
+        }
+        // The registrations made to use up capital are released again.
+        for k in n..self.m.gs.len() {
+            if self.m.gs[k].active && self.m.gs[k].open == 0 {
+                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+                self.close(k)?;
+                self.invariants(&before, None)?;
+            }
+        }
+        self.step(&Op::FinalizeAt(gi))?;
+        if self.m.gs[gi].pending.is_some() {
+            let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+            match who {
+                Some(who) => self.cancel(gi, who)?,
+                None => {
+                    self.close(gi)?;
+                    if !self.m.gs[gi].active {
+                        self.stats
+                            .borrow_mut()
+                            .hit("close_with_pending:free".into());
+                    }
+                }
+            }
+            self.invariants(&before, None)?;
+        }
+        Ok(())
     }
 
     /// A target among the guarantees matching `prefer`, else among all.
@@ -1219,10 +1576,23 @@ impl<'a> H<'a> {
         } else {
             Ok(())
         };
+        // A role this signer held once and has lost.
+        let revoked = match who {
+            Who::OldOperator => self.handed_over,
+            Who::Pauser => !self.m.pauser_set,
+            Who::RemovedGuardian => !self.m.removed_is_guardian,
+            _ => false,
+        };
         let (id, k) = (g.id, self.key(who));
         let raws = self.raws();
         let res = self.f.cancel_cover_adjustment(&k, id);
         self.expect("cancel", pred, res, raws)?;
+        if revoked {
+            let out = pred.map_or_else(|(e, _)| format!("{e:?}"), |_| "ok".into());
+            self.stats
+                .borrow_mut()
+                .hit(format!("cancel_revoked:{who:?}:{out}"));
+        }
         if pred.is_ok() {
             self.stats.borrow_mut().hit(format!("cancel_ok_by:{who:?}"));
             self.m.gs[gi].pending = None;
@@ -1259,15 +1629,27 @@ impl<'a> H<'a> {
             amount: expected,
             notice: x.notice,
         };
-        let gated = self.m.paused || self.m.under || self.m.brs() < self.m.cov_now();
+        // T3a, read from the chain before the payment (A2 keeps the stored
+        // `coverage_required` current, so the snapshot is the live one).
+        let (s, cfg) = (self.f.state(), self.f.config());
+        let gates = [
+            ("paused", cfg.paused),
+            ("under(mode)", s.mode == MODE_UNDER_COVERED),
+            ("under(snapshot)", s.brs_balance < s.coverage_required),
+        ];
+        check!(
+            self,
+            gates[1].1 == self.m.under && gates[2].1 == (self.m.brs() < self.m.cov_now()),
+            "T3a: chain gates {gates:?} differ from the model"
+        );
         let raws = self.raws();
         let res = self.f.pay_claim(c);
         self.expect("pay", pred, res, raws)?;
         if pred.is_ok() {
-            if gated {
-                self.stats
-                    .borrow_mut()
-                    .hit("pay_ok_while_paused_or_under".into());
+            for (k, on) in gates {
+                if on {
+                    self.stats.borrow_mut().hit(format!("pay_ok_while_{k}"));
+                }
             }
             let g = &mut self.m.gs[x.g];
             if x.leg == LEG_EXIT {
@@ -1295,10 +1677,13 @@ impl<'a> H<'a> {
         } else {
             Ok(())
         };
-        let id = g.id;
+        let (id, pending) = (g.id, g.pending.is_some());
         let raws = self.raws();
         let res = self.f.close_guarantee(id);
         self.expect("close", pred, res, raws)?;
+        if pred.is_ok() && pending {
+            self.stats.borrow_mut().hit("close_with_pending:ok".into());
+        }
         if pred.is_ok() {
             let now = self.m.now;
             let g = &mut self.m.gs[gi];
@@ -1428,10 +1813,15 @@ impl<'a> H<'a> {
     /// everything; the book is then empty.
     fn wind_down(&mut self) -> R {
         self.trace.push("-- wind-down".into());
+        // Odd guarantees keep their proposal: the close below clears it.
         for gi in 0..self.m.gs.len() {
             if self.m.gs[gi].pending.is_some() {
-                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
                 self.stats.borrow_mut().hit("winddown:pending".into());
+                if gi % 2 == 1 {
+                    self.stats.borrow_mut().hit("winddown:close_pending".into());
+                    continue;
+                }
+                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
                 self.cancel(gi, Who::Operator)?;
                 self.invariants(&before, None)?;
             }
@@ -1503,7 +1893,12 @@ fn env_cases(var: &str, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
-fn run(cases: u32, w: Weights, len: std::ops::RangeInclusive<usize>) -> Stats {
+fn run(
+    cases: u32,
+    w: Weights,
+    len: std::ops::RangeInclusive<usize>,
+    setup: BoxedStrategy<Setup>,
+) -> Stats {
     let stats = RefCell::new(Stats::default());
     // A fixed seed by default, so the outcome counts below are stable in
     // CI; `MUTAV_MODEL_SEED=<u64>` explores other sequences.
@@ -1528,11 +1923,10 @@ fn run(cases: u32, w: Weights, len: std::ops::RangeInclusive<usize>) -> Stats {
         (big(1), big(0)).prop_map(|(d, e)| Op::Register(d, e)),
         0..=3,
     );
-    let strat =
-        (setup(), seed, prop::collection::vec(op(w), len)).prop_map(|(s, mut seed, ops)| {
-            seed.extend(ops);
-            (s, seed)
-        });
+    let strat = (setup, seed, prop::collection::vec(op(w), len)).prop_map(|(s, mut seed, ops)| {
+        seed.extend(ops);
+        (s, seed)
+    });
     let t = std::time::Instant::now();
     let result = runner.run(&strat, |(s, ops)| run_case(&s, &ops, &stats));
     match result {
@@ -1569,6 +1963,8 @@ const REFUSALS: &[&str] = &[
     "propose:CoverAdjustmentOff",
     "propose:CoverAdjustmentCapExpired",
     "propose:CoverAdjustmentOutOfBounds",
+    "propose:CoverAdjustmentOutOfBounds(down)",
+    "propose:GuaranteeCapExceeded",
     "finalize:AdjustmentNotReady(none)",
     "finalize:AdjustmentNotReady(early)",
     "finalize:AdjustmentExpired",
@@ -1585,13 +1981,88 @@ const LONG_REFUSALS: &[&str] = &[
     "propose:GuaranteeCapExceeded",
     "pay:ExpectedAmountMismatch",
     "pay:ReserveFrozen",
+    "register:GuaranteeCapExceeded",
 ];
 
-/// T1a–e, T1g, T3a: short random lifecycles against the model.
+/// T1d: every rule `finalize` re-checks, refused at finalize.
+const FINALIZE_RECHECKS: &[&str] = &[
+    "finalize:OpenClaims",
+    "finalize:GuaranteeHasPayments",
+    "finalize:Paused",
+    "finalize:UnderCovered(mode)",
+    "finalize:UnderCovered(snapshot)",
+    "finalize:ReserveFrozen",
+    "finalize:CoverAdjustmentOff",
+    "finalize:CoverAdjustmentCapExpired",
+    "finalize:CoverAdjustmentOutOfBounds",
+    "finalize:GuaranteeCapExceeded",
+    "finalize:InsufficientFreeCapital",
+];
+
+/// T1e: cancels by roles since revoked, all refused.
+const REVOKED_CANCELS: &[&str] = &[
+    "cancel_revoked:OldOperator:Unauthorized",
+    "cancel_revoked:Pauser:Unauthorized",
+    "cancel_revoked:RemovedGuardian:Unauthorized",
+];
+
+/// T1e: close drops a pending proposal, in a random step and (short run,
+/// which has the most case ends) in the wind-down, which leaves odd
+/// guarantees' proposals to the close.
+const CLOSE_PENDING: &[&str] = &["close_with_pending:free"];
+
+/// The overflow paths, reached in the whale run, and the lower bound and a
+/// finalize above u64::MAX / 2.
+const OVERFLOWS: &[&str] = &[
+    "propose:CoverAdjustmentOutOfBounds(down)",
+    "finalize_ok_huge",
+    "register:GuaranteeCapExceeded",
+    "register:MathOverflow(sum)",
+    "register:MathOverflow(total)",
+    "propose:MathOverflow(leg)",
+    "propose:MathOverflow(sum)",
+];
+
+fn missing<'a>(st: &Stats, keys: &[&'a str]) -> Vec<&'a str> {
+    keys.iter().copied().filter(|k| st.get(k) == 0).collect()
+}
+
+/// Every key in each list reached at least once.
+fn require(st: &Stats, lists: &[&[&str]]) {
+    let m: Vec<_> = lists.iter().flat_map(|l| missing(st, l)).collect();
+    let counts: Vec<_> = lists
+        .iter()
+        .flat_map(|l| l.iter())
+        .map(|k| (k, st.get(k)))
+        .collect();
+    eprintln!("required: {counts:?}");
+    assert!(m.is_empty(), "never reached: {m:?}");
+}
+
+/// T3a: payments went through while paused, and (separately) while
+/// really under-covered, read from the chain.
+fn assert_t3a(st: &Stats) {
+    assert!(
+        st.get("pay_ok_while_paused") >= 1,
+        "no payment while paused"
+    );
+    assert!(
+        st.get("pay_ok_while_under(mode)") >= 1,
+        "no payment in stored under-covered mode"
+    );
+    assert!(
+        st.get("pay_ok_while_under(snapshot)") >= 1,
+        "no payment with an under-covered snapshot"
+    );
+    assert_eq!(st.get("BUG:finalize_ok_under"), 0);
+}
+
+/// T1a–e, T1g, T3a: short random lifecycles against the model. Every
+/// finalize re-check (T1d) and every revoked-role cancel (T1e) is required.
 #[test]
 fn t1_model_short() {
-    let cases = env_cases("MUTAV_MODEL_CASES", 64);
-    let st = run(cases, SHORT, 1..=32);
+    let cases = env_cases("MUTAV_MODEL_CASES", 128);
+    let st = run(cases, SHORT, 1..=32, setup().boxed());
     let c = st.cases.min(cases as u64);
     assert!(
         st.get("finalize:ok") >= c / 4,
@@ -1603,33 +2074,62 @@ fn t1_model_short() {
         "propose_ok {}",
         st.get("propose:ok")
     );
-    let missing: Vec<_> = REFUSALS.iter().filter(|k| st.get(k) == 0).collect();
-    assert!(missing.is_empty(), "never reached: {missing:?}");
-    for who in ["Operator", "Pauser", "Guardian"] {
-        assert!(
-            st.get(&format!("cancel_ok_by:{who}")) > 0,
-            "no cancel by {who}"
-        );
-    }
-    assert!(st.get("pay_ok_while_paused_or_under") >= 1);
+    require(
+        &st,
+        &[
+            REFUSALS,
+            FINALIZE_RECHECKS,
+            REVOKED_CANCELS,
+            CLOSE_PENDING,
+            &["winddown:close_pending"],
+            &[
+                "cancel_ok_by:Operator",
+                "cancel_ok_by:Pauser",
+                "cancel_ok_by:Guardian",
+            ],
+        ],
+    );
+    // T3a: some payment passed a gate (each gate is required in the long run).
+    assert!(
+        st.get("pay_ok_while_paused")
+            + st.get("pay_ok_while_under(mode)")
+            + st.get("pay_ok_while_under(snapshot)")
+            >= 1
+    );
     assert_eq!(st.get("BUG:finalize_ok_under"), 0);
 }
 
-/// T1f, T3a–c: long, accounting-heavy lifecycles.
+/// T1d–f, T3a–c: long, accounting-heavy lifecycles.
 #[test]
 fn t1_model_long() {
-    let cases = env_cases("MUTAV_MODEL_LONG_CASES", 24);
-    let st = run(cases, LONG, 32..=96);
-    let missing: Vec<_> = LONG_REFUSALS.iter().filter(|k| st.get(k) == 0).collect();
-    assert!(missing.is_empty(), "never reached: {missing:?}");
-    assert!(st.get("pay_ok_while_paused_or_under") >= 1);
-    assert_eq!(st.get("BUG:finalize_ok_under"), 0);
+    let cases = env_cases("MUTAV_MODEL_LONG_CASES", 40);
+    let st = run(cases, LONG, 32..=96, setup().boxed());
+    require(
+        &st,
+        &[
+            LONG_REFUSALS,
+            FINALIZE_RECHECKS,
+            REVOKED_CANCELS,
+            CLOSE_PENDING,
+        ],
+    );
+    assert_t3a(&st);
     let c = st.cases.min(cases as u64);
     assert!(
         st.get("finalize:ok") >= 2 * c,
         "finalize_ok {} over {c} cases",
         st.get("finalize:ok")
     );
+}
+
+/// T1a, T1d near the u64 edge: covers up to ¾ u64::MAX, adjustments whose
+/// cap product, leg sum or book total overflows (each predicted exactly).
+#[test]
+fn t1_model_huge() {
+    let cases = env_cases("MUTAV_MODEL_HUGE_CASES", 64);
+    let st = run(cases, HUGE, 8..=32, huge_setup().boxed());
+    require(&st, &[OVERFLOWS]);
+    assert_eq!(st.get("BUG:finalize_ok_under"), 0);
 }
 
 /// An `Index` that resolves to `target` among `n` (proptest has no public
@@ -1656,6 +2156,7 @@ fn t1_model_directed() {
         c: 1_000,
         cap: 450,
         stress: 0,
+        per_g: None,
     };
     let five = 5_000 * BRL;
     let mut ops: Vec<Op> = (0..4).map(|_| Op::Register(five, five)).collect();
@@ -1674,6 +2175,7 @@ fn t1_model_directed() {
         c: 10_000,
         cap: 5_000,
         stress: 0,
+        per_g: None,
     };
     let ops = vec![
         Op::Register(five, five),
