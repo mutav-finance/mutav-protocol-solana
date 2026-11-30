@@ -58,7 +58,8 @@ export type ConfigParam =
   | { __kind: "StressBuffer"; fields: readonly [bigint] }
   | { __kind: "MaxQueueWaitSecs"; fields: readonly [bigint] }
   | { __kind: "MaxReinstateAge"; fields: readonly [bigint] }
-  | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] };
+  | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] }
+  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [bigint] };
 
 export type ConfigParamArgs =
   | { __kind: "CoverageRatioBps"; fields: readonly [number] }
@@ -75,7 +76,8 @@ export type ConfigParamArgs =
   | { __kind: "StressBuffer"; fields: readonly [number | bigint] }
   | { __kind: "MaxQueueWaitSecs"; fields: readonly [number | bigint] }
   | { __kind: "MaxReinstateAge"; fields: readonly [number | bigint] }
-  | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] };
+  | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] }
+  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [number | bigint] };
 
 export function getConfigParamEncoder(): Encoder<ConfigParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -138,6 +140,10 @@ export function getConfigParamEncoder(): Encoder<ConfigParamArgs> {
     [
       "MaxCoverAdjustBps",
       getStructEncoder([["fields", getTupleEncoder([getU16Encoder()])]]),
+    ],
+    [
+      "MaxCoverAdjustUntil",
+      getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
     ],
   ]);
 }
@@ -203,6 +209,10 @@ export function getConfigParamDecoder(): Decoder<ConfigParam> {
     [
       "MaxCoverAdjustBps",
       getStructDecoder([["fields", getTupleDecoder([getU16Decoder()])]]),
+    ],
+    [
+      "MaxCoverAdjustUntil",
+      getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
     ],
   ]);
 }
@@ -340,6 +350,18 @@ export function configParam(
     "MaxCoverAdjustBps"
   >["fields"],
 ): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxCoverAdjustBps">;
+export function configParam(
+  kind: "MaxCoverAdjustUntil",
+  data: GetDiscriminatedUnionVariantContent<
+    ConfigParamArgs,
+    "__kind",
+    "MaxCoverAdjustUntil"
+  >["fields"],
+): GetDiscriminatedUnionVariant<
+  ConfigParamArgs,
+  "__kind",
+  "MaxCoverAdjustUntil"
+>;
 export function configParam<K extends ConfigParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,

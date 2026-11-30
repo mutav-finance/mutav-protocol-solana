@@ -13,6 +13,8 @@ export * from "./claimFiled";
 export * from "./claimPaid";
 export * from "./configUpdated";
 export * from "./coverAdjusted";
+export * from "./coverAdjustmentCancelled";
+export * from "./coverAdjustmentProposed";
 export * from "./depositCancelled";
 export * from "./depositFilled";
 export * from "./depositParked";

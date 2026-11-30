@@ -78,7 +78,7 @@ export type AdjustCoverInstruction<
         ? ReadonlyAccount<TAccountConfig>
         : TAccountConfig,
       TAccountState extends string
-        ? WritableAccount<TAccountState>
+        ? ReadonlyAccount<TAccountState>
         : TAccountState,
       TAccountGuarantee extends string
         ? WritableAccount<TAccountGuarantee>
@@ -156,6 +156,7 @@ export type AdjustCoverAsyncInput<
 > = {
   operator: TAccountOperator;
   config: TAccountConfig;
+  /** Read for the coverage gate; written only by the finalize. */
   state?: TAccountState;
   guarantee?: TAccountGuarantee;
   /** Read for its freeze state, as in `register_guarantee` (ADR 0020). */
@@ -235,7 +236,7 @@ export async function getAdjustCoverInstructionAsync<
       isWritable: false,
     },
     config: { value: input.config ?? null, isSigner: false, isWritable: false },
-    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    state: { value: input.state ?? null, isSigner: false, isWritable: false },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -360,6 +361,7 @@ export type AdjustCoverInput<
 > = {
   operator: TAccountOperator;
   config: TAccountConfig;
+  /** Read for the coverage gate; written only by the finalize. */
   state: TAccountState;
   guarantee: TAccountGuarantee;
   /** Read for its freeze state, as in `register_guarantee` (ADR 0020). */
@@ -437,7 +439,7 @@ export function getAdjustCoverInstruction<
       isWritable: false,
     },
     config: { value: input.config ?? null, isSigner: false, isWritable: false },
-    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    state: { value: input.state ?? null, isSigner: false, isWritable: false },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -522,6 +524,7 @@ export type ParsedAdjustCoverInstruction<
   accounts: {
     operator: TAccountMetas[0];
     config: TAccountMetas[1];
+    /** Read for the coverage gate; written only by the finalize. */
     state: TAccountMetas[2];
     guarantee: TAccountMetas[3];
     /** Read for its freeze state, as in `register_guarantee` (ADR 0020). */

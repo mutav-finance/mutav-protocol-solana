@@ -57,6 +57,7 @@ describe('configParamsDiff', () => {
     feeTakeBps: 2_000,
     featureFlags: 0n,
     mutavCapitalWallet: address('11111111111111111111111111111112'),
+    maxCoverAdjustUntil: 0n,
     caps,
   };
 
@@ -84,6 +85,15 @@ describe('configParamsDiff', () => {
     expect(params).toEqual([{ __kind: 'MaxCoverAdjustBps', fields: [0] }]);
     expect(configParamsNeedRefresh(params)).toBe(false);
     expect([...getConfigParamEncoder().encode({ __kind: 'MaxCoverAdjustBps', fields: [450] })]).toEqual([14, 0xc2, 0x01]);
+  });
+
+  test("the cap's date (field 114) is the last variant, tag 15, an i64, after the caps", () => {
+    const params = configParamsDiff(base, { ...base, maxCoverAdjustUntil: 9n, caps: { ...caps, maxTvl: 2n } });
+    expect(params).toEqual([
+      { __kind: 'MaxTvl', fields: [2n] },
+      { __kind: 'MaxCoverAdjustUntil', fields: [9n] },
+    ]);
+    expect([...getConfigParamEncoder().encode(params[1]!)]).toEqual([15, 9, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
