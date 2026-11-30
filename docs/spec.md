@@ -1437,7 +1437,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 - **R7.** Sizes are pinned: `const _: () = assert!(8 + T::INIT_SPACE == T_SIZE);` per account, with the constant committed.
 - **R8.** Large accounts are boxed in instruction contexts (`Box<Account<'info, VaultConfig>>`); the SBF stack frame is 4 KiB.
 
-**Padding per account.** Sized before the freeze to hold every carve already planned (ADR 0019, L-1); a layout test (`padding_holds_every_planned_carve`) asserts each budget. Rent is about 6,960 lamports per byte.
+**Padding per account.** Sized before the freeze to hold every carve already planned (ADR 0019, L-1); a layout test (`padding_holds_every_planned_carve`) asserts each budget. Rent is `(128 + size) × lamports_per_byte`. Measured on 2026-11-30, the rate was 5,080 lamports per byte on mainnet (SIMD-0437 step 2) and 2,575 on devnet; it changes by feature activation, in either direction (SIMD-0392, SIMD-0438), so budget with the former 6,960 and read `Rent` rather than hard-coding a rate.
 
 | Account | Size (with discriminator) | `_reserved` | Planned carves it holds | Spare after them |
 |---|---|---|---|---|
@@ -1445,7 +1445,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 | `Caps` (nested) | 106 | 32 | Later caps for PC-43 (≥ 24) | 8 |
 | `VaultState` | 688 | 224 (after the lifetime capital counters) | Phase-2 `InstantExitState` (88) and `buffer_earmark` (8); the claim-notice counter `pending_notices` (4); the ADR 0012 counters (16) | 108 |
 | `Guarantee` | 377 | **203** (grown from 64 before the freeze, plus the 12 bytes of the removed display fields, less `close_reason`) | The ADR 0012 lifecycle fields (88) | 115. Room for `amend_guarantee` state (amendment count and last hash, 34 bytes) |
-| `ClaimFiling` | 380 | **192** | The ADR 0012 claim fields (49) and the settlement fields of the former `Payout` not already on the filing (65) | 78 |
+| `ClaimFiling` | 380 | **190** | The ADR 0012 claim fields (49) and the settlement fields of the former `Payout` not already on the filing (65) | 76 |
 | `RedeemRequest` | 155 | 48 (after the `shares_filled` and `min_assets_out` carves) | The rest of the ADR 0010 partial-fill fields (18: `assets_claimed`, `fill_count`, `last_fill_at`; remainder derived from `shares_filled`) | 30 |
 | `DepositRequest` | 155 | 56 (after the `min_shares_out` carve) | None | 56 |
 | `IncomeReceipt` | 143 | 64 | None | 64 |
@@ -1462,7 +1462,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 
 **Real fields in the devnet binary** (read by its code, all in the IDL): `VaultConfig.version`, `feature_flags`, `mutav_capital_wallet`, `caps` (including `max_nav_move_bps`); `VaultState` up to `claim_day_anchor`; `Guarantee` and `ClaimFiling` as in §3.5 and §3.6; the whole-fill `RedeemRequest`; `DepositRequest`; `IncomeReceipt` with `kind`.
 
-**Pinned sizes** (discriminator included, `constants.rs`, R7): `VaultConfig` 1,181 bytes (`_reserved` 411; `Caps` 106 with its own `_reserved` 32), `VaultState` 688 (`_reserved` 224), `Guarantee` 377 (`_reserved` 203), `ClaimFiling` 380 (`_reserved` 192), `IncomeReceipt` 143 (`_reserved` 64), `DepositRequest` 155 (`_reserved` 56), `RedeemRequest` 155 (`_reserved` 48). Carves come from padding, so no total ever changes again. **Carve order:** each later feature carves from the front of the padding it needs, in the order it ships; its offsets are fixed by that upgrade's own golden test.
+**Pinned sizes** (discriminator included, `constants.rs`, R7): `VaultConfig` 1,181 bytes (`_reserved` 411; `Caps` 106 with its own `_reserved` 32), `VaultState` 688 (`_reserved` 224), `Guarantee` 377 (`_reserved` 203), `ClaimFiling` 380 (`_reserved` 190), `IncomeReceipt` 143 (`_reserved` 64), `DepositRequest` 155 (`_reserved` 56), `RedeemRequest` 155 (`_reserved` 48). Carves come from padding, so no total ever changes again. **Carve order:** each later feature carves from the front of the padding it needs, in the order it ships; its offsets are fixed by that upgrade's own golden test.
 
 **Layout freeze** (checked before the first devnet deploy): every account's padding holds its planned carves (the test above); `Caps` carries its tail; every status, leg, mode and kind is a `u8` constant (`ClaimFiling` `FILED`/`PAID`/`WITHDRAWN`/`SETTLED`, `RedeemRequest` `PENDING`/`FILLED`, `IncomeReceipt` kinds); every account has `version`, `bump` and `_reserved`; the event set (including `ConfigUpdated`'s final form) and the error list are final for append-only use; the retired seeds and field ids are guarded by tests.
 
@@ -1470,7 +1470,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 
 **Retired seeds** — `"agency"` (`AgencyExposure`), `"payout"` (`Payout`), `"holder"` (`HolderState`) were used before the freeze and are never reused (`RETIRED_SEEDS`, ADR 0019), so a stale client can never address a new account by mistake. **Retired `ConfigUpdated` ids:** 13, 17, 102, 105, 106, 109, 200–205, 300–319 (`RETIRED_FIELD_IDS`, §9). Unit tests assert that no pilot seed equals or prefixes a retired or reserved one, and that no field takes a retired id.
 
-**Realloc** (Anchor `realloc`, `Migration<From, To>`) is an emergency fallback for the singletons only. It cannot reach per-user accounts that are live at upgrade time, such as pending `RedeemRequest`s.
+**Realloc** (Anchor `realloc`, `Migration<From, To>`) is an emergency fallback for the singletons only. A crank could reach every per-lease account, but in Anchor 1.2 a shorter account fails to decode under a longer struct (`AccountDidNotDeserialize`; a longer account under a shorter struct decodes, since trailing bytes are ignored). A resize after mainnet therefore means a version bump, a `Migration<From, To>` instruction and a window in which every instruction handles both sizes, so per-lease accounts are sized before mainnet instead.
 
 ### 14.3 Feature flags
 
