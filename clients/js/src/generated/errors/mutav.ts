@@ -120,8 +120,11 @@ export const MUTAV_ERROR__ADJUSTMENT_PENDING = 0x17a2; // 6050
 export const MUTAV_ERROR__ADJUSTMENT_NOT_READY = 0x17a3; // 6051
 /** CoverAdjustmentCapExpired: The cover adjustment cap is undated or its date has passed */
 export const MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED = 0x17a4; // 6052
+/** AdjustmentExpired: The pending cover adjustment is older than its 30-day lifetime; cancel it */
+export const MUTAV_ERROR__ADJUSTMENT_EXPIRED = 0x17a5; // 6053
 
 export type MutavError =
+  | typeof MUTAV_ERROR__ADJUSTMENT_EXPIRED
   | typeof MUTAV_ERROR__ADJUSTMENT_NOT_READY
   | typeof MUTAV_ERROR__ADJUSTMENT_PENDING
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
@@ -179,6 +182,7 @@ export type MutavError =
 let mutavErrorMessages: Record<MutavError, string> | undefined;
 if (process.env["NODE_ENV"] !== "production") {
   mutavErrorMessages = {
+    [MUTAV_ERROR__ADJUSTMENT_EXPIRED]: `The pending cover adjustment is older than its 30-day lifetime; cancel it`,
     [MUTAV_ERROR__ADJUSTMENT_NOT_READY]: `No pending cover adjustment, or its delay has not passed`,
     [MUTAV_ERROR__ADJUSTMENT_PENDING]: `A cover adjustment is already pending on this guarantee`,
     [MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED]: `Above the per-call claim cap without a matching approval`,
