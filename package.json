@@ -16,6 +16,7 @@
     "verify-proposal": "bun scripts/release/verify-proposal.ts",
     "dry-run": "bun scripts/devnet/dry-run.ts",
     "governance-watch": "bun scripts/governance/watch.ts",
+    "cost-model": "bun scripts/cost/rent-model.ts",
     "fork": "bun tests-fork/happy-path.ts"
   },
   "devDependencies": {
