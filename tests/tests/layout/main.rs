@@ -106,7 +106,7 @@ fn table(t: OffsetTable) -> Vec<(&'static str, usize, usize)> {
 
 /// `t` with a field of `n` bytes carved from the front of its trailing
 /// `_reserved`: every earlier offset and the total size unchanged.
-pub fn carved(t: OffsetTable, name: &'static str, n: usize) -> Vec<(&'static str, usize, usize)> {
+pub fn carved(t: &[(&'static str, usize, usize)], name: &'static str, n: usize) -> Vec<(&'static str, usize, usize)> {
     let mut v = t.to_vec();
     let (last, at, len) = v.pop().unwrap();
     assert_eq!(last, "_reserved");
@@ -293,15 +293,15 @@ fn padding_holds_every_planned_carve() {
         zeroed::<VaultState>()._reserved.len(),
         padding_of(VAULT_STATE_V1)
     );
-    // Less the ADR 0032 carves: `max_cover_adjust_bps` (2) and
-    // `cover_adjusted_at` (8).
+    // Less the ADR 0032 carves: `max_cover_adjust_bps` (2), and
+    // `cover_adjusted_at` and `cover_anniversary_at` (8 each).
     assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1) - 2);
     assert_eq!(
         zeroed::<Guarantee>()._reserved.len(),
-        padding_of(GUARANTEE_V1) - 8
+        padding_of(GUARANTEE_V1) - 16
     );
     assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
-    assert!(padding_of(GUARANTEE_V1) - 8 >= 32 + 32 + 8 + 8 + 8);
+    assert!(padding_of(GUARANTEE_V1) - 16 >= 32 + 32 + 8 + 8 + 8);
     // Less the `revision` carve (ADR 0021 decision 8).
     assert_eq!(
         zeroed::<ClaimFiling>()._reserved.len(),

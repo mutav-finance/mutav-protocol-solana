@@ -188,6 +188,18 @@ fn only_the_admin_sets_the_cap() {
 }
 
 #[test]
+fn a_per_guarantee_cap_lowered_after_registration_blocks_the_increase() {
+    // The guarantee stays valid above the new cap; it just cannot grow.
+    let (mut f, g) = setup();
+    f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E - BRL)])
+        .unwrap();
+    assert_mutav_err(f.adjust_cover(g.id, full()), MutavError::GuaranteeCapExceeded);
+    assert_eq!(f.guarantee(&g.id).default_cover, D);
+    let c = Claim::on(&g, BRL);
+    f.file_claim(c).expect("claims still run");
+}
+
+#[test]
 fn the_per_guarantee_cap_still_binds() {
     let (mut f, g) = setup();
     f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E)])
@@ -199,49 +211,130 @@ fn the_per_guarantee_cap_still_binds() {
 }
 
 // ---------------------------------------------------------------------------
-// Once a year (rule 4)
+// The anniversary window (rule 4)
 // ---------------------------------------------------------------------------
 
-#[test]
-fn the_first_adjustment_waits_a_year_from_registration() {
+const WINDOW: i64 = COVER_ADJUST_WINDOW_SECS;
+
+/// `setup`, with the first adjustment made at `T0 + YEAR`: the anchor.
+fn anchored() -> (Fixture, RegisterGuaranteeArgs, i64) {
     let (mut f, g) = setup();
-    set_time(&mut f.svm, T0 + YEAR - 1);
-    assert_mutav_err(f.adjust_cover(g.id, full()), MutavError::CoverAdjustTooSoon);
-    set_time(&mut f.svm, T0 + YEAR);
-    f.adjust_cover(g.id, full()).expect("on the anniversary");
+    f.adjust_cover(g.id, up(D + BRL, E)).expect("first adjustment");
+    (f, g, T0 + YEAR)
+}
+
+/// One unit more on the default leg: always within the cap.
+fn bump(f: &Fixture, id: &[u8; 32]) -> AdjustCoverArgs {
+    let x = f.guarantee(id);
+    up(x.default_cover + 1, x.exit_cover)
 }
 
 #[test]
-fn the_next_adjustment_waits_a_year_from_the_last() {
+fn the_first_adjustment_may_come_any_time_and_anchors_the_anniversary() {
     let (mut f, g) = setup();
-    set_time(&mut f.svm, T0 + YEAR + 1_000);
-    let a = full();
-    f.adjust_cover(g.id, a.clone()).unwrap();
-    let next = up(a.default_cover + BRL, a.exit_cover);
-    set_time(&mut f.svm, T0 + 2 * YEAR + 999);
+    set_time(&mut f.svm, T0 + 1);
+    f.adjust_cover(g.id, full()).expect("the day after registration");
+    let x = f.guarantee(&g.id);
+    assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (T0 + 1, T0 + 1));
+}
+
+#[test]
+fn a_later_adjustment_waits_for_the_anniversary() {
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR - 1);
+    let next = bump(&f, &g.id);
+    assert_mutav_err(f.adjust_cover(g.id, next.clone()), MutavError::CoverAdjustTooSoon);
+    set_time(&mut f.svm, a + YEAR);
+    f.adjust_cover(g.id, next).expect("on the anniversary");
+    let x = f.guarantee(&g.id);
+    assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (a + YEAR, a));
+}
+
+#[test]
+fn the_window_closes_thirty_days_after_the_anniversary() {
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR + WINDOW - 1);
+    f.adjust_cover(g.id, bump(&f, &g.id)).expect("the window's last second");
+
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR + WINDOW);
     assert_mutav_err(
-        f.adjust_cover(g.id, next.clone()),
+        f.adjust_cover(g.id, bump(&f, &g.id)),
         MutavError::CoverAdjustTooSoon,
     );
-    set_time(&mut f.svm, T0 + 2 * YEAR + 1_000);
-    f.adjust_cover(g.id, next).expect("a year after the last");
 }
 
 #[test]
-fn a_missed_year_is_not_caught_up() {
-    // Three years late: still one capped step.
-    let (mut f, g) = setup();
-    set_time(&mut f.svm, T0 + 3 * YEAR);
-    let a = full();
+fn one_adjustment_per_window() {
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR + 10);
+    f.adjust_cover(g.id, bump(&f, &g.id)).unwrap();
+    set_time(&mut f.svm, a + YEAR + 20);
     assert_mutav_err(
-        f.adjust_cover(g.id, up(a.default_cover + 1, a.exit_cover)),
+        f.adjust_cover(g.id, bump(&f, &g.id)),
+        MutavError::CoverAdjustTooSoon,
+    );
+    set_time(&mut f.svm, a + 2 * YEAR);
+    f.adjust_cover(g.id, bump(&f, &g.id)).expect("the next window");
+}
+
+#[test]
+fn a_late_adjustment_does_not_move_the_next_anniversary() {
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR + WINDOW - 1);
+    f.adjust_cover(g.id, bump(&f, &g.id)).unwrap();
+    // Less than a year after the last adjustment, but in the next window.
+    set_time(&mut f.svm, a + 2 * YEAR);
+    f.adjust_cover(g.id, bump(&f, &g.id)).expect("anchored, no drift");
+    assert_eq!(f.guarantee(&g.id).cover_anniversary_at, a);
+}
+
+#[test]
+fn a_missed_window_is_lost_and_not_caught_up() {
+    let (mut f, g, a) = anchored();
+    // The first window passed with no adjustment.
+    set_time(&mut f.svm, a + YEAR + WINDOW + 86_400);
+    assert_mutav_err(
+        f.adjust_cover(g.id, bump(&f, &g.id)),
+        MutavError::CoverAdjustTooSoon,
+    );
+    // The next window takes one capped step, not two.
+    set_time(&mut f.svm, a + 2 * YEAR + 86_400);
+    let x = f.guarantee(&g.id);
+    let max = x.default_cover * 10_450 / 10_000;
+    assert_mutav_err(
+        f.adjust_cover(g.id, up(max + 1, x.exit_cover)),
         MutavError::CoverAdjustmentOutOfBounds,
     );
-    f.adjust_cover(g.id, a.clone()).unwrap();
-    assert_mutav_err(
-        f.adjust_cover(g.id, up(a.default_cover + 1, a.exit_cover)),
-        MutavError::CoverAdjustTooSoon,
-    );
+    f.adjust_cover(g.id, up(max, x.exit_cover)).expect("one step");
+    assert_eq!(f.guarantee(&g.id).cover_anniversary_at, a);
+}
+
+#[test]
+fn calendar_anniversaries_stay_in_the_window_across_leap_years() {
+    // The lease's anniversary moves one day later per leap year against the
+    // 365-day period. 28 years drift 7 days, well inside 30.
+    let (mut f, g, a) = anchored();
+    for year in 1..=28i64 {
+        let calendar = a + year * YEAR + (year / 4) * 86_400;
+        set_time(&mut f.svm, calendar);
+        f.adjust_cover(g.id, bump(&f, &g.id))
+            .unwrap_or_else(|e| panic!("year {year}: {e:?}"));
+    }
+}
+
+#[test]
+fn the_clock_stepping_back_never_reopens_a_window() {
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR + 5);
+    f.adjust_cover(g.id, bump(&f, &g.id)).unwrap();
+    for t in [a + YEAR + 1, a + 5, a - 1, T0] {
+        set_time(&mut f.svm, t);
+        assert_mutav_err(
+            f.adjust_cover(g.id, bump(&f, &g.id)),
+            MutavError::CoverAdjustTooSoon,
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -302,6 +395,7 @@ fn the_cap_in_force_at_each_adjustment_applies() {
     f.adjust_cover(g.id, full()).unwrap();
     let (d1, e1) = (6_270 * BRL, 12_540 * BRL);
     f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)]).unwrap();
+    // The next anniversary of the first adjustment (`T0 + YEAR`).
     set_time(&mut f.svm, T0 + 2 * YEAR);
     // 1% of the adjusted cover, not 4.5%.
     assert_mutav_err(
@@ -310,18 +404,6 @@ fn the_cap_in_force_at_each_adjustment_applies() {
     );
     f.adjust_cover(g.id, up(d1 * 10_100 / 10_000, e1 * 10_100 / 10_000))
         .expect("compounds on the adjusted cover");
-}
-
-#[test]
-fn the_clock_stepping_back_never_opens_an_early_adjustment() {
-    let (mut f, g) = setup();
-    f.adjust_cover(g.id, full()).unwrap();
-    let a = full();
-    set_time(&mut f.svm, T0);
-    assert_mutav_err(
-        f.adjust_cover(g.id, up(a.default_cover + 1, a.exit_cover)),
-        MutavError::CoverAdjustTooSoon,
-    );
 }
 
 #[test]
@@ -405,6 +487,46 @@ fn the_increase_must_fit_in_free_capital() {
     );
     f.fund_reserve(1);
     f.adjust_cover(g.id, up(D + 1, E)).expect("one unit of room");
+}
+
+#[test]
+fn adjustments_until_free_capital_runs_out_then_a_redemption_fill_is_refused() {
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, T0);
+    let inv = f.investor(20_000 * BRL);
+    let list = f.allowlist(&[inv.pubkey()]);
+    f.deposit(&inv, &list, 20_000 * BRL);
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS)])
+        .unwrap();
+    // 18,000 of cover at c = 1.0: free capital 2,000.
+    let ids: Vec<[u8; 32]> = (0..10)
+        .map(|_| {
+            let g = guarantee_args(unique_hash(), 1_800 * BRL, 0);
+            f.register(g.clone()).unwrap();
+            g.id
+        })
+        .collect();
+    // +50% each: two fit (900 + 900), the third does not.
+    for id in &ids[..2] {
+        f.adjust_cover(*id, up(2_700 * BRL, 0)).unwrap();
+    }
+    assert_mutav_err(
+        f.adjust_cover(ids[2], up(2_700 * BRL, 0)),
+        MutavError::InsufficientFreeCapital,
+    );
+    let s = f.state();
+    assert_eq!(s.remaining_cover_total, 19_800 * BRL);
+
+    // 200 of free capital left: a 1,000-share redemption cannot fill.
+    let (r, seq) = f.request_redeem(&inv, &list, 1_000 * BRL);
+    r.expect("request_redeem");
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[seq]),
+        MutavError::InsufficientFreeCapital,
+    );
+    // Closing one adjusted guarantee frees its cover; the fill goes through.
+    f.close_guarantee(ids[0]).unwrap();
+    f.fulfil_redeems(1, u64::MAX, &[seq]).expect("fills once freed");
 }
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 //! `adjust_cover(id, args)` (spec §5.2; ADR 0032): the lease's yearly rent
 //! adjustment raises the guarantee's covers. Increase only, each leg within
-//! `caps.max_cover_adjust_bps`, at most once a year, coverage-gated like
-//! `register_guarantee`.
+//! `caps.max_cover_adjust_bps`, once per 30-day window after each anniversary
+//! of the first adjustment, coverage-gated like `register_guarantee`.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
@@ -69,6 +69,23 @@ pub fn max_adjusted_cover(cover: u64, cap_bps: u16) -> Result<u64> {
     u64::try_from(v).map_err(|_| error!(MutavError::MathOverflow))
 }
 
+/// `true` when `now` lies inside the window of an anniversary `k ≥ 1` of
+/// `anchor`, `[anchor + k·interval, anchor + k·interval + window)`, and `k` is
+/// later than the anniversary of `last` (spec §5.2; ADR 0032). A missed window
+/// is lost; the clock stepping back never reopens one.
+pub fn in_new_window(anchor: i64, last: i64, now: i64) -> bool {
+    let (Some(since), Some(last_since)) = (now.checked_sub(anchor), last.checked_sub(anchor))
+    else {
+        return false;
+    };
+    if since < COVER_ADJUST_INTERVAL_SECS {
+        return false;
+    }
+    let k = since / COVER_ADJUST_INTERVAL_SECS;
+    since % COVER_ADJUST_INTERVAL_SECS < COVER_ADJUST_WINDOW_SECS
+        && k > last_since.max(0) / COVER_ADJUST_INTERVAL_SECS
+}
+
 pub fn handle_adjust_cover(
     ctx: Context<AdjustCover>,
     id: [u8; 32],
@@ -94,21 +111,20 @@ pub fn handle_adjust_cover(
         MutavError::GuaranteeHasPayments
     );
 
-    // Rule 3: the admin has posted an index.
+    // Rule 3: the protocol admin has posted an index.
     let cap = config.caps.max_cover_adjust_bps;
     require!(cap > 0, MutavError::CoverAdjustmentOff);
 
-    // Rule 4: once a year.
+    // Rule 4: the anniversary window. The first adjustment may come any time
+    // and anchors the anniversaries; each later one only inside a window
+    // after one, once per window.
     let now = Clock::get()?.unix_timestamp;
-    let last = if g.cover_adjusted_at != 0 {
-        g.cover_adjusted_at
-    } else {
-        g.registered_at
-    };
-    let next = last
-        .checked_add(COVER_ADJUST_INTERVAL_SECS)
-        .ok_or(MutavError::MathOverflow)?;
-    require!(now >= next, MutavError::CoverAdjustTooSoon);
+    if g.cover_anniversary_at != 0 {
+        require!(
+            in_new_window(g.cover_anniversary_at, g.cover_adjusted_at, now),
+            MutavError::CoverAdjustTooSoon
+        );
+    }
 
     // Rule 5: per leg, increase only, within the cap; the total goes up.
     for (old, new) in [
@@ -163,6 +179,9 @@ pub fn handle_adjust_cover(
     g.exit_cover = args.exit_cover;
     g.refs_hash = args.refs_hash;
     g.cover_adjusted_at = now;
+    if g.cover_anniversary_at == 0 {
+        g.cover_anniversary_at = now;
+    }
     state.remaining_cover_total = cover_total_after;
     state.coverage_required = coverage_after;
 
@@ -196,5 +215,27 @@ mod tests {
         assert_eq!(max_adjusted_cover(999, 1).unwrap(), 999);
         assert_eq!(max_adjusted_cover(0, 5_000).unwrap(), 0);
         assert!(max_adjusted_cover(u64::MAX, 1).is_err());
+    }
+
+    #[test]
+    fn windows_follow_the_anchor() {
+        const Y: i64 = COVER_ADJUST_INTERVAL_SECS;
+        const W: i64 = COVER_ADJUST_WINDOW_SECS;
+        let a = 1_700_000_000;
+        // Last = the anchor (the first adjustment).
+        assert!(!in_new_window(a, a, a + Y - 1));
+        assert!(in_new_window(a, a, a + Y));
+        assert!(in_new_window(a, a, a + Y + W - 1));
+        assert!(!in_new_window(a, a, a + Y + W));
+        assert!(in_new_window(a, a, a + 2 * Y));
+        // Once per window.
+        assert!(!in_new_window(a, a + Y + 5, a + Y + 6));
+        assert!(in_new_window(a, a + Y + 5, a + 2 * Y + 5));
+        // Clock before the anchor or the last adjustment.
+        assert!(!in_new_window(a, a, a - 1));
+        assert!(!in_new_window(a, a + 2 * Y, a + Y + 1));
+        // No overflow.
+        assert!(!in_new_window(i64::MIN, 0, i64::MAX));
+        assert!(!in_new_window(i64::MAX, i64::MAX, i64::MIN));
     }
 }

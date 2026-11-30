@@ -103,9 +103,14 @@ pub const RESERVE_DECIMALS: u8 = 6;
 /// 2021 IGP-M peak (about 37%).
 pub const MAX_COVER_ADJUST_BPS: u16 = 5_000;
 
-/// Shortest time between two cover adjustments of one guarantee: a lease
-/// index clause runs at most yearly (Lei 10.192/2001 art. 2 §1; ADR 0032).
+/// The period of a guarantee's cover anniversaries, counted from its first
+/// adjustment: a lease index clause runs at most yearly (Lei 10.192/2001
+/// art. 2 §1; ADR 0032).
 pub const COVER_ADJUST_INTERVAL_SECS: i64 = 365 * 86_400;
+
+/// How long after each anniversary an adjustment may be made (ADR 0032). It
+/// also absorbs the leap-day drift of a 365-day period (one day in four years).
+pub const COVER_ADJUST_WINDOW_SECS: i64 = 30 * 86_400;
 
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
 /// fewer settable fields than this, and duplicates are refused.

@@ -144,8 +144,8 @@ macro_rules! guarantee_fields {
     };
 }
 
-/// The current `Guarantee`: v1 with `cover_adjusted_at` carved from the
-/// front of `_reserved` (ADR 0032).
+/// The current `Guarantee`: v1 with `cover_adjusted_at` and
+/// `cover_anniversary_at` carved from the front of `_reserved` (ADR 0032).
 macro_rules! guarantee_current_fields {
     ($t:ty) => {
         $crate::spans!($t;
@@ -166,6 +166,7 @@ macro_rules! guarantee_current_fields {
             "closed_at" => closed_at,
             "close_reason" => close_reason,
             "cover_adjusted_at" => cover_adjusted_at,
+            "cover_anniversary_at" => cover_anniversary_at,
             "_reserved" => _reserved,
         )
     };

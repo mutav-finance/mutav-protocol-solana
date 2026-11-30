@@ -405,15 +405,15 @@ fn guarantee_padding_is_zero_at_init_and_preserved() {
     let ag = agency();
     let args = guarantee_args(ag, 1_000 * BRL, 0);
     f.register(args.clone()).unwrap();
-    assert_eq!(f.guarantee(&args.id)._reserved, [0; 195]);
+    assert_eq!(f.guarantee(&args.id)._reserved, [0; 187]);
 
     let mut g = f.guarantee(&args.id);
-    g._reserved = [0xa5; 195];
+    g._reserved = [0xa5; 187];
     f.write_guarantee(&g);
 
     // A close updates the account in place.
     f.close_guarantee(args.id).unwrap();
-    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 195]);
+    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 187]);
 }
 
 // ---------------------------------------------------------------------------

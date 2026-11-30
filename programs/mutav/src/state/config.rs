@@ -188,8 +188,9 @@ pub struct Caps {
     /// in bps, between two `refresh`es halts fulfilment.
     pub max_nav_move_bps: u16,
     // -- ADR 0019 carves, set by `initialize` and `set_config` (ADR 0026).
-    // No instruction of this binary reads them yet; the rules that use them
-    // come later. Zero is the pilot behaviour. --
+    // `stress_buffer` is read by the coverage gate (`coverage_required`); no
+    // instruction reads `max_queue_wait_secs` or `max_reinstate_age` yet.
+    // Zero is the pilot behaviour. --
     /// R$ amount of claims that could be filed next, for the stress term of
     /// `coverage_required`. `0` = no stress term.
     pub stress_buffer: u64,
@@ -199,7 +200,8 @@ pub struct Caps {
     /// How long after closing a guarantee may be reinstated. `0` = never.
     pub max_reinstate_age: i64,
     /// The most one `adjust_cover` may raise each leg, in bps: the higher of
-    /// the IGP-M and IPCA 12-month variation, posted by the admin (ADR 0032).
+    /// the IGP-M and IPCA 12-month variation, posted by the protocol admin
+    /// (ADR 0032).
     /// `0` = adjustments off. Carved from the front of `_reserved`.
     pub max_cover_adjust_bps: u16,
     /// Zeroed. Later caps (PC-43) are carved here.

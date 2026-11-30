@@ -105,7 +105,7 @@ pub enum MutavError {
     ClaimRevisionMismatch,
     #[msg("Cover adjustments are off")]
     CoverAdjustmentOff,
-    #[msg("The guarantee's cover was set or adjusted less than a year ago")]
+    #[msg("Outside the guarantee's cover anniversary window, or already adjusted in it")]
     CoverAdjustTooSoon,
     #[msg("New cover is below the current cover or above the adjustment cap")]
     CoverAdjustmentOutOfBounds,
