@@ -79,7 +79,7 @@ function configBytes(e: ExpectedState, o: ConfigOverrides = {}) {
       paymentsAccount: c.paymentsAccount,
       treasuryAccount: c.treasuryAccount,
       investorAllowlistRoot: new Uint8Array(32),
-      caps: { ...c.caps, reserved: new Uint8Array(32), ...(caps ?? {}) } as never,
+      caps: { ...c.caps, reserved: new Uint8Array(30), ...(caps ?? {}) } as never,
       paused: c.paused,
       featureFlags: 0n,
       mutavCapitalWallet: B,
@@ -350,6 +350,13 @@ describe('checkConfig', () => {
       expect(out[0]!.severity).toBe('HIGH');
     }
     expect((await run({ caps: { maxClaimPerCall: 1n } }))[0]!.message).toContain('caps.maxClaimPerCall is 1, expected 15000000000');
+  });
+
+  test('posting a cover adjustment cap (field 113, 0 → non-zero) is HIGH', async () => {
+    const out = await run({ caps: { maxCoverAdjustBps: 450 } });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain('caps.maxCoverAdjustBps is 450, expected 0');
   });
 
   test('a config owned by another program is CRITICAL', async () => {

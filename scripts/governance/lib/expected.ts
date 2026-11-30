@@ -31,6 +31,8 @@ export type ExpectedCaps = {
   stressBuffer: bigint;
   maxQueueWaitSecs: bigint;
   maxReinstateAge: bigint;
+  /** Field 113 (ADR 0032): `0` = cover adjustments off; any change alerts. */
+  maxCoverAdjustBps: number;
 };
 
 export type ExpectedState = {
@@ -145,6 +147,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
         stressBuffer: u64(caps.stressBuffer, 'config.caps.stressBuffer'),
         maxQueueWaitSecs: u64(caps.maxQueueWaitSecs, 'config.caps.maxQueueWaitSecs'),
         maxReinstateAge: u64(caps.maxReinstateAge, 'config.caps.maxReinstateAge'),
+        maxCoverAdjustBps: int(caps.maxCoverAdjustBps, 'config.caps.maxCoverAdjustBps', 0xffff),
       },
     },
     reserve: {

@@ -56,7 +56,8 @@
       "maxNavMoveBps": 10000,
       "stressBuffer": "19000000000",
       "maxQueueWaitSecs": "0",
-      "maxReinstateAge": "0"
+      "maxReinstateAge": "0",
+      "maxCoverAdjustBps": 0
     }
   },
   "reserve": {

@@ -262,6 +262,8 @@ export async function composeSetCaps(
       stressBuffer: cfg.caps.stressBuffer ?? current.caps.stressBuffer,
       maxQueueWaitSecs: cfg.caps.maxQueueWaitSecs ?? current.caps.maxQueueWaitSecs,
       maxReinstateAge: cfg.caps.maxReinstateAge ?? current.caps.maxReinstateAge,
+      // Not in the deploy file: the posted index is its own proposal (ADR 0032).
+      maxCoverAdjustBps: current.caps.maxCoverAdjustBps,
     },
   });
   if (params.length === 0) return [];
