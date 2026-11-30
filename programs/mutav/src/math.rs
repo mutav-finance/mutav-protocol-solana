@@ -260,4 +260,69 @@ mod tests {
             }
         }
     }
+
+    // Random sequences of deposit / redeem / gain / loss over the share
+    // math (the Trident fallback: a sequence fuzzer over pure math). The
+    // program's conversion is modelled as `shares_for` on entry and
+    // `assets_for` on exit at the current (S, N); an `Err` is a refusal.
+    #[derive(Clone, Debug)]
+    enum Op {
+        Deposit(usize, u64),
+        Redeem(usize, u8),
+        Gain(u64),
+        Loss(u8),
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        let amt = prop_oneof![1u64..=1_000, 1u64..=1u64 << 40, 1u64..=1u64 << 62];
+        prop_oneof![
+            4 => (0usize..3, amt.clone()).prop_map(|(h, a)| Op::Deposit(h, a)),
+            3 => (0usize..3, any::<u8>()).prop_map(|(h, p)| Op::Redeem(h, p)),
+            1 => amt.prop_map(Op::Gain),
+            1 => any::<u8>().prop_map(Op::Loss),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 2_000, failure_persistence: None, ..ProptestConfig::default() })]
+
+        #[test]
+        fn share_math_sequences(ops in prop::collection::vec(op(), 1..=48)) {
+            let (mut s, mut n) = (0u64, 0u64); // shares outstanding, net assets
+            let mut held = [0u64; 3];
+            for o in &ops {
+                let value = |h: u64, s: u64, n: u64| assets_for(h, s, n).unwrap();
+                let before = held.map(|h| value(h, s, n));
+                let mover = match *o {
+                    Op::Deposit(h, a) => {
+                        let Ok(x) = shares_for(a, s, n) else { continue };
+                        let (Some(n2), Some(s2)) = (n.checked_add(a), s.checked_add(x)) else { continue };
+                        // No free lunch: the shares are worth at most the deposit.
+                        prop_assert!(assets_for(x, s2, n2).unwrap() <= a, "{o:?}");
+                        n = n2; s = s2; held[h] += x;
+                        Some(h)
+                    }
+                    Op::Redeem(h, p) => {
+                        let x = (held[h] as u128 * p as u128 / 255) as u64;
+                        let a = assets_for(x, s, n).unwrap();
+                        prop_assert!(a <= n, "{o:?}: pays more than it holds");
+                        n -= a; s -= x; held[h] -= x;
+                        Some(h)
+                    }
+                    Op::Gain(a) => { n = n.saturating_add(a); None }
+                    Op::Loss(p) => { n -= (n as u128 * p as u128 / 255) as u64; None }
+                };
+                prop_assert_eq!(held.iter().sum::<u64>(), s);
+                // Holders can never claim more than the reserve holds.
+                let claims: u128 = held.iter().map(|&h| value(h, s, n) as u128).sum();
+                prop_assert!(claims <= n as u128, "{o:?}: claims {claims} > {n}");
+                // Another holder's entry or exit never lowers your value.
+                if let Some(m) = mover {
+                    for i in (0..3).filter(|&i| i != m) {
+                        prop_assert!(value(held[i], s, n) >= before[i], "{o:?}: holder {i} diluted");
+                    }
+                }
+            }
+        }
+    }
 }
