@@ -115,4 +115,6 @@ pub enum MutavError {
     AdjustmentNotReady,
     #[msg("The cover adjustment cap is undated or its date has passed")]
     CoverAdjustmentCapExpired,
+    #[msg("The pending cover adjustment is older than its 30-day lifetime; cancel it")]
+    AdjustmentExpired,
 }

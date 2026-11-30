@@ -89,6 +89,8 @@ pub fn handle_close_guarantee(
     g.status = GUARANTEE_CLOSED;
     g.closed_at = now;
     g.close_reason = reason;
+    // A pending cover adjustment dies with the guarantee (ADR 0032).
+    crate::instructions::operator::adjust_cover::clear_pending(g);
 
     emit_event!(
         ctx,

@@ -713,15 +713,27 @@ fn a_claim_filed_during_the_delay_blocks_the_finalize() {
 }
 
 #[test]
-fn a_closed_guarantee_cannot_finalize() {
-    let (mut f, g, _) = proposed();
-    f.close_guarantee(g.id).unwrap();
-    set_time(&mut f.svm, T0 + YEAR + DELAY);
-    assert_mutav_err(
-        f.finalize_cover_adjustment(g.id),
-        MutavError::GuaranteeNotActive,
-    );
-    assert_eq!(f.state().remaining_cover_total, 0);
+fn closing_a_guarantee_drops_its_pending_adjustment() {
+    for reason in [CLOSE_RELEASED, CLOSE_VOID] {
+        let (mut f, g, _) = proposed();
+        f.close_guarantee_reason(g.id, reason).unwrap();
+        let x = f.guarantee(&g.id);
+        assert_eq!(
+            (
+                x.pending_default_cover,
+                x.pending_exit_cover,
+                x.pending_refs_hash,
+                x.pending_at
+            ),
+            (0, 0, [0; 32], 0)
+        );
+        set_time(&mut f.svm, T0 + YEAR + DELAY);
+        assert_mutav_err(
+            f.finalize_cover_adjustment(g.id),
+            MutavError::AdjustmentNotReady,
+        );
+        assert_eq!(f.state().remaining_cover_total, 0);
+    }
 }
 
 #[test]
@@ -803,8 +815,131 @@ fn an_expired_cap_blocks_the_finalize() {
         f.finalize_cover_adjustment(g.id),
         MutavError::CoverAdjustmentCapExpired,
     );
+    // Re-dated while the proposal is still inside its 30-day lifetime.
     date_cap(&mut f);
     f.finalize_cover_adjustment(g.id).expect("dated again");
+}
+
+// ---------------------------------------------------------------------------
+// A proposal's 30-day lifetime (review M1)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_proposal_can_be_finalized_until_30_days_after_it() {
+    let p = T0 + YEAR;
+    let (mut f, g, _) = proposed();
+    set_time(&mut f.svm, p + WINDOW - 1);
+    date_cap(&mut f);
+    f.finalize_cover_adjustment(g.id)
+        .expect("the lifetime's last second");
+
+    let (mut f, g, _) = proposed();
+    set_time(&mut f.svm, p + WINDOW);
+    date_cap(&mut f);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::AdjustmentExpired,
+    );
+}
+
+#[test]
+fn a_stuck_proposal_never_carries_into_the_next_window() {
+    // Proposed in window 1, its finalize blocked by an expired cap date and
+    // nobody cancels. In window 2 it cannot be finalized; cancelling it lets
+    // the operator take window 2's one capped step, and no second one.
+    let (mut f, g, a) = anchored();
+    set_time(&mut f.svm, a + YEAR + 5);
+    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(a + YEAR + 5)])
+        .unwrap();
+    f.adjust_cover(g.id, bump(&f, &g.id)).unwrap();
+    set_time(&mut f.svm, a + YEAR + 5 + DELAY);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::CoverAdjustmentCapExpired,
+    );
+
+    set_time(&mut f.svm, a + 2 * YEAR + 1);
+    date_cap(&mut f);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::AdjustmentExpired,
+    );
+    assert_mutav_err(
+        f.adjust_cover(g.id, bump(&f, &g.id)),
+        MutavError::AdjustmentPending,
+    );
+    let op = f.operator.insecure_clone();
+    f.cancel_cover_adjustment(&op, g.id).expect("the way out");
+
+    let x = f.guarantee(&g.id);
+    let max = x.default_cover * 10_450 / 10_000;
+    assert_mutav_err(
+        f.adjust_cover(g.id, up(max + 1, x.exit_cover)),
+        MutavError::CoverAdjustmentOutOfBounds,
+    );
+    f.adjust_cover(g.id, up(max, x.exit_cover)).unwrap();
+    set_time(&mut f.svm, a + 2 * YEAR + 1 + DELAY);
+    f.finalize_cover_adjustment(g.id).unwrap();
+    assert_eq!(f.guarantee(&g.id).cover_adjusted_at, a + 2 * YEAR + 1);
+    assert_mutav_err(
+        f.adjust_cover(g.id, bump(&f, &g.id)),
+        MutavError::CoverAdjustTooSoon,
+    );
+}
+
+#[test]
+fn a_stuck_first_proposal_expires_too() {
+    // Proposed the day after registration, finalized 370 days later, it would
+    // already sit inside window 1 of its own anchor.
+    let (mut f, g) = setup();
+    set_time(&mut f.svm, T0 + 1);
+    date_cap(&mut f);
+    f.adjust_cover(g.id, full()).unwrap();
+    set_time(&mut f.svm, T0 + 1 + 370 * 86_400);
+    date_cap(&mut f);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::AdjustmentExpired,
+    );
+    let x = f.guarantee(&g.id);
+    assert_eq!((x.default_cover, x.cover_anniversary_at), (D, 0));
+}
+
+#[test]
+fn after_an_operator_compromise_the_pauser_or_a_guardian_cancels() {
+    // Runbook (spec §5.2): revoke and pause, cancel each pending proposal,
+    // then unpause.
+    let guardian = Keypair::new();
+    let (mut f, g, _) = proposed();
+    let admin = f.admin.insecure_clone();
+    let ix = f.set_guardians_ix(
+        &admin.pubkey(),
+        [guardian.pubkey(), Pubkey::default(), Pubkey::default()],
+    );
+    f.send(ix, &admin).unwrap();
+    let (pauser, op) = (f.pauser.insecure_clone(), f.operator.insecure_clone());
+    f.send(f.revoke_operator_ix(&pauser.pubkey()), &pauser)
+        .unwrap();
+    f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
+    set_time(&mut f.svm, T0 + YEAR + DELAY);
+    assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::Paused);
+    // The revoked operator can no longer cancel; a guardian can.
+    assert_mutav_err(
+        f.cancel_cover_adjustment(&op, g.id),
+        MutavError::Unauthorized,
+    );
+    f.cancel_cover_adjustment(&guardian, g.id)
+        .expect("guardian");
+    assert_eq!(f.guarantee(&g.id).pending_at, 0);
+
+    // The pauser can too.
+    let (mut f, g, _) = proposed();
+    let pauser = f.pauser.insecure_clone();
+    f.send(f.revoke_operator_ix(&pauser.pubkey()), &pauser)
+        .unwrap();
+    f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
+    f.cancel_cover_adjustment(&pauser, g.id).expect("pauser");
+    assert_eq!(f.guarantee(&g.id).pending_at, 0);
 }
 
 #[test]

@@ -307,6 +307,14 @@ pub fn handle_finalize_cover_adjustment(
         .checked_add(COVER_ADJUST_DELAY_SECS)
         .ok_or(MutavError::MathOverflow)?;
     require!(now >= ready_at, MutavError::AdjustmentNotReady);
+    // A proposal lives 30 days: its finalize can never reach the next window,
+    // so a missed window stays lost (ADR 0032). An expired one only blocks a
+    // new proposal until it is cancelled.
+    let expires_at = g
+        .pending_at
+        .checked_add(COVER_ADJUST_WINDOW_SECS)
+        .ok_or(MutavError::MathOverflow)?;
+    require!(now < expires_at, MutavError::AdjustmentExpired);
     let step = check_step(
         config,
         state,
@@ -370,7 +378,8 @@ pub fn handle_cancel_cover_adjustment(
     Ok(())
 }
 
-fn clear_pending(g: &mut Guarantee) {
+/// Drops a pending adjustment (cancel, finalize, and `close_guarantee`).
+pub(crate) fn clear_pending(g: &mut Guarantee) {
     g.pending_default_cover = 0;
     g.pending_exit_cover = 0;
     g.pending_refs_hash = [0; 32];
