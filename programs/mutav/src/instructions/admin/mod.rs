@@ -29,8 +29,8 @@ use anchor_spl::token_interface::TokenAccount;
 use crate::{
     constants::{
         field, AUTHORITY_SEED, BPS_DENOMINATOR, MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS,
-        MAX_COVER_ADJUST_VALIDITY_SECS, MAX_FEE_TAKE_BPS,
-        MIN_COVERAGE_RATIO_BPS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
+        MAX_COVER_ADJUST_VALIDITY_SECS, MAX_FEE_TAKE_BPS, MIN_COVERAGE_RATIO_BPS, ROLE_ADMIN,
+        ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
     },
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges},

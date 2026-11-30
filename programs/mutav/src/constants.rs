@@ -402,7 +402,10 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::CAPS_STRESS_BUFFER, "caps.stress_buffer"),
     f(field::CAPS_MAX_QUEUE_WAIT_SECS, "caps.max_queue_wait_secs"),
     f(field::CAPS_MAX_REINSTATE_AGE, "caps.max_reinstate_age"),
-    f(field::CAPS_MAX_COVER_ADJUST_BPS, "caps.max_cover_adjust_bps"),
+    f(
+        field::CAPS_MAX_COVER_ADJUST_BPS,
+        "caps.max_cover_adjust_bps",
+    ),
     f(field::MAX_COVER_ADJUST_UNTIL, "max_cover_adjust_until"),
 ];
 

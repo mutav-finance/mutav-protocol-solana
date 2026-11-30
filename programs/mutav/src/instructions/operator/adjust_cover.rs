@@ -207,7 +207,10 @@ pub fn check_step(
     let new_total = new_default
         .checked_add(new_exit)
         .ok_or(MutavError::MathOverflow)?;
-    require!(new_total > old_total, MutavError::CoverAdjustmentOutOfBounds);
+    require!(
+        new_total > old_total,
+        MutavError::CoverAdjustmentOutOfBounds
+    );
     let delta = new_total - old_total;
 
     // Rule 6: the per-guarantee cap.

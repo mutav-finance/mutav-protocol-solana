@@ -298,7 +298,12 @@ impl Fixture {
         )
     }
 
-    pub fn adjust_cover_ix(&self, signer: &Pubkey, id: [u8; 32], args: AdjustCoverArgs) -> Instruction {
+    pub fn adjust_cover_ix(
+        &self,
+        signer: &Pubkey,
+        id: [u8; 32],
+        args: AdjustCoverArgs,
+    ) -> Instruction {
         let config = self.pdas.config;
         Instruction::new_with_bytes(
             mutav::ID,

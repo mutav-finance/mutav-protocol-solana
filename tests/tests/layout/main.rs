@@ -106,7 +106,11 @@ fn table(t: OffsetTable) -> Vec<(&'static str, usize, usize)> {
 
 /// `t` with a field of `n` bytes carved from the front of its trailing
 /// `_reserved`: every earlier offset and the total size unchanged.
-pub fn carved(t: &[(&'static str, usize, usize)], name: &'static str, n: usize) -> Vec<(&'static str, usize, usize)> {
+pub fn carved(
+    t: &[(&'static str, usize, usize)],
+    name: &'static str,
+    n: usize,
+) -> Vec<(&'static str, usize, usize)> {
     let mut v = t.to_vec();
     let (last, at, len) = v.pop().unwrap();
     assert_eq!(last, "_reserved");

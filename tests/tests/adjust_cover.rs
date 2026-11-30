@@ -96,17 +96,26 @@ fn adjust_raises_the_covers_and_books_the_increase() {
 
     let delta = 810 * BRL;
     let s = f.state();
-    assert_eq!(s.remaining_cover_total, before.remaining_cover_total + delta);
+    assert_eq!(
+        s.remaining_cover_total,
+        before.remaining_cover_total + delta
+    );
     assert_eq!(s.coverage_required, s.remaining_cover_total, "c = 1.0");
     assert_eq!(s.active_guarantees, before.active_guarantees);
 
     let ev = events::<CoverAdjusted>(&meta);
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
-    assert_eq!((e.config, e.ts, e.id), (f.pdas.config, T0 + YEAR + DELAY, g.id));
+    assert_eq!(
+        (e.config, e.ts, e.id),
+        (f.pdas.config, T0 + YEAR + DELAY, g.id)
+    );
     assert_eq!((e.old_refs_hash, e.refs_hash), (g.refs_hash, a.refs_hash));
     assert_eq!((e.old_default_cover, e.old_exit_cover), (D, E));
-    assert_eq!((e.default_cover, e.exit_cover), (a.default_cover, a.exit_cover));
+    assert_eq!(
+        (e.default_cover, e.exit_cover),
+        (a.default_cover, a.exit_cover)
+    );
     assert_eq!(
         (e.remaining_cover_total, e.coverage_required),
         (s.remaining_cover_total, s.coverage_required)
@@ -157,7 +166,8 @@ fn a_leg_above_the_cap_is_refused() {
 fn the_cap_rounds_down() {
     let mut f = Fixture::new();
     f.fund_reserve(40_000 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(1)]).unwrap();
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(1)])
+        .unwrap();
     set_time(&mut f.svm, T0);
     // 9_999 × 1.0001 = 9_999.9999 → 9_999: no room on this leg.
     let g = guarantee_args(unique_hash(), 9_999, 0);
@@ -194,7 +204,8 @@ fn an_unchanged_cover_is_refused() {
 #[test]
 fn adjustments_are_off_until_the_admin_posts_a_cap() {
     let (mut f, g) = setup();
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(0)]).unwrap();
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(0)])
+        .unwrap();
     assert_mutav_err(adjust(&mut f, g.id, full()), MutavError::CoverAdjustmentOff);
 }
 
@@ -208,7 +219,9 @@ fn a_fresh_config_has_adjustments_off() {
 fn the_cap_is_bounded_by_the_program() {
     let mut f = Fixture::new();
     assert_mutav_err(
-        f.set_config(vec![ConfigParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS + 1)]),
+        f.set_config(vec![ConfigParam::MaxCoverAdjustBps(
+            MAX_COVER_ADJUST_BPS + 1,
+        )]),
         MutavError::InvalidParameter,
     );
     f.set_config(vec![ConfigParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS)])
@@ -229,7 +242,10 @@ fn a_per_guarantee_cap_lowered_after_registration_blocks_the_increase() {
     let (mut f, g) = setup();
     f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E - BRL)])
         .unwrap();
-    assert_mutav_err(adjust(&mut f, g.id, full()), MutavError::GuaranteeCapExceeded);
+    assert_mutav_err(
+        adjust(&mut f, g.id, full()),
+        MutavError::GuaranteeCapExceeded,
+    );
     assert_eq!(f.guarantee(&g.id).default_cover, D);
     let c = Claim::on(&g, BRL);
     f.file_claim(c).expect("claims still run");
@@ -271,7 +287,10 @@ fn the_first_adjustment_may_come_any_time_and_anchors_the_anniversary() {
     set_time(&mut f.svm, T0 + 1);
     adjust(&mut f, g.id, full()).expect("the day after registration");
     let x = f.guarantee(&g.id);
-    assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (T0 + 1, T0 + 1));
+    assert_eq!(
+        (x.cover_adjusted_at, x.cover_anniversary_at),
+        (T0 + 1, T0 + 1)
+    );
 }
 
 #[test]
@@ -279,7 +298,10 @@ fn a_later_adjustment_waits_for_the_anniversary() {
     let (mut f, g, a) = anchored();
     set_time(&mut f.svm, a + YEAR - 1);
     let next = bump(&f, &g.id);
-    assert_mutav_err(adjust(&mut f, g.id, next.clone()), MutavError::CoverAdjustTooSoon);
+    assert_mutav_err(
+        adjust(&mut f, g.id, next.clone()),
+        MutavError::CoverAdjustTooSoon,
+    );
     set_time(&mut f.svm, a + YEAR);
     adjust(&mut f, g.id, next).expect("on the anniversary");
     let x = f.guarantee(&g.id);
@@ -294,10 +316,7 @@ fn the_window_closes_thirty_days_after_the_anniversary() {
 
     let (mut f, g, a) = anchored();
     set_time(&mut f.svm, a + YEAR + WINDOW);
-    assert_mutav_err(
-        adjust_bump(&mut f, g.id),
-        MutavError::CoverAdjustTooSoon,
-    );
+    assert_mutav_err(adjust_bump(&mut f, g.id), MutavError::CoverAdjustTooSoon);
 }
 
 #[test]
@@ -306,10 +325,7 @@ fn one_adjustment_per_window() {
     set_time(&mut f.svm, a + YEAR + 10);
     adjust_bump(&mut f, g.id).unwrap();
     set_time(&mut f.svm, a + YEAR + 20);
-    assert_mutav_err(
-        adjust_bump(&mut f, g.id),
-        MutavError::CoverAdjustTooSoon,
-    );
+    assert_mutav_err(adjust_bump(&mut f, g.id), MutavError::CoverAdjustTooSoon);
     set_time(&mut f.svm, a + 2 * YEAR);
     adjust_bump(&mut f, g.id).expect("the next window");
 }
@@ -330,10 +346,7 @@ fn a_missed_window_is_lost_and_not_caught_up() {
     let (mut f, g, a) = anchored();
     // The first window passed with no adjustment.
     set_time(&mut f.svm, a + YEAR + WINDOW + 86_400);
-    assert_mutav_err(
-        adjust_bump(&mut f, g.id),
-        MutavError::CoverAdjustTooSoon,
-    );
+    assert_mutav_err(adjust_bump(&mut f, g.id), MutavError::CoverAdjustTooSoon);
     // The next window takes one capped step, not two.
     set_time(&mut f.svm, a + 2 * YEAR + 86_400);
     let x = f.guarantee(&g.id);
@@ -354,8 +367,7 @@ fn calendar_anniversaries_stay_in_the_window_across_leap_years() {
     for year in 1..=28i64 {
         let calendar = a + year * YEAR + (year / 4) * 86_400;
         set_time(&mut f.svm, calendar);
-        adjust_bump(&mut f, g.id)
-            .unwrap_or_else(|e| panic!("year {year}: {e:?}"));
+        adjust_bump(&mut f, g.id).unwrap_or_else(|e| panic!("year {year}: {e:?}"));
     }
 }
 
@@ -366,10 +378,7 @@ fn the_clock_stepping_back_never_reopens_a_window() {
     adjust_bump(&mut f, g.id).unwrap();
     for t in [a + YEAR + 1, a + 5, a - 1, T0] {
         set_time(&mut f.svm, t);
-        assert_mutav_err(
-            adjust_bump(&mut f, g.id),
-            MutavError::CoverAdjustTooSoon,
-        );
+        assert_mutav_err(adjust_bump(&mut f, g.id), MutavError::CoverAdjustTooSoon);
     }
 }
 
@@ -411,7 +420,10 @@ fn claims_after_an_adjustment_use_the_new_cover() {
     f.pay_claim(c).expect("pay above the old cover");
     let x = f.guarantee(&g.id);
     assert_eq!(x.default_paid, D + 100 * BRL);
-    assert_eq!(remaining_cover(&x), 6_270 * BRL + 12_540 * BRL - (D + 100 * BRL));
+    assert_eq!(
+        remaining_cover(&x),
+        6_270 * BRL + 12_540 * BRL - (D + 100 * BRL)
+    );
 }
 
 #[test]
@@ -430,7 +442,8 @@ fn the_cap_in_force_at_each_adjustment_applies() {
     let (mut f, g) = setup();
     adjust(&mut f, g.id, full()).unwrap();
     let (d1, e1) = (6_270 * BRL, 12_540 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)]).unwrap();
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)])
+        .unwrap();
     // The next anniversary of the first adjustment (`T0 + YEAR`).
     set_time(&mut f.svm, T0 + 2 * YEAR);
     // 1% of the adjusted cover, not 4.5%.
@@ -567,7 +580,8 @@ fn adjustments_until_free_capital_runs_out_then_a_redemption_fill_is_refused() {
     );
     // Closing one adjusted guarantee frees its cover; the fill goes through.
     f.close_guarantee(ids[0]).unwrap();
-    f.fulfil_redeems(1, u64::MAX, &[seq]).expect("fills once freed");
+    f.fulfil_redeems(1, u64::MAX, &[seq])
+        .expect("fills once freed");
 }
 
 // ---------------------------------------------------------------------------
@@ -591,9 +605,17 @@ fn a_proposal_moves_nothing_until_finalized() {
     let a = full();
     let meta = f.adjust_cover(g.id, a.clone()).expect("propose");
     let x = f.guarantee(&g.id);
-    assert_eq!((x.default_cover, x.exit_cover, x.refs_hash), (D, E, g.refs_hash));
     assert_eq!(
-        (x.pending_default_cover, x.pending_exit_cover, x.pending_refs_hash, x.pending_at),
+        (x.default_cover, x.exit_cover, x.refs_hash),
+        (D, E, g.refs_hash)
+    );
+    assert_eq!(
+        (
+            x.pending_default_cover,
+            x.pending_exit_cover,
+            x.pending_refs_hash,
+            x.pending_at
+        ),
         (a.default_cover, a.exit_cover, a.refs_hash, T0 + YEAR)
     );
     assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (0, 0));
@@ -603,9 +625,17 @@ fn a_proposal_moves_nothing_until_finalized() {
         (before.remaining_cover_total, before.coverage_required)
     );
     let e = &events::<CoverAdjustmentProposed>(&meta)[0];
-    assert_eq!((e.config, e.ts, e.id, e.refs_hash), (f.pdas.config, T0 + YEAR, g.id, a.refs_hash));
     assert_eq!(
-        (e.old_default_cover, e.old_exit_cover, e.default_cover, e.exit_cover),
+        (e.config, e.ts, e.id, e.refs_hash),
+        (f.pdas.config, T0 + YEAR, g.id, a.refs_hash)
+    );
+    assert_eq!(
+        (
+            e.old_default_cover,
+            e.old_exit_cover,
+            e.default_cover,
+            e.exit_cover
+        ),
         (D, E, a.default_cover, a.exit_cover)
     );
     assert_eq!(e.ready_at, T0 + YEAR + DELAY);
@@ -615,24 +645,45 @@ fn a_proposal_moves_nothing_until_finalized() {
 fn finalize_waits_for_the_delay_and_applies_the_proposal() {
     let (mut f, g, a) = proposed();
     set_time(&mut f.svm, T0 + YEAR + DELAY - 1);
-    assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::AdjustmentNotReady);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::AdjustmentNotReady,
+    );
     set_time(&mut f.svm, T0 + YEAR + DELAY);
-    f.finalize_cover_adjustment(g.id).expect("exactly at the delay");
+    f.finalize_cover_adjustment(g.id)
+        .expect("exactly at the delay");
     let x = f.guarantee(&g.id);
-    assert_eq!((x.default_cover, x.exit_cover, x.refs_hash), (a.default_cover, a.exit_cover, a.refs_hash));
-    // The window is the proposal's.
-    assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (T0 + YEAR, T0 + YEAR));
     assert_eq!(
-        (x.pending_default_cover, x.pending_exit_cover, x.pending_refs_hash, x.pending_at),
+        (x.default_cover, x.exit_cover, x.refs_hash),
+        (a.default_cover, a.exit_cover, a.refs_hash)
+    );
+    // The window is the proposal's.
+    assert_eq!(
+        (x.cover_adjusted_at, x.cover_anniversary_at),
+        (T0 + YEAR, T0 + YEAR)
+    );
+    assert_eq!(
+        (
+            x.pending_default_cover,
+            x.pending_exit_cover,
+            x.pending_refs_hash,
+            x.pending_at
+        ),
         (0, 0, [0; 32], 0)
     );
-    assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::AdjustmentNotReady);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::AdjustmentNotReady,
+    );
 }
 
 #[test]
 fn finalize_without_a_proposal_fails() {
     let (mut f, g) = setup();
-    assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::AdjustmentNotReady);
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::AdjustmentNotReady,
+    );
 }
 
 #[test]
@@ -712,19 +763,25 @@ fn finalize_rechecks_the_gate() {
 fn finalize_uses_the_cap_in_force_then() {
     // Lowered below the proposed step.
     let (mut f, g, _) = proposed();
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)]).unwrap();
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)])
+        .unwrap();
     set_time(&mut f.svm, T0 + YEAR + DELAY);
     assert_mutav_err(
         f.finalize_cover_adjustment(g.id),
         MutavError::CoverAdjustmentOutOfBounds,
     );
     // Turned off.
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(0)]).unwrap();
-    assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::CoverAdjustmentOff);
+    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(0)])
+        .unwrap();
+    assert_mutav_err(
+        f.finalize_cover_adjustment(g.id),
+        MutavError::CoverAdjustmentOff,
+    );
 
     // The per-guarantee cap lowered.
     let (mut f, g, _) = proposed();
-    f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E)]).unwrap();
+    f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E)])
+        .unwrap();
     set_time(&mut f.svm, T0 + YEAR + DELAY);
     assert_mutav_err(
         f.finalize_cover_adjustment(g.id),
@@ -736,8 +793,10 @@ fn finalize_uses_the_cap_in_force_then() {
 fn an_expired_cap_blocks_the_finalize() {
     let (mut f, g) = setup();
     // Dated to expire one second before the delay ends.
-    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(T0 + YEAR + DELAY - 1)])
-        .unwrap();
+    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(
+        T0 + YEAR + DELAY - 1,
+    )])
+    .unwrap();
     f.adjust_cover(g.id, full()).expect("propose before expiry");
     set_time(&mut f.svm, T0 + YEAR + DELAY);
     assert_mutav_err(
@@ -770,9 +829,15 @@ fn the_pauser_the_operator_or_a_guardian_cancels() {
         let e = &events::<CoverAdjustmentCancelled>(&meta)[0];
         assert_eq!((e.config, e.id, e.by), (f.pdas.config, g.id, k.pubkey()));
         let x = f.guarantee(&g.id);
-        assert_eq!((x.pending_at, x.pending_default_cover, x.default_cover), (0, 0, D));
+        assert_eq!(
+            (x.pending_at, x.pending_default_cover, x.default_cover),
+            (0, 0, D)
+        );
         set_time(&mut f.svm, T0 + YEAR + DELAY);
-        assert_mutav_err(f.finalize_cover_adjustment(g.id), MutavError::AdjustmentNotReady);
+        assert_mutav_err(
+            f.finalize_cover_adjustment(g.id),
+            MutavError::AdjustmentNotReady,
+        );
         set_time(&mut f.svm, T0 + YEAR);
     }
 }
@@ -794,7 +859,8 @@ fn cancel_works_while_paused_and_needs_a_pending_adjustment() {
     let (mut f, g, _) = proposed();
     let pauser = f.pauser.insecure_clone();
     f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
-    f.cancel_cover_adjustment(&pauser, g.id).expect("never paused");
+    f.cancel_cover_adjustment(&pauser, g.id)
+        .expect("never paused");
     assert_mutav_err(
         f.cancel_cover_adjustment(&pauser, g.id),
         MutavError::AdjustmentNotReady,
@@ -808,7 +874,8 @@ fn a_correction_is_cancel_and_propose_again_in_the_window() {
     set_time(&mut f.svm, a + YEAR + 10);
     date_cap(&mut f);
     let wrong = bump(&f, &g.id);
-    f.adjust_cover(g.id, up(wrong.default_cover + 50, wrong.exit_cover)).unwrap();
+    f.adjust_cover(g.id, up(wrong.default_cover + 50, wrong.exit_cover))
+        .unwrap();
     let op = f.operator.insecure_clone();
     f.cancel_cover_adjustment(&op, g.id).unwrap();
     // Same window: `cover_adjusted_at` moves only at finalize.
@@ -817,7 +884,10 @@ fn a_correction_is_cancel_and_propose_again_in_the_window() {
     set_time(&mut f.svm, a + YEAR + 20 + DELAY);
     f.finalize_cover_adjustment(g.id).unwrap();
     let x = f.guarantee(&g.id);
-    assert_eq!((x.default_cover, x.cover_adjusted_at, x.cover_anniversary_at), (wrong.default_cover, a + YEAR + 20, a));
+    assert_eq!(
+        (x.default_cover, x.cover_adjusted_at, x.cover_anniversary_at),
+        (wrong.default_cover, a + YEAR + 20, a)
+    );
     // Finalized: no second adjustment in that window.
     set_time(&mut f.svm, a + YEAR + 25 * 86_400);
     date_cap(&mut f);
@@ -846,7 +916,8 @@ fn a_cap_past_its_date_is_refused() {
     let (mut f, g) = setup();
     f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(T0 + YEAR)])
         .unwrap();
-    f.adjust_cover(g.id, up(D + 1, E)).expect("on the date itself");
+    f.adjust_cover(g.id, up(D + 1, E))
+        .expect("on the date itself");
     let op = f.operator.insecure_clone();
     f.cancel_cover_adjustment(&op, g.id).unwrap();
     set_time(&mut f.svm, T0 + YEAR + 1);
@@ -930,7 +1001,10 @@ fn remaining_cover_total_matches_the_book_with_adjustments() {
         now += YEAR / 4;
         set_time(&mut f.svm, now);
 
-        let total: u64 = book.iter().map(|id| remaining_cover(&f.guarantee(id))).sum();
+        let total: u64 = book
+            .iter()
+            .map(|id| remaining_cover(&f.guarantee(id)))
+            .sum();
         let s = f.state();
         assert_eq!(s.remaining_cover_total, total, "step {step}");
         assert_eq!(s.coverage_required, total, "step {step} (c = 1.0)");
