@@ -1,6 +1,6 @@
 # 0035 — Products: guarantee types on-chain
 
-- **Status:** Proposed (2026-11-30), draft for founder review. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, together with ADR 0033, because both change the layout once. Would amend ADR 0006 (the two legs become generic), ADR 0012 (claim categories become a generic vocabulary; the claims tail, the payment term and the optional categories move from the config to the product), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its timing constants become product settings) and 0033 — Segmented reserves (Proposed; its `product_code: u8` becomes `product_id` and `product_version`). Builds on ADR 0019 (data minimization, layout rules) and ADR 0031 (authority vocabulary).
+- **Status:** Proposed (2026-11-30), draft for founder review. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, together with ADR 0033, because both change the layout once. Would amend ADR 0006 (the two legs become generic), ADR 0012 (claim categories become a generic vocabulary; the claims tail, the payment term and the optional categories move from the config to the product), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its timing constants become product settings) and 0033 — Segmented reserves (Proposed; its reserve `product_mask` is over this ADR's `product_id`, and the guarantee's `product_id` and `product_version` are carved here). Builds on ADR 0019 (data minimization, layout rules) and ADR 0031 (authority vocabulary).
 - **Spec:** this ADR does not change [`spec.md`](../spec.md). A Proposed ADR changes the spec only when accepted; the implementing PR then updates spec §3.1, §3.5, §3.6 and §3.13 (accounts and categories), §5.2 and §5.4 (`register_guarantee`, `file_claim`, `pay_claim`, the lifecycle instructions), §8 (where the tail and term live), §9 and §10 (events and errors) and §14 (layout and seeds) together with the code.
 
 ## Context
@@ -112,7 +112,7 @@ The account keeps **two legs**. The fields keep their names (`default_cover`, `e
 | v1 `_reserved` | | 203 |
 | ADR 0032 (#129): `cover_adjusted_at`, `cover_anniversary_at`, `pending_default_cover`, `pending_exit_cover`, `pending_refs_hash`, `pending_at` | 72 | **131** |
 | ADR 0033: `risk_band: u8` | 1 | 130 |
-| This ADR: `product_id: u16`, `product_version: u16` (replacing ADR 0033's `product_code: u8`) | 4 | 126 |
+| This ADR: `product_id: u16`, `product_version: u16` (ADR 0033 references them; it carves only `risk_band`) | 4 | 126 |
 | ADR 0012 lifecycle (planned): `contract_cap_hash`, `landlord_mandate_hash`, `exoneration_effective_ts`, `keys_returned_ts`, `claims_tail_until_ts` | 88 | 38 |
 | `amend_guarantee` room (spec §14.2: amendment count and last hash) | 34 | **4** |
 
@@ -160,7 +160,7 @@ ADR 0012's planned `VaultConfig` carves `claims_tail_secs`, `payment_term_secs` 
 - **Mutable products with a reference counter.** `register_guarantee` increments a count, and edits are allowed while it is `0`. Rejected: every registration would write the product account (write-lock contention), and "draft, then frozen on activation" gives the same guarantee without a counter.
 - **Per-product category codes** (each product defines its own list). Rejected: indexers, the transparency page and mutav-app would need a table per product to read a claim, and the same debt would have different codes. One shared vocabulary with per-product masks keeps claims comparable across products.
 - **More legs now, by growing `Guarantee` in the layout reset.** Possible, since the struct is reset anyway. Rejected for the pilot: rent on every lease for legs no product uses, and no candidate type needs a third leg yet. The extension account adds them without a migration when one does. Listed for the founders below.
-- **`product_code: u8` only, as in ADR 0033.** Rejected: without a version on the guarantee, a rule change could not be scoped to new contracts.
+- **A bare `product_code: u8` with no version** (an early draft of ADR 0033). Rejected: without a version on the guarantee, a rule change could not be scoped to new contracts.
 
 ## Consequences
 
