@@ -499,6 +499,9 @@ proptest! {
         under_covered: bool,
         under_covered_at_approval: bool,
         paused: bool,
+        // Any c the program accepts (ADR 0016), and above 1.0 as a stored
+        // value from an older binary, as in `pay_claim_is_never_refused_for_coverage`.
+        coverage_ratio_bps in MIN_COVERAGE_RATIO_BPS..=20_000,
         stress_buffer in prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)],
     ) {
         let amount = 10_000 * BRL + over; // above the per-call cap, within the window
@@ -519,6 +522,7 @@ proptest! {
         }
         f.approve_claim(c).unwrap();
         let mut cfg = f.config();
+        cfg.coverage_ratio_bps = coverage_ratio_bps;
         cfg.caps.stress_buffer = stress_buffer;
         f.write_config(&cfg);
         let mut s = f.state();
