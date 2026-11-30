@@ -1,27 +1,32 @@
-# 0036 — Lean generic guarantee record and lifecycle
+# 0036 — Lean generic guarantee registry: closable records and agency books
 
-- **Status:** Proposed (2026-11-30), draft for founder review. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, in the same layout pass as ADR 0033 and ADR 0035, because per-lease accounts cannot be migrated after mainnet. Would amend ADR 0012 (its rental lifecycle fields become generic, and its document hashes become leaves of one commitment), ADR 0019 (on-chain data minimization: history moves to events), ADR 0020 (closing becomes followed by a one-way reclaim after the reinstatement window), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its pending fields become a commitment), 0033 — Segmented reserves (Proposed, #126; its layout reset uses this ADR's sizes) and 0035 — Products: guarantee types on-chain (Proposed, #130; **this ADR supersedes its decision 4 sizes, the `Leg` struct of 4a, the byte budget of 4b, rule R9 as written in 4c and the rent paragraph of 4e**; ADR 0035 keeps the product model, the claim vocabulary, the four-leg array, the `extensions` bitmask and the reserved `"extension"` seed). Builds on ADR 0031 (authority vocabulary) and 0034 — Role split hardening (Proposed, #127; destination delay, tighten-only set).
-- **Spec:** this ADR does not change [`spec.md`](../spec.md). When accepted, the implementing PR updates spec §3.1 (config fields), §3.2 (`VaultState`), §3.5 and §3.5.1 (`Guarantee`, the tombstone, the lifecycle; "never closed, TBD" is resolved), §3.6 (`ClaimFiling`), §4 (invariants), §5.2 to §5.4 (instructions), §8 (bounds), §9 and §10 (events, errors) and §14.2 (sizes, rule R9, the rent rate, the tombstone's exception to R4) together with the code.
+- **Status:** Proposed (2026-11-30, rewritten the same day after the registry design comparison), draft for founder review. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, in the same layout pass as ADR 0033 and ADR 0035, because per-lease seeds and layouts cannot change after mainnet. Would amend ADR 0012 (its rental lifecycle fields become generic, its document hashes become leaves of one commitment), ADR 0019 (on-chain data minimization: history moves to events; decision 3's removal of `AgencyExposure` is partly reversed by the agency book), ADR 0020 (closing is followed by a permissionless account close after the reinstatement window), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its pending fields move to their own account), 0033 — Segmented reserves (Proposed, #126; its layout reset uses this ADR's sizes and seeds) and 0035 — Products: guarantee types on-chain (Proposed, #130).
+- **Supersedes:** ADR 0035's **decision 4 sizes** (the `Leg` struct of 4a, the byte budget of 4b, rule R9 as written in 4c and the rent paragraph of 4e), and the **earlier draft of this ADR** (a 512-byte guarantee shrunk to a 48-byte tombstone). ADR 0035 keeps the product model, the claim vocabulary, the four-leg array, the `extensions` bitmask and the reserved `"extension"` seed (re-keyed here, decision 3). Builds on ADR 0031 (authority vocabulary) and 0034 — Role split hardening (Proposed, #127; destination delay, tighten-only set).
+- **Spec:** this ADR does not change [`spec.md`](../spec.md). When accepted, the implementing PR updates spec §3.1 (config fields), §3.2 (`VaultState`), §3.5 and §3.5.1 (`Guarantee`, its seeds, the lifecycle; "never closed, TBD" is resolved), §3.6 (`ClaimFiling`), a new section for `AgencyBook` and `PendingAdjustment`, §4 (invariants), §5.2 to §5.4 (instructions), §8 (bounds), §9 and §10 (events, errors) and §14.2 (sizes, rule R9, the rent rate) together with the code.
 
 ## Context
 
-Founder direction (2026-11-30): *"My current concern is the protocol: it needs to be leaner and generalized for other types of guarantee."* The mutav-app platform will be refactored to match later, so this ADR does not design around today's app; it lists what the platform must provide (decision 7).
+Founder direction (2026-11-30): *"My current concern is the protocol: it needs to be leaner and generalized for other types of guarantee."* The founders also ranked coverage first, split into three checks: **(a)** the reserve holds at least the required coverage, **(b)** the on-chain aggregate equals the true sum of guarantees, and **(c)** an agency can check, on its own, that every guarantee it signed is on-chain with the right cover. The mutav-app platform will be refactored to match later, so this ADR lists what the platform must provide (decision 8) instead of designing around today's app.
 
-Three things drive the decision.
+Four things drive the decision.
 
 **The record still speaks rental.** ADR 0035 makes the product the place where a guarantee type's rules live, but the per-lease account it sizes keeps ADR 0012's rental fields: `exoneration_effective_ts`, `keys_returned_ts`, `contract_cap_hash`, `landlord_mandate_hash`, and on the filing `pix_e2e_hash` and `quitacao_hash`. A commercial lease, a utility deposit or a supplier guarantee would carry fields named after a residential lease.
 
-**The record stores more than its rules read.** A field audit of the #129 worktree (`feat+adjust-cover`, HEAD `b181bbb`) grepped every instruction for reads of every field. Several fields are write-only and already carried by events (`GuaranteeRegistered`, `GuaranteeClosed`, `ClaimPaid`, `PayoutSettled`, `CoverAdjusted*`). `ClaimFiling.paid_amount` always equals `provision`, because `pay_claim` pays exactly the provision (`pay_claim.rs:105-108`, ADR 0021). The pending adjustment of ADR 0032 stores the proposed covers and a second refs hash that `CoverAdjustmentProposed` already publishes.
+**The record stores more than its rules read.** A field audit of the #129 worktree (`feat+adjust-cover`, HEAD `b181bbb`) grepped every instruction for reads of every field. Several are write-only and already carried by events. `ClaimFiling.paid_amount` always equals `provision` (`pay_claim.rs:105-108`, ADR 0021). The id, `agency_id` and `reserve_config` repeat what the seeds and the registration event already say.
 
-**Nothing is ever closed, and that is where the cost is.** `guarantee.rs` says "It is never closed" and spec §3.5 leaves closing for rent TBD. ADR 0035 sizes `Guarantee` at 768 bytes and `ClaimFiling` at 512 under R9, a padding rule written for "a per-lease account that is never closed". At the mainnet rate measured on 2026-11-30 (**5,080 lamports per byte**, SIMD-0437 step 2; rent is `(128 + data bytes) × rate`; SOL = US$70.68 = R$390.29), a 768-byte guarantee locks R$1.78. The cost study's book (100k active guarantees by about year 5, each lease replaced every 30 months, a 12-month claims tail, 0.05 filings per guarantee-year) creates **324,024 guarantees by year 10**. Kept forever at ADR 0035's sizes they lock **~R$620k**. The number grows with history, not with the active book. Every production protocol benchmarked keeps per-record accounts only while they gate money: OnRe runs about US$250M on 28 program accounts by closing each redemption request on settlement; Squads v4 lets anyone close an executed transaction account and refunds a `rent_collector` fixed on the multisig, never the caller.
+**Nothing is ever closed.** `guarantee.rs` says "It is never closed". Kept forever, the current 377-byte layout locks **~R$359k** by year 10 of the cost study's book (100k active guarantees, about 140k live in lease plus tail, **324k signed by year 10**), and ADR 0035's 768/512-byte sizes lock **~R$620k**. The number grows with history, not with the active book. Every production program benchmarked closes settled records and relies on a **monotonic counter**, not a surviving account, to keep addresses unique: Squads v4 transactions, OpenBook v2 open orders, Drift sub-accounts, and this program's own capital-request queue. None keeps a tombstone.
 
-Cost is not existential (R$1.78 is 1.2% of the R$150 activation fee), so the case is capital efficiency and a clean audited design. The window matters more than the money: the layout pass of ADR 0033 and ADR 0035 is the last moment a per-lease layout can change for free.
+**An agency cannot check its own book.** In every design that keeps per-guarantee accounts, (a) and (b) hold by construction: each instruction moves the record and `VaultState` by the same amount, atomically. (c) is where designs diverge. Listing an agency's guarantees through `getProgramAccounts` with a `memcmp` filter depends on each RPC provider: it is rate-limited, capped or silently truncated on common free tiers, and nothing on-chain tells the agency a result is incomplete. An omitted lease, or cover registered too low, makes coverage look healthier than it is; the agency is the party that can catch it.
 
-The research behind this ADR is the founders' report *Onchain data cost benchmarks* (2026-11-30) and its notes (field audit, roles and platform), the report *Guarantee account space* (2026-11-30), and the cost study *Protocol rent and book growth* (2026-11-30), all kept outside this repo.
+Cost is not existential: every studied design keeps the per-guarantee deposit under 1.2% of the R$150 activation fee (the default in mutav-app's `convex/guarantees/pricing.ts`, `DEFAULT_PRICING_TABLE.activationFeeCents: 15_000`; each product can override it). What decides is the trust model and the audit surface. The window matters: the layout pass of ADR 0033 and ADR 0035 is the last moment a per-lease layout and its seeds can change for free.
+
+Rates used throughout: rent is `(128 + data bytes) × rate` lamports, at **5,080 lamports per byte** (mainnet, measured 2026-11-30, SIMD-0437 step 2) and **696** (the planned end of SIMD-0437, not live on 2026-11-30); SOL = R$390.29.
+
+The research behind this ADR is the founders' report *Guarantee registry design options* (2026-11-30) and its notes (B layout and cost, agency coverage, pilot and option value, two gap reviews, the `AgencyBook` spike), building on *Onchain data cost benchmarks*, *Guarantee account space* and *Protocol rent and book growth* (all 2026-11-30), kept outside this repo.
 
 ## Proposed decision
 
-The principle: **live account state holds only what a rule reads while money can still move. History goes to `emit_cpi!` events. Documents go behind one salted commitment. A finished guarantee shrinks to a tombstone that keeps its id taken.**
+The principle: **live account state holds only what a rule reads while money can still move. History goes to `emit_cpi!` events. Documents go behind one salted commitment. A finished guarantee is closed in full; its address is never reused because a per-agency counter, not a surviving account, assigns it. A small per-agency book, never closed, lets each agency prove its list complete on any RPC.**
 
 ### 1. A generic record
 
@@ -32,96 +37,94 @@ No field of `Guarantee` or `ClaimFiling` names a rental concept. What a leg cove
 - `liability_end_ts: u32`: when the guarantor's liability for new debts ends. `0` = not set.
 - `end_reason: u8`: the product-defined code of the event that set it. `0` = none.
 - `flags: u8` bit 0 `RETURNED`: the guaranteed asset is back with the beneficiary. Set by any end reason the product marks as a return; never cleared. Read by `RULE_REQUIRES_RETURN` (ADR 0035), which today reads `keys_returned_ts != 0`.
-- `claims_tail_until_ts: u32`: last moment a claim may be filed, `liability_end_ts + product.claims_tail_secs`, fixed when the end is recorded.
+- **The claims tail** is derived, not stored: `claims_tail_until = liability_end_ts + product.claims_tail_secs`. Product versions are immutable (ADR 0035), so the tail of a running guarantee can never be shortened by a product change.
 
-`notify_exoneration` and `record_keys_returned` become one operator instruction, **`record_liability_end(reason, ts)`**. The product carries `end_reason_rules: [u8; 8]` (indexed by reason 1 to 7, carved from `Product._reserved` in the same pass): bit 0 `END_RETURNS_ASSET` sets `RETURNED`; bit 1 `END_BY_GUARANTOR_NOTICE` makes the effective end `now + product.guarantor_notice_secs` (the argument `ts` is ignored) and moves the guarantee to `ENDING`; any other used reason takes `ts ≤ now` and moves it to `ENDED`. A reason with no bits and not marked used is refused (`InvalidParameter`). The ADR 0012 rules carry over generically: a later end moves `liability_end_ts` only earlier, the tail is recomputed from it, a running tail is never shortened by a product or config change, and filed claims always stay payable.
+`notify_exoneration` and `record_keys_returned` become one operator instruction, **`record_liability_end(reason, ts)`**. The product carries `end_reason_rules: [u8; 8]` (indexed by reason 1 to 7, carved from `Product._reserved` in the same pass): bit 0 `END_RETURNS_ASSET` sets `RETURNED`; bit 1 `END_BY_GUARANTOR_NOTICE` makes the effective end `now + product.guarantor_notice_secs` (the argument `ts` is ignored) and moves the guarantee to `ENDING`; any other used reason takes `ts ≤ now` and moves it to `ENDED`. A reason with no bits and not marked used is refused (`InvalidParameter`). The ADR 0012 rules carry over generically: a later end moves `liability_end_ts` only earlier, a running tail is never shortened by a product or config change, and filed claims always stay payable.
 
-The rental product v1 maps: reason 1 = keys returned or unit repossessed (LI 39), bits `END_RETURNS_ASSET`; reason 2 = guarantor's exoneration notice (LI 40 X), bit `END_BY_GUARANTOR_NOTICE`, with `guarantor_notice_secs` = 120 days. ADR 0035's `exoneration_notice_secs` is renamed `guarantor_notice_secs`.
+The rental product v1 maps: reason 1 = keys returned or unit repossessed (LI 39), bit `END_RETURNS_ASSET`; reason 2 = guarantor's exoneration notice (LI 40 X), bit `END_BY_GUARANTOR_NOTICE`, with `guarantor_notice_secs` = 120 days. ADR 0035's `exoneration_notice_secs` is renamed `guarantor_notice_secs`.
 
 **Statuses.** ADR 0012's codes keep their values with generic names: `ACTIVE = 0`, `CLOSED = 1`, `ENDING = 2` (was `EXONERATING`: an end is scheduled in the future), `ENDED = 3` (was `LEASE_ENDED`: liability has ended), `EXHAUSTED = 4`.
 
 **Legs.** `legs: [Leg; 4]` with `Leg { cover: u64, paid: u64, provision: u64 }`, **24 bytes** (ADR 0035 had 32 with `pending_cover`). Meaning and claim categories come from `Product.legs[i]`. Amounts stay `u64`: a `u32` tops out at 4,294 BRS with 6 decimals.
 
-**Documents.** One salted Merkle root, `refs_root`, replaces `refs_hash` and the planned `contract_cap_hash` and `landlord_mandate_hash`. Its leaves are domain-separated, salted commitments to each document the product lists (for the rental product: the lease, the signed instrument, the cap schedule, the beneficiary's mandate). Opening one document takes a Merkle proof. A rotation (an amendment, a cover adjustment) writes a new root and emits the old one. The root stays 32 bytes: the operator chooses the document, so collision resistance matters, and a 20-byte hash gives only 80-bit collision security.
+**Documents.** One salted Merkle root, `refs_root`, replaces `refs_hash` and the planned `contract_cap_hash` and `landlord_mandate_hash`. Its leaves are domain-separated, salted commitments to each document the product lists (for the rental product: the lease, the signed instrument, the cap schedule, the beneficiary's mandate). Opening one document takes a Merkle proof. A rotation (an amendment, a cover adjustment) writes a new root and emits the old one. The root stays 32 bytes: the operator chooses the document, so collision resistance matters. `refs_root` is also the amendment's staleness guard (`expected_refs_root`), which replaces a stored amendment count.
 
 **Settlement.** One `settlement_hash` on the filing replaces `pix_e2e_hash` and the planned `landlord_mandate_hash` and `quitacao_hash` of the filing: a keyed commitment to the payment's evidence (the transfer's end-to-end id, the mandate in force, the beneficiary's receipt). Rental names stay off-chain as the product's labels.
 
-**Every current and planned field, with its generic name:**
+**Every current and planned field, with its generic name and place:**
 
 | Account | Field today or planned (ADR 0012, 0032, 0035) | Generic name and place | Why |
 |---|---|---|---|
 | `Guarantee` | `default_cover`, `exit_cover`, `default_paid`, `exit_paid`, `provision_default`, `provision_exit` | `legs[0..2].{cover, paid, provision}` | Product defines leg meaning (ADR 0035) |
-| `Guarantee` | `pending_default_cover`, `pending_exit_cover`, `pending_refs_hash` (ADR 0035: `Leg.pending_cover`) | `pending_hash` (decision 2) | Commitment; values in the event and the finalize arguments |
-| `Guarantee` | `pending_at: i64` | `pending_at: u32` | Read by finalize and cancel |
-| `Guarantee` | `refs_hash`, planned `contract_cap_hash`, `landlord_mandate_hash` | `refs_root` (leaves off-chain) | One commitment; the two planned hashes duplicated its scope |
+| `Guarantee` | `pending_default_cover`, `pending_exit_cover`, `pending_refs_hash`, `pending_at` | `PendingAdjustment` account (decision 3); `flags.PENDING_ADJ` | Lives ≤ 30 days; keeps finalize argument-free |
+| `Guarantee` | `id`, `agency_id`, `reserve_config` | **seeds** `(reserve_config, agency_key, agency_seq)`; the opaque id in `GuaranteeRegistered` | Repeats the seeds; the agency key is 16 bytes (decision 2) |
+| `Guarantee` | `refs_hash`, planned `contract_cap_hash`, `landlord_mandate_hash` | `refs_root` (leaves off-chain) | One commitment |
 | `Guarantee` | planned `exoneration_effective_ts`, `keys_returned_ts` | `liability_end_ts: u32`, `end_reason: u8`, `flags.RETURNED` | Only one end is live at a time; the reason says which |
-| `Guarantee` | planned `claims_tail_until_ts: i64` | `claims_tail_until_ts: u32` | Read by `file_claim` |
+| `Guarantee` | planned `claims_tail_until_ts` | derived from the immutable product | No stored copy needed |
 | `Guarantee` | status `EXONERATING`, `LEASE_ENDED` | `ENDING`, `ENDED` (same codes) | Generic |
-| `Guarantee` | `registered_at: i64` | event only (`GuaranteeRegistered.ts`) | No rule reads it |
-| `Guarantee` | `closed_at: i64` | `closed_at: u32` | Read by reinstatement and reclaim (decision 4) |
-| `Guarantee` | `close_reason` | `close_reason` (`RELEASED`, `VOID`) | Already generic |
-| `Guarantee` | `cover_adjusted_at`, `cover_anniversary_at` (ADR 0032) | same names, `u32` | Read by `adjust_cover`; the timing comes from the product |
-| `Guarantee` | planned `amend_guarantee` count and last hash | `amend_count: u16`; the last hash is `refs_root` | The hash was a duplicate |
+| `Guarantee` | `registered_at`, `risk_band`, planned amendment count | events only (`GuaranteeRegistered`, amendment event); `refs_root` guards amendments | No rule reads them after registration |
+| `Guarantee` | `closed_at: i64` | `closed_at: u32` | Read by reinstatement and account close |
+| `Guarantee` | — | `prev_status: u8` (new) | `reinstate_guarantee` restores it; confirm against ADR 0020 |
+| `Guarantee` | — | `live_filings: u16` (new) | Account close requires 0, so no filing's rent is stranded |
 | `ClaimFiling` | `paid_amount` | **dropped** | Always equals `provision` |
-| `ClaimFiling` | `paid_at`, `payments_account`, `settled_at` | events only (`ClaimPaid`, `PayoutSettled`) | No rule reads them |
+| `ClaimFiling` | `paid_at`, `payments_account`, `settled_at`, planned `request_complete_ts`, `debt_calc_hash` | events only | No rule reads them |
 | `ClaimFiling` | `pix_e2e_hash`, planned `landlord_mandate_hash`, `quitacao_hash` | `settlement_hash` | One keyed commitment |
-| `ClaimFiling` | planned `request_complete_ts` | event only | Disclosure of the payment term; no rule reads it |
-| `ClaimFiling` | planned `debt_calc_hash` | event only (`ClaimFiled`, and the amendment event) | Checked non-zero as an argument at filing; nothing reads it after. Nexus Mutual keeps its proof-of-loss hash in an event the same way |
 | `ClaimFiling` | `filed_at: i64`, planned `accrued_until_ts: i64` | `u32` each | `accrued_until_ts ≤ liability_end_ts` is checked at filing |
-| `ClaimFiling` | planned `category`, `flags` | same names | Generic codes (ADR 0035) |
 | `Product` (ADR 0035) | `exoneration_notice_secs` | `guarantor_notice_secs` | Generic |
 | `Product` (ADR 0035) | `RULE_REQUIRES_RETURN` reads `keys_returned_ts` | reads `Guarantee.flags.RETURNED` | Generic |
 
-### 2. What stays in live state
+**Events must be complete.** Because history leaves the accounts, every event must carry what the account no longer does. Every mutation emits a full-state event, `GuaranteeState { reserve, agency_key, agency_seq, record_bytes, state_hash, mutation_seq }`, alongside the existing delta events; `GuaranteeClosed` gains `from_status`; the liability-end event carries `liability_end_ts`, `end_reason` and the derived tail; the account close emits `GuaranteeFinalized` with the final state and `final_state_hash`. Every event after registration carries `(reserve, agency_key, agency_seq)`, and `GuaranteeRegistered` maps that pair to the opaque id.
 
-**Live** (a rule reads it while money can still move): the legs; `open_claims`; `status`, `close_reason`, `end_reason`, `flags`; `liability_end_ts`, `claims_tail_until_ts`, `closed_at`, `cover_anniversary_at`, `cover_adjusted_at`, `pending_at`; `pending_hash`; `refs_root`; `product_id`, `product_version`, `risk_band`, `extensions`, `amend_count`; `id` and `agency_id`; `reserve_config`.
+### 2. Addressing: per-agency sequence, never reused
 
-- **`u32` times** are safe through 2106. Every write is a checked `u32::try_from(now)`; the program's clock never needs `i64` for these.
-- **`agency_id`** is read by no rule today. It stays for per-agency transparency (a `memcmp` filter) and because a per-agency limit would need it back.
-- **`reserve_config`** is already bound by the seeds `["guarantee", reserve_config, id]`. It stays for ADR 0033's `has_one` defence in depth and indexing.
-- **`risk_band`** is checked once, at registration; one byte is not worth an event-only exception.
-
-**The pending adjustment as a commitment (ADR 0032).** `adjust_cover(covers: [u64; 4], new_refs_root)` checks the proposal exactly as today, then stores
+A guarantee lives at
 
 ```text
-pending_hash = sha256("mutav:pending-adjustment:v1" ‖ guarantee pubkey ‖ pending_at ‖ covers[0..4] LE ‖ new_refs_root)
-pending_at   = now
+["guarantee", reserve_config, agency_key, agency_seq_u32_le]
 ```
 
-and emits `CoverAdjustmentProposed` with the values. `finalize_cover_adjustment(covers, new_refs_root)` recomputes the hash from its arguments and refuses a mismatch (`PendingMismatch`, a new error), then applies the covers and rotates `refs_root`, emitting `CoverAdjusted` with `old_refs_root`. `cancel` and `close_guarantee` clear both fields, as #129 clears the four it has today. The guarantee key and `pending_at` in the preimage stop a proposal being replayed on another guarantee or after a cancel. The platform keeps the proposed values to pass at finalize (decision 7); anyone can also read them from the event.
+- **`agency_key: [u8; 16]`** is a **static random opaque key** per agency (K0), generated by the platform and mapped to the agency off-chain. It is the same key in the phase-1 bridge leaf, the book seed and the guarantee seed (decision 9). It is never derived from the agency's tax id or name, and it is never reassigned.
+- **`agency_seq: u32`** is assigned by the agency's book: `register_guarantee` requires `agency_seq == book.next_agency_seq` (`AgencySeqMismatch`) and increments it. The counter is monotonic and never reset, so **an address is never reused** and a closed guarantee needs no tombstone. A retried or malicious registration with a used seq is refused by the check, and one with the next seq is simply the next guarantee. The book's `next_agency_seq` is a `u64` in the spike; whether it narrows to `u32` to match the seed is a tech-lead item (decision 11).
+- **Trade.** On-chain uniqueness of the opaque lease id is gone: the program no longer refuses a second registration of the same lease id, because the id is no longer the address. The platform keeps the id → `(agency_key, agency_seq)` map unique, and the agency's own count catches a duplicate (decision 5). Whether that is worth about R$65k of tombstones by year 10 is decision **D1**.
+- **Registration is serialised per agency.** The SDK predicts the next seq from the book; a concurrent registration for the same agency fails with `AgencySeqMismatch` and is retried. Different agencies do not contend.
 
-**Events only:** `registered_at`, `paid_at`, `settled_at`, `payments_account`, `request_complete_ts`, `debt_calc_hash`, `old_refs_root`, and every per-step amount. **Dropped as duplicates:** `ClaimFiling.paid_amount` (equals `provision`) and any field that only repeats a seed: the tombstone keeps no `id`, because its address is the id. `ClaimFiling.notice_ref_hash` and `guarantee` stay while the filing lives: they make it self-describing and are the indexers' `memcmp` keys.
+### 3. Accounts and sizes
 
-**Events must be complete.** Because history leaves the accounts, every event must carry what the account no longer does. The implementing PR adds `from_status` to `GuaranteeClosed` (ADR 0012 already planned it), `liability_end_ts`, `end_reason` and `claims_tail_until_ts` to the liability-end event, and the full final state to the close events of decision 4.
+Offsets include the 8-byte discriminator.
 
-### 3. Lean sizes
+**`Guarantee`: 192 bytes, fully closable.** 173 live, 19 reserved.
 
-**`Guarantee`: 512 bytes** (the report's Lean-A at a third of headroom). Offsets include the 8-byte discriminator.
+| Offset | Field | Type | Bytes | Read by |
+|---|---|---|---|---|
+| 0 | discriminator | | 8 | Anchor type check |
+| 8 | `version`, `bump` | `u8` × 2 | 2 | version guard (R1b); seeds |
+| 10 | `status` | `u8` | 1 | file, close, adjust, finalize, reinstate, account close |
+| 11 | `prev_status` | `u8` | 1 | `reinstate_guarantee` |
+| 12 | `close_reason` | `u8` | 1 | self-description (`RELEASED`, `VOID`) |
+| 13 | `end_reason` | `u8` | 1 | `record_liability_end`; product end-reason rules |
+| 14 | `flags` | `u8` | 1 | bit 0 `RETURNED` → file; bit 1 `PENDING_ADJ` → close, account close |
+| 15 | `open_claims` | `u16` | 2 | file, pay, close, adjust |
+| 17 | `live_filings` | `u16` | 2 | account close requires 0; `file_claim` +1, `close_claim_filing` −1 |
+| 19 | `product_id`, `product_version` | `u16` × 2 | 4 | `Product` seeds; the tail is derived from the product |
+| 23 | `extensions` | `u16` | 2 | account close requires 0 |
+| 25 | `agency_seq` | `u32` | 4 | its own seed; events. Constraints re-derive the address from the instruction arguments |
+| 29 | `legs` | `[Leg; 4]`, 24 each | 96 | file, pay, close, adjust, finalize |
+| 125 | `refs_root` | `[u8; 32]` | 32 | finalize rotation; amendment guard; agency check of the cover |
+| 157 | `liability_end_ts` | `u32` | 4 | file (accrual, tail), close |
+| 161 | `closed_at` | `u32` | 4 | reinstate window; account close after `close_delay_secs` |
+| 165 | `cover_anniversary_at` | `u32` | 4 | adjustment window |
+| 169 | `cover_adjusted_at` | `u32` | 4 | adjustment window |
+| 173 | `_reserved` | `[u8; 19]` | 19 | the last byte is earmarked `payer_slot` (decision 6) |
+| | **Total** | | **192** | |
+
+The agency key lives only in the seeds; storing it as well (224 bytes) would buy a `memcmp` filter the book makes unnecessary. `u32` times are safe through 2106; every write is a checked `u32::try_from(now)`.
+
+**`ClaimFiling`: 160 bytes, closable.** Seeds `["claim", reserve_config, agency_key, agency_seq_le, notice_ref_hash]`.
 
 | Offset | Field | Type | Bytes |
 |---|---|---|---|
 | 0 | discriminator | | 8 |
-| 8 | `version`, `bump` | `u8`, `u8` | 2 |
-| 10 | `status`, `close_reason`, `end_reason`, `flags`, `risk_band` | `u8` × 5 | 5 |
-| 15 | `open_claims`, `product_id`, `product_version`, `extensions`, `amend_count` | `u16` × 5 | 10 |
-| 25 | `id` | `[u8; 32]` | 32 |
-| 57 | `agency_id` | `[u8; 32]` | 32 |
-| 89 | `reserve_config` | `Pubkey` | 32 |
-| 121 | `refs_root` | `[u8; 32]` | 32 |
-| 153 | `pending_hash` | `[u8; 32]` | 32 |
-| 185 | `legs` | `[Leg; 4]`, 24 each | 96 |
-| 281 | `liability_end_ts`, `claims_tail_until_ts`, `closed_at`, `cover_anniversary_at`, `cover_adjusted_at`, `pending_at` | `u32` × 6 | 24 |
-| 305 | `_reserved` | `[u8; 207]` | 207 |
-| | **Total** | | **512** |
-
-305 bytes are live; 207 (40%) are free. After the one carve named today, a 32-byte per-guarantee index allowance, **175 bytes (34%) stay free**. ADR 0012's lifecycle and the amendment count are named fields here, not carves.
-
-**`ClaimFiling`: 224 bytes**, closable.
-
-| Offset | Field | Type | Bytes |
-|---|---|---|---|
-| 0 | discriminator | | 8 |
-| 8 | `version`, `bump` | `u8`, `u8` | 2 |
+| 8 | `version`, `bump` | `u8` × 2 | 2 |
 | 10 | `leg`, `category`, `status`, `flags` | `u8` × 4 | 4 |
 | 14 | `revision` | `u16` | 2 |
 | 16 | `provision` | `u64` | 8 |
@@ -130,186 +133,304 @@ and emits `CoverAdjustmentProposed` with the values. `finalize_cover_adjustment(
 | 40 | `guarantee` | `Pubkey` | 32 |
 | 72 | `notice_ref_hash` | `[u8; 32]` | 32 |
 | 104 | `settlement_hash` | `[u8; 32]` | 32 |
-| 136 | `_reserved` | `[u8; 88]` | 88 |
-| | **Total** | | **224** |
+| 136 | `_reserved` | `[u8; 24]` | 24 |
+| | **Total** | | **160** |
 
-136 bytes live, 88 (39%) free. `approved_amount` stays a `u64` because ADR 0021's approval check is audited; replacing it with a `flags` bit `APPROVED` (bound by `revision`, as today) would free 8 more bytes and is left to the founders.
+`approved_amount` stays a `u64` because ADR 0021's approval check is audited. `settlement_hash` is a candidate for event-only (−32 bytes); left to the layout pass.
 
-**`GuaranteeTombstone`: 48 bytes** (decision 4).
+**`PendingAdjustment`: 110 bytes, transient** (≤ 30 days). Seeds `["pending", guarantee]`.
 
 | Offset | Field | Type | Bytes |
 |---|---|---|---|
-| 0 | discriminator (its own) | | 8 |
-| 8 | `version`, `bump` | `u8`, `u8` | 2 |
-| 10 | `status` (the final status, `CLOSED`), `close_reason` | `u8` × 2 | 2 |
-| 12 | `closed_at` | `u32` | 4 |
-| 16 | `final_state_hash` | `[u8; 32]` | 32 |
-| | **Total** | | **48** |
+| 0 | discriminator | | 8 |
+| 8 | `version`, `bump` | `u8` × 2 | 2 |
+| 10 | `covers` | `[u64; 4]` | 32 |
+| 42 | `refs_root` | `[u8; 32]` | 32 |
+| 74 | `pending_at` | `u32` | 4 |
+| 78 | `payer` | `Pubkey` | 32 |
+| | **Total** | | **110** |
 
-The tombstone has no `_reserved`: it is final and never carved, an explicit exception to R4. `version` still lets a migration recognise it.
+`adjust_cover` creates it (`init`, so "one pending at a time" is account existence) and sets `flags.PENDING_ADJ`. `finalize_cover_adjustment` stays **permissionless and argument-free**: it reads the values from this account, runs today's audited `check_step` against the state at finalize, applies the covers, rotates `refs_root` (the event carries the old one) and closes the account to its recorded `payer`. `cancel_cover_adjustment` and `close_guarantee` close it too (`close_guarantee` takes it as an optional account, required when `PENDING_ADJ` is set). A per-record payer is right here, unlike on the guarantee: the account lives days, so refunds cannot chase a rotated key, and it can close while reclaim is off. Rent R$0.47 at 5,080, at most once a year per guarantee.
+
+**`AgencyBook`: 256 bytes, one per agency per reserve, never closed.** Seeds `["book", reserve_config, agency_key]`. The seed `"book"` is not prefixed by the retired `"agency"` seed and is added to the retired-seed guard test.
+
+| Offset | Field | Type | Bytes | Meaning |
+|---|---|---|---|---|
+| 0 | discriminator | | 8 | |
+| 8 | `version`, `bump` | `u8` × 2 | 2 | version guard; stored bump |
+| 10 | `agency_key` | `[u8; 16]` | 16 | the static opaque key |
+| 26 | `guarantee_count` | `u32` | 4 | `ACTIVE` guarantees: +1 on register and reinstate, −1 on close |
+| 30 | `next_agency_seq` | `u64` | 8 | seed of the next guarantee; monotonic, never reset |
+| 38 | `remaining_cover_sum` | `u64` | 8 | the same delta as `VaultState.remaining_cover_total`, in the same instruction |
+| 46 | `provisions_sum` | `u64` | 8 | the same delta as `VaultState.provisions` |
+| 54 | `_reserved` | `[u8; 202]` | 202 | R9 floor for a never-closed account (room for `opened_at`, a per-leg split, `closed_count`) |
+| | **Total** | | **256** | |
+
+**`VaultState`** (per reserve under ADR 0033) gains 60 bytes from its padding (about 108 spare): `books_opened: u32`, `guarantees_created: u64`, `closed_history_root: [u8; 32]`, `closed_history_count: u64`, `mutation_seq: u64`.
 
 **Rule R9, as this ADR amends it** (replacing ADR 0035 decision 4c):
 
-> **R9. Padding floor.** A per-record account that is **never shrunk or closed** keeps at least 256 bytes **and** at least one third of its size in `_reserved` after every carve planned by an Accepted or Proposed ADR. A per-record account that is **closed or shrunk to a tombstone** at the end of its life (`Guarantee`, `ClaimFiling`) keeps at least one third. A singleton keeps at least 128 bytes (it can be reallocated). A final account (`GuaranteeTombstone`) has none. A design that breaks the floor needs an ADR that either moves data to an extension account or accepts the shortfall.
+> **R9. Headroom.** A per-record account that is **closed at the end of its life** (`Guarantee`, `ClaimFiling`) keeps **at least 16 bytes reserved, and its size is rounded up to a multiple of 32**. Growth beyond that goes to an extension PDA (`["extension", reserve_config, agency_key, agency_seq_le, k]`, flagged in `extensions`) or to a new `version` read alongside the old one until old records drain. A **transient** account (lifetime ≤ 30 days: `PendingAdjustment`) keeps none. A **never-closed** account (`AgencyBook`, `IncomeReceipt`) keeps at least 256 bytes and one third; a singleton keeps at least 128 bytes (it can be reallocated). A design that breaks the rule needs an ADR.
 
-The 256-byte floor was what set ADR 0035's sizes, not the fields. An account that lives about 42 months (lease plus tail) and is then shrunk does not need the floor a forever-account needs. `IncomeReceipt` and the other never-shrunk accounts keep it. `padding_holds_every_planned_carve` asserts the rule per class; `sizes_are_pinned` pins `GUARANTEE_SIZE == 512`, `CLAIM_FILING_SIZE == 224`, `GUARANTEE_TOMBSTONE_SIZE == 48`, and the layout tests pin `size_of::<Leg>() == 24` and every offset above.
+The 256-byte floor exists because a forever account cannot be migrated. A closable record drains within one lease cycle (about 43 months: a 30-month lease, a 12-month tail, a 1-month delay), so a layout change is a `version` bump plus a dual read, never a bulk migration. New semantics go in a new `product_version`; cold data goes in extensions; the legs are already at the generic maximum of four. Keeping one third instead would make the guarantee 264 bytes, +R$0.14 of deposit and about +R$20k of float at year 10; the argument against it is leanness, not cost (D4). `sizes_are_pinned` pins `GUARANTEE_SIZE == 192`, `CLAIM_FILING_SIZE == 160`, `PENDING_ADJUSTMENT_SIZE == 110`, `AGENCY_BOOK_SIZE == 256`; the layout tests pin `size_of::<Leg>() == 24` and every offset above.
 
-**Rent at 5,080 lamports per byte:**
+### 4. The agency book and its writers
 
-| Account | Bytes | Lamports | R$ | US$ |
-|---|---|---|---|---|
-| `Guarantee`, ADR 0035 | 768 | 4,551,680 | 1.78 | 0.32 |
-| **`Guarantee`, this ADR** | **512** | **3,251,200** | **1.27** | 0.23 |
-| `ClaimFiling`, ADR 0035 | 512 | 3,251,200 | 1.27 | 0.23 |
-| **`ClaimFiling`, this ADR** | **224** | **1,788,160** | **0.70** | 0.13 |
-| **`GuaranteeTombstone`** | **48** | **894,080** | **0.35** | 0.06 |
+**Opening.** Only the operator-only `open_agency_book(agency_key)` creates a book (explicit `init`; `books_opened += 1`). It is **not** created with `init_if_needed`, which ADR 0019 removed from this program.
 
-Shrinking a 512-byte guarantee to its tombstone refunds 2,357,120 lamports (R$0.92); closing a filing refunds all of its R$0.70.
+**Writers.** Six instructions write the book **in the same instruction, by the same amount, as `VaultState`**:
 
-### 4. Lifecycle: close, tombstone, events
+| # | Instruction | Book update | Errors |
+|---|---|---|---|
+| 1 | `register_guarantee(agency_key, agency_seq, …)` | `require!(agency_seq == next_agency_seq)`; `next_agency_seq += 1`; `guarantee_count += 1`; `remaining_cover_sum += cover`; `VaultState.guarantees_created += 1` | `AgencySeqMismatch`, `ConstraintSeeds`, `AccountNotInitialized`, `MathOverflow` |
+| 2 | `finalize_cover_adjustment(agency_key, agency_seq)` (**permissionless**) | `remaining_cover_sum += delta` | `ConstraintSeeds`, `MathOverflow` |
+| 3 | `file_claim(agency_key, agency_seq, …)` | `provisions_sum += amount` | same |
+| 4 | `pay_claim(agency_key, agency_seq, …)` | `provisions_sum −= released`; `remaining_cover_sum −= amount` | same |
+| 5 | `close_guarantee(agency_key, agency_seq, reason)` | `remaining_cover_sum −= released`; `guarantee_count −= 1` | same |
+| 6 | `reinstate_guarantee` (ADR 0020, later) | `remaining_cover_sum += restored`; `guarantee_count += 1` | same |
+
+Each writer carries one seeds constraint `["book", reserve_config, agency_key]` with the stored bump, one version guard, and 1 to 3 checked-arithmetic lines mirroring the `VaultState` lines next to them. **Not writers:** `adjust_cover` (propose) and `cancel_cover_adjustment` move no cover; `settle_payout` and `approve_claim` change no amounts; `close_guarantee_account` and `close_claim_filing` reclaim records already at zero.
+
+**The invariant.** For every reserve: **Σ books.`remaining_cover_sum` = `VaultState.remaining_cover_total`**, **Σ books.`provisions_sum` = `VaultState.provisions`**, **Σ books.`next_agency_seq` = `VaultState.guarantees_created`**, and the number of books = `books_opened`. It is enforced by construction and by property test, not at runtime.
+
+**The riskiest constraint: the book and the guarantee are derived from the same `agency_key`.** Under these seeds a wrong book means a different `agency_key`, which derives a different guarantee address, which does not exist or belongs to that other agency. Another agency's book can be passed **only if a context derives the two PDAs from different expressions**. That is the one review item per context, mechanical and grep-checkable ("both seeds use the same `agency_key` expression"), with one negative test per writer. It matters most in the **permissionless `finalize_cover_adjustment`**, where an attacker chooses every account and only the seeds stand between them and another agency's book.
+
+**How a missed writer fails.** It drifts silently. A `pay_claim` that forgets the book leaves it too high, and nothing on-chain notices; only the property test or the agency's check catches it. A drift that leaves it too low makes a later `checked_sub` underflow and refuses a close: a liveness bug, not a loss of funds. The release gate is the extended property test over all six writers (decision 10).
+
+**What the book must never do.** No instruction closes a book, and an `agency_key` is never reassigned: a re-opened book would restart at seq 0 and re-open used guarantee addresses. The book's rent (R$0.76 per agency per reserve at 5,080) is sunk by design. Moving a portfolio between agencies means close and re-register; a `reassign` instruction that never resets a seq is possible later (G8).
+
+### 5. Agency verification, without an indexer
+
+This is founder check **(c)**. An agency runs it with only `getAccountInfo` and `getMultipleAccounts` (100 keys per call), which every free RPC tier and the public endpoint serve; no `getProgramAccounts`, no indexer, no trust in the RPC or the operator:
+
+```text
+book  = getAccountInfo(PDA("book", reserve, my_agency_key))
+addrs = [PDA("guarantee", reserve, my_agency_key, s) for s in 0 .. book.next_agency_seq]
+accts = getMultipleAccounts(addrs) in chunks of 100            # ~30 calls for 3,000 guarantees
+ACTIVE = accounts that exist with status ACTIVE
+assert |ACTIVE|                  == book.guarantee_count        # an RPC that drops an account is caught
+assert Σ remaining_cover(ACTIVE) == book.remaining_cover_sum
+assert Σ provisions(ACTIVE)      == book.provisions_sum
+assert book.next_agency_seq      == my own count of signed guarantees   # omission or misfiling is caught
+for each ACTIVE: open refs_root with my salt → the cover matches my signed contract
+missing seqs = closed and reclaimed → GuaranteeFinalized event + closed_history_root
+```
+
+**Third parties close the loop:** (a) read `VaultState` and the reserve token account; (b) list books by discriminator, check the count equals `books_opened`, then check the Σ invariant of decision 4. A full public audit at year 10 is about 1,400 `getMultipleAccounts` calls, roughly 6 minutes on the public endpoint. An early close by the operator shows as a `guarantee_count` drop, inside ADR 0020's 30-day reinstatement window.
+
+**What no design prevents.** No data structure stops the operator from omitting a lease, under-registering cover or closing early. This design makes each of those **detectable by the agency, immediately, on its own**. The SDK ships the verifier; onboarding an agency includes running it.
+
+### 6. Lifecycle and rent
 
 ```text
 ACTIVE ── record_liability_end ──▶ ENDING | ENDED ── tail runs out, close_guarantee(RELEASED) ──▶ CLOSED
 ACTIVE ── close_guarantee(VOID) ──▶ CLOSED          EXHAUSTED ── close_guarantee(RELEASED) ──▶ CLOSED
-CLOSED ── reinstate_guarantee, while now − closed_at ≤ max_reinstate_age ──▶ previous status
-CLOSED ── tombstone_guarantee (anyone), once now − closed_at > close_delay_secs ──▶ GuaranteeTombstone (one-way)
+CLOSED ── reinstate_guarantee, while now − closed_at ≤ max_reinstate_age ──▶ prev_status
+CLOSED, now − closed_at > close_delay_secs ──▶
+    close_claim_filing × n   (anyone; filing SETTLED, or PAID and past settle_grace)   live_filings −= 1
+    close_guarantee_account  (anyone; live_filings == 0, !PENDING_ADJ, extensions == 0, reclaim enabled)
 ```
 
-**Tombstone (`tombstone_guarantee`, permissionless).** Anyone may shrink a guarantee when every condition below holds on-chain. The caller earns nothing.
+**`close_guarantee_account` (permissionless).** Anyone may close a guarantee when every condition holds on-chain; the caller earns nothing. `status == CLOSED` (so `open_claims == 0` and the tail has run out), `live_filings == 0`, `PENDING_ADJ` clear, `extensions == 0`, `now − closed_at > close_delay_secs` with `close_delay_secs ≥ max_reinstate_age` (so nothing that can still be reinstated is closed), `rent_collector` set, and reclaim enabled (`close_delay_secs != 0` and the reclaim bit of `disabled_ops` clear). It computes `final_state_hash` (the frozen `state_hash` of decision 9 over the final record), emits `GuaranteeFinalized` with the whole final state, folds the hash into the history root and does a plain Anchor `close` to `rent_collector`. No realloc, no second discriminator. The guarantee and its 0 to 2 filings fit in one transaction.
 
-- `status == CLOSED` (so `open_claims == 0` and the tail, when there was one, has run out: `close_guarantee` already requires both);
-- `pending_at == 0`;
-- `now − closed_at > close_delay_secs`, with `close_delay_secs ≥ max_reinstate_age`, so no guarantee that can still be reinstated is ever shrunk;
-- reclaim is enabled: `close_delay_secs != 0` (zero is off, R3) and the reclaim bit of `disabled_ops` is clear.
+**`close_claim_filing` (permissionless).** Anyone may close a filing, refunding all its rent to `rent_collector`, when its guarantee is `CLOSED` with `now − closed_at > close_delay_secs`, and the filing is `SETTLED` (or `WITHDRAWN`, once that status ships), or `PAID` with `now − closed_at > close_delay_secs + settle_grace_secs`. A `FILED` filing is never closable. A late settlement is recorded by the event-only operator instruction `record_late_settlement(agency_key, agency_seq, notice_ref_hash, settlement_hash)`, which moves no money and writes no state. Filings close before their guarantee (`live_filings` enforces it), so while the guarantee account exists the filing PDA cannot be recreated by a replayed notice: `file_claim` needs a live guarantee in a filing status. After the guarantee is closed, its address can never hold a guarantee again (decision 2), so no filing can be created under it.
 
-The instruction computes `final_state_hash = sha256("mutav:guarantee-final:v1" ‖ guarantee pubkey ‖ the account's full data)`, emits **`GuaranteeTombstoned`** with the whole decoded final state and the hash, folds the hash into the history root (below), writes the tombstone's discriminator and fields, reallocates the account down to 48 bytes and moves the excess lamports to `rent_collector`. It is **one-way**: no instruction reads a tombstone as a `Guarantee` (the discriminator differs), so it can never be reinstated, filed against or adjusted. The PDA stays occupied, so `register_guarantee` with the same id still fails at account creation and a retried or malicious registration cannot recreate a finished guarantee.
-
-**Claim filings (`close_claim_filing`, permissionless).** Anyone may close a filing, refunding all of its rent to `rent_collector`, when its guarantee (passed and checked by the filing's seeds) is either a tombstone, or a `Guarantee` with `status == CLOSED` and `now − closed_at > close_delay_secs`, and:
-
-- the filing is `SETTLED` (or `WITHDRAWN`, once that status ships); or
-- the filing is `PAID` and `now − closed_at > close_delay_secs + settle_grace_secs`. A settlement that arrives later is recorded by the event-only operator instruction `record_late_settlement(guarantee_id, notice_ref_hash, settlement_hash)`, which requires the filing PDA to be empty and the guarantee closed or tombstoned, and emits `PayoutSettled` with a `late` marker. It moves no money and writes no state.
-- A `FILED` filing is never closable (a closed guarantee has none).
-
-This is safe against notice replay because the guarantee's PDA outlives its filings: `file_claim` needs a live `Guarantee` in a filing status, which neither a closed one past its reinstatement window nor a tombstone is. Settle-grace is measured from `closed_at`, so `paid_at` stays event-only. The filing emits **`ClaimFilingClosed`** with its final state and `final_state_hash`.
-
-**History root.** `VaultState` (per reserve under ADR 0033, at `["state", reserve_config]`) gains `closed_history_root: [u8; 32]` and `closed_history_count: u64`, carved from its padding (40 of 108 spare bytes). Every tombstone and every filing close does
+**History root.** Every guarantee close and filing close does
 
 ```text
 closed_history_root = sha256("mutav:closed-history:v1" ‖ closed_history_root ‖ account pubkey ‖ final_state_hash)
 closed_history_count += 1
 ```
 
-so anyone holding an archive of the close events can prove it is complete and unaltered against two on-chain values. Coverage and solvency never need an archived record: `close_guarantee` already releases the guarantee's remaining cover from `remaining_cover_total`, and paid totals stay in `VaultState`.
+so anyone holding an archive of the close events can prove it complete and unaltered. With the dense per-agency index, **closed guarantees + live guarantees = `guarantees_created`**: a reader can prove it has seen every guarantee ever created. Coverage never needs an archived record: `close_guarantee` has already released the remaining cover from `VaultState` and the book.
 
-**Gate on enabling reclaim.** Reclaim ships **off** (`close_delay_secs = 0`). The protocol admin may set a non-zero delay only after a property test passes that **replays the events and rebuilds every per-record account's state** (each `Guarantee` and `ClaimFiling` field, and the history root), and after the platform's event indexer and reader switch of decision 7 are live. The deployment record names the test run.
+**Gate on enabling reclaim.** Reclaim ships **off** (`close_delay_secs = 0`). The protocol admin may set a non-zero delay only after a property test passes that **replays the events and rebuilds every per-record account's state** (each `Guarantee` and `ClaimFiling` field, each book, and the history root), and after the platform's event indexer and reader switch (decision 8) are live. The deployment record names the test run. The gate matters more here than in the tombstone draft: after a close there is no on-chain remnant at all.
 
-### 5. Rent: who pays, who gets it back
+**Rent: who pays, who gets it back.**
 
-- **Funding.** A dedicated **rent-payer wallet** signs as `payer` on `register_guarantee` and `file_claim` (the program already takes `payer` as a signer separate from `operator`, `register_guarantee.rs:46-61`). It is a hot wallet funded by the platform treasury and holds only SOL. The program refuses `payer == operator` (`InvalidParameter`), so the SOL float never sits on the claims key. The cost is absorbed in the activation fee, not billed as a line.
-- **Refunds.** Every lamport released by `tombstone_guarantee`, `close_claim_filing` and `withdraw_excess_rent` goes to **`rent_collector`**, a cold MUTAV treasury address stored on the config (`ProtocolConfig` under ADR 0033; `VaultConfig` until then). Only the protocol admin changes it, as a new destination kind behind ADR 0034's destination delay and veto. Zero means unset, and every reclaim instruction refuses while it is unset. **The caller gets nothing** (the Squads v4 model), so a crank can be neither monetised nor redirected. A config-level collector costs no bytes per record; a per-record `rent_payer` (32 bytes) would be needed only if a separately owned operator company funded its own rent, and is not built.
-- **Excess rent.** A permissionless **`withdraw_excess_rent(account)`** moves any lamports above `Rent::minimum_balance(data_len)` from a program-owned `Guarantee`, `GuaranteeTombstone`, `ClaimFiling`, `IncomeReceipt` or singleton to `rent_collector`, identified by discriminator and owner. A program-owned PDA can release lamports only through its own program's instruction, so without this the excess of every account created at today's rate stays locked if the rate falls (SIMD-0437 steps 3 to 5: 2,575 → 1,322 → 696). At 696 a 512-byte guarantee needs 445,440 lamports, so each one created today could return **2,805,760 lamports (R$1.10)**.
-- **Figures** for the cost study's 100k-active book at year 10 (324,024 guarantees ever created):
+- **Funding.** A dedicated **rent-payer wallet** signs as `payer` on `register_guarantee`, `file_claim`, `adjust_cover` and `open_agency_book`. It is a KMS-held hot wallet funded from the activation fee, holding only SOL. The program refuses `payer == operator` (`InvalidParameter`), so the SOL float never sits on the claims key. Agencies have no Solana wallets (onboarding is Auth0), so they never fund rent.
+- **Refunds.** Every lamport released by `close_guarantee_account`, `close_claim_filing` and `withdraw_excess_rent` goes to **`rent_collector`**, a cold MUTAV treasury address on the config (`ProtocolConfig` under ADR 0033; `VaultConfig` until then). Only the protocol admin changes it, as a new destination kind behind ADR 0034's destination delay and veto. Zero means unset, and every reclaim instruction refuses while it is unset (the Squads `RentReclamationDisabled` pattern). **The caller gets nothing**, so a crank can be neither monetised nor redirected. Config-level costs 0 bytes per record. If a separately owned operator company ever funds its own rent in a shared reserve, the earmarked last reserved byte becomes a 1-byte `payer_slot` indexing `rent_collectors[n]`; records created before read 0, the protocol collector, so nothing is migrated.
+- **Excess rent.** A permissionless **`withdraw_excess_rent(account)`** moves any lamports above `Rent::minimum_balance(data_len)` from a program-owned `AgencyBook`, `IncomeReceipt`, singleton, or a live `Guarantee` or `ClaimFiling` to `rent_collector`, identified by discriminator and owner. A program-owned PDA can release lamports only through its own program, so without it the excess of accounts created at today's rate stays locked if SIMD-0437's later steps land (2,575 → 1,322 → 696). Under B a closable record returns everything at close anyway, so the instruction matters most for the books and singletons.
 
-| Scenario | At 5,080 | At 696 |
+### 7. Cost
+
+**Per guarantee, against the R$150 activation fee** (the deposit is paid from the guarantee's own fee and comes back to MUTAV at close):
+
+| Account | Bytes | At 5,080 | % of fee | Refunded | At 696 |
+|---|---|---|---|---|---|
+| **`Guarantee`** | **192** | **R$0.63** | **0.42%** | **all, at close** | R$0.09 |
+| `ClaimFiling` (0.125 per lifecycle) | 160 | R$0.57 | 0.38% per claim | all, at close | R$0.08 |
+| `PendingAdjustment` (≤ 30 days) | 110 | R$0.47 | — | all, at finalize or cancel | R$0.06 |
+| **`AgencyBook`** | **256** | **R$0.76 per agency** | ≈0.10% at the pilot (19 agencies, 97 guarantees); ≈0.002% at scale | never (sunk by design) | R$0.10 |
+
+Holding the refundable guarantee deposit for its ~43-month life costs about **0.15% of the fee** at an illustrative 10% cost of capital; **nothing per guarantee is sunk**. The fee covers the deposit about 240 times over. At a R$75 fee, every percentage doubles.
+
+**The cost study's 100k-active book** (about 140k live, 324k signed by year 10, 2,000 agencies):
+
+| Layout | Year 10 at 5,080 | Year 10 at 696 |
 |---|---|---|
-| ADR 0035 sizes (768 + 512), never closed | **~R$620k** (≈1,588 SOL) | ~R$85k |
-| This ADR: 512-byte guarantee, 224-byte closable filing, 48-byte tombstone | **~R$247k** | **~R$34k** |
+| Current (377 bytes, never closed) | **~R$359k** | ~R$49k |
+| ADR 0035 draft (768/512, never closed) | ~R$620k | ~R$85k |
+| Earlier draft of this ADR (512 → 48-byte tombstone) | ~R$250k (≈R$65k of it tombstones, growing ≈R$13k a year) | ~R$34k |
+| **This ADR (192-byte closable record + 256-byte books)** | **~R$98k**, flat once the book is steady | **~R$13.5k** |
 
-About R$66k of the R$247k is the ~187k tombstones: the price of keeping every old id taken on-chain. The reclaim delay adds a few weeks of live accounts that these figures ignore.
+The year-10 figure tracks the **live** book, not history. The SIMD-0437 rent cut to 696 lamports per byte makes it **~7× lower**. Every SOL figure moves with the SOL price; the rent rate is read from `Rent`, never hard-coded.
 
-### 6. No compression for active guarantees
-
-Active guarantees stay regular, uncompressed Anchor PDAs.
-
-- **Liveness on the claims path.** Every write to ZK-compressed state needs a fresh validity proof from an indexer or prover. `pay_claim` would depend on that service being up, a liveness risk on the one path the coverage gate must never block.
-- **Compute.** 200k to 400k compute units per write, and same-slot updates to one record fail.
-- **Coverage must be enforced on-chain.** Remaining cover per leg and open claims are read by `file_claim`, `pay_claim` and `close_guarantee`; they cannot live behind a proof the program cannot check without a CPI.
-- **No privacy gain.** Compression removes nothing from the ledger.
-- **Roadmap risk.** Helius, which acquired Light in 2026, itself advises keeping hot state in regular accounts. SPL concurrent Merkle trees cost about 0.34 SOL up front, are not refundable per leaf, and the program's last audit is from December 2022.
-
-**Revisit** compressed archiving of tombstones only at scale: if tombstones ever pass about 1M and rent has not fallen. At 696 lamports per byte a tombstone costs about R$0.05.
-
-### 7. Responsibility matrix
+### 8. Responsibility matrix
 
 Roles follow ADR 0020, ADR 0031 and ADR 0034: the protocol admin is slow and time-locked and sets ceilings; the operator records contract facts, fast and reversible; the pauser and guardians may only tighten; anyone acts where every condition is on-chain.
 
 | Duty | Owner | Mechanism |
 |---|---|---|
-| Claims tail length | Protocol admin, through the product (ADR 0035) | Fixed at registration by the product version; ≤ 3 years (`MAX_CLAIMS_TAIL_SECS`); a running tail is never shortened |
-| `close_delay_secs`, `settle_grace_secs` | Protocol admin | Time-locked `set_config`; validated `close_delay_secs ≥ max_reinstate_age` both ways (raising `max_reinstate_age` above it is refused); a program floor on `settle_grace_secs` |
+| Claims tail length | Protocol admin, through the product (ADR 0035) | Fixed by the immutable product version; ≤ 3 years (`MAX_CLAIMS_TAIL_SECS`); a running tail is never shortened |
+| `close_delay_secs`, `settle_grace_secs` | Protocol admin | Time-locked `set_config`; `close_delay_secs ≥ max_reinstate_age` validated both ways; a program floor on `settle_grace_secs` |
+| `open_agency_book`, assigning `agency_key` | Operator (on-chain); platform generates the key | Explicit `init`; a key is never reassigned |
 | Liability end, `close_guarantee`, `reinstate_guarantee` | Operator | Contract facts; reversible within `max_reinstate_age` |
-| `tombstone_guarantee`, `close_claim_filing`, `withdraw_excess_rent` | **Anyone** | All gates on-chain; the caller earns nothing |
-| Stop reclaim, lengthen `close_delay_secs` | Pauser, guardians | Tighten-only (ADR 0034); the reclaim bit of `disabled_ops`, outside `pause` (reclaim is not a capital flow); only the protocol admin re-enables |
+| `finalize_cover_adjustment` | **Anyone** | After the adjustment delay; the book binding is seed-checked |
+| `close_guarantee_account`, `close_claim_filing`, `withdraw_excess_rent` | **Anyone** | All gates on-chain; the caller earns nothing |
+| Stop reclaim, lengthen `close_delay_secs` | Pauser, guardians | Tighten-only (ADR 0034); the reclaim bit of `disabled_ops`, outside `pause`; only the protocol admin re-enables |
 | `rent_collector` | Protocol admin | Destination delay and veto (ADR 0034 decision 7) |
-| Funding rent | Rent-payer wallet | Platform-funded hot wallet, never the operator key |
-| `closed_history_root`, final-state events | Program | Automatic |
+| Funding rent | Rent-payer wallet | Platform-funded KMS hot wallet, never the operator key |
+| Book and `VaultState` totals, `closed_history_root`, full-state events | Program | Automatic, in the same instruction |
 | Late settlement record | Operator | `record_late_settlement`, event only |
+| Verifying its own book | Each agency | The SDK verifier (decision 5), run at onboarding and on demand |
 
 **Platform requirements for the mutav-app refactor.** The protocol work is small; this list is the critical path, and reclaim stays off until the first four exist.
 
-1. **Event indexer** that decodes every program event with the SDK's open decoder, and a **reader switch**: the transparency page, the admin app and the pilot app read history from events, not from `getProgramAccounts` (which loses closed accounts).
-2. **Archive redundancy**: a second archival provider and a public, signed periodic export of decoded events, with an availability commitment in the agency and beneficiary terms at least as long as the longest retention period. Anyone must be able to rebuild history and check it against `closed_history_root`.
-3. **Id and salt custody**: a commitments table holding, per record, the opaque random id, each leaf's random salt and key version, and the leaves of `refs_root`, classified as personal data with a retention rule.
-4. **Pending adjustment values** kept until finalize, to pass as arguments.
-5. **Salt delivery and escrow**: each record's salts go to the agency and the beneficiary (for the rental product, the landlord) with the signed instrument, and to an escrow outside the operator company, so verification does not depend on the operator surviving.
-6. **LGPD retention and crypto-shredding** (decision 8).
+1. **Event indexer** that decodes every program event with the SDK's open decoder, and a **reader switch**: the transparency page, the admin app and the pilot app read history from events, and live state by `(agency_key, agency_seq)` through the book, not from `getProgramAccounts`.
+2. **Archive redundancy**: a second archival provider and a public, signed periodic export of decoded events, with an availability commitment in the agency and beneficiary terms at least as long as the longest retention period.
+3. **Id, key and salt custody**: a commitments table holding, per record, the opaque random id, its `(agency_key, agency_seq)`, each leaf's random salt and key version, and the leaves of `refs_root`, classified as personal data with a retention rule; per agency, its `agency_key`.
+4. **Seq assignment**: read `next_agency_seq`, one in-flight registration per agency, retry on `AgencySeqMismatch`, and a unique id → seq map.
+5. **Salt delivery and escrow**: each record's salts go to the agency and the beneficiary (for the rental product, the landlord) with the signed instrument, and to an escrow outside the operator company.
+6. **LGPD retention and crypto-shredding** (decision 9).
 7. **Rent-payer funding and monitoring**: SOL float runway, rent locked in live accounts, refunds due; an alert below N days of runway.
-8. **Lifecycle mapping**: the off-chain exit window must fit inside the on-chain claims tail; the platform triggers `record_liability_end` and `close_guarantee`, and may crank reclaim.
-9. **Registry attestations** (ADR 0020 §10): a periodic operator-signed Merkle root over the off-chain registry (opaque id → `refs_root`, status).
+8. **Lifecycle mapping**: the off-chain exit window fits inside the on-chain claims tail; the platform triggers `record_liability_end` and `close_guarantee`, and may crank reclaim.
+9. **The agency verifier** shipped to agencies and run at onboarding.
 
-If the operator disappears, reclaim still works (anyone), refunds still reach the treasury, history is checked from the archive against the on-chain root, and salts survive in escrow and with the parties.
+If the operator disappears, reclaim still works (anyone), refunds still reach the treasury, every agency can still verify its book on any RPC, history is checked from the archive against the on-chain root, and salts survive in escrow and with the parties.
 
-### 8. LGPD
+### 9. LGPD and data minimization
 
-Anything written to Solana stays in public archives, so closing or shrinking an account erases nothing. The design therefore puts **no personal data on-chain in any form** (ADR 0019): opaque random ids, amounts, codes, and salted or keyed commitments.
+Anything written to Solana stays in public archives, so closing an account erases nothing. The design puts **no personal data on-chain in any form** (ADR 0019): opaque random keys and sequence numbers, amounts, codes, and salted or keyed commitments.
 
 - **A random salt per record** (per leaf of `refs_root`, and a key per keyed hash), generated by the platform, never derived from the document. Shared with the agency and the beneficiary with the instrument, and held in escrow outside the operator.
-- **Erasure is salt deletion.** At the end of retention the platform deletes the documents, the salts, the HMAC keys and the opaque-id-to-person map. The on-chain record and its events then remain as an unlinkable financial record. The EDPB's blockchain guidelines (02/2025, v2.0, July 2026, paras 52–54 and 102–104) take this position: a salted hash is personal data while the salt exists, and should not be linkable once it is deleted. LGPD art. 12 places irreversibly anonymised data outside the law; whether ANPD agrees for salted hashes is a counsel question.
-- **Retention, proposed:** liability end and return of the asset, plus the claims tail, **plus 5 years** (the guarantor's recourse claim on a written instrument, CC 206 §5º I), with a **10-year ceiling** (CC 205). AML or regulated-entity rules may set 5 to 10 years. **Counsel sets the number.**
-- **Two separate clocks.** On-chain reclaim runs at `closed_at + close_delay_secs` (weeks). Off-chain retention runs years. Reclaim is not an LGPD mechanism and retention does not delay reclaim. The terms state that verifying a document against `refs_root` works only during retention.
+- **Erasure is salt deletion.** At the end of retention the platform deletes the documents, the salts, the HMAC keys and the opaque-id-to-person map. The on-chain record and its events remain as an unlinkable financial record. The EDPB's blockchain guidelines (02/2025, v2.0, July 2026, paras 52–54 and 102–104) take this position; LGPD art. 12 places irreversibly anonymised data outside the law; whether ANPD agrees for salted hashes is a counsel question.
+- **The agency book is visible.** A book shows each opaque agency's count, remaining cover and provision signal: the same exposure as today's per-guarantee `agency_id`. The default is one static key per agency (K0); sole traders (MEI) may get split books (K2). Whether to publish provisions per book at all is D2.
+- **Retention, proposed:** liability end and return of the asset, plus the claims tail, **plus 5 years** (CC 206 §5º I), with a **10-year ceiling** (CC 205). AML or regulated-entity rules may set 5 to 10 years. **Counsel sets the number.**
+- **Two separate clocks.** On-chain reclaim runs at `closed_at + close_delay_secs` (weeks). Off-chain retention runs years. Reclaim is not an LGPD mechanism and retention does not delay reclaim.
 
-### 9. Sequencing
+### 10. Measured prototype
 
-- **One layout pass** with ADR 0033 and ADR 0035, before the external audit: the 512-byte `Guarantee` with 24-byte legs, the 224-byte `ClaimFiling`, the tombstone type, R9 as amended, the `VaultState` and config carves, the new instructions and events. The golden fixtures and offset tables are regenerated once.
-- **ADR 0032's code (#129) adapts in that pass:** its four pending fields become `pending_hash` + `pending_at: u32`; `finalize_cover_adjustment` takes the covers and the new `refs_root` as arguments and checks them against the hash; its timestamps become `u32`.
-- **Devnet redeploy** under a new throwaway program id, as ADR 0033 and ADR 0035 propose, with reclaim off.
-- **Before enabling reclaim** on any cluster: the platform requirements 1 to 4 and the event-replay test (decision 4).
-- **Later, before phase 3 on mainnet:** salt escrow, counsel's retention term, attestations. Mainnet phase 1 writes no per-guarantee accounts (mutav-app ADR 0012), so nothing is migrated.
+A throwaway LiteSVM spike (`spike/agency-book`, local commit `c5523fd`, not pushed) built the book, the opener and two writers on today's seeds, with the book bound through the guarantee's stored agency field, and measured them:
 
-### 10. Open questions
+| Measurement | Result |
+|---|---|
+| `register_guarantee` compute units, opt-level z (shipped) | 38,790 → 43,167: **+4,377** (o3: +3,056) |
+| `close_guarantee` compute units, opt-level z | 30,917 → 35,077: **+4,160** (o3: +2,968) |
+| `open_agency_book`, once per agency | 16,629–21,129 (z); 8,762–10,262 (o3) |
+| Headroom | every figure under 26% of the 200k default |
+| Transaction size | register 586 → 628 bytes (+42); close 440 → 473 (+33); limit 1,232 |
+| Σ invariant property test | **passes**: 8 seeds × 120 random steps over 5 agencies (≈380 registrations, ≈180 closes), checked after every step; refused calls never consume a seq |
+| Binding negative tests | **pass**: another agency's book is refused with `ConstraintSeeds` in register and close, and nothing moves |
+| Seq tests | a replayed, skipped or `u64::MAX` seq is refused (`AgencySeqMismatch`); opening twice fails; a non-operator gets `Unauthorized` |
+| Existing suite | `guarantees.rs` 20/20 after two fixture changes |
+| Program code added | 141 lines raw, **104 non-comment**; ≈180 for the full design (estimate) |
+| `.so` size | 680,056 → 696,880 bytes (+16.8 KB, +2.5%); ≈+0.12 SOL of program rent once |
+| Binding bugs found | **0** |
 
-Listed in [Open questions](../meta/open-questions.md#lean-guarantee-record-and-lifecycle-adr-0036-proposed):
+The other writers (finalize, file, pay) should cost about +4.2k compute units each. **Not built:** the seed switch to `(agency_key, agency_seq)` (one more 16-byte seed and an argument per writer, ≈1–1.5k compute units, estimated), the file, pay and finalize writers, the client regeneration and the event-wire tests.
 
-- The values of `close_delay_secs` (at least `max_reinstate_age`, 30 days) and `settle_grace_secs`.
-- Whether ids are 128-bit random, which would allow 16-byte `id` and `agency_id` (32 bytes per guarantee; changes seeds, client and events).
-- The compute-unit cost of the lean layouts, the hash checks and the realloc, measured with Mollusk.
-- Whether SIMD-0437's further steps (2,575 → 1,322 → 696) are live; the RPC still reported 5,080 on 2026-11-30.
-- Counsel: the retention period, and whether salted hashes count as anonymised data once the salt is deleted.
+**Audit surface.** The full design adds 1 account type and 1 opener, 6 writer contexts each with one seeds constraint and one version guard, 1 `require!`, 1 new error (`AgencySeqMismatch`) and about 9 checked-arithmetic lines. Five things keep the review weight above "trivial": the Σ invariant is enforced by construction and property test, never at runtime; the permissionless finalize faces attackers directly; "never closed" rests on the absence of a close instruction; the binding moves into instruction arguments in six places; and every writer's error-order tests change (`AccountNotInitialized` now precedes `Unauthorized`).
+
+**Release gate for the implementing PR:**
+
+- the extended property test: `file_claim`, `pay_claim` (with the "coverage gate never blocks a claim payment" property still holding with the book present), `adjust_cover` → `finalize_cover_adjustment` (also sent with another agency's book, must fail `ConstraintSeeds`) and `close_guarantee` after a pay and an adjust (the book reaches exactly 0); the four Σ assertions after every step;
+- per writer: another agency's book → `ConstraintSeeds`; a non-book account → owner or discriminator error; a missing book → `AccountNotInitialized`;
+- a lint or test that every writer derives the book and the guarantee from the same `agency_key` expression;
+- "no address initialised twice" and the retired-seed guard extended with `"book"`;
+- one internal review pass over the six contexts.
+
+### 11. Phased path and what to freeze now
+
+- **Phase 1 (pilot: Squads vault plus BRS, registry in Convex).** Mainnet phase 1 writes no per-guarantee accounts (mutav-app ADR 0012). Ship a **merkle-sum bridge** in mutav-app: a daily posting to one SPL Record account (SPL Memo as fallback) of `vault | seq | slot | root | total | count | c | required | balance`, signed by a dedicated poster key; a per-agency `proof.json`; and an open verifier that checks the agency's leaves against its own contracts and the root against the posting on any public RPC. About R$0.71 a year in fees plus R$0.51 of refundable rent, 4–7 dev-days (estimate). It upgrades (b) to one public, timestamped total and (c) to a proof of inclusion of each agency's own guarantees. It does **not** prove completeness, and the copy must say so. Nodes hash both child sums (`0x01 ‖ L.hash ‖ L.sum ‖ R.hash ‖ R.sum`), leaves `0x00 ‖ preimage`, sums unsigned.
+- **Protocol v1, before the external audit: this ADR.** One layout pass with ADR 0033 and ADR 0035: the 192-byte `Guarantee`, the 160-byte `ClaimFiling`, the 110-byte `PendingAdjustment`, the 256-byte `AgencyBook`, R9 as amended, the `VaultState` and config carves, the new instructions and events, the core logic kept over a struct (`GuaranteeCore`, pure functions) separate from account loading. ADR 0032's code (#129) adapts in that pass: its pending fields move to `PendingAdjustment`; its timestamps become `u32`. Devnet redeploy under a new throwaway program id, with reclaim off.
+- **Cutover.** Register the in-force phase-1 book in one batch, reconciled per agency to the last bridge total, then retire the bridge.
+- **Scale.** Stay on this design. Move to a compressed registry (option C, with MUTAV's own merkle-sum tree) lazily, **only if the book passes about 50k active guarantees and the 696 rent cut has not landed**. At 696 the whole year-10 float is about R$13.5k. Old records drain over about 43 months; a new audit is needed either way.
+
+**Freeze now** (in mutav-app and the leaf schema), so the later steps need no migration:
+
+1. **The ids.** The opaque `guarantee_id` derivation (ADR 0019 names it; on mutav-app `main` it is only a type comment), and the index `(agency_key, agency_seq)`.
+2. **The 16-byte static `agency_key`** per agency: the same key in the bridge leaf, the book seed and the guarantee seed. Leaf order is shuffled per post for unlinkability; no per-post salt (it would break cutover reconciliation).
+3. **Leaf schema v1:** `state_hash = sha256("mutav:guarantee:v1" ‖ reserve ‖ agency_key ‖ agency_seq ‖ canonical_record_bytes)`, mirroring the 192-byte record, with `guarantees_created` bound in the preimage; one Rust and one TS implementation with golden vectors. The same function is `final_state_hash`, so a closed guarantee hashes the same whether it lived in an account, a leaf or a slot.
+4. **Child seeds on `(agency_key, agency_seq)`**, not on the guarantee's address: `["claim", reserve_config, agency_key, agency_seq_le, notice_ref_hash]` and `["extension", reserve_config, agency_key, agency_seq_le, k]`. A compressed leaf or a slab slot has no PDA, so this keeps options C and E open.
+5. **Reserved names:** the seed prefixes `registry_tree` and `hot`, and spare `VaultState` padding for a future `tree_registry` and `registry_root`.
+
+### 12. No compression for active guarantees in v1
+
+Active guarantees stay regular, uncompressed Anchor PDAs. Every write to ZK-compressed state needs a fresh validity proof from an indexer or prover, so `pay_claim` would depend on that service: a liveness risk on the one path the coverage gate must never block. Writes cost 200k to 400k compute units, and same-slot updates to one record fail. Remaining cover and open claims are read by `file_claim`, `pay_claim` and `close_guarantee` and cannot sit behind a proof the program cannot check without a CPI. Compression removes nothing from the ledger, so it gains no privacy. SPL concurrent Merkle trees are append-only (`set_leaf` refuses an index past the rightmost leaf), so a later move uses a per-tree offset plus the index bound in the leaf preimage (decision 11).
+
+### 13. Open decisions
+
+Listed in [Open questions](../meta/open-questions.md#lean-guarantee-registry-adr-0036-proposed):
+
+- **D1 (founders).** Is on-chain uniqueness of the opaque lease id worth about R$65k of tombstones by year 10 (0.23% of each fee, sunk)? A yes moves the recommendation to the runner-up (Alternatives).
+- **D2 (founders; counsel for MEI).** Agency key exposure: K0 static key by default, K2 split books for sole traders; publish provisions per book at all?
+- **D4 (founders, tech lead).** R9 headroom: 192 bytes tight, or 264 (one third)?
+- **D7 (founders).** The rubric weights: a 5-point move from cost to generality, upgrade or history flips the ranking.
+- **D9 (founders).** Is R$150 the launch activation fee, per product, explicitly funding the deposit? Which cost of capital prices the float?
+- **G8 (founders).** How often portfolios move between agencies (sale, merger, one owner with several agencies); decides whether a `reassign` instruction is worth building.
+- **Reversing ADR 0019 decision 3 (founders).** `AgencyExposure` was removed on 2026-10-10 because its cap never bound; the book brings a per-agency account back, for verification only.
+- The values of `close_delay_secs` (at least `max_reinstate_age`, 30 days) and `settle_grace_secs` (founders).
+- The 16-byte ids: confirm mutav-app ids are 128-bit random and the 16-byte `agency_key` derivation (founders, implementation).
+- `next_agency_seq` as `u32` or `u64`; `prev_status` against ADR 0020's reinstatement spec; `settlement_hash` event-only (tech lead).
+- Compute units of the seed switch and the full writer set, measured with Mollusk (implementation).
+- Whether SIMD-0437's further steps (2,575 → 1,322 → 696) are live; mainnet still reported 5,080 on 2026-11-30 (implementation).
+- **Counsel:** D3, LGPD for amounts in public accounts, proofs and sibling sums; D6, the retention period and the salt custodian; whether salted hashes count as anonymised once the salt is deleted (LGPD art. 12, ANPD); the bridge's disclosure copy ("inclusion, not completeness") and landlord proofs.
+- **D8 (accountant).** Accounting for SOL deposits (CPC 04, impairment).
+
+Two verified pilot defects in mutav-app sit outside this ADR but block the first activation: the health and capacity gate leaves out provisions and the R$19k floor (P1), and the public reserve doc overstates what phase 1 puts on-chain (P2). They are tracked in the report.
 
 ## Alternatives considered
 
-- **Keep ADR 0035's 768/512 sizes and never close.** Simplest, no new instructions. Rejected: ~R$620k locked by year 10 instead of ~R$247k, growing with every guarantee ever signed, and rental field names in a generic record.
-- **Full close instead of a tombstone.** Returns R$0.35 more per guarantee. Rejected: idempotency of `register_guarantee` rests on the PDA existing, so a retried or malicious registration could recreate a finished guarantee; the replay check would move off-chain to the platform's promise never to reuse an id.
-- **Close filings while the guarantee is active.** Rejected: frees the notice's PDA while `file_claim` can still run, so the same notice could be filed and paid twice.
-- **Refund to the caller, or pay a crank bounty.** Rejected: monetises and redirects the crank. No benchmarked protocol pays a bounty. Refunding the creator (OnRe's worker key) turns a deposit into a fee for whoever funded it.
-- **A per-record `rent_payer` field.** Refunds to whoever funded each record. Rejected for now: 32 bytes per record and refunds that follow key rotations to dead keys; needed only if a separate operator company funds its own rent.
-- **Lean-B** (16-byte ids, no `reserve_config`, no close fields). About 528 bytes under the old R9; saves R$0.03 more than this layout and touches seeds, client, events and the id format. Deferred to the 16-byte id question.
-- **Compression** of active guarantees (ZK compression or concurrent Merkle trees). Rejected, decision 6.
-- **Keep the ADR 0012 timestamps as separate fields.** Rejected: two rental-named fields for one fact, when only one end is live at a time and the reason code says which.
-- **Keep R9's 256-byte floor for reclaimable accounts.** Pads the 305 live bytes to 608. Rejected: the floor buys room for a forever-account; a reclaimable account can be reallocated on touch and lives about 42 months.
+The founders' rubric weighted coverage 35 ((a) 8, (b) 12, (c) 15), generality 8, leanness 7, pilot fit 10, audit risk 15, time to audit 8, cost 5, operations 8, upgrade 2, history 2. Scores are judgments; only the arithmetic is computed.
+
+| Design | Total /100 | Notes |
+|---|---|---|
+| **B + `AgencyBook` (this ADR)** | **85.7** | (c) 5: complete on any RPC; audit 3.5 after the spike |
+| Lean + tombstone (the earlier draft) | 83.2 | Runner-up |
+| Lean + book | 81.8 | The book is roughly neutral for Lean |
+| B without the book | 80.6 | (c) only through MUTAV's list or an indexer |
+| F: off-chain registry + on-chain merkle-sum root | 68.0 | Fails gate G1 as the phase-3 registry; recommended as the phase-1 bridge |
+| E: slab allocator (224-byte slots) | 64.0 | |
+| C: compressed registry, lazy claim accounts | 57.6 | |
+
+- **Lean + tombstone (the earlier draft of this ADR, the runner-up).** A 512-byte record shrunk by realloc to a 48-byte tombstone that keeps the lease-id address taken. Keeps on-chain lease-id uniqueness and scores higher on generality, audit (4), upgrade and history. Not chosen: its (c) is 4, because a truncated `getProgramAccounts` result cannot be detected without an on-chain per-agency count; the tombstone sinks R$0.35 per guarantee, **≈R$65k by year 10** and growing ≈R$13k a year; it adds a realloc-down path and a second discriminator; and no surveyed program keeps tombstones. **D1** is exactly whether on-chain lease-id uniqueness is worth that.
+- **C: compressed registry.** Cheapest (≈R$4.3k at year 10) but puts an indexer on the claim path, where claims carry legal deadlines, and needs a custom sum tree; no mutable compressed liability exists anywhere. Kept as the scale fallback above ~50k active if the rent cut has not landed (decision 11).
+- **E: slab allocator.** ≈R$77k at year 10, but an allocator bug aliases a whole reserve (Crema- and Cashio-class binding failures), four legs force ≥ 224-byte slots, and every slab precedent holds evictable orders, not liabilities. Kept as a fallback that preserves on-chain reads.
+- **F: off-chain registry with an on-chain merkle-sum root.** Nearly free, but liabilities are operator-declared and per-lease cover cannot be enforced when a claim is paid, so it fails G1 as the registry. It is the phase-1 bridge.
+- **Keep the current layout or ADR 0035's sizes and never close.** ~R$359k or ~R$620k by year 10, sunk, growing with every guarantee ever signed; rental field names in the current one.
+- **B plus a periodic sum-tree root over live records.** Adds nothing to (b): in an on-chain design the program is the sum tree.
+- **Store `agency_key` in the record (224 bytes).** Buys a `memcmp` filter the book makes unnecessary; +R$0.06 per guarantee.
+- **Close or refund the book on off-boarding.** Rejected: a re-opened book restarts at seq 0 and re-opens used addresses.
+- **Create the book with `init_if_needed` in `register_guarantee`.** Rejected: ADR 0019 removed it from this program.
+- **Pending adjustment as a hash in the guarantee.** Saves the transient account but makes finalize take arguments, adds a `PendingMismatch` error and makes the crank fetch the proposal from events; for an account that lives ≤ 30 days, the values are cheaper to keep.
+- **Refund to the caller, or pay a crank bounty.** Rejected: monetises and redirects the crank. No benchmarked protocol pays a bounty.
 - **20-byte hashes, `u32` amounts, packing `status` with `close_reason`, deriving `open_claims`.** Rejected: weaker binding against an operator who picks the document, a 4,294 BRS ceiling, and fragile invariants for a byte or two.
+
+**Sensitivity.** The lead is 2.5 points (12.5 weighted). One score change flips it: B + Book's audit falling to 2.5 (82.7), Lean's audit rising to 5 (Lean 86.2), or Lean's (c) rising to 5 (86.2, which means accepting that a truncated `getProgramAccounts` result cannot be detected). One 5-point weight move flips it: from cost to generality (84.7 against 85.2), upgrade or history; from cost to audit ties them. These do not: B + Book's audit at 3 (84.2) or pilot at 3 (83.7), leanness or cost one point down (84.3, 84.7), 5 points moved from (c) or leanness to generality. The lead rests on cost (the sunk tombstones) and on (c).
 
 ## Consequences
 
-- **Positive.** The record is generic: a second guarantee type is a product version, not new fields. Locked rent at year 10 falls from ~R$620k to ~R$247k (~R$34k if rent falls to 696). Live state equals what the rules read, which shrinks the audit surface of each account. Ids stay taken forever, so replay protection stays on-chain. `closed_history_root` makes archive completeness checkable by anyone, which goes further than the benchmarked registries (OnRe anchors nothing on-chain).
-- **Negative.** Three new permissionless instructions (`tombstone_guarantee`, `close_claim_filing`, `withdraw_excess_rent`), one event-only operator instruction, one new account type, a realloc path, new config fields and a new destination kind, all in the audit scope. History of closed records lives in events and archives, not in readable accounts: the platform must build the indexer, the archive and the decoder first. Opening one document takes a Merkle proof. `finalize_cover_adjustment` grows its arguments. Every decoder changes (24-byte legs, `u32` times, renamed fields) in the same breaking release as ADR 0033 and ADR 0035.
-- **Neutral.** No change to NAV, coverage or free capital, the gates or the caps. The coverage gate still never blocks a claim payment, and nothing in the claim path reads an event or a proof.
-- **Data minimization (ADR 0019).** Fewer commitments on-chain, all salted or keyed; no personal data in accounts or events.
+- **Positive.** Each agency can prove its list of guarantees complete, with the right totals, on any free RPC and without trusting the operator: the founders' check (c). The record is generic: a second guarantee type is a product version, not new fields. Locked rent at year 10 falls from ~R$359k (current layout) to ~R$98k, all of it a refundable float (~R$13.5k at 696). No tombstone type, no realloc path: every close is a plain Anchor `close`. The dense per-agency index makes the registry's history provably complete against `guarantees_created` and `closed_history_root`.
+- **Negative.** On-chain lease-id uniqueness is gone; the platform keeps the id map unique and the agency's count catches duplicates. Two new account types (`AgencyBook`, `PendingAdjustment`), an operator-only opener, three permissionless reclaim instructions, one event-only operator instruction, a new config destination, and a book write in six instruction contexts, one of them permissionless, all in the audit scope. The Σ invariant is enforced by construction and property test, not at runtime; a missed writer drifts silently. About +4.2–4.4k compute units per writer. Registration is serialised per agency. History of closed records lives only in events and archives. Every decoder and every seed changes in the same breaking release as ADR 0033 and ADR 0035. Moving a portfolio between agencies needs close and re-register. The book's R$0.76 per agency is sunk.
+- **Neutral.** No change to NAV, coverage or free capital, the gates or the caps. The coverage gate still never blocks a claim payment, and nothing in the claim path reads an event, a proof or an indexer.
+- **Data minimization (ADR 0019).** The id, `agency_id` and `reserve_config` leave the account; the agency key is a 16-byte opaque random value; all commitments are salted or keyed; no personal data in accounts or events. A book exposes an opaque agency's totals, the same exposure as today's `agency_id`.
 
 ## References
 
-- Research reports (founders' reports, outside this repo): *Onchain data cost benchmarks* (2026-11-30) and its notes *MUTAV on-chain field audit* and *Roles and platform*; *Guarantee account space* (2026-11-30); *Protocol rent and book growth* (2026-11-30).
-- Spec §3.5, §3.5.1, §3.6, §3.13, §4, §5.2–5.4, §14.2, §14.7.
+- Research reports (founders' reports, outside this repo): *Guarantee registry design options* (2026-11-30) and its notes (B layout and cost, agency coverage, pilot and option value, gap reviews rounds 1 and 2, the `AgencyBook` spike); *Onchain data cost benchmarks*, *Guarantee account space*, *Protocol rent and book growth* (2026-11-30).
+- Spec §3.1, §3.2, §3.5, §3.5.1, §3.6, §3.13, §4, §5.2–5.4, §14.2, §14.7.
 - ADRs 0012, 0019, 0020, 0021, 0031; 0032 — The yearly rent adjustment raises a guarantee's cover (#129); 0033 — Segmented reserves (#126); 0034 — Role split hardening (#127); 0035 — Products: guarantee types on-chain (#130).
-- Code (#129 worktree): `programs/mutav/src/state/guarantee.rs`, `state/claim.rs`, `instructions/operator/{register_guarantee,adjust_cover,close_guarantee,pay_claim}.rs`, `events.rs`.
-- SIMD-0437 (incremental rent reduction), SIMD-0438 (rent increase safeguard), SIMD-0392 (rent increase adaptations); Squads v4 `transaction_accounts_close.rs`; OnRe `redemption_offer_state.rs`; EDPB Guidelines 02/2025 on blockchain, v2.0.
+- Code (#129 worktree): `programs/mutav/src/state/guarantee.rs`, `state/claim.rs`, `instructions/operator/{register_guarantee,adjust_cover,close_guarantee,pay_claim}.rs`, `events.rs`. mutav-app: `convex/guarantees/pricing.ts` (activation fee default).
+- Precedents: Squads v4 (`vault_transaction_create.rs`, `transaction_accounts_close.rs`, `rent_collector`), OpenBook v2 (`create_open_orders_account.rs`), Drift v2 (`user.rs`, `UserStats`), SPL Account Compression, Jito tip distribution, exchange proof of liabilities (ePrint 2018/1139, 2022/043).
+- SIMD-0437 (incremental rent reduction), SIMD-0438 (rent increase safeguard); Solana RPC `getMultipleAccounts`; provider `getProgramAccounts` limits (Helius, QuickNode, Alchemy, Triton); EDPB Guidelines 02/2025 on blockchain, v2.0.
