@@ -17,7 +17,7 @@ Evidence tags: **[V]** primary or secondary text read during this research; **[M
 - **The year runs from the contract's start, not from the last adjustment.** An index clause applies at most once every 12 months, counted from the contract's base date (Lei 10.192/2001 art. 2 §1) [M]. A late adjustment does not move the next anniversary.
 - **A change reported after a claim has started is not taken.** Porto Seguro and Chubb refuse it [V]; TheGuarantors refuses renewal to a tenant with a claim or arrears [V].
 - **Abroad, the same shape with different numbers.** Most markets adjust yearly on the anniversary. Argentina now adjusts every 3–4 months [M]. Germany counts 12 months from the last change [V]. France gives the landlord one year to claim a revision, with no back-dating [M]. US residential leases change rent only at renewal, where guarantee products re-underwrite [V].
-- **Design.** The operator raises the cover inside a window after each anniversary, capped by an inflation figure the protocol admin posts; increase only; refused once a claim is open or paid; coverage-gated. Open decisions are listed in [§7](#7-open-decisions).
+- **Design.** The operator raises the cover inside a window after each anniversary, capped by an inflation figure the protocol admin posts; increase only; refused once a claim is open or paid; coverage-gated. Decisions A–D are settled; see [§7](#7-open-decisions).
 
 ## 1. Brazil: law and contract
 
@@ -203,14 +203,16 @@ It needs no admin power over a single guarantee, which ADR 0020 rules out. The r
 
 ## 7. Open decisions
 
-| # | Question | Recommendation |
+Decided by the founder on 2026-11-30 and built on `feat/adjust-cover` ([ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md) decisions 9 and 10):
+
+| # | Question | Outcome |
 |---|---|---|
-| A | A claim filed soon after an adjustment | Admin approval of the exact amount for 30 days |
-| B | Missed window in Brazil | The step is lost (as in France); mutav-app alerts before each anniversary. Alternative: the next window may compound up to 2 years |
-| C | Stale cap | Valid-until date on the cap |
-| D | Correction | Operator, inside the window (proposed change 2) |
-| E | Per-country reserves | One program, a reserve account per country; its own ADR before the external audit (§6) |
-| A + D | Pending adjustment with a delay (§6) | Replaces the 30-day claim approval and the in-window correction with one mechanism: propose → 48 h delay (operator cancels, guardian vetoes, claims use the old cover) → take effect |
+| A + D | A claim filed soon after an adjustment; correcting a mistake | **Decided:** pending adjustment. `adjust_cover` proposes, anyone finalizes after 48 h with every rule checked again (a claim filed during the delay blocks it), the operator, the pauser or a guardian cancels. A correction is cancel and propose again in the same window |
+| B | Missed window in Brazil | **Kept as built:** the step is lost (as in France); mutav-app alerts before each anniversary |
+| C | Stale cap | **Decided:** `max_cover_adjust_until`, at most 45 days ahead; an undated or expired cap keeps adjustments off |
+| E | Per-country reserves | Open: one program, a reserve account per country; its own ADR before the external audit (§6) |
+
+Still needed before the first adjustment on mainnet: counsel on the guarantee contract's readjustment clause (§8).
 
 ## 8. For counsel
 
