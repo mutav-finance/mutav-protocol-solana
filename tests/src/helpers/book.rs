@@ -416,6 +416,48 @@ impl Fixture {
         Guarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
     }
 
+    /// Puts `id` mid-adjustment (ADR 0032), for the "a claim payment is never
+    /// gated" properties: `adjusted_bps` raises both covers (and the book's
+    /// `remaining_cover_total`) as a finalized adjustment would,
+    /// `pending` leaves a proposal waiting, and `stale_cap` posts a cap whose
+    /// date has passed.
+    pub fn stage_adjustment(
+        &mut self,
+        id: &[u8; 32],
+        adjusted_bps: u64,
+        pending: bool,
+        stale_cap: bool,
+    ) {
+        let now = super::clock(&self.svm).unix_timestamp;
+        let mut g = self.guarantee(id);
+        let (d, e) = (
+            g.default_cover + g.default_cover * adjusted_bps / 10_000,
+            g.exit_cover + g.exit_cover * adjusted_bps / 10_000,
+        );
+        let delta = (d + e) - (g.default_cover + g.exit_cover);
+        if delta > 0 {
+            (g.default_cover, g.exit_cover) = (d, e);
+            g.cover_adjusted_at = now;
+            g.cover_anniversary_at = now;
+        }
+        if pending {
+            g.pending_default_cover = g.default_cover + 1;
+            g.pending_exit_cover = g.exit_cover;
+            g.pending_refs_hash = unique_hash();
+            g.pending_at = now;
+        }
+        self.write_guarantee(&g);
+        let mut s = self.state();
+        s.remaining_cover_total += delta;
+        self.write_state(&s);
+        if stale_cap {
+            let mut c = self.config();
+            c.caps.max_cover_adjust_bps = 450;
+            c.max_cover_adjust_until = now - 1;
+            self.write_config(&c);
+        }
+    }
+
     /// Serializes `g` over its account (discriminator included).
     pub fn write_guarantee(&mut self, g: &Guarantee) {
         use anchor_lang::Discriminator;

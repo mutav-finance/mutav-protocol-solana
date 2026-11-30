@@ -116,6 +116,13 @@ pub const COVER_ADJUST_WINDOW_SECS: i64 = 30 * 86_400;
 /// (ADR 0032 decision A): the time for the pauser or a guardian to veto it.
 pub const COVER_ADJUST_DELAY_SECS: i64 = 48 * 3_600;
 
+// A finalize after the delay still lands inside the proposal's window, and
+// windows never overlap.
+const _: () = assert!(
+    COVER_ADJUST_DELAY_SECS < COVER_ADJUST_WINDOW_SECS
+        && COVER_ADJUST_WINDOW_SECS <= COVER_ADJUST_INTERVAL_SECS
+);
+
 /// The furthest ahead the protocol admin may date the cover adjustment cap
 /// (`max_cover_adjust_until`, ADR 0032 decision C): an index older than this
 /// must be posted again.

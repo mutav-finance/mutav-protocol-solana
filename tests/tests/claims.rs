@@ -10,7 +10,7 @@ use mutav::{
     RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
-use proptest::prelude::*;
+use proptest::{prelude::*, test_runner::FileFailurePersistence};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -578,7 +578,7 @@ fn demo_pay_claim_succeeds_while_under_covered() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// `pay_claim` is never refused by the coverage gate or for under-coverage (spec §1
     /// principle 4, §5.4 rule 7): fuzz `stable_assets` far below
@@ -598,6 +598,10 @@ proptest! {
         drain in 0u64..=100,
         coverage_ratio_bps in MIN_COVERAGE_RATIO_BPS..=20_000,
         stress_buffer in prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)],
+        // ADR 0032: the guarantee mid-adjustment.
+        pending_proposal: bool,
+        adjusted_bps in prop_oneof![Just(0u64), 1u64..=1_000],
+        stale_cap: bool,
         income in 0u64..=10_000,
     ) {
         let cover = cover * BRL;
@@ -621,6 +625,7 @@ proptest! {
             let pauser = f.pauser.insecure_clone();
             f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
         }
+        f.stage_adjustment(&g.id, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         // Any c the program accepts, below and above 1.0 (ADR 0016).
         cfg.coverage_ratio_bps = coverage_ratio_bps;

@@ -420,4 +420,113 @@ mod tests {
         assert!(!in_new_window(i64::MIN, 0, i64::MAX));
         assert!(!in_new_window(i64::MAX, i64::MAX, i64::MIN));
     }
+
+    use proptest::prelude::*;
+
+    const Y: i64 = COVER_ADJUST_INTERVAL_SECS;
+
+    /// Window membership by enumerating anniversaries: some `k ≥ 1` with
+    /// `anchor + k·Y ≤ now < anchor + k·Y + W`, later than the last
+    /// anniversary at or before `max(last, anchor)`. Fails closed where the
+    /// program's i64 subtraction overflows.
+    fn naive_window(anchor: i64, last: i64, now: i64) -> bool {
+        if now.checked_sub(anchor).is_none() || last.checked_sub(anchor).is_none() {
+            return false;
+        }
+        let (a, l, n, y, w) = (
+            anchor as i128,
+            last as i128,
+            now as i128,
+            Y as i128,
+            COVER_ADJUST_WINDOW_SECS as i128,
+        );
+        // Enumerate around the quotient: 1..=200 near each other, else ±2.
+        let ks = |x: i128| -> Vec<i128> {
+            let q = (x - a).div_euclid(y);
+            if q.abs() <= 200 {
+                (0..=200).collect()
+            } else {
+                (q - 2..=q + 2).collect()
+            }
+        };
+        let last_k = ks(l.max(a))
+            .into_iter()
+            .filter(|k| *k >= 0 && a + k * y <= l.max(a))
+            .max()
+            .unwrap_or(0);
+        ks(n)
+            .into_iter()
+            .any(|k| k >= 1 && a + k * y <= n && n < a + k * y + w && k > last_k)
+    }
+
+    fn time() -> impl Strategy<Value = i64> {
+        prop_oneof![
+            8 => (-40 * Y..=40 * Y).prop_map(|d| 1_700_000_000 + d),
+            1 => Just(i64::MIN),
+            1 => Just(i64::MAX),
+            1 => Just(0i64),
+        ]
+    }
+
+    fn cover() -> impl Strategy<Value = u64> {
+        prop_oneof![
+            any::<u64>(),
+            Just(0u64),
+            Just(1u64),
+            Just(u64::MAX),
+            0u64..=1 << 40
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 4096, failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// T1a: the floor oracle in u128; an error iff the result leaves u64.
+        #[test]
+        fn max_adjusted_cover_is_the_floor(old in cover(), cap in 0u16..=MAX_COVER_ADJUST_BPS) {
+            let want = (old as u128) * (10_000 + cap as u128) / 10_000;
+            match max_adjusted_cover(old, cap) {
+                Ok(v) => prop_assert_eq!(v as u128, want),
+                Err(_) => prop_assert!(want > u64::MAX as u128),
+            }
+            prop_assert_eq!(max_adjusted_cover(0, cap).unwrap(), 0);
+        }
+
+        /// T1a: monotone in the cover and in the cap.
+        #[test]
+        fn max_adjusted_cover_is_monotone(
+            a in cover(), b in cover(),
+            c1 in 0u16..=MAX_COVER_ADJUST_BPS, c2 in 0u16..=MAX_COVER_ADJUST_BPS,
+        ) {
+            let (lo, hi) = (a.min(b), a.max(b));
+            let (cl, ch) = (c1.min(c2), c1.max(c2));
+            if let Ok(h) = max_adjusted_cover(hi, cl) {
+                prop_assert!(max_adjusted_cover(lo, cl).unwrap() <= h);
+            }
+            if let Ok(h) = max_adjusted_cover(lo, ch) {
+                prop_assert!(max_adjusted_cover(lo, cl).unwrap() <= h);
+            }
+        }
+
+        /// T1b, T3b: the window check equals the enumeration oracle.
+        #[test]
+        fn in_new_window_matches_enumeration(anchor in time(), last in time(), now in time()) {
+            prop_assert_eq!(in_new_window(anchor, last, now), naive_window(anchor, last, now));
+        }
+
+        /// The same, with `last` and `now` drawn near anniversaries.
+        #[test]
+        fn in_new_window_at_the_edges(
+            anchor in -40 * Y..=40 * Y,
+            kl in 0i64..=3, ol in -2i64..=2,
+            kn in -1i64..=4, on in prop::sample::select(vec![
+                -1, 0, 1, COVER_ADJUST_WINDOW_SECS - 1, COVER_ADJUST_WINDOW_SECS,
+            ]),
+        ) {
+            let anchor = 1_700_000_000 + anchor;
+            let last = anchor + kl * Y + ol;
+            let now = anchor + kn * Y + on;
+            prop_assert_eq!(in_new_window(anchor, last, now), naive_window(anchor, last, now));
+        }
+    }
 }

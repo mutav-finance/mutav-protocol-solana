@@ -14,7 +14,7 @@ use mutav::{
     ConfigParam, RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
-use proptest::prelude::*;
+use proptest::{prelude::*, test_runner::FileFailurePersistence};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -485,7 +485,7 @@ fn approval_boundary_at_the_per_call_cap() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// An approved claim above the per-call cap is never refused for the
     /// coverage gate, under-coverage or the pause (spec §1 principle 4): the
@@ -500,6 +500,10 @@ proptest! {
         under_covered_at_approval: bool,
         paused: bool,
         stress_buffer in prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)],
+        // ADR 0032: the guarantee mid-adjustment.
+        pending_proposal: bool,
+        adjusted_bps in prop_oneof![Just(0u64), 1u64..=1_000],
+        stale_cap: bool,
     ) {
         let amount = 10_000 * BRL + over; // above the per-call cap, within the window
         let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
@@ -518,6 +522,7 @@ proptest! {
             f.write_state(&s);
         }
         f.approve_claim(c).unwrap();
+        f.stage_adjustment(&g.id, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         cfg.caps.stress_buffer = stress_buffer;
         f.write_config(&cfg);

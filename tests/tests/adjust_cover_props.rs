@@ -1,0 +1,1721 @@
+//! Model-based property tests for the `adjust_cover` lifecycle (spec §5.2;
+//! ADR 0032): random sequences of propose / finalize / cancel interleaved with
+//! register, file, pay, close, config changes, pause, freeze, forced modes,
+//! role changes and clock warps (forward and back), checked step by step
+//! against a reference model.
+//!
+//! Every instruction's result (Ok or the exact error) must equal the model's
+//! prediction, and after every step the invariants A0–A11 hold. Each case
+//! ends with a wind-down to an empty book. The runs also count outcomes so a
+//! vacuous run (no finalize, a refusal never reached) fails.
+//!
+//! `MUTAV_MODEL_CASES` (default 64) sets the short run's cases,
+//! `MUTAV_MODEL_LONG_CASES` (default 24) the long run's.
+
+use std::{cell::RefCell, collections::BTreeMap};
+
+use litesvm::types::TransactionResult;
+use mutav::{
+    constants::*, coverage::coverage_required_saturating, errors::MutavError, state::Guarantee,
+    AdjustCoverArgs, ConfigParam,
+};
+use mutav_tests::helpers::*;
+use proptest::{
+    prelude::*,
+    sample::Index,
+    strategy::{Union, ValueTree},
+    test_runner::{
+        Config, FileFailurePersistence, RngAlgorithm, TestCaseError, TestError, TestRng, TestRunner,
+    },
+};
+use solana_instruction::error::InstructionError;
+use solana_keypair::Keypair;
+use solana_signer::Signer;
+use solana_transaction_error::TransactionError;
+
+const T0: i64 = 1_700_000_000;
+const YEAR: i64 = COVER_ADJUST_INTERVAL_SECS;
+const WINDOW: i64 = COVER_ADJUST_WINDOW_SECS;
+const DELAY: i64 = COVER_ADJUST_DELAY_SECS;
+const VALID: i64 = MAX_COVER_ADJUST_VALIDITY_SECS;
+const DAY: i64 = 86_400;
+/// The claim caps, set high enough never to bind.
+const CLAIM_CAP: u64 = 1_000_000 * BRL;
+/// `test_caps().max_tvl`: the bound of the stress buffer.
+const MAX_TVL: u64 = 100_000 * BRL;
+const MAX_LIVE: usize = 6;
+
+// ---------------------------------------------------------------------------
+// Oracles
+// ---------------------------------------------------------------------------
+
+/// `⌊old × (10,000 + cap) / 10,000⌋` in u128 (the cap the plan fixes; covers
+/// here never reach the u64 edge).
+fn oracle(old: u64, cap: u16) -> u64 {
+    ((old as u128) * (10_000 + cap as u128) / 10_000) as u64
+}
+
+/// Naive window check: some `k` in `1..=200` with
+/// `anchor + k·Y ≤ now < anchor + k·Y + W`, later than the anniversary of
+/// `last`. Fails closed where the program's i64 subtraction would overflow.
+fn naive_window(anchor: i64, last: i64, now: i64) -> bool {
+    if now.checked_sub(anchor).is_none() || last.checked_sub(anchor).is_none() {
+        return false;
+    }
+    let (a, l, n) = (anchor as i128, last as i128, now as i128);
+    let last_k = (1..=200i128)
+        .filter(|k| a + k * YEAR as i128 <= l.max(a))
+        .max()
+        .unwrap_or(0);
+    (1..=200i128).any(|k| {
+        let start = a + k * YEAR as i128;
+        start <= n && n < start + WINDOW as i128 && k > last_k
+    })
+}
+
+fn cov(total: u64, c: u16, provisions: u64, stress: u64) -> u64 {
+    coverage_required_saturating(total, c, provisions, stress)
+}
+
+fn code(e: MutavError) -> u32 {
+    anchor_lang::error::ERROR_CODE_OFFSET + e as u32
+}
+
+/// The program's custom error code, or `u32::MAX` for any other failure.
+fn result_code(res: &TransactionResult) -> Result<(), u32> {
+    match res {
+        Ok(_) => Ok(()),
+        Err(f) => match &f.err {
+            TransactionError::InstructionError(_, InstructionError::Custom(c)) => Err(*c),
+            _ => Err(u32::MAX),
+        },
+    }
+}
+
+fn logs(res: &TransactionResult) -> String {
+    match res {
+        Ok(m) => m.logs.join("\n"),
+        Err(f) => format!("{:?}\n{}", f.err, f.meta.logs.join("\n")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Operations
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug)]
+enum Bump {
+    /// `old + ⌊old × bps / 10,000⌋`.
+    Bps(u16),
+    /// Exactly the cap.
+    Cap,
+    /// One unit above the cap.
+    CapPlus1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Who {
+    Operator,
+    OldOperator,
+    Pauser,
+    Guardian,
+    RemovedGuardian,
+    Admin,
+    Stranger,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Warp {
+    By(i64),
+    Back(i64),
+    /// `pending_at + DELAY + off` of the target.
+    PendingDelay(i64),
+    /// `pending_at + WINDOW + off` of the target.
+    PendingWindow(i64),
+    /// `anchor + k·YEAR + off` of the target.
+    Anniversary(i64, i64),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Amount {
+    Unprovisioned,
+    OneOver,
+    Percent(u8),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Until {
+    Zero,
+    NowMinus1,
+    Now,
+    Latest,
+    LatestPlus1,
+}
+
+#[derive(Clone, Debug)]
+enum Op {
+    Warp(Warp, Index),
+    Propose(Index, Bump, Bump, bool),
+    Finalize(Index),
+    /// The yearly flow in one op, each sub-step checked like the others: on
+    /// an adjusted guarantee warp into its next window (`+ jitter`), date
+    /// the cap, propose, wait `DELAY + jitter`, finalize.
+    Cycle(Index, Bump, Bump, i64),
+    /// Finalize a given guarantee (only built by `Cycle`).
+    FinalizeAt(usize),
+    Cancel(Index, Who),
+    Register(u64, u64),
+    File(Index, bool, Amount),
+    Pay(Index, i8),
+    Close(Index),
+    SetCap(u16),
+    SetUntil(Until),
+    SetPerGuaranteeCap(u64),
+    SetRatio(u16),
+    SetStress(u64),
+    Pause,
+    Unpause,
+    Freeze(bool),
+    ForceStoredMode(bool),
+    Refresh,
+    RevokePauser,
+    HandoverOperator,
+    DropGuardian,
+}
+
+#[derive(Clone, Copy)]
+struct Weights {
+    warp: u32,
+    propose: u32,
+    finalize: u32,
+    cycle: u32,
+    cancel: u32,
+    register: u32,
+    file: u32,
+    pay: u32,
+    close: u32,
+    set_ratio_stress: u32,
+    misc: u32,
+}
+
+const SHORT: Weights = Weights {
+    warp: 35,
+    propose: 15,
+    finalize: 15,
+    cycle: 12,
+    cancel: 8,
+    register: 8,
+    file: 5,
+    pay: 5,
+    close: 3,
+    set_ratio_stress: 2,
+    misc: 2,
+};
+
+const LONG: Weights = Weights {
+    warp: 20,
+    propose: 12,
+    finalize: 12,
+    cycle: 30,
+    cancel: 8,
+    register: 12,
+    file: 10,
+    pay: 10,
+    close: 6,
+    set_ratio_stress: 4,
+    misc: 2,
+};
+
+fn bump() -> impl Strategy<Value = Bump> {
+    prop_oneof![
+        2 => (0u16..=1_100).prop_map(Bump::Bps),
+        4 => Just(Bump::Cap),
+        1 => Just(Bump::CapPlus1),
+    ]
+}
+
+fn who() -> impl Strategy<Value = Who> {
+    use Who::*;
+    prop::sample::select(vec![
+        Operator,
+        OldOperator,
+        Pauser,
+        Guardian,
+        RemovedGuardian,
+        Admin,
+        Stranger,
+    ])
+}
+
+fn warp() -> impl Strategy<Value = Warp> {
+    prop_oneof![
+        1 => Just(Warp::By(1)),
+        1 => Just(Warp::By(DELAY - 1)),
+        3 => Just(Warp::By(DELAY)),
+        6 => (-1i64..=1).prop_map(Warp::PendingDelay),
+        2 => (-1i64..=1).prop_map(Warp::PendingWindow),
+        3 => (
+            1i64..=3,
+            prop::sample::select(vec![-1, 0, 1, WINDOW - 1, WINDOW])
+        )
+            .prop_map(|(k, o)| Warp::Anniversary(k, o)),
+        2 => (0i64..=20 * DAY).prop_map(Warp::By),
+        1 => (0i64..=400 * DAY).prop_map(Warp::By),
+        1 => (1i64..=40 * DAY).prop_map(Warp::Back),
+    ]
+}
+
+/// A cover in `lo..=5k BRL`, often exactly 5k (to reach the gates).
+fn big(lo: u64) -> impl Strategy<Value = u64> {
+    prop_oneof![Just(5_000 * BRL), lo..=5_000 * BRL]
+}
+
+fn op(w: Weights) -> BoxedStrategy<Op> {
+    let ix = any::<Index>;
+    let arms: Vec<(u32, BoxedStrategy<Op>)> = vec![
+        (
+            w.warp,
+            (warp(), ix()).prop_map(|(k, i)| Op::Warp(k, i)).boxed(),
+        ),
+        (
+            w.propose,
+            (ix(), bump(), bump(), prop::bool::weighted(0.05))
+                .prop_map(|(i, d, e, old)| Op::Propose(i, d, e, old))
+                .boxed(),
+        ),
+        (w.finalize, ix().prop_map(Op::Finalize).boxed()),
+        (
+            w.cycle,
+            (
+                ix(),
+                bump(),
+                bump(),
+                prop_oneof![Just(0i64), 0i64..=2 * DAY],
+            )
+                .prop_map(|(i, d, e, j)| Op::Cycle(i, d, e, j))
+                .boxed(),
+        ),
+        (
+            w.cancel,
+            (ix(), who()).prop_map(|(i, s)| Op::Cancel(i, s)).boxed(),
+        ),
+        (
+            w.register,
+            (big(1), big(0))
+                .prop_map(|(d, e)| Op::Register(d, e))
+                .boxed(),
+        ),
+        (
+            w.file,
+            (
+                ix(),
+                any::<bool>(),
+                prop_oneof![
+                    3 => Just(Amount::Unprovisioned),
+                    1 => Just(Amount::OneOver),
+                    2 => (0u8..=100).prop_map(Amount::Percent),
+                ],
+            )
+                .prop_map(|(i, exit, a)| Op::File(i, exit, a))
+                .boxed(),
+        ),
+        (
+            w.pay,
+            (
+                ix(),
+                prop_oneof![3 => Just(0i8), 1 => Just(1i8), 1 => Just(-1i8)],
+            )
+                .prop_map(|(i, d)| Op::Pay(i, d))
+                .boxed(),
+        ),
+        (w.close, ix().prop_map(Op::Close).boxed()),
+        (
+            w.misc + 1,
+            prop_oneof![0u16..=1_000, Just(5_000u16), Just(5_001u16)]
+                .prop_map(Op::SetCap)
+                .boxed(),
+        ),
+        (
+            w.misc + 5,
+            prop::sample::select(vec![
+                Until::Zero,
+                Until::NowMinus1,
+                Until::Now,
+                Until::Latest,
+                Until::Latest,
+                Until::Latest,
+                Until::LatestPlus1,
+            ])
+            .prop_map(Op::SetUntil)
+            .boxed(),
+        ),
+        (
+            w.misc,
+            prop::sample::select(vec![5_000, 8_000, 10_000, 11_000, 30_000])
+                .prop_map(|v: u64| Op::SetPerGuaranteeCap(v * BRL))
+                .boxed(),
+        ),
+        (
+            w.set_ratio_stress,
+            prop::sample::select(vec![1_000u16, 2_500, 5_000, 10_000])
+                .prop_map(Op::SetRatio)
+                .boxed(),
+        ),
+        (
+            w.set_ratio_stress,
+            prop::sample::select(vec![0, 5_000 * BRL])
+                .prop_map(Op::SetStress)
+                .boxed(),
+        ),
+        // The gates (pause, freeze, a stored under-covered mode) are sticky:
+        // they are set rarely and lifted often, so a case spends most of its
+        // steps where an adjustment can pass.
+        (1, Just(Op::Pause).boxed()),
+        (w.misc + 3, Just(Op::Unpause).boxed()),
+        (2, Just(Op::Freeze(true)).boxed()),
+        (w.misc + 3, Just(Op::Freeze(false)).boxed()),
+        (1, Just(Op::ForceStoredMode(true)).boxed()),
+        (w.misc, Just(Op::ForceStoredMode(false)).boxed()),
+        (w.misc + 3, Just(Op::Refresh).boxed()),
+        (1, Just(Op::RevokePauser).boxed()),
+        (1, Just(Op::HandoverOperator).boxed()),
+        (1, Just(Op::DropGuardian).boxed()),
+    ];
+    Union::new_weighted(arms.into_iter().filter(|(w, _)| *w > 0).collect()).boxed()
+}
+
+#[derive(Clone, Debug)]
+struct Setup {
+    fund: u64,
+    c: u16,
+    cap: u16,
+    stress: u64,
+}
+
+fn setup() -> impl Strategy<Value = Setup> {
+    (
+        prop_oneof![Just(20_000 * BRL), 20_000 * BRL..=200_000 * BRL],
+        prop::sample::select(vec![1_000u16, 2_500, 5_000, 10_000]),
+        prop::sample::select(vec![0u16, 1, 450, 450, 1_000, 5_000, 5_000]),
+        prop::sample::select(vec![0, 5_000 * BRL]),
+    )
+        .prop_map(|(fund, c, cap, stress)| Setup {
+            fund,
+            c,
+            cap,
+            stress,
+        })
+}
+
+// ---------------------------------------------------------------------------
+// The reference model
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+struct Pending {
+    d: u64,
+    e: u64,
+    refs: [u8; 32],
+    at: i64,
+}
+
+#[derive(Clone, Debug)]
+struct MG {
+    id: [u8; 32],
+    agency: [u8; 32],
+    refs: [u8; 32],
+    d: u64,
+    e: u64,
+    dp: u64,
+    ep: u64,
+    dprov: u64,
+    eprov: u64,
+    open: u16,
+    active: bool,
+    registered_at: i64,
+    closed_at: i64,
+    pending: Option<Pending>,
+    adjusted_at: i64,
+    anchor: i64,
+}
+
+impl MG {
+    fn remaining(&self) -> u64 {
+        (self.d - self.dp) + (self.e - self.ep)
+    }
+}
+
+/// The guarantee fields the model predicts.
+#[derive(Debug, PartialEq, Eq)]
+struct GView {
+    id: [u8; 32],
+    agency: [u8; 32],
+    refs: [u8; 32],
+    covers: (u64, u64),
+    paid: (u64, u64),
+    prov: (u64, u64),
+    open: u16,
+    status: u8,
+    registered_at: i64,
+    closed_at: i64,
+    close_reason: u8,
+    adjusted_at: i64,
+    anchor: i64,
+    pending: (u64, u64, [u8; 32], i64),
+}
+
+fn view(g: &Guarantee) -> GView {
+    GView {
+        id: g.id,
+        agency: g.agency_id,
+        refs: g.refs_hash,
+        covers: (g.default_cover, g.exit_cover),
+        paid: (g.default_paid, g.exit_paid),
+        prov: (g.provision_default, g.provision_exit),
+        open: g.open_claims,
+        status: g.status,
+        registered_at: g.registered_at,
+        closed_at: g.closed_at,
+        close_reason: g.close_reason,
+        adjusted_at: g.cover_adjusted_at,
+        anchor: g.cover_anniversary_at,
+        pending: (
+            g.pending_default_cover,
+            g.pending_exit_cover,
+            g.pending_refs_hash,
+            g.pending_at,
+        ),
+    }
+}
+
+impl MG {
+    fn view(&self) -> GView {
+        let p = self.pending.as_ref();
+        GView {
+            id: self.id,
+            agency: self.agency,
+            refs: self.refs,
+            covers: (self.d, self.e),
+            paid: (self.dp, self.ep),
+            prov: (self.dprov, self.eprov),
+            open: self.open,
+            status: if self.active {
+                GUARANTEE_ACTIVE
+            } else {
+                GUARANTEE_CLOSED
+            },
+            registered_at: self.registered_at,
+            closed_at: self.closed_at,
+            close_reason: if self.active { 0 } else { CLOSE_RELEASED },
+            adjusted_at: self.adjusted_at,
+            anchor: self.anchor,
+            pending: p.map_or((0, 0, [0; 32], 0), |p| (p.d, p.e, p.refs, p.at)),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct Filing {
+    g: usize,
+    leg: u8,
+    amount: u64,
+    notice: [u8; 32],
+    open: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Model {
+    now: i64,
+    cap: u16,
+    until: i64,
+    until_written_at: i64,
+    per_g_cap: u64,
+    c: u16,
+    stress: u64,
+    paused: bool,
+    frozen: bool,
+    under: bool,
+    funded: u64,
+    paid_total: u64,
+    total: u64,
+    provisions: u64,
+    pauser_set: bool,
+    removed_is_guardian: bool,
+    gs: Vec<MG>,
+    filings: Vec<Filing>,
+}
+
+type Pred = Result<(), (MutavError, &'static str)>;
+
+impl Model {
+    fn brs(&self) -> u64 {
+        self.funded - self.paid_total
+    }
+
+    fn cov_now(&self) -> u64 {
+        cov(self.total, self.c, self.provisions, self.stress)
+    }
+
+    /// The mode `refresh` stores, under the current config.
+    fn refresh_mode(&self) -> bool {
+        let stable = if self.frozen { 0 } else { self.brs() };
+        stable < self.cov_now()
+    }
+
+    fn entry_checks(&self) -> Pred {
+        use MutavError::*;
+        if self.paused {
+            return Err((Paused, ""));
+        }
+        if self.under {
+            return Err((UnderCovered, "(mode)"));
+        }
+        if self.frozen {
+            return Err((ReserveFrozen, ""));
+        }
+        if self.brs() < self.cov_now() {
+            return Err((UnderCovered, "(snapshot)"));
+        }
+        Ok(())
+    }
+
+    /// `check_step`: the rules an adjustment must meet now. Returns the new
+    /// remaining cover total.
+    fn check_step(&self, g: &MG, nd: u64, ne: u64) -> Result<u64, (MutavError, &'static str)> {
+        use MutavError::*;
+        self.entry_checks()?;
+        if !g.active {
+            return Err((GuaranteeNotActive, ""));
+        }
+        if g.open > 0 {
+            return Err((OpenClaims, ""));
+        }
+        if g.dp > 0 || g.ep > 0 {
+            return Err((GuaranteeHasPayments, ""));
+        }
+        if self.cap == 0 {
+            return Err((CoverAdjustmentOff, ""));
+        }
+        if self.now > self.until {
+            return Err((CoverAdjustmentCapExpired, ""));
+        }
+        for (old, new) in [(g.d, nd), (g.e, ne)] {
+            if !(old <= new && new <= oracle(old, self.cap)) {
+                return Err((CoverAdjustmentOutOfBounds, ""));
+            }
+        }
+        if nd + ne <= g.d + g.e {
+            return Err((CoverAdjustmentOutOfBounds, "(total)"));
+        }
+        if nd + ne > self.per_g_cap {
+            return Err((GuaranteeCapExceeded, ""));
+        }
+        let after = self.total + (nd + ne - g.d - g.e);
+        if cov(after, self.c, self.provisions, self.stress) > self.brs() {
+            return Err((InsufficientFreeCapital, ""));
+        }
+        Ok(after)
+    }
+
+    fn can_cancel(&self, who: Who) -> bool {
+        match who {
+            Who::Operator | Who::Guardian => true,
+            Who::Pauser => self.pauser_set,
+            Who::RemovedGuardian => self.removed_is_guardian,
+            Who::OldOperator | Who::Admin | Who::Stranger => false,
+        }
+    }
+
+    /// `validate_config` on the config after a `set_config`.
+    fn valid(&self, m: &Model) -> Pred {
+        let ok = (MIN_COVERAGE_RATIO_BPS..=MAX_COVERAGE_RATIO_BPS).contains(&m.c)
+            && m.stress <= MAX_TVL
+            && m.per_g_cap > 0
+            && m.cap <= MAX_COVER_ADJUST_BPS
+            && (0..=self.now + VALID).contains(&m.until);
+        if ok {
+            Ok(())
+        } else {
+            Err((MutavError::InvalidParameter, ""))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The harness
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Stats {
+    outcomes: BTreeMap<String, u64>,
+    steps: u64,
+    cases: u64,
+}
+
+impl Stats {
+    fn hit(&mut self, key: String) {
+        *self.outcomes.entry(key).or_default() += 1;
+    }
+    fn get(&self, key: &str) -> u64 {
+        self.outcomes.get(key).copied().unwrap_or(0)
+    }
+}
+
+struct H<'a> {
+    f: Fixture,
+    m: Model,
+    guardian: Keypair,
+    removed: Keypair,
+    old_op: Keypair,
+    stranger: Keypair,
+    stats: &'a RefCell<Stats>,
+    trace: Vec<String>,
+}
+
+macro_rules! check {
+    ($h:expr, $cond:expr, $($arg:tt)+) => {
+        if !$cond {
+            return Err(TestCaseError::fail(format!(
+                "{}\ntrace:\n{}",
+                format!($($arg)+),
+                $h.trace.join("\n")
+            )));
+        }
+    };
+}
+
+type R = Result<(), TestCaseError>;
+
+impl<'a> H<'a> {
+    fn new(s: &Setup, stats: &'a RefCell<Stats>) -> Self {
+        let mut f = Fixture::new();
+        set_time(&mut f.svm, T0);
+        f.fund_reserve(s.fund);
+        f.set_config(vec![
+            ConfigParam::MaxClaimPerCall(CLAIM_CAP),
+            ConfigParam::MaxClaimPerPeriod(CLAIM_CAP),
+            ConfigParam::CoverageRatioBps(s.c),
+            ConfigParam::MaxCoverAdjustBps(s.cap),
+            ConfigParam::StressBuffer(s.stress),
+            ConfigParam::MaxCoverAdjustUntil(T0 + VALID),
+        ])
+        .expect("setup config");
+        let (guardian, removed, old_op, stranger) = (
+            Keypair::new(),
+            Keypair::new(),
+            Keypair::new(),
+            Keypair::new(),
+        );
+        f.svm
+            .airdrop(&stranger.pubkey(), 1_000_000_000)
+            .expect("airdrop");
+        let admin = f.admin.insecure_clone();
+        let ix = f.set_guardians_ix(
+            &admin.pubkey(),
+            [guardian.pubkey(), removed.pubkey(), Default::default()],
+        );
+        f.send(ix, &admin).expect("guardians");
+        let m = Model {
+            now: T0,
+            cap: s.cap,
+            until: T0 + VALID,
+            until_written_at: T0,
+            per_g_cap: test_caps().max_cover_per_guarantee,
+            c: s.c,
+            stress: s.stress,
+            paused: false,
+            frozen: false,
+            under: false,
+            funded: s.fund,
+            paid_total: 0,
+            total: 0,
+            provisions: 0,
+            pauser_set: true,
+            removed_is_guardian: true,
+            gs: vec![],
+            filings: vec![],
+        };
+        Self {
+            f,
+            m,
+            guardian,
+            removed,
+            old_op,
+            stranger,
+            stats,
+            trace: vec![],
+        }
+    }
+
+    fn key(&self, w: Who) -> Keypair {
+        match w {
+            Who::Operator => self.f.operator.insecure_clone(),
+            Who::OldOperator => self.old_op.insecure_clone(),
+            Who::Pauser => self.f.pauser.insecure_clone(),
+            Who::Guardian => self.guardian.insecure_clone(),
+            Who::RemovedGuardian => self.removed.insecure_clone(),
+            Who::Admin => self.f.admin.insecure_clone(),
+            Who::Stranger => self.stranger.insecure_clone(),
+        }
+    }
+
+    fn raws(&self) -> Vec<Vec<u8>> {
+        let p = &self.f.pdas;
+        let mut v = vec![
+            self.f.raw(&p.config),
+            self.f.raw(&p.state),
+            self.f.raw(&p.reserve),
+        ];
+        for g in &self.m.gs {
+            v.push(self.f.raw(&guarantee_pda(&p.config, &g.id)));
+        }
+        v
+    }
+
+    /// Compares a result with the prediction (A0 on a refusal) and counts it.
+    fn expect(&mut self, what: &str, pred: Pred, res: TransactionResult, raws: Vec<Vec<u8>>) -> R {
+        let key = match pred {
+            Ok(()) => format!("{what}:ok"),
+            Err((e, d)) => format!("{what}:{e:?}{d}"),
+        };
+        self.stats.borrow_mut().hit(key.clone());
+        let want = pred.map_err(|(e, _)| code(e));
+        let got = result_code(&res);
+        check!(
+            self,
+            got == want,
+            "{what}: predicted {key} ({want:?}), got {got:?}\nlogs:\n{}",
+            logs(&res)
+        );
+        if got.is_err() {
+            check!(self, self.raws() == raws, "A0: {what} refused but wrote");
+        }
+        Ok(())
+    }
+
+    fn set_config(&mut self, what: &str, params: Vec<ConfigParam>, next: Model) -> R {
+        let raws = self.raws();
+        let pred = self.m.valid(&next);
+        let res = self.f.set_config(params);
+        self.expect(what, pred, res, raws)?;
+        if pred.is_ok() {
+            // The bundled refresh runs first, under the old config.
+            let under = self.m.refresh_mode();
+            self.m = next;
+            self.m.under = under;
+        }
+        Ok(())
+    }
+
+    fn step(&mut self, op: &Op) -> R {
+        self.trace.push(format!("{op:?}"));
+        self.stats.borrow_mut().steps += 1;
+        let before: Vec<(u64, u64)> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+        let mut finalized: Option<usize> = None;
+        let n = self.m.gs.len();
+        let now = self.m.now;
+        match *op {
+            Op::Warp(k, ref i) => {
+                let g = match k {
+                    Warp::Anniversary(..) => self.pick(i, |g| g.anchor != 0),
+                    _ => self.pick(i, |g| g.pending.is_some()),
+                }
+                .map(|gi| &self.m.gs[gi]);
+                let pending_at = g.and_then(|g| g.pending.as_ref().map(|p| p.at));
+                let anchor = g.map(|g| g.anchor).filter(|a| *a != 0);
+                let t = match k {
+                    Warp::By(d) => now + d,
+                    Warp::Back(d) => now - d,
+                    Warp::PendingDelay(o) => pending_at.map_or(now + 1, |p| p + DELAY + o),
+                    Warp::PendingWindow(o) => pending_at.map_or(now + 1, |p| p + WINDOW + o),
+                    Warp::Anniversary(k, o) => anchor.map_or(now + 1, |a| a + k * YEAR + o),
+                };
+                set_time(&mut self.f.svm, t);
+                self.m.now = t;
+            }
+            Op::Propose(ref i, bd, be, by_old) => {
+                // Mostly an active guarantee; one in five draws from all.
+                let any = i.index(5) == 0;
+                let Some(gi) = self.pick(i, |g| g.active && !any) else {
+                    return Ok(());
+                };
+                let g = self.m.gs[gi].clone();
+                let leg = |old: u64, b: Bump| match b {
+                    Bump::Bps(bps) => old + ((old as u128 * bps as u128) / 10_000) as u64,
+                    Bump::Cap => oracle(old, self.m.cap),
+                    Bump::CapPlus1 => oracle(old, self.m.cap) + 1,
+                };
+                let (nd, ne) = (leg(g.d, bd), leg(g.e, be));
+                let pred = if by_old {
+                    Err((MutavError::Unauthorized, ""))
+                } else if g.pending.is_some() {
+                    Err((MutavError::AdjustmentPending, ""))
+                } else if g.anchor != 0 && !naive_window(g.anchor, g.adjusted_at, now) {
+                    Err((MutavError::CoverAdjustTooSoon, ""))
+                } else {
+                    self.m.check_step(&g, nd, ne).map(|_| ())
+                };
+                let refs = unique_hash();
+                let args = AdjustCoverArgs {
+                    default_cover: nd,
+                    exit_cover: ne,
+                    refs_hash: refs,
+                };
+                let signer = if by_old {
+                    self.old_op.insecure_clone()
+                } else {
+                    self.f.operator.insecure_clone()
+                };
+                let raws = self.raws();
+                let ix = self.f.adjust_cover_ix(&signer.pubkey(), g.id, args);
+                let res = self.f.send(ix, &signer);
+                self.expect("propose", pred, res, raws)?;
+                if pred.is_ok() {
+                    self.m.gs[gi].pending = Some(Pending {
+                        d: nd,
+                        e: ne,
+                        refs,
+                        at: now,
+                    });
+                }
+            }
+            Op::Cycle(ref i, bd, be, jitter) => {
+                self.trace.pop();
+                self.trace.push(format!("{op:?} ->"));
+                let any = i.index(5) == 0;
+                let Some(gi) = self.pick(i, |g| g.active && !any) else {
+                    return Ok(());
+                };
+                // The yearly flow: wait for the next anniversary's window,
+                // the admin posts the index, the operator proposes.
+                let g = &self.m.gs[gi];
+                if g.anchor != 0 {
+                    let last_k = (g.adjusted_at - g.anchor).max(0) / YEAR;
+                    let t = g.anchor + (last_k + 1) * YEAR + jitter;
+                    if t > self.m.now {
+                        let by = t - self.m.now;
+                        self.step(&Op::Warp(Warp::By(by), i.clone()))?;
+                    }
+                }
+                self.step(&Op::SetUntil(Until::Latest))?;
+                self.step(&Op::Propose(i.clone(), bd, be, false))?;
+                if self.m.gs[gi].pending.as_ref().map(|p| p.at) == Some(self.m.now) {
+                    self.step(&Op::Warp(Warp::By(DELAY + jitter), i.clone()))?;
+                    self.step(&Op::FinalizeAt(gi))?;
+                }
+                return Ok(());
+            }
+            Op::Finalize(_) | Op::FinalizeAt(_) => {
+                let gi = match *op {
+                    Op::FinalizeAt(gi) => Some(gi),
+                    Op::Finalize(ref i) => self.pick(i, |g| g.pending.is_some()),
+                    _ => unreachable!(),
+                };
+                let Some(gi) = gi else {
+                    return Ok(());
+                };
+                let g = self.m.gs[gi].clone();
+                let pred = match &g.pending {
+                    None => Err((MutavError::AdjustmentNotReady, "(none)")),
+                    Some(p) if now < p.at + DELAY => {
+                        Err((MutavError::AdjustmentNotReady, "(early)"))
+                    }
+                    Some(p) if now >= p.at + WINDOW => Err((MutavError::AdjustmentExpired, "")),
+                    Some(p) => self.m.check_step(&g, p.d, p.e).map(|_| ()),
+                };
+                let raws = self.raws();
+                let res = self.f.finalize_cover_adjustment(g.id);
+                self.expect("finalize", pred, res, raws)?;
+                if pred.is_ok() {
+                    let p = g.pending.clone().unwrap();
+                    // A7: inside [at + DELAY, at + WINDOW).
+                    check!(self, p.at + DELAY <= now && now < p.at + WINDOW, "A7");
+                    // A6: a later anniversary's window, at proposal time.
+                    if g.anchor != 0 {
+                        let since = p.at - g.anchor;
+                        let k = since / YEAR;
+                        let last_k = (g.adjusted_at - g.anchor).max(0) / YEAR;
+                        check!(
+                            self,
+                            k >= 1 && since % YEAR < WINDOW && k > last_k,
+                            "A6: k {k}, last {last_k}"
+                        );
+                    }
+                    if self.m.under || self.m.brs() < self.m.cov_now() {
+                        self.stats.borrow_mut().hit("BUG:finalize_ok_under".into());
+                    }
+                    let mg = &mut self.m.gs[gi];
+                    let delta = p.d + p.e - mg.d - mg.e;
+                    mg.d = p.d;
+                    mg.e = p.e;
+                    mg.refs = p.refs;
+                    mg.adjusted_at = p.at;
+                    if mg.anchor == 0 {
+                        mg.anchor = p.at;
+                    }
+                    mg.pending = None;
+                    self.m.total += delta;
+                    finalized = Some(gi);
+                    if matches!(op, Op::Finalize(_)) {
+                        self.stats.borrow_mut().hit("finalize_free:ok".into());
+                    }
+                }
+            }
+            Op::Cancel(ref i, who) => {
+                let Some(gi) = self.pick(i, |g| g.pending.is_some()) else {
+                    return Ok(());
+                };
+                self.cancel(gi, who)?;
+            }
+            Op::Register(d, e) => {
+                if self.m.gs.iter().filter(|g| g.active).count() >= MAX_LIVE {
+                    return Ok(());
+                }
+                let pred = self.m.entry_checks().and_then(|_| {
+                    if d + e > self.m.per_g_cap {
+                        Err((MutavError::GuaranteeCapExceeded, ""))
+                    } else if cov(
+                        self.m.total + d + e,
+                        self.m.c,
+                        self.m.provisions,
+                        self.m.stress,
+                    ) > self.m.brs()
+                    {
+                        Err((MutavError::InsufficientFreeCapital, ""))
+                    } else {
+                        Ok(())
+                    }
+                });
+                let args = guarantee_args(unique_hash(), d, e);
+                let raws = self.raws();
+                let res = self.f.register(args.clone());
+                self.expect("register", pred, res, raws)?;
+                if pred.is_ok() {
+                    self.m.total += d + e;
+                    self.m.gs.push(MG {
+                        id: args.id,
+                        agency: args.agency_id,
+                        refs: args.refs_hash,
+                        d,
+                        e,
+                        dp: 0,
+                        ep: 0,
+                        dprov: 0,
+                        eprov: 0,
+                        open: 0,
+                        active: true,
+                        registered_at: now,
+                        closed_at: 0,
+                        pending: None,
+                        adjusted_at: 0,
+                        anchor: 0,
+                    });
+                }
+            }
+            Op::File(ref i, exit, a) => {
+                if n == 0 {
+                    return Ok(());
+                }
+                let gi = i.index(n);
+                let g = &self.m.gs[gi];
+                let leg = if exit { LEG_EXIT } else { LEG_DEFAULT };
+                let unprov = if exit {
+                    g.e - g.ep - g.eprov
+                } else {
+                    g.d - g.dp - g.dprov
+                };
+                let amount = match a {
+                    Amount::Unprovisioned => unprov,
+                    Amount::OneOver => unprov + 1,
+                    Amount::Percent(p) => unprov * p as u64 / 100,
+                };
+                let pred = if !g.active {
+                    Err((MutavError::GuaranteeNotActive, ""))
+                } else if amount == 0 {
+                    Err((MutavError::InvalidParameter, ""))
+                } else if amount > unprov {
+                    Err((MutavError::ExceedsRemainingCover, ""))
+                } else {
+                    Ok(())
+                };
+                let c = Claim {
+                    id: g.id,
+                    agency_id: g.agency,
+                    leg,
+                    amount,
+                    notice: unique_hash(),
+                };
+                let raws = self.raws();
+                let res = self.f.file_claim(c);
+                self.expect("file", pred, res, raws)?;
+                if pred.is_ok() {
+                    let g = &mut self.m.gs[gi];
+                    if exit {
+                        g.eprov += amount;
+                    } else {
+                        g.dprov += amount;
+                    }
+                    g.open += 1;
+                    self.m.provisions += amount;
+                    self.m.filings.push(Filing {
+                        g: gi,
+                        leg,
+                        amount,
+                        notice: c.notice,
+                        open: true,
+                    });
+                }
+            }
+            Op::Pay(ref i, delta) => {
+                let open: Vec<usize> = (0..self.m.filings.len())
+                    .filter(|&k| self.m.filings[k].open)
+                    .collect();
+                if open.is_empty() {
+                    return Ok(());
+                }
+                self.pay(open[i.index(open.len())], delta)?;
+            }
+            Op::Close(ref i) => {
+                if n == 0 {
+                    return Ok(());
+                }
+                self.close(i.index(n))?;
+            }
+            Op::SetCap(v) => {
+                let mut next = self.m.clone();
+                next.cap = v;
+                self.set_config("set_cap", vec![ConfigParam::MaxCoverAdjustBps(v)], next)?;
+            }
+            Op::SetUntil(u) => {
+                let v = match u {
+                    Until::Zero => 0,
+                    Until::NowMinus1 => now - 1,
+                    Until::Now => now,
+                    Until::Latest => now + VALID,
+                    Until::LatestPlus1 => now + VALID + 1,
+                };
+                let mut next = self.m.clone();
+                next.until = v;
+                next.until_written_at = now;
+                self.set_config("set_until", vec![ConfigParam::MaxCoverAdjustUntil(v)], next)?;
+            }
+            Op::SetPerGuaranteeCap(v) => {
+                let mut next = self.m.clone();
+                next.per_g_cap = v;
+                self.set_config(
+                    "set_per_g_cap",
+                    vec![ConfigParam::MaxCoverPerGuarantee(v)],
+                    next,
+                )?;
+            }
+            Op::SetRatio(v) => {
+                let mut next = self.m.clone();
+                next.c = v;
+                self.set_config("set_ratio", vec![ConfigParam::CoverageRatioBps(v)], next)?;
+            }
+            Op::SetStress(v) => {
+                let mut next = self.m.clone();
+                next.stress = v;
+                self.set_config("set_stress", vec![ConfigParam::StressBuffer(v)], next)?;
+            }
+            Op::Pause => {
+                let pauser = self.f.pauser.insecure_clone();
+                let pred = if self.m.pauser_set {
+                    Ok(())
+                } else {
+                    Err((MutavError::Unauthorized, ""))
+                };
+                let raws = self.raws();
+                let res = self.f.send(self.f.pause_ix(&pauser.pubkey()), &pauser);
+                self.expect("pause", pred, res, raws)?;
+                if pred.is_ok() {
+                    self.m.paused = true;
+                }
+            }
+            Op::Unpause => {
+                let admin = self.f.admin.insecure_clone();
+                let raws = self.raws();
+                let res = self.f.send(self.f.unpause_ix(&admin.pubkey()), &admin);
+                self.expect("unpause", Ok(()), res, raws)?;
+                self.m.paused = false;
+            }
+            Op::Freeze(b) => {
+                if b != self.m.frozen {
+                    let reserve = self.f.pdas.reserve;
+                    self.f.set_frozen(&reserve, b);
+                    self.m.frozen = b;
+                }
+            }
+            Op::ForceStoredMode(under) => {
+                let mut s = self.f.state();
+                s.mode = if under {
+                    MODE_UNDER_COVERED
+                } else {
+                    MODE_NORMAL
+                };
+                self.f.write_state(&s);
+                self.m.under = under;
+            }
+            Op::Refresh => {
+                let raws = self.raws();
+                let res = self.f.refresh();
+                self.expect("refresh", Ok(()), res, raws)?;
+                self.m.under = self.m.refresh_mode();
+            }
+            Op::RevokePauser => {
+                if self.m.pauser_set {
+                    let admin = self.f.admin.insecure_clone();
+                    let ix = self.f.revoke_pauser_ix(&admin.pubkey());
+                    let raws = self.raws();
+                    let res = self.f.send(ix, &admin);
+                    self.expect("revoke_pauser", Ok(()), res, raws)?;
+                    self.m.pauser_set = false;
+                }
+            }
+            Op::HandoverOperator => {
+                let new = Keypair::new();
+                let res = self.f.handover(ROLE_OPERATOR, &new);
+                check!(self, res.is_ok(), "handover: {}", logs(&res));
+                self.old_op = std::mem::replace(&mut self.f.operator, new);
+            }
+            Op::DropGuardian => {
+                if self.m.removed_is_guardian {
+                    let admin = self.f.admin.insecure_clone();
+                    let ix = self.f.set_guardians_ix(
+                        &admin.pubkey(),
+                        [
+                            self.guardian.pubkey(),
+                            Default::default(),
+                            Default::default(),
+                        ],
+                    );
+                    let res = self.f.send(ix, &admin);
+                    check!(self, res.is_ok(), "set_guardians: {}", logs(&res));
+                    self.m.removed_is_guardian = false;
+                }
+            }
+        }
+        self.invariants(&before, finalized)
+    }
+
+    /// A target among the guarantees matching `prefer`, else among all.
+    fn pick(&self, i: &Index, prefer: impl Fn(&MG) -> bool) -> Option<usize> {
+        let all: Vec<usize> = (0..self.m.gs.len()).collect();
+        let hit: Vec<usize> = all
+            .iter()
+            .copied()
+            .filter(|&k| prefer(&self.m.gs[k]))
+            .collect();
+        let from = if hit.is_empty() { all } else { hit };
+        (!from.is_empty()).then(|| from[i.index(from.len())])
+    }
+
+    fn cancel(&mut self, gi: usize, who: Who) -> R {
+        let g = &self.m.gs[gi];
+        let pred = if !self.m.can_cancel(who) {
+            Err((MutavError::Unauthorized, ""))
+        } else if g.pending.is_none() {
+            Err((MutavError::AdjustmentNotReady, ""))
+        } else {
+            Ok(())
+        };
+        let (id, k) = (g.id, self.key(who));
+        let raws = self.raws();
+        let res = self.f.cancel_cover_adjustment(&k, id);
+        self.expect("cancel", pred, res, raws)?;
+        if pred.is_ok() {
+            self.stats.borrow_mut().hit(format!("cancel_ok_by:{who:?}"));
+            self.m.gs[gi].pending = None;
+            // A9.
+            check!(self, self.f.guarantee(&id).pending_at == 0, "A9 cancel");
+        }
+        Ok(())
+    }
+
+    fn pay(&mut self, fi: usize, delta: i8) -> R {
+        let x = self.m.filings[fi].clone();
+        let g = &self.m.gs[x.g];
+        let expected = (x.amount as i128 + delta as i128) as u64;
+        let (cover, paid, legprov) = if x.leg == LEG_EXIT {
+            (g.e, g.ep, g.eprov)
+        } else {
+            (g.d, g.dp, g.dprov)
+        };
+        let pred = if expected != x.amount {
+            Err((MutavError::ExpectedAmountMismatch, ""))
+        } else if x.amount > (cover - paid) - (legprov - x.amount) {
+            Err((MutavError::ExceedsRemainingCover, ""))
+        } else if self.m.brs() < x.amount {
+            Err((MutavError::InsufficientLiquidBalance, ""))
+        } else if self.m.frozen {
+            Err((MutavError::ReserveFrozen, ""))
+        } else {
+            Ok(())
+        };
+        let c = Claim {
+            id: g.id,
+            agency_id: g.agency,
+            leg: x.leg,
+            amount: expected,
+            notice: x.notice,
+        };
+        let gated = self.m.paused || self.m.under || self.m.brs() < self.m.cov_now();
+        let raws = self.raws();
+        let res = self.f.pay_claim(c);
+        self.expect("pay", pred, res, raws)?;
+        if pred.is_ok() {
+            if gated {
+                self.stats
+                    .borrow_mut()
+                    .hit("pay_ok_while_paused_or_under".into());
+            }
+            let g = &mut self.m.gs[x.g];
+            if x.leg == LEG_EXIT {
+                g.ep += x.amount;
+                g.eprov -= x.amount;
+            } else {
+                g.dp += x.amount;
+                g.dprov -= x.amount;
+            }
+            g.open -= 1;
+            self.m.provisions -= x.amount;
+            self.m.paid_total += x.amount;
+            self.m.total -= x.amount;
+            self.m.filings[fi].open = false;
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, gi: usize) -> R {
+        let g = &self.m.gs[gi];
+        let pred = if !g.active {
+            Err((MutavError::GuaranteeNotActive, ""))
+        } else if g.open > 0 {
+            Err((MutavError::OpenClaims, ""))
+        } else {
+            Ok(())
+        };
+        let id = g.id;
+        let raws = self.raws();
+        let res = self.f.close_guarantee(id);
+        self.expect("close", pred, res, raws)?;
+        if pred.is_ok() {
+            let now = self.m.now;
+            let g = &mut self.m.gs[gi];
+            self.m.total -= g.remaining();
+            g.active = false;
+            g.closed_at = now;
+            g.pending = None;
+            check!(self, self.f.guarantee(&id).pending_at == 0, "A9 close");
+        }
+        Ok(())
+    }
+
+    fn invariants(&self, before: &[(u64, u64)], finalized: Option<usize>) -> R {
+        let (s, cfg, m) = (self.f.state(), self.f.config(), &self.m);
+        let chain: Vec<Guarantee> = m.gs.iter().map(|g| self.f.guarantee(&g.id)).collect();
+        // A1.
+        let sum: u64 = chain
+            .iter()
+            .filter(|g| g.status == GUARANTEE_ACTIVE)
+            .map(remaining_cover)
+            .sum();
+        check!(
+            self,
+            s.remaining_cover_total == sum && sum == m.total,
+            "A1: state {} chain {} model {}",
+            s.remaining_cover_total,
+            sum,
+            m.total
+        );
+        // A2.
+        let want = cov(
+            s.remaining_cover_total,
+            cfg.coverage_ratio_bps,
+            s.provisions,
+            cfg.caps.stress_buffer,
+        );
+        check!(
+            self,
+            s.coverage_required == want,
+            "A2: {} != {want}",
+            s.coverage_required
+        );
+        // A3.
+        let open_sum: u64 = m.filings.iter().filter(|x| x.open).map(|x| x.amount).sum();
+        check!(
+            self,
+            s.provisions == open_sum && open_sum == m.provisions,
+            "A3: provisions {} filings {open_sum}",
+            s.provisions
+        );
+        for (gi, g) in chain.iter().enumerate() {
+            let on = |leg| -> (u64, u16) {
+                let xs = m
+                    .filings
+                    .iter()
+                    .filter(|x| x.open && x.g == gi && x.leg == leg);
+                (xs.clone().map(|x| x.amount).sum(), xs.count() as u16)
+            };
+            let ((pd, nd), (pe, ne)) = (on(LEG_DEFAULT), on(LEG_EXIT));
+            check!(
+                self,
+                g.provision_default <= g.default_cover - g.default_paid
+                    && g.provision_exit <= g.exit_cover - g.exit_paid
+                    && g.provision_default == pd
+                    && g.provision_exit == pe
+                    && g.open_claims == nd + ne,
+                "A3 leg: guarantee {gi} {:?}",
+                view(g)
+            );
+            // A4.
+            let (got, want) = (view(g), m.gs[gi].view());
+            check!(
+                self,
+                got == want,
+                "A4 guarantee {gi}:\nchain {got:?}\nmodel {want:?}"
+            );
+            // A5.
+            let (old, now) = (before.get(gi).copied(), (g.default_cover, g.exit_cover));
+            if let Some((od, oe)) = old {
+                check!(self, now.0 >= od && now.1 >= oe, "A5: a cover fell");
+                if now != (od, oe) {
+                    check!(
+                        self,
+                        finalized == Some(gi)
+                            && now.0 <= oracle(od, cfg.caps.max_cover_adjust_bps)
+                            && now.1 <= oracle(oe, cfg.caps.max_cover_adjust_bps)
+                            && now.0 + now.1 > od + oe,
+                        "A5: cover moved outside a finalize"
+                    );
+                }
+            }
+        }
+        // A10.
+        let until = cfg.max_cover_adjust_until;
+        check!(
+            self,
+            until >= 0 && until <= m.until_written_at + VALID && until == m.until,
+            "A10: until {until}"
+        );
+        // A11.
+        check!(
+            self,
+            s.brs_balance == m.funded - m.paid_total
+                && self.f.balance(&self.f.pdas.reserve) == s.brs_balance,
+            "A11: brs {}",
+            s.brs_balance
+        );
+        let active = m.gs.iter().filter(|g| g.active).count() as u32;
+        check!(self, s.active_guarantees == active, "A11: active");
+        // The rest of the model.
+        check!(
+            self,
+            cfg.paused == m.paused
+                && (s.mode == MODE_UNDER_COVERED) == m.under
+                && cfg.caps.max_cover_adjust_bps == m.cap
+                && cfg.coverage_ratio_bps == m.c
+                && cfg.caps.stress_buffer == m.stress
+                && cfg.caps.max_cover_per_guarantee == m.per_g_cap,
+            "model scalars: paused {} mode {}",
+            cfg.paused,
+            s.mode
+        );
+        Ok(())
+    }
+
+    /// Cancel every pending proposal, unfreeze, pay every filing, close
+    /// everything; the book is then empty.
+    fn wind_down(&mut self) -> R {
+        self.trace.push("-- wind-down".into());
+        for gi in 0..self.m.gs.len() {
+            if self.m.gs[gi].pending.is_some() {
+                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+                self.stats.borrow_mut().hit("winddown:pending".into());
+                self.cancel(gi, Who::Operator)?;
+                self.invariants(&before, None)?;
+            }
+        }
+        if self.m.frozen {
+            let reserve = self.f.pdas.reserve;
+            self.f.set_frozen(&reserve, false);
+            self.m.frozen = false;
+        }
+        for fi in 0..self.m.filings.len() {
+            if !self.m.filings[fi].open {
+                continue;
+            }
+            let short = self.m.filings[fi].amount.saturating_sub(self.m.brs());
+            if short > 0 {
+                self.f.fund_reserve(short);
+                self.m.funded += short;
+            }
+            let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+            self.pay(fi, 0)?;
+            self.invariants(&before, None)?;
+        }
+        for gi in 0..self.m.gs.len() {
+            if self.m.gs[gi].active {
+                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+                self.close(gi)?;
+                self.invariants(&before, None)?;
+            }
+        }
+        let s = self.f.state();
+        check!(
+            self,
+            s.remaining_cover_total == 0
+                && s.provisions == 0
+                && s.active_guarantees == 0
+                && s.coverage_required == 0,
+            "wind-down left {} / {} / {} / {}",
+            s.remaining_cover_total,
+            s.provisions,
+            s.active_guarantees,
+            s.coverage_required
+        );
+        Ok(())
+    }
+}
+
+fn run_case(s: &Setup, ops: &[Op], stats: &RefCell<Stats>) -> R {
+    stats.borrow_mut().cases += 1;
+    let mut h = H::new(s, stats);
+    h.trace.push(format!("{s:?}"));
+    h.invariants(&[], None)?;
+    for op in ops {
+        h.step(op)?;
+    }
+    h.wind_down()
+}
+
+fn env_cases_u64(var: &str, default: u64) -> u64 {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+fn env_cases(var: &str, default: u32) -> u32 {
+    std::env::var(var)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+fn run(cases: u32, w: Weights, len: std::ops::RangeInclusive<usize>) -> Stats {
+    let stats = RefCell::new(Stats::default());
+    // A fixed seed by default, so the outcome counts below are stable in
+    // CI; `MUTAV_MODEL_SEED=<u64>` explores other sequences.
+    let seed: u64 = env_cases_u64("MUTAV_MODEL_SEED", 0x6d75_7461_76);
+    let mut bytes = [0u8; 32];
+    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+    let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
+    eprintln!("seed {seed}");
+    let mut runner = TestRunner::new_with_rng(
+        Config {
+            cases,
+            max_shrink_iters: 1024,
+            max_shrink_time: 60_000,
+            failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))),
+            source_file: Some(file!()),
+            ..Config::default()
+        },
+        rng,
+    );
+    // A few registrations first, so the early ops have targets.
+    let seed = prop::collection::vec(
+        (big(1), big(0)).prop_map(|(d, e)| Op::Register(d, e)),
+        0..=3,
+    );
+    let strat =
+        (setup(), seed, prop::collection::vec(op(w), len)).prop_map(|(s, mut seed, ops)| {
+            seed.extend(ops);
+            (s, seed)
+        });
+    let t = std::time::Instant::now();
+    let result = runner.run(&strat, |(s, ops)| run_case(&s, &ops, &stats));
+    match result {
+        Ok(()) => {}
+        Err(TestError::Fail(why, (s, ops))) => {
+            panic!(
+                "minimal counterexample ({} ops):\n{s:?}\n{ops:#?}\n{why}",
+                ops.len()
+            )
+        }
+        Err(e) => panic!("{e}"),
+    }
+    let st = stats.into_inner();
+    eprintln!(
+        "{} cases, {} steps, {:.1}s\n{:#?}",
+        st.cases,
+        st.steps,
+        t.elapsed().as_secs_f64(),
+        st.outcomes
+    );
+    st
+}
+
+/// Every refusal the short run must reach at least once.
+const REFUSALS: &[&str] = &[
+    "propose:Unauthorized",
+    "propose:AdjustmentPending",
+    "propose:CoverAdjustTooSoon",
+    "propose:Paused",
+    "propose:UnderCovered(mode)",
+    "propose:ReserveFrozen",
+    "propose:GuaranteeNotActive",
+    "propose:OpenClaims",
+    "propose:CoverAdjustmentOff",
+    "propose:CoverAdjustmentCapExpired",
+    "propose:CoverAdjustmentOutOfBounds",
+    "finalize:AdjustmentNotReady(none)",
+    "finalize:AdjustmentNotReady(early)",
+    "finalize:AdjustmentExpired",
+    "cancel:Unauthorized",
+    "cancel:AdjustmentNotReady",
+    "set_until:InvalidParameter",
+    "set_cap:InvalidParameter",
+];
+
+/// The accounting refusals, reached in the long run (they need many
+/// filings and payments in one case).
+const LONG_REFUSALS: &[&str] = &[
+    "propose:GuaranteeHasPayments",
+    "propose:GuaranteeCapExceeded",
+    "pay:ExpectedAmountMismatch",
+    "pay:ReserveFrozen",
+];
+
+/// T1a–e, T1g, T3a: short random lifecycles against the model.
+#[test]
+fn t1_model_short() {
+    let cases = env_cases("MUTAV_MODEL_CASES", 64);
+    let st = run(cases, SHORT, 1..=32);
+    let c = st.cases.min(cases as u64);
+    assert!(
+        st.get("finalize:ok") >= c / 4,
+        "finalize_ok {}",
+        st.get("finalize:ok")
+    );
+    assert!(
+        st.get("propose:ok") >= c / 2,
+        "propose_ok {}",
+        st.get("propose:ok")
+    );
+    let missing: Vec<_> = REFUSALS.iter().filter(|k| st.get(k) == 0).collect();
+    assert!(missing.is_empty(), "never reached: {missing:?}");
+    for who in ["Operator", "Pauser", "Guardian"] {
+        assert!(
+            st.get(&format!("cancel_ok_by:{who}")) > 0,
+            "no cancel by {who}"
+        );
+    }
+    assert!(st.get("pay_ok_while_paused_or_under") >= 1);
+    assert_eq!(st.get("BUG:finalize_ok_under"), 0);
+}
+
+/// T1f, T3a–c: long, accounting-heavy lifecycles.
+#[test]
+fn t1_model_long() {
+    let cases = env_cases("MUTAV_MODEL_LONG_CASES", 24);
+    let st = run(cases, LONG, 32..=96);
+    let missing: Vec<_> = LONG_REFUSALS.iter().filter(|k| st.get(k) == 0).collect();
+    assert!(missing.is_empty(), "never reached: {missing:?}");
+    assert!(st.get("pay_ok_while_paused_or_under") >= 1);
+    assert_eq!(st.get("BUG:finalize_ok_under"), 0);
+    let c = st.cases.min(cases as u64);
+    assert!(
+        st.get("finalize:ok") >= 2 * c,
+        "finalize_ok {} over {c} cases",
+        st.get("finalize:ok")
+    );
+}
+
+/// An `Index` that resolves to `target` among `n` (proptest has no public
+/// constructor): drawn until one fits.
+fn idx(target: usize, n: usize) -> Index {
+    let mut r = TestRunner::deterministic();
+    loop {
+        let i = any::<Index>().new_tree(&mut r).unwrap().current();
+        if i.index(n) == target {
+            return i;
+        }
+    }
+}
+
+/// Three refusals a random run seldom reaches, driven through the same harness
+/// and model: a claim payment larger than the liquid BRS (a thin reserve at
+/// c = 0.10 can hold more provisions than BRS), a proposal the coverage
+/// gate refuses, and one only the live coverage snapshot refuses.
+#[test]
+fn t1_model_directed() {
+    let stats = RefCell::new(Stats::default());
+    let thin = Setup {
+        fund: 20_000 * BRL,
+        c: 1_000,
+        cap: 450,
+        stress: 0,
+    };
+    let five = 5_000 * BRL;
+    let mut ops: Vec<Op> = (0..4).map(|_| Op::Register(five, five)).collect();
+    for g in 0..4 {
+        ops.push(Op::File(idx(g, 4), false, Amount::Unprovisioned));
+    }
+    ops.push(Op::File(idx(0, 4), true, Amount::Unprovisioned));
+    // Open filings are re-indexed as they close: always the first.
+    for _ in 0..5 {
+        ops.push(Op::Pay(idx(0, 5), 0));
+    }
+    run_case(&thin, &ops, &stats).unwrap_or_else(|e| panic!("{e}"));
+
+    let full = Setup {
+        fund: 20_000 * BRL,
+        c: 10_000,
+        cap: 5_000,
+        stress: 0,
+    };
+    let ops = vec![
+        Op::Register(five, five),
+        Op::Register(five, five),
+        Op::Propose(idx(0, 2), Bump::Cap, Bump::Cap, false),
+    ];
+    run_case(&full, &ops, &stats).unwrap_or_else(|e| panic!("{e}"));
+
+    // A raise of c leaves the stored mode Normal (the bundled refresh ran
+    // under the old c), so only the live snapshot refuses.
+    let mut low = full.clone();
+    low.c = 2_500;
+    let ops = vec![
+        Op::Register(five, five),
+        Op::Register(five, five),
+        Op::Register(five, five),
+        Op::SetRatio(10_000),
+        Op::Propose(idx(0, 3), Bump::Cap, Bump::Cap, false),
+    ];
+    run_case(&low, &ops, &stats).unwrap_or_else(|e| panic!("{e}"));
+
+    let st = stats.into_inner();
+    eprintln!("{:#?}", st.outcomes);
+    assert_eq!(
+        st.get("pay:ok"),
+        4 + 1,
+        "four paid, one after the wind-down top-up"
+    );
+    assert_eq!(st.get("pay:InsufficientLiquidBalance"), 1);
+    assert_eq!(st.get("propose:InsufficientFreeCapital"), 1);
+    assert_eq!(st.get("propose:UnderCovered(snapshot)"), 1);
+}
+
+/// The oracles agree with the program's own rules on hand-picked points.
+#[test]
+fn oracles_self_check() {
+    assert_eq!(oracle(10_000, 450), 10_450);
+    assert_eq!(oracle(999, 1), 999);
+    let a = T0;
+    assert!(!naive_window(a, a, a + YEAR - 1));
+    assert!(naive_window(a, a, a + YEAR));
+    assert!(!naive_window(a, a, a + YEAR + WINDOW));
+    assert!(!naive_window(a, a + YEAR + 5, a + YEAR + 6));
+    assert!(naive_window(a, a + YEAR + 5, a + 2 * YEAR));
+}
