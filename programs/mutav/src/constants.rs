@@ -112,6 +112,15 @@ pub const COVER_ADJUST_INTERVAL_SECS: i64 = 365 * 86_400;
 /// also absorbs the leap-day drift of a 365-day period (one day in four years).
 pub const COVER_ADJUST_WINDOW_SECS: i64 = 30 * 86_400;
 
+/// How long a proposed cover adjustment waits before anyone may finalize it
+/// (ADR 0032 decision A): the time for the pauser or a guardian to veto it.
+pub const COVER_ADJUST_DELAY_SECS: i64 = 48 * 3_600;
+
+/// The furthest ahead the protocol admin may date the cover adjustment cap
+/// (`max_cover_adjust_until`, ADR 0032 decision C): an index older than this
+/// must be posted again.
+pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
+
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
 /// fewer settable fields than this, and duplicates are refused.
 pub const MAX_CONFIG_PARAMS: usize = 16;
@@ -305,6 +314,9 @@ pub mod field {
     pub const CAPS_MAX_REINSTATE_AGE: u16 = 112;
     /// ADR 0032 carve.
     pub const CAPS_MAX_COVER_ADJUST_BPS: u16 = 113;
+    /// ADR 0032 decision C. A `VaultConfig` field, not in `Caps`; the id
+    /// follows 113 so the two cover-adjustment fields sit together.
+    pub const MAX_COVER_ADJUST_UNTIL: u16 = 114;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -391,6 +403,7 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::CAPS_MAX_QUEUE_WAIT_SECS, "caps.max_queue_wait_secs"),
     f(field::CAPS_MAX_REINSTATE_AGE, "caps.max_reinstate_age"),
     f(field::CAPS_MAX_COVER_ADJUST_BPS, "caps.max_cover_adjust_bps"),
+    f(field::MAX_COVER_ADJUST_UNTIL, "max_cover_adjust_until"),
 ];
 
 #[cfg(test)]

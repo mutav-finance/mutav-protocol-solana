@@ -299,8 +299,8 @@ pub struct GuaranteeRegistered {
     pub active_guarantees: u32,
 }
 
-/// `adjust_cover` raised a guarantee's covers after the lease's yearly rent
-/// adjustment (ADR 0032). `refs_hash` is the new commitment.
+/// `finalize_cover_adjustment` raised a guarantee's covers after the lease's
+/// yearly rent adjustment (ADR 0032). `refs_hash` is the new commitment.
 #[event]
 pub struct CoverAdjusted {
     pub config: Pubkey,
@@ -315,6 +315,32 @@ pub struct CoverAdjusted {
     /// Running totals after the adjustment.
     pub remaining_cover_total: u64,
     pub coverage_required: u64,
+}
+
+/// `adjust_cover` proposed new covers (ADR 0032 decision A). Nothing moves
+/// until `finalize_cover_adjustment`, from `ready_at` on.
+#[event]
+pub struct CoverAdjustmentProposed {
+    pub config: Pubkey,
+    pub ts: i64,
+    pub id: [u8; 32],
+    /// The proposed new commitment.
+    pub refs_hash: [u8; 32],
+    pub old_default_cover: u64,
+    pub old_exit_cover: u64,
+    pub default_cover: u64,
+    pub exit_cover: u64,
+    pub ready_at: i64,
+}
+
+/// `cancel_cover_adjustment` dropped a pending adjustment; `by` is the
+/// operator, the pauser or a guardian (ADR 0032 decision A).
+#[event]
+pub struct CoverAdjustmentCancelled {
+    pub config: Pubkey,
+    pub ts: i64,
+    pub id: [u8; 32],
+    pub by: Pubkey,
 }
 
 /// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020).

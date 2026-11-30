@@ -94,10 +94,14 @@ pub struct VaultConfig {
     pub required_attestation_type: [u8; 32],
     /// Bumped to invalidate every attestation issued before.
     pub attester_epoch: u32,
+    /// Until when `caps.max_cover_adjust_bps` may be used (unix seconds;
+    /// ADR 0032 decision C). `0` = undated, so adjustments are off. Carved
+    /// from the front of `_reserved`.
+    pub max_cover_adjust_until: i64,
     /// Zeroed. Never read or written by logic. Holds the planned carves
     /// (phase-2 exit parameters, the ADR 0012 config fields) without a
     /// migration (spec §14.2, ADR 0019).
-    pub _reserved: [u8; 411],
+    pub _reserved: [u8; 403],
 }
 
 const _: () = assert!(8 + VaultConfig::INIT_SPACE == VAULT_CONFIG_SIZE);
@@ -122,6 +126,14 @@ impl VaultConfig {
     /// key, which marks an empty slot, is never a guardian.
     pub fn is_guardian(&self, key: &Pubkey) -> bool {
         *key != Pubkey::default() && self.guardians.contains(key)
+    }
+
+    /// Who may `cancel_cover_adjustment`: the operator, the pauser or a
+    /// guardian (ADR 0032 decision A).
+    pub fn can_cancel_cover_adjustment(&self, key: &Pubkey) -> bool {
+        self.is_operator(key)
+            || (self.pauser != Pubkey::default() && *key == self.pauser)
+            || self.is_guardian(key)
     }
 
     /// Who may `pause`: the pauser, the admin or a guardian (ADR 0020).
@@ -266,7 +278,7 @@ mod tests {
     fn apply_never_touches_padding() {
         let mut c = zeroed();
         c.caps._reserved = [7; 30];
-        c._reserved = [9; 411];
+        c._reserved = [9; 403];
         // Role carves are not caps.
         c.pending_admin = Pubkey::new_unique();
         c.guardians[2] = Pubkey::new_unique();
@@ -281,7 +293,7 @@ mod tests {
             &mut ch,
         );
         assert_eq!(c.caps._reserved, [7; 30]);
-        assert_eq!(c._reserved, [9; 411]);
+        assert_eq!(c._reserved, [9; 403]);
         assert_eq!((c.pending_admin, c.guardians), carved);
         assert_eq!(ch.0.len(), 2);
     }

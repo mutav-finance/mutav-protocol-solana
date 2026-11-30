@@ -6,7 +6,8 @@ use mutav::{constants::PROGRAM_LAYOUT_VERSION, state::VaultConfig};
 use mutav_tests::helpers::*;
 
 /// Top-level `_reserved` length of `VaultConfig` and `VaultState`.
-const CONFIG_PAD: usize = 411;
+/// 411 in v1, less the ADR 0032 `max_cover_adjust_until` carve (8).
+const CONFIG_PAD: usize = 403;
 const STATE_PAD: usize = 224;
 
 /// Every `_reserved` region of `VaultConfig`, top-level and nested.

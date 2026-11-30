@@ -109,4 +109,10 @@ pub enum MutavError {
     CoverAdjustTooSoon,
     #[msg("New cover is below the current cover or above the adjustment cap")]
     CoverAdjustmentOutOfBounds,
+    #[msg("A cover adjustment is already pending on this guarantee")]
+    AdjustmentPending,
+    #[msg("No pending cover adjustment, or its delay has not passed")]
+    AdjustmentNotReady,
+    #[msg("The cover adjustment cap is undated or its date has passed")]
+    CoverAdjustmentCapExpired,
 }

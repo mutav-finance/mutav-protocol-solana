@@ -59,6 +59,8 @@ fn all_events() -> Vec<EventRow> {
         GuaranteeRegistered,
         GuaranteeClosed,
         CoverAdjusted,
+        CoverAdjustmentProposed,
+        CoverAdjustmentCancelled,
         FeesContributed,
         IncomeSwept,
         ClaimFiled,

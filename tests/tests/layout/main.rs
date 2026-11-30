@@ -197,7 +197,12 @@ fn v1_offset_tables_match_the_frozen_structs() {
 #[test]
 fn current_structs_keep_every_v1_offset() {
     assert_eq!(vault_state_fields!(VaultState), table(VAULT_STATE_V1));
-    assert_eq!(vault_config_fields!(VaultConfig), table(VAULT_CONFIG_V1));
+    // `max_cover_adjust_until` carved from the front of `_reserved`
+    // (ADR 0032 decision C).
+    assert_eq!(
+        vault_config_current_fields!(VaultConfig),
+        carved(VAULT_CONFIG_V1, "max_cover_adjust_until", 8)
+    );
     // `max_cover_adjust_bps` carved from the front of `_reserved` (ADR 0032).
     assert_eq!(
         caps_current_fields!(Caps),
@@ -285,23 +290,26 @@ fn padding_holds_every_planned_carve() {
     // (`shares − shares_filled`) and the claimable amount are derived.
     assert!(padding_of(REDEEM_REQUEST_V1) >= 8 + 2 + 8);
     // The current structs carry the same padding as the tables.
+    // Less `max_cover_adjust_until` (8, ADR 0032); exit and ADR 0012 still fit.
     assert_eq!(
         zeroed::<VaultConfig>()._reserved.len(),
-        padding_of(VAULT_CONFIG_V1)
+        padding_of(VAULT_CONFIG_V1) - 8
     );
+    assert!(padding_of(VAULT_CONFIG_V1) - 8 >= 275 + 8 + 8 + 1 + 8 + 32);
     assert_eq!(
         zeroed::<VaultState>()._reserved.len(),
         padding_of(VAULT_STATE_V1)
     );
     // Less the ADR 0032 carves: `max_cover_adjust_bps` (2), and
-    // `cover_adjusted_at` and `cover_anniversary_at` (8 each).
+    // `cover_adjusted_at`, `cover_anniversary_at` and the pending adjustment
+    // (8 + 8 + 56).
     assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1) - 2);
     assert_eq!(
         zeroed::<Guarantee>()._reserved.len(),
-        padding_of(GUARANTEE_V1) - 16
+        padding_of(GUARANTEE_V1) - 72
     );
     assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
-    assert!(padding_of(GUARANTEE_V1) - 16 >= 32 + 32 + 8 + 8 + 8);
+    assert!(padding_of(GUARANTEE_V1) - 72 >= 32 + 32 + 8 + 8 + 8);
     // Less the `revision` carve (ADR 0021 decision 8).
     assert_eq!(
         zeroed::<ClaimFiling>()._reserved.len(),

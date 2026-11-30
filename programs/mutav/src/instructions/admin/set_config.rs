@@ -60,6 +60,7 @@ pub enum ConfigParam {
     MaxQueueWaitSecs(i64),
     MaxReinstateAge(i64),
     MaxCoverAdjustBps(u16),
+    MaxCoverAdjustUntil(i64),
 }
 
 impl ConfigParam {
@@ -82,6 +83,7 @@ impl ConfigParam {
             MaxQueueWaitSecs(_) => field::CAPS_MAX_QUEUE_WAIT_SECS,
             MaxReinstateAge(_) => field::CAPS_MAX_REINSTATE_AGE,
             MaxCoverAdjustBps(_) => field::CAPS_MAX_COVER_ADJUST_BPS,
+            MaxCoverAdjustUntil(_) => field::MAX_COVER_ADJUST_UNTIL,
         }
     }
 
@@ -106,6 +108,7 @@ impl ConfigParam {
             MaxQueueWaitSecs(v) => ch.set(id, &mut k.max_queue_wait_secs, v),
             MaxReinstateAge(v) => ch.set(id, &mut k.max_reinstate_age, v),
             MaxCoverAdjustBps(v) => ch.set(id, &mut k.max_cover_adjust_bps, v),
+            MaxCoverAdjustUntil(v) => ch.set(id, &mut c.max_cover_adjust_until, v),
         }
     }
 }
@@ -175,7 +178,7 @@ pub fn handle_set_config(ctx: Context<SetConfig>, params: Vec<ConfigParam>) -> R
     for p in &params {
         p.apply(config, &mut ch);
     }
-    validate_config(config)?;
+    validate_config(config, Clock::get()?.unix_timestamp)?;
     if ch.0.iter().any(|(id, _, _)| NEEDS_REFRESH.contains(id)) {
         require!(
             ctx.accounts.state.last_refresh_slot == Clock::get()?.slot,
@@ -247,6 +250,7 @@ mod tests {
             MaxQueueWaitSecs(13),
             MaxReinstateAge(14),
             MaxCoverAdjustBps(15),
+            MaxCoverAdjustUntil(16),
         ]
     }
 
@@ -270,6 +274,7 @@ mod tests {
             field::CAPS_MAX_QUEUE_WAIT_SECS,
             field::CAPS_MAX_REINSTATE_AGE,
             field::CAPS_MAX_COVER_ADJUST_BPS,
+            field::MAX_COVER_ADJUST_UNTIL,
         ];
         for (tag, (p, id)) in every_variant().iter().zip(expect).enumerate() {
             let mut bytes = vec![];

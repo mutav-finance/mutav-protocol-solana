@@ -1,7 +1,16 @@
-//! `adjust_cover(id, args)` (spec §5.2; ADR 0032): the lease's yearly rent
-//! adjustment raises the guarantee's covers. Increase only, each leg within
-//! `caps.max_cover_adjust_bps`, once per 30-day window after each anniversary
-//! of the first adjustment, coverage-gated like `register_guarantee`.
+//! The yearly cover adjustment (spec §5.2; ADR 0032), in two steps:
+//!
+//! - `adjust_cover(id, args)`, operator: **proposes** new covers after the
+//!   lease's yearly rent readjustment. Increase only, each leg within
+//!   `caps.max_cover_adjust_bps` while that cap is dated, once per 30-day
+//!   window after each anniversary of the first adjustment, coverage-gated
+//!   like `register_guarantee`. Nothing moves yet.
+//! - `finalize_cover_adjustment(id)`, permissionless: after
+//!   `COVER_ADJUST_DELAY_SECS`, re-checks every rule against the state then
+//!   and applies the covers.
+//! - `cancel_cover_adjustment(id)`, operator, pauser or a guardian: drops the
+//!   pending adjustment (a veto, or a correction proposed again in the same
+//!   window). Never paused.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
@@ -10,7 +19,7 @@ use crate::{
     constants::*,
     coverage::coverage_required,
     errors::MutavError,
-    events::CoverAdjusted,
+    events::{CoverAdjusted, CoverAdjustmentCancelled, CoverAdjustmentProposed},
     instructions::operator::coverage_snapshot,
     state::{Guarantee, VaultConfig, VaultState},
 };
@@ -38,8 +47,8 @@ pub struct AdjustCover<'info> {
     )]
     pub config: Box<Account<'info, VaultConfig>>,
 
+    /// Read for the coverage gate; written only by the finalize.
     #[account(
-        mut,
         seeds = [STATE_SEED, config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
@@ -57,6 +66,61 @@ pub struct AdjustCover<'info> {
     /// Read for its freeze state, as in `register_guarantee` (ADR 0020).
     #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
+}
+
+/// Permissionless: no signer account; the fee payer only pays fees.
+#[event_cpi]
+#[derive(Accounts)]
+#[instruction(id: [u8; 32])]
+pub struct FinalizeCoverAdjustment<'info> {
+    #[account(
+        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
+        bump = config.bump,
+        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub config: Box<Account<'info, VaultConfig>>,
+
+    #[account(
+        mut,
+        seeds = [STATE_SEED, config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    #[account(
+        mut,
+        seeds = [GUARANTEE_SEED, config.key().as_ref(), id.as_ref()],
+        bump = guarantee.bump,
+        constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub guarantee: Box<Account<'info, Guarantee>>,
+
+    #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
+}
+
+#[event_cpi]
+#[derive(Accounts)]
+#[instruction(id: [u8; 32])]
+pub struct CancelCoverAdjustment<'info> {
+    pub authority: Signer<'info>,
+
+    #[account(
+        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
+        bump = config.bump,
+        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = config.can_cancel_cover_adjustment(&authority.key()) @ MutavError::Unauthorized,
+    )]
+    pub config: Box<Account<'info, VaultConfig>>,
+
+    #[account(
+        mut,
+        seeds = [GUARANTEE_SEED, config.key().as_ref(), id.as_ref()],
+        bump = guarantee.bump,
+        constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub guarantee: Box<Account<'info, Guarantee>>,
 }
 
 /// `⌊cover × (10,000 + cap_bps) / 10,000⌋`: the most one adjustment may set a
@@ -86,24 +150,34 @@ pub fn in_new_window(anchor: i64, last: i64, now: i64) -> bool {
         && k > last_since.max(0) / COVER_ADJUST_INTERVAL_SECS
 }
 
-pub fn handle_adjust_cover(
-    ctx: Context<AdjustCover>,
-    id: [u8; 32],
-    args: AdjustCoverArgs,
-) -> Result<()> {
-    let config = &ctx.accounts.config;
-    let state = &mut ctx.accounts.state;
+/// What an accepted step adds: the increase and the totals after it.
+pub struct Step {
+    pub cover_total_after: u64,
+    pub coverage_after: u64,
+}
 
+/// Every rule an adjustment must meet at the moment it is checked, except the
+/// window and the pending slot (ADR 0032 rules 1–3 and 5–7, decision C).
+/// `adjust_cover` checks it when it proposes, `finalize_cover_adjustment`
+/// again against the state at finalize.
+pub fn check_step(
+    config: &VaultConfig,
+    state: &VaultState,
+    reserve_frozen: bool,
+    g: &Guarantee,
+    new_default: u64,
+    new_exit: u64,
+    now: i64,
+) -> Result<Step> {
     // Rule 1: the entry checks of `register_guarantee`; this adds liability.
     require!(!config.paused, MutavError::Paused);
     require!(state.mode == MODE_NORMAL, MutavError::UnderCovered);
-    require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
+    require!(!reserve_frozen, MutavError::ReserveFrozen);
     let before = coverage_snapshot(config, state)?;
     require!(!before.under_covered(), MutavError::UnderCovered);
 
-    // Rule 2: in good standing. A paid claim proves a delinquency; a change
-    // reported after one is not taken (ADR 0032).
-    let g = &mut ctx.accounts.guarantee;
+    // Rule 2: in good standing. A claim filed during the delay blocks the
+    // finalize (the front-running guard, ADR 0032 decision A).
     require!(g.status == GUARANTEE_ACTIVE, MutavError::GuaranteeNotActive);
     require!(g.open_claims == 0, MutavError::OpenClaims);
     require!(
@@ -111,26 +185,16 @@ pub fn handle_adjust_cover(
         MutavError::GuaranteeHasPayments
     );
 
-    // Rule 3: the protocol admin has posted an index.
+    // Rule 3 and decision C: a posted, dated, unexpired index.
     let cap = config.caps.max_cover_adjust_bps;
     require!(cap > 0, MutavError::CoverAdjustmentOff);
-
-    // Rule 4: the anniversary window. The first adjustment may come any time
-    // and anchors the anniversaries; each later one only inside a window
-    // after one, once per window.
-    let now = Clock::get()?.unix_timestamp;
-    if g.cover_anniversary_at != 0 {
-        require!(
-            in_new_window(g.cover_anniversary_at, g.cover_adjusted_at, now),
-            MutavError::CoverAdjustTooSoon
-        );
-    }
+    require!(
+        now <= config.max_cover_adjust_until,
+        MutavError::CoverAdjustmentCapExpired
+    );
 
     // Rule 5: per leg, increase only, within the cap; the total goes up.
-    for (old, new) in [
-        (g.default_cover, args.default_cover),
-        (g.exit_cover, args.exit_cover),
-    ] {
+    for (old, new) in [(g.default_cover, new_default), (g.exit_cover, new_exit)] {
         require!(
             old <= new && new <= max_adjusted_cover(old, cap)?,
             MutavError::CoverAdjustmentOutOfBounds
@@ -140,14 +204,10 @@ pub fn handle_adjust_cover(
         .default_cover
         .checked_add(g.exit_cover)
         .ok_or(MutavError::MathOverflow)?;
-    let new_total = args
-        .default_cover
-        .checked_add(args.exit_cover)
+    let new_total = new_default
+        .checked_add(new_exit)
         .ok_or(MutavError::MathOverflow)?;
-    require!(
-        new_total > old_total,
-        MutavError::CoverAdjustmentOutOfBounds
-    );
+    require!(new_total > old_total, MutavError::CoverAdjustmentOutOfBounds);
     let delta = new_total - old_total;
 
     // Rule 6: the per-guarantee cap.
@@ -171,19 +231,103 @@ pub fn handle_adjust_cover(
         coverage_after <= before.stable_assets,
         MutavError::InsufficientFreeCapital
     );
+    Ok(Step {
+        cover_total_after,
+        coverage_after,
+    })
+}
+
+pub fn handle_adjust_cover(
+    ctx: Context<AdjustCover>,
+    id: [u8; 32],
+    args: AdjustCoverArgs,
+) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let g = &mut ctx.accounts.guarantee;
+    // One pending adjustment at a time (ADR 0032 decision A).
+    require!(g.pending_at == 0, MutavError::AdjustmentPending);
+    // Rule 4: the anniversary window. The first adjustment may come any time
+    // and anchors the anniversaries; each later one only inside a window
+    // after one, once per window. `cover_adjusted_at` moves only at finalize,
+    // so a cancelled proposal can be proposed again in the same window.
+    if g.cover_anniversary_at != 0 {
+        require!(
+            in_new_window(g.cover_anniversary_at, g.cover_adjusted_at, now),
+            MutavError::CoverAdjustTooSoon
+        );
+    }
+    check_step(
+        &ctx.accounts.config,
+        &ctx.accounts.state,
+        ctx.accounts.reserve.is_frozen(),
+        g,
+        args.default_cover,
+        args.exit_cover,
+        now,
+    )?;
+
+    g.pending_default_cover = args.default_cover;
+    g.pending_exit_cover = args.exit_cover;
+    g.pending_refs_hash = args.refs_hash;
+    g.pending_at = now;
+
+    emit_event!(
+        ctx,
+        CoverAdjustmentProposed {
+            config: ctx.accounts.config.key(),
+            ts: now,
+            id,
+            refs_hash: args.refs_hash,
+            old_default_cover: g.default_cover,
+            old_exit_cover: g.exit_cover,
+            default_cover: args.default_cover,
+            exit_cover: args.exit_cover,
+            ready_at: now
+                .checked_add(COVER_ADJUST_DELAY_SECS)
+                .ok_or(MutavError::MathOverflow)?,
+        }
+    );
+    Ok(())
+}
+
+pub fn handle_finalize_cover_adjustment(
+    ctx: Context<FinalizeCoverAdjustment>,
+    id: [u8; 32],
+) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let config = &ctx.accounts.config;
+    let state = &mut ctx.accounts.state;
+    let g = &mut ctx.accounts.guarantee;
+    require!(g.pending_at != 0, MutavError::AdjustmentNotReady);
+    let ready_at = g
+        .pending_at
+        .checked_add(COVER_ADJUST_DELAY_SECS)
+        .ok_or(MutavError::MathOverflow)?;
+    require!(now >= ready_at, MutavError::AdjustmentNotReady);
+    let step = check_step(
+        config,
+        state,
+        ctx.accounts.reserve.is_frozen(),
+        g,
+        g.pending_default_cover,
+        g.pending_exit_cover,
+        now,
+    )?;
 
     // Effects, in place (spec §14.2 R6).
     let (old_default_cover, old_exit_cover, old_refs_hash) =
         (g.default_cover, g.exit_cover, g.refs_hash);
-    g.default_cover = args.default_cover;
-    g.exit_cover = args.exit_cover;
-    g.refs_hash = args.refs_hash;
-    g.cover_adjusted_at = now;
+    g.default_cover = g.pending_default_cover;
+    g.exit_cover = g.pending_exit_cover;
+    g.refs_hash = g.pending_refs_hash;
+    // The window is the proposal's, so the delay never pushes it.
+    g.cover_adjusted_at = g.pending_at;
     if g.cover_anniversary_at == 0 {
-        g.cover_anniversary_at = now;
+        g.cover_anniversary_at = g.pending_at;
     }
-    state.remaining_cover_total = cover_total_after;
-    state.coverage_required = coverage_after;
+    clear_pending(g);
+    state.remaining_cover_total = step.cover_total_after;
+    state.coverage_required = step.coverage_after;
 
     emit_event!(
         ctx,
@@ -192,16 +336,42 @@ pub fn handle_adjust_cover(
             ts: now,
             id,
             old_refs_hash,
-            refs_hash: args.refs_hash,
+            refs_hash: g.refs_hash,
             old_default_cover,
             old_exit_cover,
-            default_cover: args.default_cover,
-            exit_cover: args.exit_cover,
+            default_cover: g.default_cover,
+            exit_cover: g.exit_cover,
             remaining_cover_total: state.remaining_cover_total,
             coverage_required: state.coverage_required,
         }
     );
     Ok(())
+}
+
+pub fn handle_cancel_cover_adjustment(
+    ctx: Context<CancelCoverAdjustment>,
+    id: [u8; 32],
+) -> Result<()> {
+    let g = &mut ctx.accounts.guarantee;
+    require!(g.pending_at != 0, MutavError::AdjustmentNotReady);
+    clear_pending(g);
+    emit_event!(
+        ctx,
+        CoverAdjustmentCancelled {
+            config: ctx.accounts.config.key(),
+            ts: Clock::get()?.unix_timestamp,
+            id,
+            by: ctx.accounts.authority.key(),
+        }
+    );
+    Ok(())
+}
+
+fn clear_pending(g: &mut Guarantee) {
+    g.pending_default_cover = 0;
+    g.pending_exit_cover = 0;
+    g.pending_refs_hash = [0; 32];
+    g.pending_at = 0;
 }
 
 #[cfg(test)]

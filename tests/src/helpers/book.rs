@@ -316,11 +316,59 @@ impl Fixture {
         )
     }
 
-    /// `adjust_cover` signed by the operator.
+    /// `adjust_cover` (the proposal) signed by the operator.
     pub fn adjust_cover(&mut self, id: [u8; 32], args: AdjustCoverArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
         let ix = self.adjust_cover_ix(&op.pubkey(), id, args);
         self.send(ix, &op)
+    }
+
+    /// `finalize_cover_adjustment`: permissionless, no signer account.
+    pub fn finalize_cover_adjustment_ix(&self, id: [u8; 32]) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::FinalizeCoverAdjustment { id }.data(),
+            mutav::accounts::FinalizeCoverAdjustment {
+                config,
+                state: self.pdas.state,
+                guarantee: guarantee_pda(&config, &id),
+                reserve: self.pdas.reserve,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `finalize_cover_adjustment`, signed only by the fixture's fee payer
+    /// (no role key).
+    pub fn finalize_cover_adjustment(&mut self, id: [u8; 32]) -> TransactionResult {
+        let payer = self.payer.insecure_clone();
+        let ix = self.finalize_cover_adjustment_ix(id);
+        self.send(ix, &payer)
+    }
+
+    pub fn cancel_cover_adjustment_ix(&self, signer: &Pubkey, id: [u8; 32]) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::CancelCoverAdjustment { id }.data(),
+            mutav::accounts::CancelCoverAdjustment {
+                authority: *signer,
+                config,
+                guarantee: guarantee_pda(&config, &id),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `cancel_cover_adjustment` signed by `k`.
+    pub fn cancel_cover_adjustment(&mut self, k: &Keypair, id: [u8; 32]) -> TransactionResult {
+        let ix = self.cancel_cover_adjustment_ix(&k.pubkey(), id);
+        self.send(ix, k)
     }
 
     /// `register_guarantee` signed by the operator.
