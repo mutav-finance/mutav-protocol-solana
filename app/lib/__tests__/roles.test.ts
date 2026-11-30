@@ -23,6 +23,9 @@ const SOURCE: Record<string, { file: string; struct: string }> = {
   accept_admin: { file: "roles", struct: "AcceptAdmin" },
   revoke_operator: { file: "revoke_operator", struct: "RevokeOperator" },
   revoke_pauser: { file: "revoke_operator", struct: "RevokePauser" },
+  adjust_cover: { file: "adjust_cover", struct: "AdjustCover" },
+  finalize_cover_adjustment: { file: "adjust_cover", struct: "FinalizeCoverAdjustment" },
+  cancel_cover_adjustment: { file: "adjust_cover", struct: "CancelCoverAdjustment" },
 };
 
 function signerCheck(ix: string): "admin" | "operator" | "pauser-or-admin" | "owner" | "upgrade-authority" | "proposed" | "none" {
@@ -37,6 +40,8 @@ function signerCheck(ix: string): "admin" | "operator" | "pauser-or-admin" | "ow
   }
   if (/is_pauser_or_admin|can_pause/.test(src)) return "pauser-or-admin";
   if (/is_operator\(/.test(src)) return "operator";
+  // Operator, pauser or a guardian (ADR 0032); the role map lists it with the operator.
+  if (/can_cancel_cover_adjustment/.test(src)) return "operator";
   if (/upgrade_authority/.test(src)) return "upgrade-authority";
   if (/pub new_key: Signer|pub new_admin: Signer/.test(src)) return "proposed";
   // `cancel_deposit` / `cancel_redeem`: the request's owner, or the admin (ADR 0023).
@@ -65,9 +70,9 @@ describe("role map", () => {
   });
 
   it("lists each role's instructions", () => {
-    expect(instructionsBy("operator")).toEqual(["register_guarantee", "adjust_cover", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout"]);
+    expect(instructionsBy("operator")).toEqual(["register_guarantee", "adjust_cover", "cancel_cover_adjustment", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout"]);
     expect(instructionsBy("investor")).toEqual(["request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets"]);
-    expect(instructionsBy("anyone")).toEqual(["refresh", "advance_queue_head"]);
+    expect(instructionsBy("anyone")).toEqual(["refresh", "advance_queue_head", "finalize_cover_adjustment"]);
   });
 
   it("maps a wallet to its configured roles; the pauser counts as the admin side", () => {

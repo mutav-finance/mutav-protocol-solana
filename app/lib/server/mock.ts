@@ -84,6 +84,10 @@ async function build() {
       closeReason: 0,
       coverAdjustedAt: 0n,
       coverAnniversaryAt: 0n,
+      pendingDefaultCover: 0n,
+      pendingExitCover: 0n,
+      pendingRefsHash: zeros(32),
+      pendingAt: 0n,
       reserved: zeros(64),
       ...over,
     }));
@@ -226,6 +230,7 @@ async function build() {
     guardians: [],
     disabledOps: 0,
     kycAttester: ZERO,
+    maxCoverAdjustUntil: 0n,
     attestationProgram: ZERO,
     requiredAttestationType: zeros(32),
     attesterEpoch: 0,

@@ -240,6 +240,15 @@ describe("A3 proposal decoding: set_config", () => {
     const off = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [0] }]), { ...ctx(), config: { ...config, caps: { ...config.caps, maxCoverAdjustBps: 450 } } });
     expect(warns(off)).toEqual(["caps.max_cover_adjust_bps"]);
   });
+  it("flags dating the cap (field 114, 0 → a date) and lengthening it, not shortening it", () => {
+    const on = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_000n] }]), ctx());
+    expect(warns(on)).toEqual(["max_cover_adjust_until"]);
+    expect(detail(on, "max_cover_adjust_until")?.value).toMatch(/turns adjustments on/);
+    const dated = { ...ctx(), config: { ...config, maxCoverAdjustUntil: 1_900_000_000n } };
+    const longer = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_001n] }]), dated);
+    expect(detail(longer, "max_cover_adjust_until")?.value).toMatch(/lengthens/);
+    expect(warns(decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_800_000_000n] }]), dated))).toEqual([]);
+  });
   it("lists a written field equal to on-chain now, labelled, not hidden", () => {
     const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [config.feeTakeBps] }, { __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }]), ctx());
     expect(detail(d, "fee_take_bps")).toEqual({ label: "fee_take_bps", value: `${config.feeTakeBps} (same as on-chain now)` });

@@ -650,6 +650,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         feeTakeBps: req.feeTakeBps ?? c.feeTakeBps,
         featureFlags: c.featureFlags,
         mutavCapitalWallet: c.mutavCapitalWallet,
+        maxCoverAdjustUntil: c.maxCoverAdjustUntil,
         // The /admin forms never edit the cover adjustment cap (CONFIG_FIELD_NOT_EDITED).
         caps: { ...caps, maxCoverAdjustBps: c.caps.maxCoverAdjustBps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}) },
       });

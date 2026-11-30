@@ -44,6 +44,7 @@ const FIELD: Record<ConfigParam["__kind"], string> = {
   MaxQueueWaitSecs: "caps.max_queue_wait_secs",
   MaxReinstateAge: "caps.max_reinstate_age",
   MaxCoverAdjustBps: "caps.max_cover_adjust_bps",
+  MaxCoverAdjustUntil: "max_cover_adjust_until",
 };
 
 /**
@@ -87,7 +88,7 @@ export function setConfigValues(data: Uint8Array): { field: string; to: string }
  * more of each guarantee fee out of the reserve to the treasury
  * (`contribute_fees`). `caps.max_request`: larger single requests.
  */
-const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps"]);
+const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until"]);
 /** Risk settings a cut loosens (A-R3-3). `caps.min_request`: smaller requests, more of them in the queue. */
 const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "caps.stress_buffer", "caps.min_request"]);
 /**
@@ -127,6 +128,7 @@ export function configChangeRisk(field: string, from: string | null, to: string)
   const f = from === null ? null : big(from);
   const t = big(to);
   if (f === null || t === null) return "risk cap: on-chain value not compared";
+  if (higher && t > f && field === "max_cover_adjust_until") return f === 0n ? "dates the cover adjustment cap: turns adjustments on (0 = off)" : "lengthens the cover adjustment cap's validity";
   if (higher && t > f) return field === "fee_take_bps" ? "raises MUTAV's take: more of each guarantee fee goes to the treasury, less to the reserve" : "loosens a risk cap (raised)";
   if (lower && t < f) return "loosens a risk cap (lowered)";
   return null;

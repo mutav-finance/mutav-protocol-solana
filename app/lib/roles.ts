@@ -96,6 +96,9 @@ export const INSTRUCTION_ROLE = {
   // Operator (`is_operator`), spec §5.2–5.4.
   register_guarantee: "operator",
   adjust_cover: "operator",
+  // Operator, pauser or a guardian (ADR 0032): a veto of a pending
+  // adjustment; listed with the operator, who also corrects with it.
+  cancel_cover_adjustment: "operator",
   close_guarantee: "operator",
   contribute_fees: "operator",
   sweep_income: "operator",
@@ -112,6 +115,8 @@ export const INSTRUCTION_ROLE = {
   // Permissionless, spec §5.8.
   refresh: "anyone",
   advance_queue_head: "anyone",
+  // Applies a pending cover adjustment after its delay (ADR 0032).
+  finalize_cover_adjustment: "anyone",
 } as const satisfies Record<string, Role>;
 
 export type Instruction = keyof typeof INSTRUCTION_ROLE;

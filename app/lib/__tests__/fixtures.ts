@@ -9,6 +9,7 @@ export function config(over: Partial<VaultConfig> = {}): VaultConfig {
     coverageRatioBps: 10_000,
     feeTakeBps: 2_000,
     featureFlags: 0n,
+    maxCoverAdjustUntil: 0n,
     caps: {
       maxTvl: 100_000n * BRL,
       maxCoverPerGuarantee: 30_000n * BRL,
