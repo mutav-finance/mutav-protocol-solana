@@ -95,6 +95,18 @@ These were open in the spec and the earlier ADRs, and are now decided and in the
 | Where the operator-activity feed sits (`/reserve` or `/admin`) | Early detection of unexpected operator actions | implementation | Deploy | [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md), [Transparency](../introduction/transparency.md) |
 | The app's rate limit at the edge (a WAF rule on the proposal and transaction-build routes) needs the founders' confirmation before it is applied | Protects the public devnet RPC during the demo | founders | Deploy | [Deployment and operations](../technical-resources/deployment-and-operations.md) |
 
+### Lean guarantee record and lifecycle (ADR 0036, proposed)
+
+| Item | Why it matters | Owner | Needed before | Source |
+|---|---|---|---|---|
+| `close_delay_secs` (at least `max_reinstate_age`, 30 days) and `settle_grace_secs` | Set when a closed guarantee may be shrunk to a tombstone and when a paid but unsettled filing may be closed | founders | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 4 |
+| Are mutav-app ids 128-bit random? If so, 16-byte `id` and `agency_id` | Saves 32 bytes per guarantee but changes the seeds, the client and the events; only free in the pre-audit layout pass | founders, implementation | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 10 |
+| Compute-unit cost of the lean layouts, the `pending_hash` check and the tombstone realloc (Mollusk) | The hash checks and realloc add compute units to `finalize_cover_adjustment` and the reclaim instructions | implementation | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 10 |
+| Whether SIMD-0437's further steps (2,575 → 1,322 → 696 lamports per byte) are live | Sets the rent figures and how much `withdraw_excess_rent` can recover; mainnet still reported 5,080 on 2026-11-30 | implementation | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 5 |
+| Retention period for documents, salts and keys (proposed: liability end + tail + 5 years, 10-year ceiling) | Erasure is salt deletion at the end of retention; every retention row is pending counsel | counsel | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 8 |
+| Do salted hashes count as anonymised data once the salt is deleted (LGPD art. 12, ANPD)? | Decides whether the on-chain record and events are outside LGPD after erasure | counsel | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 8 |
+| Replace `ClaimFiling.approved_amount` with a `flags` bit | Saves 8 bytes but reopens ADR 0021's audited approval check | founders | Mainnet | [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) decision 3 |
+
 ## Possible improvements
 
 ### Program features
