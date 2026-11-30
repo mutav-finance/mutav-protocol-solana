@@ -100,7 +100,10 @@ pub fn handle_close_guarantee(
         .remaining_cover_sum
         .checked_sub(released)
         .ok_or(MutavError::MathOverflow)?;
-    b.guarantee_count = b.guarantee_count.checked_sub(1).ok_or(MutavError::MathOverflow)?;
+    b.guarantee_count = b
+        .guarantee_count
+        .checked_sub(1)
+        .ok_or(MutavError::MathOverflow)?;
 
     let now = Clock::get()?.unix_timestamp;
     g.status = GUARANTEE_CLOSED;

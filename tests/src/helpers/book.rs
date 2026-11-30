@@ -272,7 +272,11 @@ impl Fixture {
         let book = book_pda(&config, &args.agency_id);
         Instruction::new_with_bytes(
             mutav::ID,
-            &mutav::instruction::RegisterGuarantee { args: args.clone(), agency_seq }.data(),
+            &mutav::instruction::RegisterGuarantee {
+                args: args.clone(),
+                agency_seq,
+            }
+            .data(),
             mutav::accounts::RegisterGuarantee {
                 operator: *signer,
                 config,
@@ -415,7 +419,8 @@ impl Fixture {
     pub fn register(&mut self, args: RegisterGuaranteeArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
         if self.book(&args.agency_id).is_none() {
-            self.open_agency_book(&args.agency_id).expect("open_agency_book");
+            self.open_agency_book(&args.agency_id)
+                .expect("open_agency_book");
         }
         let ix = self.register_guarantee_ix(&op.pubkey(), args);
         self.send(ix, &op)
@@ -472,8 +477,19 @@ impl Fixture {
 
     /// SPIKE: the agency's book, if opened.
     pub fn book(&self, agency_id: &[u8; 32]) -> Option<AgencyBook> {
-        let acc = self.svm.get_account(&book_pda(&self.pdas.config, agency_id))?;
+        let acc = self
+            .svm
+            .get_account(&book_pda(&self.pdas.config, agency_id))?;
         Some(AgencyBook::try_deserialize(&mut acc.data.as_slice()).expect("decode book"))
+    }
+
+    /// SPIKE: serializes `b` over its book account (discriminator included).
+    pub fn write_book(&mut self, b: &AgencyBook) {
+        use anchor_lang::Discriminator;
+        let mut data = AgencyBook::DISCRIMINATOR.to_vec();
+        anchor_lang::AnchorSerialize::serialize(b, &mut data).unwrap();
+        let addr = pda(&[AGENCY_BOOK_SEED, self.pdas.config.as_ref(), &b.agency_key]);
+        self.write_raw(&addr, &data);
     }
 
     pub fn guarantee(&self, id: &[u8; 32]) -> Guarantee {

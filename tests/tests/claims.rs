@@ -599,6 +599,7 @@ proptest! {
         coverage_ratio_bps in MIN_COVERAGE_RATIO_BPS..=20_000,
         stress_buffer in prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)],
         income in 0u64..=10_000,
+        book_drift_pct in 0u64..=100,
     ) {
         let cover = cover * BRL;
         let (mut f, g) = book(cover, cover, 0);
@@ -633,6 +634,16 @@ proptest! {
         // Liquid BRS anywhere between the amount and the whole reserve.
         s.brs_balance = amount + (cover - amount) * drain / 100;
         f.write_state(&s);
+        // T2×T3a: the agency's book written low by `book_drift` in
+        // 0..=amount, as if the per-agency equality had drifted. pay_claim
+        // must still pay (a saturating book write), or ADR 0036 must state
+        // that the equality proves drift cannot happen. On the spike
+        // pay_claim takes no book, so this holds vacuously.
+        let book_drift = amount * book_drift_pct / 100;
+        let mut b = f.book(&g.agency_id).unwrap();
+        b.provisions_sum = filed - book_drift;
+        b.remaining_cover_sum -= book_drift;
+        f.write_book(&b);
 
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));

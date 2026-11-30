@@ -146,8 +146,14 @@ pub fn handle_register_guarantee(
         .ok_or(MutavError::MathOverflow)?;
 
     let b = &mut ctx.accounts.book;
-    b.next_agency_seq = b.next_agency_seq.checked_add(1).ok_or(MutavError::MathOverflow)?;
-    b.guarantee_count = b.guarantee_count.checked_add(1).ok_or(MutavError::MathOverflow)?;
+    b.next_agency_seq = b
+        .next_agency_seq
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
+    b.guarantee_count = b
+        .guarantee_count
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
     b.remaining_cover_sum = b
         .remaining_cover_sum
         .checked_add(new_cover)
