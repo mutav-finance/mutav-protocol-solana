@@ -256,6 +256,8 @@ export async function composeSetCaps(
     feeTakeBps: cfg.feeTakeBps,
     featureFlags: current.featureFlags,
     mutavCapitalWallet: current.mutavCapitalWallet,
+    // Not in the deploy file: the cap and its date are their own proposal (ADR 0032).
+    maxCoverAdjustUntil: current.maxCoverAdjustUntil,
     // A carve left out of the file keeps the chain's value (no reset).
     caps: {
       ...cfg.caps,

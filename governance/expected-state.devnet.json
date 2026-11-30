@@ -46,6 +46,7 @@
     "paused": false,
     "coverageRatioBps": 2500,
     "feeTakeBps": 2000,
+    "maxCoverAdjustUntil": "0",
     "caps": {
       "maxTvl": "1000000000000",
       "maxCoverPerGuarantee": "120000000000",

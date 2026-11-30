@@ -182,6 +182,7 @@ export async function checkConfig(src: WatchSource, e: ExpectedState): Promise<F
   if (c.paused !== ce.paused) out.push(high(`paused is ${c.paused}, expected ${ce.paused}`));
   eq('coverage_ratio_bps', c.coverageRatioBps, ce.coverageRatioBps, high);
   eq('fee_take_bps', c.feeTakeBps, ce.feeTakeBps, high);
+  eq('max_cover_adjust_until', c.maxCoverAdjustUntil, ce.maxCoverAdjustUntil, high);
   for (const k of Object.keys(ce.caps) as (keyof typeof ce.caps)[]) eq(`caps.${k}`, c.caps[k], ce.caps[k], high);
   return out;
 }

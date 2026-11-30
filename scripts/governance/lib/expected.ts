@@ -51,6 +51,8 @@ export type ExpectedState = {
     paused: boolean;
     coverageRatioBps: number;
     feeTakeBps: number;
+    /** Field 114 (ADR 0032): the cover adjustment cap's date; `0` = off. Any change alerts. */
+    maxCoverAdjustUntil: bigint;
     caps: ExpectedCaps;
   };
   reserve: { tokenAccount: Address; outflowAlertThreshold: bigint; outflowWindowSecs: number };
@@ -136,6 +138,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       paused: bool(c.paused, 'config.paused'),
       coverageRatioBps: int(c.coverageRatioBps, 'config.coverageRatioBps', 0xffff),
       feeTakeBps: int(c.feeTakeBps, 'config.feeTakeBps', 0xffff),
+      maxCoverAdjustUntil: u64(c.maxCoverAdjustUntil, 'config.maxCoverAdjustUntil'),
       caps: {
         maxTvl: u64(caps.maxTvl, 'config.caps.maxTvl'),
         maxCoverPerGuarantee: u64(caps.maxCoverPerGuarantee, 'config.caps.maxCoverPerGuarantee'),

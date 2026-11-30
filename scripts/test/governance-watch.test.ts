@@ -97,7 +97,8 @@ function configBytes(e: ExpectedState, o: ConfigOverrides = {}) {
       attestationProgram: DEFAULT_PUBKEY,
       requiredAttestationType: new Uint8Array(32),
       attesterEpoch: 0,
-      reserved: new Uint8Array(411),
+      maxCoverAdjustUntil: c.maxCoverAdjustUntil,
+      reserved: new Uint8Array(403),
       ...(rest as object),
     }),
   );
@@ -350,6 +351,13 @@ describe('checkConfig', () => {
       expect(out[0]!.severity).toBe('HIGH');
     }
     expect((await run({ caps: { maxClaimPerCall: 1n } }))[0]!.message).toContain('caps.maxClaimPerCall is 1, expected 15000000000');
+  });
+
+  test('dating the cover adjustment cap (field 114) is HIGH', async () => {
+    const out = await run({ maxCoverAdjustUntil: 1_900_000_000n });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain('max_cover_adjust_until is 1900000000, expected 0');
   });
 
   test('posting a cover adjustment cap (field 113, 0 → non-zero) is HIGH', async () => {
