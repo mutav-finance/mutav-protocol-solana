@@ -108,6 +108,12 @@ export const MUTAV_ERROR__RESERVE_UNDERWATER = 0x179c; // 6044
 export const MUTAV_ERROR__NO_SHARES_OUTSTANDING = 0x179d; // 6045
 /** ClaimRevisionMismatch: The claim filing changed since the approval was proposed */
 export const MUTAV_ERROR__CLAIM_REVISION_MISMATCH = 0x179e; // 6046
+/** CoverAdjustmentOff: Cover adjustments are off */
+export const MUTAV_ERROR__COVER_ADJUSTMENT_OFF = 0x179f; // 6047
+/** CoverAdjustTooSoon: Outside the guarantee's cover anniversary window, or already adjusted in it */
+export const MUTAV_ERROR__COVER_ADJUST_TOO_SOON = 0x17a0; // 6048
+/** CoverAdjustmentOutOfBounds: New cover is below the current cover or above the adjustment cap */
+export const MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS = 0x17a1; // 6049
 
 export type MutavError =
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
@@ -115,6 +121,9 @@ export type MutavError =
   | typeof MUTAV_ERROR__CLAIM_NOT_PAID
   | typeof MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED
   | typeof MUTAV_ERROR__CLAIM_REVISION_MISMATCH
+  | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OFF
+  | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS
+  | typeof MUTAV_ERROR__COVER_ADJUST_TOO_SOON
   | typeof MUTAV_ERROR__DUPLICATE_PARAM
   | typeof MUTAV_ERROR__EXCEEDS_REMAINING_COVER
   | typeof MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH
@@ -166,6 +175,9 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__CLAIM_NOT_PAID]: `Claim has not been paid`,
     [MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED]: `Per-period claim payment cap exceeded`,
     [MUTAV_ERROR__CLAIM_REVISION_MISMATCH]: `The claim filing changed since the approval was proposed`,
+    [MUTAV_ERROR__COVER_ADJUSTMENT_OFF]: `Cover adjustments are off`,
+    [MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS]: `New cover is below the current cover or above the adjustment cap`,
+    [MUTAV_ERROR__COVER_ADJUST_TOO_SOON]: `Outside the guarantee's cover anniversary window, or already adjusted in it`,
     [MUTAV_ERROR__DUPLICATE_PARAM]: `A config parameter appears more than once`,
     [MUTAV_ERROR__EXCEEDS_REMAINING_COVER]: `Amount exceeds the remaining cover`,
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,

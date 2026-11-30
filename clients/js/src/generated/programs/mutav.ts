@@ -60,6 +60,7 @@ import {
 import {
   getAcceptAdminInstruction,
   getAcceptRoleInstruction,
+  getAdjustCoverInstructionAsync,
   getAdvanceQueueHeadInstructionAsync,
   getApproveClaimInstructionAsync,
   getCancelDepositInstructionAsync,
@@ -94,6 +95,7 @@ import {
   getUnpauseInstruction,
   parseAcceptAdminInstruction,
   parseAcceptRoleInstruction,
+  parseAdjustCoverInstruction,
   parseAdvanceQueueHeadInstruction,
   parseApproveClaimInstruction,
   parseCancelDepositInstruction,
@@ -128,6 +130,7 @@ import {
   parseUnpauseInstruction,
   type AcceptAdminInput,
   type AcceptRoleInput,
+  type AdjustCoverAsyncInput,
   type AdvanceQueueHeadAsyncInput,
   type ApproveClaimAsyncInput,
   type CancelDepositAsyncInput,
@@ -144,6 +147,7 @@ import {
   type InitializeAsyncInput,
   type ParsedAcceptAdminInstruction,
   type ParsedAcceptRoleInstruction,
+  type ParsedAdjustCoverInstruction,
   type ParsedAdvanceQueueHeadInstruction,
   type ParsedApproveClaimInstruction,
   type ParsedCancelDepositInstruction,
@@ -318,6 +322,7 @@ export enum MutavEvent {
   ClaimFiled,
   ClaimPaid,
   ConfigUpdated,
+  CoverAdjusted,
   DepositCancelled,
   DepositFilled,
   DepositParked,
@@ -422,6 +427,17 @@ export function identifyMutavEvent(
     )
   ) {
     return MutavEvent.ConfigUpdated;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([188, 83, 84, 26, 134, 219, 51, 167]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.CoverAdjusted;
   }
   if (
     containsBytes(
@@ -794,6 +810,7 @@ export function identifyMutavEvent(
 export enum MutavInstruction {
   AcceptAdmin,
   AcceptRole,
+  AdjustCover,
   AdvanceQueueHead,
   ApproveClaim,
   CancelDeposit,
@@ -853,6 +870,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.AcceptRole;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([130, 210, 58, 102, 87, 145, 61, 163]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.AdjustCover;
   }
   if (
     containsBytes(
@@ -1222,6 +1250,9 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.AcceptRole;
     } & ParsedAcceptRoleInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.AdjustCover;
+    } & ParsedAdjustCoverInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.AdvanceQueueHead;
     } & ParsedAdvanceQueueHeadInstruction<TProgram>)
   | ({
@@ -1335,6 +1366,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.AcceptRole,
         ...parseAcceptRoleInstruction(instruction),
+      };
+    }
+    case MutavInstruction.AdjustCover: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.AdjustCover,
+        ...parseAdjustCoverInstruction(instruction),
       };
     }
     case MutavInstruction.AdvanceQueueHead: {
@@ -1602,6 +1640,10 @@ export type MutavPluginInstructions = {
   acceptRole: (
     input: AcceptRoleInput,
   ) => ReturnType<typeof getAcceptRoleInstruction> & SelfPlanAndSendFunctions;
+  adjustCover: (
+    input: AdjustCoverAsyncInput,
+  ) => ReturnType<typeof getAdjustCoverInstructionAsync> &
+    SelfPlanAndSendFunctions;
   advanceQueueHead: (
     input: AdvanceQueueHeadAsyncInput,
   ) => ReturnType<typeof getAdvanceQueueHeadInstructionAsync> &
@@ -1727,14 +1769,14 @@ export type MutavPluginInstructions = {
 
 export type MutavPluginPdas = {
   state: typeof findStatePda;
+  guarantee: typeof findGuaranteePda;
+  reserve: typeof findReservePda;
   claimFiling: typeof findClaimFilingPda;
   config: typeof findConfigPda;
   pendingDeposits: typeof findPendingDepositsPda;
   vaultAuthority: typeof findVaultAuthorityPda;
   pendingRedemptions: typeof findPendingRedemptionsPda;
   claims: typeof findClaimsPda;
-  reserve: typeof findReservePda;
-  guarantee: typeof findGuaranteePda;
   feeReceipt: typeof findFeeReceiptPda;
   shareMint: typeof findShareMintPda;
   unsolicited: typeof findUnsolicitedPda;
@@ -1776,6 +1818,11 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getAcceptRoleInstruction(input),
+            ),
+          adjustCover: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getAdjustCoverInstructionAsync(input),
             ),
           advanceQueueHead: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1949,14 +1996,14 @@ export function mutavProgram() {
         },
         pdas: {
           state: findStatePda,
+          guarantee: findGuaranteePda,
+          reserve: findReservePda,
           claimFiling: findClaimFilingPda,
           config: findConfigPda,
           pendingDeposits: findPendingDepositsPda,
           vaultAuthority: findVaultAuthorityPda,
           pendingRedemptions: findPendingRedemptionsPda,
           claims: findClaimsPda,
-          reserve: findReservePda,
-          guarantee: findGuaranteePda,
           feeReceipt: findFeeReceiptPda,
           shareMint: findShareMintPda,
           unsolicited: findUnsolicitedPda,

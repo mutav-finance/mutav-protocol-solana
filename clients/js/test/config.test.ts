@@ -23,7 +23,8 @@ const caps: Caps = {
   stressBuffer: 11n,
   maxQueueWaitSecs: 12n,
   maxReinstateAge: 13n,
-  reserved: new Uint8Array(32),
+  maxCoverAdjustBps: 450,
+  reserved: new Uint8Array(30),
 };
 
 describe('capsInputFromConfig', () => {
@@ -76,6 +77,13 @@ describe('configParamsDiff', () => {
     // Variant tags follow the program's enum.
     expect(getConfigParamEncoder().encode(params[0]!)[0]).toBe(1);
     expect(getConfigParamEncoder().encode(params[2]!)[0]).toBe(11);
+  });
+
+  test('the cover adjustment cap (field 113) is the last variant, tag 14, a u16', () => {
+    const params = configParamsDiff(base, { ...base, caps: { ...caps, maxCoverAdjustBps: 0 } });
+    expect(params).toEqual([{ __kind: 'MaxCoverAdjustBps', fields: [0] }]);
+    expect(configParamsNeedRefresh(params)).toBe(false);
+    expect([...getConfigParamEncoder().encode({ __kind: 'MaxCoverAdjustBps', fields: [450] })]).toEqual([14, 0xc2, 0x01]);
   });
 });
 

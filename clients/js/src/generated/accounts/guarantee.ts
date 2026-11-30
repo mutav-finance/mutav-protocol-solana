@@ -91,12 +91,24 @@ export type Guarantee = {
    */
   closeReason: number;
   /**
+   * When `adjust_cover` last raised the covers (ADR 0032). `0` until the
+   * first adjustment; carved from the front of `_reserved`.
+   */
+  coverAdjustedAt: bigint;
+  /**
+   * The first adjustment's time: the anchor of the guarantee's yearly
+   * anniversary windows (ADR 0032). `0` until then; carved after
+   * `cover_adjusted_at`.
+   */
+  coverAnniversaryAt: bigint;
+  /**
    * Zeroed. Never read or written by logic. The pilot budget (spec §14.2)
    * holds the ADR 0012 lifecycle fields (88 bytes) without a migration; it
    * was grown from 64 before the layout freeze, the 12 bytes of the
    * removed display fields (`rent`, `default_multiplier_bps`,
    * `exit_multiplier_bps`) returned to it, and `close_reason` took one
-   * (ADR 0019).
+   * (ADR 0019). `cover_adjusted_at` and `cover_anniversary_at` took 8 each
+   * (ADR 0032).
    */
   reserved: ReadonlyUint8Array;
 };
@@ -142,12 +154,24 @@ export type GuaranteeArgs = {
    */
   closeReason: number;
   /**
+   * When `adjust_cover` last raised the covers (ADR 0032). `0` until the
+   * first adjustment; carved from the front of `_reserved`.
+   */
+  coverAdjustedAt: number | bigint;
+  /**
+   * The first adjustment's time: the anchor of the guarantee's yearly
+   * anniversary windows (ADR 0032). `0` until then; carved after
+   * `cover_adjusted_at`.
+   */
+  coverAnniversaryAt: number | bigint;
+  /**
    * Zeroed. Never read or written by logic. The pilot budget (spec §14.2)
    * holds the ADR 0012 lifecycle fields (88 bytes) without a migration; it
    * was grown from 64 before the layout freeze, the 12 bytes of the
    * removed display fields (`rent`, `default_multiplier_bps`,
    * `exit_multiplier_bps`) returned to it, and `close_reason` took one
-   * (ADR 0019).
+   * (ADR 0019). `cover_adjusted_at` and `cover_anniversary_at` took 8 each
+   * (ADR 0032).
    */
   reserved: ReadonlyUint8Array;
 };
@@ -173,7 +197,9 @@ export function getGuaranteeEncoder(): FixedSizeEncoder<GuaranteeArgs> {
       ["registeredAt", getI64Encoder()],
       ["closedAt", getI64Encoder()],
       ["closeReason", getU8Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 203)],
+      ["coverAdjustedAt", getI64Encoder()],
+      ["coverAnniversaryAt", getI64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 187)],
     ]),
     (value) => ({ ...value, discriminator: GUARANTEE_DISCRIMINATOR }),
   );
@@ -199,7 +225,9 @@ export function getGuaranteeDecoder(): FixedSizeDecoder<Guarantee> {
     ["registeredAt", getI64Decoder()],
     ["closedAt", getI64Decoder()],
     ["closeReason", getU8Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 203)],
+    ["coverAdjustedAt", getI64Decoder()],
+    ["coverAnniversaryAt", getI64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 187)],
   ]);
 }
 

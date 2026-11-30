@@ -8,6 +8,7 @@
 
 export * from "./acceptAdmin";
 export * from "./acceptRole";
+export * from "./adjustCover";
 export * from "./advanceQueueHead";
 export * from "./approveClaim";
 export * from "./cancelDeposit";

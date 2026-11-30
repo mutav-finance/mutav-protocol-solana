@@ -12,6 +12,7 @@ export * from "./claimApproved";
 export * from "./claimFiled";
 export * from "./claimPaid";
 export * from "./configUpdated";
+export * from "./coverAdjusted";
 export * from "./depositCancelled";
 export * from "./depositFilled";
 export * from "./depositParked";

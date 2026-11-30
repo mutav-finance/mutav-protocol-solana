@@ -42,6 +42,7 @@ export type SettableConfig = {
     | 'stressBuffer'
     | 'maxQueueWaitSecs'
     | 'maxReinstateAge'
+    | 'maxCoverAdjustBps'
   >;
 };
 
@@ -79,6 +80,7 @@ export function configParamsDiff(current: SettableConfig, next: SettableConfig):
   cap('stressBuffer', 'StressBuffer');
   cap('maxQueueWaitSecs', 'MaxQueueWaitSecs');
   cap('maxReinstateAge', 'MaxReinstateAge');
+  cap('maxCoverAdjustBps', 'MaxCoverAdjustBps');
   return out;
 }
 
