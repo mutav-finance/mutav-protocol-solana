@@ -30,6 +30,9 @@ pub const GUARANTEE_SEED: &[u8] = b"guarantee";
 // `"agency"` was the seed of `AgencyExposure`, retired with the per-agency
 // cap before the freeze (ADR 0019). Never reuse it: see `RETIRED_SEEDS`.
 
+/// SPIKE `AgencyBook`: `["book", config, agency_key[16]]`.
+pub const AGENCY_BOOK_SEED: &[u8] = b"book";
+
 /// `IncomeReceipt` of a guarantee fee: `["fee", config, invoice_ref_hash]`
 /// (spec §3.14, ADR 0019).
 pub const FEE_SEED: &[u8] = b"fee";
@@ -262,6 +265,8 @@ pub const REDEEM_CANCELLED: u8 = 2;
 pub const VAULT_CONFIG_SIZE: usize = 1_181;
 pub const VAULT_STATE_SIZE: usize = 688;
 pub const GUARANTEE_SIZE: usize = 377;
+/// SPIKE: never-closed account, R9 256 B floor.
+pub const AGENCY_BOOK_SIZE: usize = 256;
 pub const CLAIM_FILING_SIZE: usize = 380;
 pub const DEPOSIT_REQUEST_SIZE: usize = 155;
 pub const REDEEM_REQUEST_SIZE: usize = 155;

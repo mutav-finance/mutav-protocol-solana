@@ -117,4 +117,6 @@ pub enum MutavError {
     CoverAdjustmentCapExpired,
     #[msg("The pending cover adjustment is older than its 30-day lifetime; cancel it")]
     AdjustmentExpired,
+    #[msg("The agency sequence is not the book's next one")]
+    AgencySeqMismatch,
 }

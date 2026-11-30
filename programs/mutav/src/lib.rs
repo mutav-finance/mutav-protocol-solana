@@ -144,8 +144,14 @@ pub mod mutav {
     pub fn register_guarantee(
         ctx: Context<RegisterGuarantee>,
         args: RegisterGuaranteeArgs,
+        agency_seq: u64,
     ) -> Result<()> {
-        instructions::operator::register_guarantee::handle_register_guarantee(ctx, args)
+        instructions::operator::register_guarantee::handle_register_guarantee(ctx, args, agency_seq)
+    }
+
+    /// SPIKE: open an agency's never-closed `AgencyBook`. Operator.
+    pub fn open_agency_book(ctx: Context<OpenAgencyBook>, agency_key: [u8; 16]) -> Result<()> {
+        instructions::operator::open_agency_book::handle_open_agency_book(ctx, agency_key)
     }
 
     /// Propose raising an active guarantee's covers after the lease's yearly

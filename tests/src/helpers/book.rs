@@ -10,7 +10,7 @@ use litesvm::types::TransactionResult;
 use litesvm_token::MintTo;
 use mutav::{
     constants::*,
-    state::{ClaimFiling, Guarantee, IncomeReceipt},
+    state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt},
     AdjustCoverArgs, RegisterGuaranteeArgs,
 };
 use solana_keypair::Keypair;
@@ -30,6 +30,11 @@ fn pda(seeds: &[&[u8]]) -> Pubkey {
 /// `Guarantee`: `["guarantee", config, id]`.
 pub fn guarantee_pda(config: &Pubkey, id: &[u8; 32]) -> Pubkey {
     pda(&[GUARANTEE_SEED, config.as_ref(), id])
+}
+
+/// SPIKE `AgencyBook`: `["book", config, agency_id[..16]]`.
+pub fn book_pda(config: &Pubkey, agency_id: &[u8; 32]) -> Pubkey {
+    pda(&[AGENCY_BOOK_SEED, config.as_ref(), &agency_id[..16]])
 }
 
 /// The fee's `IncomeReceipt`: `["fee", config, invoice_ref_hash]`.
@@ -252,15 +257,28 @@ impl Fixture {
         signer: &Pubkey,
         args: RegisterGuaranteeArgs,
     ) -> Instruction {
+        let seq = self.book(&args.agency_id).map_or(0, |b| b.next_agency_seq);
+        self.register_guarantee_seq_ix(signer, args, seq)
+    }
+
+    /// SPIKE: `register_guarantee` with an explicit `agency_seq`.
+    pub fn register_guarantee_seq_ix(
+        &self,
+        signer: &Pubkey,
+        args: RegisterGuaranteeArgs,
+        agency_seq: u64,
+    ) -> Instruction {
         let config = self.pdas.config;
+        let book = book_pda(&config, &args.agency_id);
         Instruction::new_with_bytes(
             mutav::ID,
-            &mutav::instruction::RegisterGuarantee { args: args.clone() }.data(),
+            &mutav::instruction::RegisterGuarantee { args: args.clone(), agency_seq }.data(),
             mutav::accounts::RegisterGuarantee {
                 operator: *signer,
                 config,
                 state: self.pdas.state,
                 guarantee: guarantee_pda(&config, &args.id),
+                book,
                 reserve: self.pdas.reserve,
                 payer: self.payer.pubkey(),
                 system_program: anchor_lang::solana_program::system_program::ID,
@@ -282,6 +300,22 @@ impl Fixture {
         id: [u8; 32],
         reason: u8,
     ) -> Instruction {
+        // An unknown guarantee gets a placeholder book (the guarantee fails first).
+        let agency = self
+            .svm
+            .get_account(&guarantee_pda(&self.pdas.config, &id))
+            .map_or([0; 32], |_| self.guarantee(&id).agency_id);
+        self.close_guarantee_book_ix(signer, id, reason, book_pda(&self.pdas.config, &agency))
+    }
+
+    /// SPIKE: `close_guarantee` with an explicit book account.
+    pub fn close_guarantee_book_ix(
+        &self,
+        signer: &Pubkey,
+        id: [u8; 32],
+        reason: u8,
+        book: Pubkey,
+    ) -> Instruction {
         let config = self.pdas.config;
         Instruction::new_with_bytes(
             mutav::ID,
@@ -291,6 +325,7 @@ impl Fixture {
                 config,
                 state: self.pdas.state,
                 guarantee: guarantee_pda(&config, &id),
+                book,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -379,6 +414,9 @@ impl Fixture {
     /// `register_guarantee` signed by the operator.
     pub fn register(&mut self, args: RegisterGuaranteeArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
+        if self.book(&args.agency_id).is_none() {
+            self.open_agency_book(&args.agency_id).expect("open_agency_book");
+        }
         let ix = self.register_guarantee_ix(&op.pubkey(), args);
         self.send(ix, &op)
     }
@@ -406,6 +444,36 @@ impl Fixture {
         let args = guarantee_args(agency_id, default_cover, 0);
         self.register(args.clone()).expect("register_guarantee");
         args
+    }
+
+    /// SPIKE: `open_agency_book(agency_id[..16])` signed by the operator.
+    pub fn open_agency_book_ix(&self, signer: &Pubkey, agency_id: &[u8; 32]) -> Instruction {
+        let config = self.pdas.config;
+        let agency_key: [u8; 16] = agency_id[..16].try_into().unwrap();
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::OpenAgencyBook { agency_key }.data(),
+            mutav::accounts::OpenAgencyBook {
+                operator: *signer,
+                config,
+                book: book_pda(&config, agency_id),
+                payer: self.payer.pubkey(),
+                system_program: anchor_lang::solana_program::system_program::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn open_agency_book(&mut self, agency_id: &[u8; 32]) -> TransactionResult {
+        let op = self.operator.insecure_clone();
+        let ix = self.open_agency_book_ix(&op.pubkey(), agency_id);
+        self.send(ix, &op)
+    }
+
+    /// SPIKE: the agency's book, if opened.
+    pub fn book(&self, agency_id: &[u8; 32]) -> Option<AgencyBook> {
+        let acc = self.svm.get_account(&book_pda(&self.pdas.config, agency_id))?;
+        Some(AgencyBook::try_deserialize(&mut acc.data.as_slice()).expect("decode book"))
     }
 
     pub fn guarantee(&self, id: &[u8; 32]) -> Guarantee {
@@ -617,8 +685,13 @@ impl Fixture {
         vec![
             ("contribute_fees", fee, op.insecure_clone()),
             (
+                "open_agency_book",
+                self.open_agency_book_ix(&op.pubkey(), &args.agency_id),
+                op.insecure_clone(),
+            ),
+            (
                 "register_guarantee",
-                self.register_guarantee_ix(&op.pubkey(), args),
+                self.register_guarantee_ix(&op.pubkey(), args.clone()),
                 op.insecure_clone(),
             ),
             (
@@ -643,7 +716,12 @@ impl Fixture {
             ),
             (
                 "close_guarantee",
-                self.close_guarantee_ix(&op.pubkey(), id),
+                self.close_guarantee_book_ix(
+                    &op.pubkey(),
+                    id,
+                    CLOSE_RELEASED,
+                    book_pda(&self.pdas.config, &args.agency_id),
+                ),
                 op.insecure_clone(),
             ),
         ]

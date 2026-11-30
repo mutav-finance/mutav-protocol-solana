@@ -9,7 +9,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::GuaranteeClosed,
-    state::{Guarantee, VaultConfig, VaultState},
+    state::{AgencyBook, Guarantee, VaultConfig, VaultState},
 };
 
 #[event_cpi]
@@ -41,6 +41,16 @@ pub struct CloseGuarantee<'info> {
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
+
+    /// SPIKE: bound to the guarantee's stored agency, so another agency's
+    /// book fails the seeds check.
+    #[account(
+        mut,
+        seeds = [AGENCY_BOOK_SEED, config.key().as_ref(), &guarantee.agency_id[..16]],
+        bump = book.bump,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
 }
 
 /// - `CLOSE_RELEASED`: the guarantee ended; no claim is open. In the pilot
@@ -84,6 +94,13 @@ pub fn handle_close_guarantee(
         .active_guarantees
         .checked_sub(1)
         .ok_or(MutavError::MathOverflow)?;
+
+    let b = &mut ctx.accounts.book;
+    b.remaining_cover_sum = b
+        .remaining_cover_sum
+        .checked_sub(released)
+        .ok_or(MutavError::MathOverflow)?;
+    b.guarantee_count = b.guarantee_count.checked_sub(1).ok_or(MutavError::MathOverflow)?;
 
     let now = Clock::get()?.unix_timestamp;
     g.status = GUARANTEE_CLOSED;

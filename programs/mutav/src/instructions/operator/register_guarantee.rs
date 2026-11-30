@@ -9,7 +9,7 @@ use crate::{
     errors::MutavError,
     events::GuaranteeRegistered,
     instructions::operator::coverage_snapshot,
-    state::{Guarantee, VaultConfig, VaultState},
+    state::{AgencyBook, Guarantee, VaultConfig, VaultState},
 };
 
 /// Arguments of `register_guarantee`, in the spec's order (the wire format is
@@ -25,7 +25,7 @@ pub struct RegisterGuaranteeArgs {
 
 #[event_cpi]
 #[derive(Accounts)]
-#[instruction(args: RegisterGuaranteeArgs)]
+#[instruction(args: RegisterGuaranteeArgs, agency_seq: u64)]
 pub struct RegisterGuarantee<'info> {
     pub operator: Signer<'info>,
 
@@ -52,6 +52,16 @@ pub struct RegisterGuarantee<'info> {
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
 
+    /// SPIKE: the agency's book, bound by the agency in the args (the
+    /// guarantee stores the same `agency_id`; the book key is its first 16 B).
+    #[account(
+        mut,
+        seeds = [AGENCY_BOOK_SEED, config.key().as_ref(), &args.agency_id[..16]],
+        bump = book.bump,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
+
     /// Read for its freeze state (ADR 0020): a frozen reserve counts as 0
     /// BRS, so no new cover is accepted against it.
     #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
@@ -66,6 +76,7 @@ pub struct RegisterGuarantee<'info> {
 pub fn handle_register_guarantee(
     ctx: Context<RegisterGuarantee>,
     args: RegisterGuaranteeArgs,
+    agency_seq: u64,
 ) -> Result<()> {
     let config = &ctx.accounts.config;
     let state = &mut ctx.accounts.state;
@@ -77,6 +88,13 @@ pub fn handle_register_guarantee(
     require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
     let before = coverage_snapshot(config, state)?;
     require!(!before.under_covered(), MutavError::UnderCovered);
+
+    // SPIKE: the guarantee takes the book's next seq, so addresses are
+    // predictable per agency and a skipped or replayed seq is refused.
+    require!(
+        agency_seq == ctx.accounts.book.next_agency_seq,
+        MutavError::AgencySeqMismatch
+    );
 
     // Rule 2: parameters.
     let new_cover = args
@@ -127,6 +145,14 @@ pub fn handle_register_guarantee(
         .checked_add(1)
         .ok_or(MutavError::MathOverflow)?;
 
+    let b = &mut ctx.accounts.book;
+    b.next_agency_seq = b.next_agency_seq.checked_add(1).ok_or(MutavError::MathOverflow)?;
+    b.guarantee_count = b.guarantee_count.checked_add(1).ok_or(MutavError::MathOverflow)?;
+    b.remaining_cover_sum = b
+        .remaining_cover_sum
+        .checked_add(new_cover)
+        .ok_or(MutavError::MathOverflow)?;
+
     emit_event!(
         ctx,
         GuaranteeRegistered {
@@ -140,6 +166,7 @@ pub fn handle_register_guarantee(
             remaining_cover_total: state.remaining_cover_total,
             coverage_required: state.coverage_required,
             active_guarantees: state.active_guarantees,
+            agency_seq,
         }
     );
     Ok(())

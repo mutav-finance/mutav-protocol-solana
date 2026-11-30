@@ -152,7 +152,10 @@ fn register_rejects_a_non_operator() {
         Keypair::new(),
     ];
     for k in &others {
-        let ix = f.register_guarantee_ix(&k.pubkey(), guarantee_args(agency(), BRL, 0));
+        // SPIKE: accounts load before constraints, so the book must exist.
+        let ag = agency();
+        f.open_agency_book(&ag).unwrap();
+        let ix = f.register_guarantee_ix(&k.pubkey(), guarantee_args(ag, BRL, 0));
         assert_mutav_err(f.send(ix, k), MutavError::Unauthorized);
     }
     assert_eq!(f.state().active_guarantees, 0);

@@ -297,6 +297,8 @@ pub struct GuaranteeRegistered {
     pub remaining_cover_total: u64,
     pub coverage_required: u64,
     pub active_guarantees: u32,
+    /// SPIKE: the guarantee's per-agency sequence.
+    pub agency_seq: u64,
 }
 
 /// `finalize_cover_adjustment` raised a guarantee's covers after the lease's
