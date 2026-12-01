@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { configChangeRisk } from "../config-diff";
 import { address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from "@solana/kit";
 import {
   buildAllowlist,
@@ -248,6 +249,13 @@ describe("A3 proposal decoding: set_config", () => {
     const longer = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_001n] }]), dated);
     expect(detail(longer, "max_cover_adjust_until")?.value).toMatch(/lengthens/);
     expect(warns(decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_800_000_000n] }]), dated))).toEqual([]);
+  });
+  it("a field 114 date already past keeps adjustments off, unflagged (A-R3-12)", () => {
+    const past = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_000_000_000n] }]), ctx());
+    expect(warns(past)).toEqual([]);
+    expect(detail(past, "max_cover_adjust_until")?.value).toBe("0 → 1000000000 (date already past: keeps adjustments off)");
+    expect(configChangeRisk("max_cover_adjust_until", "0", "1900000000", 1_950_000_000)).toBeNull();
+    expect(configChangeRisk("max_cover_adjust_until", "0", "1900000000", 1_850_000_000)).toMatch(/turns adjustments on/);
   });
   it("lists a written field equal to on-chain now, labelled, not hidden", () => {
     const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [config.feeTakeBps] }, { __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }]), ctx());

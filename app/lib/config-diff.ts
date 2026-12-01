@@ -119,7 +119,9 @@ const big = (v: string): bigint | null => {
  * wallet, the feature flags or a carved fallback. `from` null: the
  * on-chain value is not known, so every risk field it writes is flagged.
  */
-export function configChangeRisk(field: string, from: string | null, to: string): string | null {
+export function configChangeRisk(field: string, from: string | null, to: string, nowSecs = Math.floor(Date.now() / 1000)): string | null {
+  // A-R3-12: a date already past stays past at execute (the clock only moves on), so it switches nothing on.
+  if (pastAdjustDate(field, to, nowSecs)) return null;
   const any = FLAG_ANY_CHANGE[field];
   if (any) return from === to ? null : any;
   const higher = LOOSER_WHEN_HIGHER.has(field);
@@ -133,6 +135,15 @@ export function configChangeRisk(field: string, from: string | null, to: string)
   if (lower && t < f) return "loosens a risk cap (lowered)";
   return null;
 }
+
+const pastAdjustDate = (field: string, to: string, nowSecs: number) => {
+  const t = field === "max_cover_adjust_until" ? big(to) : null;
+  return t !== null && t !== 0n && t < BigInt(nowSecs);
+};
+
+/** The note shown instead of a risk when field 114 is written with a date already past (A-R3-12), or null. */
+export const configChangeNote = (field: string, to: string, nowSecs = Math.floor(Date.now() / 1000)) =>
+  pastAdjustDate(field, to, nowSecs) ? "date already past: keeps adjustments off" : null;
 
 /** A proposal as /api/squads lists it. */
 type ProposalLike = { index: bigint; status: string; instructions: string[]; stale?: boolean };

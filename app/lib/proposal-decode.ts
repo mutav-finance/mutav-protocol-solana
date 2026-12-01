@@ -22,7 +22,7 @@ import {
   type NavBounds,
   type VaultConfig,
 } from "@mutav-finance/mutav-protocol-solana";
-import { configChangeRisk, setConfigValues, setConfigWrites } from "./config-diff";
+import { configChangeNote, configChangeRisk, setConfigValues, setConfigWrites } from "./config-diff";
 import { fmtBrs, fmtDuration, fmtNav } from "./format";
 import { bytesToHex } from "./serde";
 
@@ -238,7 +238,8 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       if (!ctx.config) {
         return setConfigValues(d).map((c) => {
           const risk = configChangeRisk(c.field, null, c.to);
-          return { label: c.field, value: `→ ${c.to} (on-chain value not read)${risk ? `: ${risk}` : ""}`, warn: !!risk };
+          const note = risk ?? configChangeNote(c.field, c.to);
+          return { label: c.field, value: `→ ${c.to} (on-chain value not read)${note ? `: ${note}` : ""}`, warn: !!risk };
         });
       }
       // Every written field, also those equal to on-chain now: the proposal still writes them.
@@ -247,7 +248,8 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       return writes.map((c) => {
         if (c.same) return { label: c.field, value: `${c.to} (same as on-chain now)` };
         const risk = configChangeRisk(c.field, c.from, c.to);
-        return { label: c.field, value: `${c.from} → ${c.to}${risk ? ` (${risk})` : ""}`, warn: !!risk };
+        const note = risk ?? configChangeNote(c.field, c.to);
+        return { label: c.field, value: `${c.from} → ${c.to}${note ? ` (${note})` : ""}`, warn: !!risk };
       });
     }
     case MutavInstruction.Unpause:
