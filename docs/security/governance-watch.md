@@ -15,6 +15,7 @@ It is one alert channel. A second, independent one (Solana Microscope or Range, 
 | Program | Owner is BPF Loader Upgradeable; ProgramData upgrade authority equals the upgrade vault; the executable hash (sha256 of the program bytes, trailing zeros trimmed, as `solana-verify get-program-hash`) equals `program.executableHash`. | CRITICAL |
 | MUTAV config PDA | `admin`, `operator`, `pauser`, guardians, no pending admin, operator or pauser handover, `reserve_mint`, `payments_account`, `treasury_account`. | CRITICAL |
 | MUTAV config PDA | Every cap, `coverage_ratio_bps`, `fee_take_bps`, the pause flag. | HIGH |
+| Pending cover adjustments | Every active `Guarantee` with `pending_at != 0` (ADR 0032): its id, covers before and after, step in bps and `ready_at` (`pending_at` + 48 h). More than `pendingAdjustments.alertCount` (default 3) proposed in the last `pendingAdjustments.windowSecs` (default 24 h), or more than that many at the full cap: CRITICAL. Audit #3 NEW-R3-6; the veto is [Veto a cover adjustment](incident-response.md#veto-a-cover-adjustment). | HIGH, or CRITICAL |
 | Durable nonces | Any System nonce account whose authority is a member key of either multisig (the Drift 2026 precursor: a pre-signed approval that can be replayed later). | HIGH |
 | Reserve outflows | Sum of decreases of the reserve token account over the last `outflowWindowSecs` (7 h: the 6 h interval plus margin) above `outflowAlertThreshold`; also a scan that hits its page bound before leaving the window. | HIGH |
 
@@ -22,6 +23,7 @@ How the reads work:
 
 - **Proposals.** The Multisig account's `transaction_index` is the last index created. Indexes up to `lastKnownTransactionIndex` were acknowledged by the PR that raised it. For each newer index the watcher checks whether the transaction and proposal PDAs exist. It lists at most 20 new indexes per multisig. Full transaction decoding is `verify-proposal`'s job ([`verify-proposal.md`](verify-proposal.md), PR #114); once it lands, the two share the Squads PDAs and decoders.
 - **Nonce accounts.** `getProgramAccounts` on the System program with a `dataSize` filter of 80 and a `memcmp` on the authority at offset 8, once per member key. The layout (solana-sdk `nonce/src/state.rs` and `versions.rs`, bincode) is: `0..4` `Versions` tag (u32), `4..8` `State` tag (u32), `8..40` authority, `40..72` durable nonce, `72..80` lamports per signature. `State::size()` is 80.
+- **Pending cover adjustments.** One `getProgramAccounts` on the MUTAV program, filtered by the `Guarantee` discriminator, each account kept only if it is the PDA of the config and its id; decoded with the client. A closed guarantee's `pending_at` is ignored: only a rollback can leave one set (audit #3 NEW-R2-1). Each pending adjustment is reported on every run until it is finalized or cancelled. A 6-hour schedule leaves at least 42 of the 48 hours to veto.
 - **Outflows.** `getSignaturesForAddress` on the reserve token account, newest first, 100 per page and at most 5 pages; then each successful transaction's pre and post token balances for that account (lookup-table addresses included). Balances count every transfer out, CPIs included. Claim payments, redemptions and fee takes are legitimate outflows: set the threshold above the normal 7-hour volume.
 
 Exit codes and alerts:
@@ -62,7 +64,7 @@ The workflow ([`.github/workflows/governance-watch.yml`](../../.github/workflows
 
 1. The intent file for index *N* is merged before the proposal is created ([signing ceremony](signing-ceremony.md)).
 2. While the proposal waits, every run reports index *N* as a new proposal (HIGH). That is expected: it is the cue that the time lock is running.
-3. After execution, open a PR that sets `lastKnownTransactionIndex` to *N* and changes whatever the proposal changed (a member, the threshold, a role, a cap, the executable hash after an upgrade). Values come from the intent file and are confirmed on-chain by the next run.
+3. After execution, open a PR that sets `lastKnownTransactionIndex` to *N* and changes whatever the proposal changed (a member, the threshold, a role, a cap, the executable hash after an upgrade: `program.executableHash` is the step 1 hash of [spec §14.5](../spec.md#145-upgrade-runbook), and the watch is CRITICAL until it is updated). Values come from the intent file and are confirmed on-chain by the next run.
 4. A cancelled or rejected proposal also raises `lastKnownTransactionIndex`, with nothing else changed.
 
 u64 values are decimal strings (JSON numbers lose precision above 2^53). The file holds addresses and parameters only, never key material.

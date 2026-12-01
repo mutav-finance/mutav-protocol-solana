@@ -1056,7 +1056,7 @@ All caps live in `VaultConfig.caps` and are admin-adjustable (time-locked). The 
 | `stress_buffer` | `u64` | `coverage_required` (§4): the R$ stress term, claims that could be filed next, on top of open provisions and never above the unprovisioned cover (ADR 0022, ADR 0029). `stress_buffer ≤ max_tvl`; `0` = off. A change needs a `refresh` in the same slot | R$19k (ADR 0028) |
 | `max_queue_wait_secs` | `i64` | *Carve, settable, `0` = off, `≥ 0`.* Exit fallback (ADR 0025): after this wait anyone may fill the head redemption under the same rules. Built before outside capital | `0` |
 | `max_reinstate_age` | `i64` | *Carve, settable, `0` = never, `≥ 0`.* How long after closing a guarantee may be reinstated (`reinstate_guarantee`, Wave 2) | `0` (planned 30 days once built) |
-| `max_cover_adjust_bps` | `u16` | *Carve (ADR 0032), settable, `0` = adjustments off, `≤ MAX_COVER_ADJUST_BPS` (5,000).* `adjust_cover` and `finalize_cover_adjustment`: the most one adjustment may raise each leg. The protocol admin posts the higher of the IGP-M and IPCA 12-month variation, rounded down to the basis point, together with its date `max_cover_adjust_until` (a `VaultConfig` field, at most 45 days ahead; ADR 0032 decision C). Not in `CapsInput`: `initialize` writes `0` | `0` |
+| `max_cover_adjust_bps` | `u16` | *Carve (ADR 0032), settable, `0` = adjustments off, `≤ MAX_COVER_ADJUST_BPS` (5,000).* `adjust_cover` and `finalize_cover_adjustment`: the most one adjustment may raise each leg. The protocol admin posts the higher of the IGP-M and IPCA 12-month variation, rounded down to the basis point, together with its date `max_cover_adjust_until` (a `VaultConfig` field, at most 45 days ahead; ADR 0032 decision C). Not in `CapsInput`: `initialize` writes `0`. **Gates before it leaves `0`** (audit #3 NEW-R3-6): the governance watch's pending-adjustment check, the `cancel-cover-adjustment` command with the `/admin` compose path, and the [veto runbook](security/incident-response.md#veto-a-cover-adjustment) | `0` |
 
 Outside `Caps`, in `VaultConfig`:
 
@@ -1559,17 +1559,21 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 **Execute and verify.**
 9. Execute after the time lock; the program is live from the next slot.
 10. `solana-verify get-program-hash` equals step 1; `solana-verify remote submit-job`; explorers show "verified".
-11. Smoke checks: `refresh` succeeds; `VaultConfig` and `VaultState` decode with the new client and every newly carved field (for phase 2: `ExitParams`, `InstantExitState`, `buffer_earmark`) reads zero; `instant_redeem` fails with `FeatureDisabled`.
+11. Update `governance/expected-state.<cluster>.json` `program.executableHash` to the step 1 hash in a PR, with any new expected fields; the governance watch is CRITICAL until it lands (audit #3 S-R3-5).
+12. Smoke checks: `refresh` succeeds; `VaultConfig` and `VaultState` decode with the new client and every newly carved field (for phase 2: `ExitParams`, `InstantExitState`, `buffer_earmark`) reads zero; `instant_redeem` fails with `FeatureDisabled`.
 
 **Enable (separate, later proposals, each timelocked).**
-12. `set_config` with `ExitParams` (conservative caps) and `exit.allowlist_root`; confirm every known missed rent is flagged (claim notices ship before phase 2).
-13. `set_config` setting `INSTANT_EXIT`. Then `fund_exit_buffer` runs whenever the queue is empty.
-14. Monitor events; raise caps gradually through further proposals.
+13. `set_config` with `ExitParams` (conservative caps) and `exit.allowlist_root`; confirm every known missed rent is flagged (claim notices ship before phase 2).
+14. `set_config` setting `INSTANT_EXIT`. Then `fund_exit_buffer` runs whenever the queue is empty.
+15. Monitor events; raise caps gradually through further proposals.
 
 ### 14.6 Rollback
 
 - **Fast:** the pauser runs `pause` (no time lock), which stops instant exit with the other capital flows; the operator may `defund_exit_buffer` at once; an admin proposal then clears `INSTANT_EXIT`, which by itself returns any earmark to free capital (§14.3).
 - **Slow:** a timelocked upgrade back to the previous verified `.so` (keep its artefact and hash in the release notes), in this order: `pause` → clear `INSTANT_EXIT` (and let a ratcheting instruction store `buffer_earmark = 0`) → downgrade. The downgrade proposal is approved only after checking `feature_flags == 0 && buffer_earmark == 0`; otherwise the pilot `set_config` would reject every call that keeps the bit (`FeatureNotSupported`). Safe because the phase-2 binary adds no status constants to shared accounts, the pilot binary preserves `_reserved` bytes it does not understand (R6), and R1b refuses any account a later migration rewrote. Phase-2 state stays inert.
+- **Rollback across the cover adjustment instructions (ADR 0032)**, before the downgrade proposal:
+  - Cancel every pending adjustment (`cancel_cover_adjustment`, [veto runbook](security/incident-response.md#veto-a-cover-adjustment)) or let it finalize: an older binary's `close_guarantee` does not clear `pending_*`, so a closed guarantee would keep a stale `pending_at` (audit #3 NEW-R2-1). Readers trust `pending_at` only while the guarantee is `ACTIVE`.
+  - When the target binary bounds fields 113 and 114 more narrowly (a lower `MAX_COVER_ADJUST_BPS` or `MAX_COVER_ADJUST_VALIDITY_SECS`), every `set_config` revalidates the whole config and fails until both are back in bounds: the first `set_config` after the rollback also writes them, `0` to switch adjustments off (audit #3 NEW-R2-2). The `/admin` forms send only a diff, so that proposal is composed by hand.
 
 ### 14.7 Layout-stability tests (pilot)
 
