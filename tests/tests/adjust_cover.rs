@@ -1244,3 +1244,13 @@ fn the_cap_is_dated_at_most_45_days_ahead() {
 // Invariant 3 with adjustments in any sequence (T1f) is checked after every
 // step, every outcome predicted exactly, by the model in `adjust_cover_props.rs`
 // (A1, A2); the old xorshift test here ignored its refusals.
+
+#[test]
+fn a_proposal_at_time_zero_is_refused() {
+    // Audit #3 NEW-R1-4: 0 is the "none" sentinel of `pending_at`.
+    let (mut f, g) = setup();
+    date_cap(&mut f);
+    set_time(&mut f.svm, 0);
+    assert_mutav_err(f.adjust_cover(g.id, full()), MutavError::InvalidParameter);
+    assert_eq!(f.guarantee(&g.id).pending_at, 0);
+}

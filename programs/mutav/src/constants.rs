@@ -141,7 +141,8 @@ const _: () = assert!(COVER_ADJUST_CLAIM_COOLDOWN_SECS >= COVER_ADJUST_WINDOW_SE
 pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
-/// fewer settable fields than this, and duplicates are refused.
+/// at most as many settable fields as this (16 today), and duplicates are
+/// refused.
 pub const MAX_CONFIG_PARAMS: usize = 16;
 
 /// How long a proposed role or admin key may be accepted, from the proposal

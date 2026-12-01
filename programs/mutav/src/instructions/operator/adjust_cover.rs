@@ -246,6 +246,9 @@ pub fn handle_adjust_cover(
     args: AdjustCoverArgs,
 ) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
+    // 0 means "none" in `pending_at` and the anniversary fields, so a
+    // proposal at time 0 would record nothing (audit #3 NEW-R1-4).
+    require!(now > 0, MutavError::InvalidParameter);
     let g = &mut ctx.accounts.guarantee;
     // One pending adjustment at a time (ADR 0032 decision A).
     require!(g.pending_at == 0, MutavError::AdjustmentPending);
