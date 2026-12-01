@@ -715,7 +715,7 @@ Two-step handover (ADR 0020). Never paused.
 - **Rules:** a pending adjustment exists (`AdjustmentNotReady`).
 - **Effects:** clears the pending fields. A **correction** (ADR 0032 decision D) is a cancel and a new `adjust_cover` inside the same window; a **veto** is a cancel by the pauser or a guardian during the delay. Cancelling is also the only way out of an expired proposal.
 - **Operator compromise (runbook).** A revoked operator's pending proposals stay finalizable by anyone. Revoke the operator and pause (the pauser alone can do both), then cancel each pending proposal (the pauser or a guardian), then unpause. While paused, no finalize passes.
-- **Event:** `CoverAdjustmentCancelled { config, ts, id, by }` (§9).
+- **Event:** `CoverAdjustmentCancelled { config, ts, id, by, refs_hash }` (§9; `refs_hash` is the dropped proposal's).
 
 #### `notify_exoneration(id, notice_hash)`
 
@@ -748,7 +748,7 @@ Two-step handover (ADR 0020). Never paused.
   1. `status == ACTIVE` (`GuaranteeNotActive`) and `open_claims == 0` (`OpenClaims`), for both reasons.
   2. `VOID`: nothing paid on either leg, `default_paid + exit_paid == 0` (`GuaranteeHasPayments`).
 - **Rules with ADR 0012** (invariant 21): `RELEASED` then needs either `status ∈ {LEASE_ENDED, EXONERATING}` and `now > claims_tail_until_ts` (`ClaimsTailNotElapsed`), or `status == EXHAUSTED`; an `ACTIVE` guarantee whose lease is running can no longer be released. Limits on `VOID`, such as a time window after registration, are **TBD** (§12 Q43).
-- **Effects:** `remaining_cover_total −= remaining_cover(g)`; recompute `coverage_required`; `active_guarantees −= 1`; `status = Closed`, `closed_at = now`, `close_reason = reason`; a pending cover adjustment is cleared (ADR 0032), for both reasons.
+- **Effects:** `remaining_cover_total −= remaining_cover(g)`; recompute `coverage_required`; `active_guarantees −= 1`; `status = Closed`, `closed_at = now`, `close_reason = reason`; a pending cover adjustment is cleared (ADR 0032), for both reasons, and `CoverAdjustmentCancelled { by: operator }` is emitted before `GuaranteeClosed` (audit #3 E-R1-2).
 - **Errors:** `InvalidParameter`, `GuaranteeNotActive`, `OpenClaims`, `GuaranteeHasPayments`; with ADR 0012, `InvalidGuaranteeStatus`, `ClaimsTailNotElapsed`.
 - **Event:** `GuaranteeClosed { id, reason, released_cover, remaining_cover_total, coverage_required, active_guarantees }`; `from_status` is reported by the event that ships with ADR 0012 (§9).
 
@@ -1098,8 +1098,8 @@ Emitted with `emit_cpi!` for every token movement and every state change the mut
 | `Paused` / `Unpaused` | `by` |
 | `GuaranteeRegistered` | `id, agency_id, refs_hash, default_cover, exit_cover, remaining_cover_total, coverage_required, active_guarantees` (totals after) |
 | `CoverAdjustmentProposed` | `id, refs_hash, old_default_cover, old_exit_cover, default_cover, exit_cover, ready_at` (ADR 0032; nothing moves yet) |
-| `CoverAdjusted` | `id, old_refs_hash, refs_hash, old_default_cover, old_exit_cover, default_cover, exit_cover, remaining_cover_total, coverage_required` (at finalize, totals after; ADR 0032) |
-| `CoverAdjustmentCancelled` | `id, by` (the operator, the pauser or a guardian; ADR 0032) |
+| `CoverAdjusted` | `id, old_refs_hash, refs_hash, old_default_cover, old_exit_cover, default_cover, exit_cover, remaining_cover_total, coverage_required, cover_adjusted_at, cover_anniversary_at` (at finalize, totals after; `cover_adjusted_at` is the proposal time; ADR 0032) |
+| `CoverAdjustmentCancelled` | `id, by, refs_hash` (`by`: the operator, the pauser or a guardian, or the operator when `close_guarantee` drops it; `refs_hash`: the dropped proposal's; ADR 0032) |
 | `GuaranteeClosed` | `id, reason, released_cover, remaining_cover_total, coverage_required, active_guarantees` |
 | `FeesContributed` | `invoice_ref_hash, gross, take, net, fees_in_total, fee_take_total, brs_balance` |
 | `IncomeSwept` | `income_ref_hash, period: u32, amount, inbox_after, income_total, brs_balance` (ADR 0017, ADR 0019). `inbox_after` is the untracked balance left in the income inbox |

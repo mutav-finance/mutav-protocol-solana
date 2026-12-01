@@ -315,6 +315,10 @@ pub struct CoverAdjusted {
     /// Running totals after the adjustment.
     pub remaining_cover_total: u64,
     pub coverage_required: u64,
+    /// The proposal time, which dates the window this step used (up to 30
+    /// days before `ts`), and the anniversary anchor after the step.
+    pub cover_adjusted_at: i64,
+    pub cover_anniversary_at: i64,
 }
 
 /// `adjust_cover` proposed new covers (ADR 0032 decision A). Nothing moves
@@ -333,14 +337,17 @@ pub struct CoverAdjustmentProposed {
     pub ready_at: i64,
 }
 
-/// `cancel_cover_adjustment` dropped a pending adjustment; `by` is the
-/// operator, the pauser or a guardian (ADR 0032 decision A).
+/// A pending adjustment was dropped: by `cancel_cover_adjustment` (`by` is
+/// the operator, the pauser or a guardian; ADR 0032 decision A) or by
+/// `close_guarantee` (`by` is the operator). `refs_hash` is the dropped
+/// proposal's.
 #[event]
 pub struct CoverAdjustmentCancelled {
     pub config: Pubkey,
     pub ts: i64,
     pub id: [u8; 32],
     pub by: Pubkey,
+    pub refs_hash: [u8; 32],
 }
 
 /// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020).

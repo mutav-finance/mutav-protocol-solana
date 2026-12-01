@@ -354,6 +354,8 @@ pub fn handle_finalize_cover_adjustment(
             exit_cover: g.exit_cover,
             remaining_cover_total: state.remaining_cover_total,
             coverage_required: state.coverage_required,
+            cover_adjusted_at: g.cover_adjusted_at,
+            cover_anniversary_at: g.cover_anniversary_at,
         }
     );
     Ok(())
@@ -365,6 +367,7 @@ pub fn handle_cancel_cover_adjustment(
 ) -> Result<()> {
     let g = &mut ctx.accounts.guarantee;
     require!(g.pending_at != 0, MutavError::AdjustmentNotReady);
+    let refs_hash = g.pending_refs_hash;
     clear_pending(g);
     emit_event!(
         ctx,
@@ -373,6 +376,7 @@ pub fn handle_cancel_cover_adjustment(
             ts: Clock::get()?.unix_timestamp,
             id,
             by: ctx.accounts.authority.key(),
+            refs_hash,
         }
     );
     Ok(())

@@ -120,6 +120,11 @@ fn adjust_raises_the_covers_and_books_the_increase() {
         (e.remaining_cover_total, e.coverage_required),
         (s.remaining_cover_total, s.coverage_required)
     );
+    // The proposal time and the anchor (audit #3 E-R1-2).
+    assert_eq!(
+        (e.cover_adjusted_at, e.cover_anniversary_at),
+        (T0 + YEAR, T0 + YEAR)
+    );
 }
 
 #[test]
@@ -524,7 +529,11 @@ fn close_after_an_adjustment_releases_the_adjusted_cover() {
     for reason in [CLOSE_RELEASED, CLOSE_VOID] {
         let (mut f, g) = setup();
         adjust(&mut f, g.id, full()).unwrap();
-        f.close_guarantee_reason(g.id, reason).unwrap();
+        let meta = f.close_guarantee_reason(g.id, reason).unwrap();
+        assert!(
+            events::<CoverAdjustmentCancelled>(&meta).is_empty(),
+            "nothing pending"
+        );
         let s = f.state();
         assert_eq!((s.remaining_cover_total, s.coverage_required), (0, 0));
     }
@@ -808,8 +817,21 @@ fn a_claim_filed_during_the_delay_blocks_the_finalize() {
 #[test]
 fn closing_a_guarantee_drops_its_pending_adjustment() {
     for reason in [CLOSE_RELEASED, CLOSE_VOID] {
-        let (mut f, g, _) = proposed();
-        f.close_guarantee_reason(g.id, reason).unwrap();
+        let (mut f, g, a) = proposed();
+        let meta = f.close_guarantee_reason(g.id, reason).unwrap();
+        // The drop is reported, by the operator (audit #3 E-R1-2).
+        let ev = events::<CoverAdjustmentCancelled>(&meta);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(
+            (ev[0].config, ev[0].ts, ev[0].id, ev[0].by, ev[0].refs_hash),
+            (
+                f.pdas.config,
+                T0 + YEAR,
+                g.id,
+                f.operator.pubkey(),
+                a.refs_hash
+            )
+        );
         let x = f.guarantee(&g.id);
         assert_eq!(
             (
@@ -1089,9 +1111,13 @@ fn the_pauser_the_operator_or_a_guardian_cancels() {
             date_cap(&mut f);
             f.adjust_cover(g.id, full()).unwrap();
         }
+        let refs = f.guarantee(&g.id).pending_refs_hash;
         let meta = f.cancel_cover_adjustment(k, g.id).expect("cancel");
         let e = &events::<CoverAdjustmentCancelled>(&meta)[0];
-        assert_eq!((e.config, e.id, e.by), (f.pdas.config, g.id, k.pubkey()));
+        assert_eq!(
+            (e.config, e.id, e.by, e.refs_hash),
+            (f.pdas.config, g.id, k.pubkey(), refs)
+        );
         let x = f.guarantee(&g.id);
         assert_eq!(
             (x.pending_at, x.pending_default_cover, x.default_cover),
