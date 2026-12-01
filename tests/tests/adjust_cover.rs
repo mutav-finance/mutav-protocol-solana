@@ -417,6 +417,8 @@ fn claims_after_an_adjustment_use_the_new_cover() {
     // The default leg is claimable up to 6,270 now, above the old 6,000.
     let c = Claim::on(&g, D + 100 * BRL);
     f.file_claim(c).expect("file above the old cover");
+    // Inside the post-adjustment cooldown: the protocol admin approves.
+    f.approve_claim(c).expect("approve");
     f.pay_claim(c).expect("pay above the old cover");
     let x = f.guarantee(&g.id);
     assert_eq!(x.default_paid, D + 100 * BRL);
@@ -424,6 +426,97 @@ fn claims_after_an_adjustment_use_the_new_cover() {
         remaining_cover(&x),
         6_270 * BRL + 12_540 * BRL - (D + 100 * BRL)
     );
+}
+
+const COOLDOWN: i64 = COVER_ADJUST_CLAIM_COOLDOWN_SECS;
+
+/// `[finalize, file, pay]` in one transaction, signed by the operator.
+fn finalize_file_pay(f: &mut Fixture, id: [u8; 32], c: Claim) -> TransactionResult {
+    let op = f.operator.insecure_clone();
+    let payer = f.payer.insecure_clone();
+    let payments = f.config().payments_account;
+    let ixs = [
+        f.finalize_cover_adjustment_ix(id),
+        f.file_claim_ix(&op.pubkey(), c),
+        f.pay_claim_ix(&op.pubkey(), c, &payments),
+    ];
+    send_ixs(&mut f.svm, &ixs, &[&payer, &op])
+}
+
+#[test]
+fn finalize_file_and_pay_in_one_transaction_need_the_admin_approval() {
+    // Audit #3 NEW-R1-1: the raised cover is not claimable in the finalize's
+    // own transaction without the protocol admin, even below the per-call
+    // cap.
+    let (mut f, g, a) = proposed();
+    set_time(&mut f.svm, T0 + YEAR + DELAY);
+    let c = Claim::on(&g, a.default_cover);
+    assert!(c.amount <= test_caps().max_claim_per_call);
+    let before = f.state();
+    assert_mutav_err(
+        finalize_file_pay(&mut f, g.id, c),
+        MutavError::ClaimNeedsApproval,
+    );
+    let x = f.guarantee(&g.id);
+    assert_eq!((x.default_cover, x.open_claims), (D, 0), "all rolled back");
+    assert_eq!(
+        f.state().remaining_cover_total,
+        before.remaining_cover_total
+    );
+
+    // With the approval it pays (the approval needs the filing first).
+    let op = f.operator.insecure_clone();
+    let payer = f.payer.insecure_clone();
+    let ixs = [
+        f.finalize_cover_adjustment_ix(g.id),
+        f.file_claim_ix(&op.pubkey(), c),
+    ];
+    send_ixs(&mut f.svm, &ixs, &[&payer, &op]).expect("finalize + file");
+    assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
+    f.approve_claim(c).expect("approve");
+    f.pay_claim(c).expect("pay with the approval");
+    assert_eq!(f.guarantee(&g.id).default_paid, a.default_cover);
+}
+
+#[test]
+fn the_cooldown_runs_from_the_proposal_and_then_the_per_call_cap_applies() {
+    let (mut f, g) = setup();
+    adjust(&mut f, g.id, full()).unwrap();
+    let adjusted_at = f.guarantee(&g.id).cover_adjusted_at;
+    assert_eq!(adjusted_at, T0 + YEAR);
+
+    // Filed one second before the cooldown ends: approval needed.
+    set_time(&mut f.svm, adjusted_at + COOLDOWN - 1);
+    let c = Claim::on(&g, BRL);
+    f.file_claim(c).unwrap();
+
+    // Filed at the cooldown's end: the normal rules.
+    set_time(&mut f.svm, adjusted_at + COOLDOWN);
+    let small = Claim::on(&g, BRL);
+    let big = Claim::on(&g, 11_000 * BRL).leg(LEG_EXIT);
+    assert!(big.amount > test_caps().max_claim_per_call);
+    f.file_claim(small).unwrap();
+    f.file_claim(big).unwrap();
+
+    // The earlier filing, paid after the cooldown: the filing time decides.
+    assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
+    f.approve_claim(c).unwrap();
+    f.pay_claim(c).unwrap();
+    // Within the per-call cap no approval; above it, still the approval of
+    // the exact amount.
+    f.pay_claim(small).expect("no approval after the cooldown");
+    assert_mutav_err(f.pay_claim(big), MutavError::ClaimCallCapExceeded);
+    f.approve_claim(big).unwrap();
+    f.pay_claim(big).expect("approved above the per-call cap");
+}
+
+#[test]
+fn a_guarantee_never_adjusted_pays_without_approval() {
+    let (mut f, g) = setup();
+    assert_eq!(f.guarantee(&g.id).cover_adjusted_at, 0);
+    let c = Claim::on(&g, D);
+    f.file_claim(c).unwrap();
+    f.pay_claim(c).expect("no cooldown without an adjustment");
 }
 
 #[test]

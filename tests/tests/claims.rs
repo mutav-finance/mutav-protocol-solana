@@ -649,6 +649,13 @@ proptest! {
             prop_assert!(coverage(&f.config(), &f.state()).under_covered());
         }
 
+        if f.guarantee(&g.id).cover_adjusted_at != 0 {
+            // Inside the post-adjustment cooldown the only refusal is the
+            // missing approval, never coverage (audit #3 NEW-R1-1); the
+            // protocol admin's `approve_claim` (never gated) then unlocks it.
+            assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
+            f.approve_claim(c).unwrap();
+        }
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));
         let after = f.state();

@@ -117,4 +117,6 @@ pub enum MutavError {
     CoverAdjustmentCapExpired,
     #[msg("The pending cover adjustment is older than its 30-day lifetime; cancel it")]
     AdjustmentExpired,
+    #[msg("A claim filed soon after a cover adjustment needs the protocol admin's approval")]
+    ClaimNeedsApproval,
 }

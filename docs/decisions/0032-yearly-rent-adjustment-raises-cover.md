@@ -65,7 +65,18 @@ The mutav-app side is already decided (2026-11-22): the agency reports the adjus
 - **Invariants.** Invariant 18 gains one source: cover enters `remaining_cover_total` at registration and through `finalize_cover_adjustment` (a pending proposal adds nothing), and leaves it only by payment or close. Invariant 19 now says the ceiling only rises, and only through a finalized adjustment. Spec §1 rule 7 and §3.5 no longer say no instruction changes the valor afiançado.
 - **Audit surface.** Three small handlers sharing one step check (`check_step`) that mirrors `register_guarantee`'s gate. No new account type and no CPI other than the events.
 - **Operator compromise.** A revoked operator's pending proposals stay finalizable by anyone. Runbook: revoke the operator and pause, cancel each pending proposal (the pauser or a guardian can), then unpause. No finalize passes while paused.
-- **Operations.** Each adjustment takes two transactions, a proposal and a finalize at least 48 hours later; mutav-app (or any keeper) sends the finalize. The protocol admin must re-post the index, with a new date, at least every 45 days while adjustments are wanted.
+- **Operations.** Each adjustment takes two transactions, a proposal and a finalize at least 48 hours later; mutav-app (or any keeper) sends the finalize. The protocol admin must re-post the index, with a new date, at least every 45 days while adjustments are wanted. A correction must land within the 48 hours: from `ready_at` anyone can finalize, and decision 6 rules out a decrease, so a wrong proposal inside the cap stays until the guarantee closes (audit #3 NEW-R1-3). mutav-app re-verifies each proposal against the lease index before `ready_at`, and the governance watch diffs each `CoverAdjustmentProposed` against the operator's expected value.
+
+## Since audit #3
+
+[Internal audit #3](../reviews/2026-12-internal-audit-3.md) found that decision 9's front-running statement was wrong (NEW-R1-1). The finalize is permissionless, so 48 hours after the proposal the operator could send `finalize_cover_adjustment`, `file_claim` and `pay_claim` in one transaction: the finalize passes because no claim exists yet, and a payment up to `max_claim_per_call` needed no approval. The claim caps still bounded it, but the raised cover could be claimed with no protocol-admin signature.
+
+The fix changes what `pay_claim` gates (spec §5.4 rule 4):
+
+- A filing with `filed_at < cover_adjusted_at + COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 days) on a guarantee with `cover_adjusted_at != 0` pays only the amount the protocol admin approved (`approved_amount == amount`, the ADR 0021 path), at any amount (`ClaimNeedsApproval`, appended).
+- `cover_adjusted_at` is the proposal time and a finalize lands at most 30 days after it, so the cooldown runs at least 30 days past any finalize. It cannot move while a claim is open, because a finalize needs `open_claims == 0`.
+- No new bytes: it reads `Guarantee.cover_adjusted_at` and `ClaimFiling.filed_at`.
+- Payment liveness is unchanged. The protocol admin approves through `approve_claim`, which is never paused and never coverage-gated, and MUTAV may still pay bank-first while the approval waits (ADR 0021). It adds an approval, not a coverage check: `pay_claim` is still never coverage-gated.
 
 ## Decisions and what remains
 

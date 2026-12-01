@@ -123,9 +123,21 @@ const _: () = assert!(
         && COVER_ADJUST_WINDOW_SECS <= COVER_ADJUST_INTERVAL_SECS
 );
 
+/// How long after a cover adjustment's proposal (`cover_adjusted_at`) a claim
+/// filing needs the protocol admin's exact approval before `pay_claim` pays
+/// it, whatever its amount (ADR 0032, audit #3 NEW-R1-1). A finalize lands
+/// at most `COVER_ADJUST_WINDOW_SECS` after the proposal, so this runs at
+/// least 30 days past any finalize.
+pub const COVER_ADJUST_CLAIM_COOLDOWN_SECS: i64 = 60 * 86_400;
+
+const _: () = assert!(COVER_ADJUST_CLAIM_COOLDOWN_SECS >= COVER_ADJUST_WINDOW_SECS + 30 * 86_400);
+
 /// The furthest ahead the protocol admin may date the cover adjustment cap
 /// (`max_cover_adjust_until`, ADR 0032 decision C): an index older than this
-/// must be posted again.
+/// must be posted again. Never lower it without first migrating
+/// `max_cover_adjust_until`: `validate_config` checks the stored date on every
+/// `set_config`, so a stored date beyond a lowered bound would refuse every
+/// unrelated change until it fits (audit #3 L-R1-5).
 pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are

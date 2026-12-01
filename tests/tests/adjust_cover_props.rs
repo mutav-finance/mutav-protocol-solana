@@ -7,7 +7,10 @@
 //! Every instruction's result (Ok or the exact error) must equal the model's
 //! prediction, and after every step the invariants A0–A11 hold. Each case
 //! ends with a wind-down to an empty book. The runs also count outcomes so a
-//! vacuous run (no finalize, a refusal never reached) fails.
+//! vacuous run (no finalize, a refusal never reached) fails. A claim filed
+//! within `COVER_ADJUST_CLAIM_COOLDOWN_SECS` of an adjustment's proposal is
+//! refused without the protocol admin's approval, then approved and paid
+//! (audit #3 NEW-R1-1).
 //!
 //! `MUTAV_MODEL_CASES` (default 128) sets the short run's cases,
 //! `MUTAV_MODEL_LONG_CASES` (default 40) the long run's,
@@ -42,6 +45,7 @@ const WINDOW: i64 = COVER_ADJUST_WINDOW_SECS;
 const DELAY: i64 = COVER_ADJUST_DELAY_SECS;
 const VALID: i64 = MAX_COVER_ADJUST_VALIDITY_SECS;
 const DAY: i64 = 86_400;
+const COOLDOWN: i64 = COVER_ADJUST_CLAIM_COOLDOWN_SECS;
 /// The claim caps, set high enough never to bind.
 const CLAIM_CAP: u64 = 1_000_000 * BRL;
 /// `test_caps().max_tvl`: the bound of the stress buffer.
@@ -672,6 +676,9 @@ struct Filing {
     amount: u64,
     notice: [u8; 32],
     open: bool,
+    filed_at: i64,
+    /// The protocol admin approved its exact amount (`approve_claim`).
+    approved: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -1244,6 +1251,8 @@ impl<'a> H<'a> {
                         amount,
                         notice: c.notice,
                         open: true,
+                        filed_at: now,
+                        approved: false,
                     });
                 }
             }
@@ -1615,6 +1624,10 @@ impl<'a> H<'a> {
             Err((MutavError::ExpectedAmountMismatch, ""))
         } else if x.amount > (cover - paid) - (legprov - x.amount) {
             Err((MutavError::ExceedsRemainingCover, ""))
+        } else if g.adjusted_at != 0 && x.filed_at < g.adjusted_at + COOLDOWN && !x.approved {
+            // NEW-R1-1: filed within the cooldown after an adjustment's
+            // proposal. (The per-call cap never binds here.)
+            Err((MutavError::ClaimNeedsApproval, ""))
         } else if self.m.brs() < x.amount {
             Err((MutavError::InsufficientLiquidBalance, ""))
         } else if self.m.frozen {
@@ -1645,6 +1658,21 @@ impl<'a> H<'a> {
         let raws = self.raws();
         let res = self.f.pay_claim(c);
         self.expect("pay", pred, res, raws)?;
+        if let Err((MutavError::ClaimNeedsApproval, _)) = pred {
+            // The protocol admin approves the exact amount; the payment then
+            // passes the rule (never refused for coverage, T3a).
+            let raws = self.raws();
+            let res = self.f.approve_claim(Claim {
+                amount: x.amount,
+                ..c
+            });
+            self.expect("approve", Ok(()), res, raws)?;
+            self.m.filings[fi].approved = true;
+            self.stats
+                .borrow_mut()
+                .hit("pay_after_adjust_approved".into());
+            return self.pay(fi, delta);
+        }
         if pred.is_ok() {
             for (k, on) in gates {
                 if on {
@@ -1972,6 +2000,7 @@ const REFUSALS: &[&str] = &[
     "cancel:AdjustmentNotReady",
     "set_until:InvalidParameter",
     "set_cap:InvalidParameter",
+    "pay:ClaimNeedsApproval",
 ];
 
 /// The accounting refusals, reached in the long run (they need many
@@ -2010,6 +2039,10 @@ const REVOKED_CANCELS: &[&str] = &[
 /// which has the most case ends) in the wind-down, which leaves odd
 /// guarantees' proposals to the close.
 const CLOSE_PENDING: &[&str] = &["close_with_pending:free"];
+
+/// NEW-R1-1: a filing inside the post-adjustment cooldown is refused without
+/// the protocol admin's approval, and paid with it.
+const COOLDOWN_APPROVAL: &[&str] = &["pay:ClaimNeedsApproval", "pay_after_adjust_approved"];
 
 /// The overflow paths, reached in the whale run, and the lower bound and a
 /// finalize above u64::MAX / 2.
@@ -2081,6 +2114,7 @@ fn t1_model_short() {
             FINALIZE_RECHECKS,
             REVOKED_CANCELS,
             CLOSE_PENDING,
+            COOLDOWN_APPROVAL,
             &["winddown:close_pending"],
             &[
                 "cancel_ok_by:Operator",
@@ -2111,6 +2145,7 @@ fn t1_model_long() {
             FINALIZE_RECHECKS,
             REVOKED_CANCELS,
             CLOSE_PENDING,
+            COOLDOWN_APPROVAL,
         ],
     );
     assert_t3a(&st);
