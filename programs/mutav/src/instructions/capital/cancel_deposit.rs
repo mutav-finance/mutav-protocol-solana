@@ -26,7 +26,7 @@ use crate::{
     errors::MutavError,
     events::{DepositCancelled, DepositParked},
     instructions::capital::{create_owner_ata, owner_ata},
-    state::{DepositRequest, VaultConfig, VaultState},
+    state::{DepositRequest, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -36,7 +36,7 @@ pub struct CancelDeposit<'info> {
     /// account if it has to be created; the admin only parks (ADR 0030).
     #[account(
         mut,
-        constraint = signer.key() == deposit_request.owner || signer.key() == config.admin
+        constraint = signer.key() == deposit_request.owner || signer.key() == protocol.admin
             @ MutavError::Unauthorized,
     )]
     pub signer: Signer<'info>,
@@ -48,15 +48,23 @@ pub struct CancelDeposit<'info> {
     pub owner: UncheckedAccount<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, reserve_mint.key().as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -66,7 +74,7 @@ pub struct CancelDeposit<'info> {
     /// by the admin's (ADR 0030).
     #[account(
         mut,
-        seeds = [DEPOSIT_SEED, config.key().as_ref(), deposit_request.seq.to_le_bytes().as_ref()],
+        seeds = [DEPOSIT_SEED, reserve_config.key().as_ref(), deposit_request.seq.to_le_bytes().as_ref()],
         bump = deposit_request.bump,
         constraint = deposit_request.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -78,22 +86,22 @@ pub struct CancelDeposit<'info> {
     /// CHECK: address-bound to the owner's associated token account.
     #[account(
         mut,
-        address = owner_ata(&deposit_request.owner, &config.reserve_mint, &config.reserve_token_program)
+        address = owner_ata(&deposit_request.owner, &reserve_config.reserve_mint, &reserve_config.reserve_token_program)
             @ MutavError::Unauthorized,
     )]
     pub destination: UncheckedAccount<'info>,
 
-    #[account(mut, seeds = [PENDING_DEPOSITS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [PENDING_DEPOSITS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_deposits: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// CHECK: data-less PDA that owns `pending_deposits`; signs the refund.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     pub associated_token_program: Program<'info, AssociatedToken>,
@@ -106,7 +114,7 @@ pub fn handle_cancel_deposit(ctx: Context<CancelDeposit>) -> Result<()> {
     let r = &ctx.accounts.deposit_request;
     let (seq, assets, owner, status) = (r.seq, r.assets, r.owner, r.status);
     let by = ctx.accounts.signer.key();
-    let config_key = ctx.accounts.config.key();
+    let config_key = ctx.accounts.reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
 
     // The signer is the owner or the admin (account constraint).
@@ -152,7 +160,7 @@ pub fn handle_cancel_deposit(ctx: Context<CancelDeposit>) -> Result<()> {
         a.destination.to_account_info(),
         a.vault_authority.to_account_info(),
         &config_key,
-        a.config.authority_bump,
+        a.reserve_config.authority_bump,
         assets,
         a.reserve_mint.decimals,
     )?;

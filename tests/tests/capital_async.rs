@@ -15,7 +15,7 @@ use mutav::{
         RedeemsFulfilled, SharesClaimed,
     },
     math::{assets_for, conversion_nav, shares_for},
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -33,7 +33,7 @@ fn setup(n: usize, brs: u64) -> (Fixture, Allowlist, Vec<Investor>) {
     (f, list, invs)
 }
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,

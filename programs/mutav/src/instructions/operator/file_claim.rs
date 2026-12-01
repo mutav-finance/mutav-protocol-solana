@@ -7,7 +7,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::ClaimFiled,
-    state::{ClaimFiling, Guarantee, VaultConfig, VaultState},
+    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -17,14 +17,22 @@ pub struct FileClaim<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -32,7 +40,7 @@ pub struct FileClaim<'info> {
 
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -91,9 +99,9 @@ pub fn handle_file_claim(
     // rather than fail a filing.
     state.coverage_required = coverage_required_saturating(
         state.remaining_cover_total,
-        ctx.accounts.config.coverage_ratio_bps,
+        ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
         state.provisions,
-        ctx.accounts.config.caps.stress_buffer,
+        ctx.accounts.reserve_config.caps.stress_buffer,
     );
 
     let now = Clock::get()?.unix_timestamp;
@@ -114,7 +122,7 @@ pub fn handle_file_claim(
     emit_event!(
         ctx,
         ClaimFiled {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: now,
             guarantee_id: ctx.accounts.guarantee.id,
             leg,

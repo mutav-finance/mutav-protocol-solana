@@ -4162,6 +4162,19 @@
       "args": {
         "args": {
           "admin": "5sFUgUcBqXyHiT4dKyPbdQPbPVq2de2WnMwWtczqpB2S",
+          "feeTakeBps": 2000,
+          "maxCoverAdjustBpsCeiling": 500,
+          "minCoverageRatioBps": 1000,
+          "pauser": "9ZdTNFBzTn3qqAKNwLtxC3zxTnJWXFTXM9FXftpvUua6",
+          "rentCollector": "11111111111111111111111111111111"
+        }
+      },
+      "data": "bce9fc6a8692ca5b484e285b1cd56c942bab87309ed5c5733ed01b847fe371d85ca1ff2589fa87f37f394cf6aae87b8b55da6900d4918fa2cbde4a69b56949d7dfd8908dcfe21977d007e803f4010000000000000000000000000000000000000000000000000000000000000000",
+      "name": "initializeProtocol"
+    },
+    {
+      "args": {
+        "args": {
           "caps": {
             "maxClaimPerCall": "10000000000",
             "maxClaimPerPeriod": "20000000000",
@@ -4175,14 +4188,23 @@
             "stressBuffer": "19000000000"
           },
           "coverageRatioBps": 10000,
-          "feeTakeBps": 2000,
+          "jurisdiction": "4252",
           "mutavCapitalWallet": "E4ogWz4Gj7fN3uLabSFjWNomzsKsrsmAhD1FsqBMrqD6",
           "operator": "CzwWD7uMkd8mBYgYZFVwCQvLkuDRra34c8BQZAASvN8W",
-          "pauser": "9ZdTNFBzTn3qqAKNwLtxC3zxTnJWXFTXM9FXftpvUua6"
+          "productMask": "0",
+          "reserveIndex": 0,
+          "riskBandMax": 255,
+          "riskBandMin": 0,
+          "settleGraceSecs": "2592000"
         }
       },
-      "data": "afaf6d1f0d989bed484e285b1cd56c942bab87309ed5c5733ed01b847fe371d85ca1ff2589fa87f3b2484a2b8d203abfe53e21aa0d48a53f61c89bcdde1e2fb439d24c13ec6bb05f7f394cf6aae87b8b55da6900d4918fa2cbde4a69b56949d7dfd8908dcfe21977c2217488eea34559c2f576b8c090a3c2bc03406be1ddbf54296b7ff8b0c93fa51027d00700e876481700000000ac23fc0600000000e40b540200000000c817a80400000000ca9a3b0000000000ac23fc06000000102700fe7c6c040000000000000000000000008d270000000000",
-      "name": "initialize"
+      "data": "8af547e19904032b000000004252b2484a2b8d203abfe53e21aa0d48a53f61c89bcdde1e2fb439d24c13ec6bb05fc2217488eea34559c2f576b8c090a3c2bc03406be1ddbf54296b7ff8b0c93fa5102700e876481700000000ac23fc0600000000e40b540200000000c817a80400000000ca9a3b0000000000ac23fc06000000102700fe7c6c040000000000000000000000008d270000000000000000000000000000ff008d270000000000",
+      "name": "initReserve"
+    },
+    {
+      "args": {},
+      "data": "65868ffb8d2b0df1",
+      "name": "promoteReserve"
     },
     {
       "args": {
@@ -4210,11 +4232,49 @@
             "fields": [
               "-1"
             ]
+          },
+          {
+            "__kind": "SettleGraceSecs",
+            "fields": [
+              "604800"
+            ]
+          },
+          {
+            "__kind": "DisabledOps",
+            "fields": [
+              5
+            ]
           }
         ]
       },
-      "data": "6c9e9aafd46234420400000000e8030400b864d94500000003b2484a2b8d203abfe53e21aa0d48a53f61c89bcdde1e2fb439d24c13ec6bb05f0dffffffffffffffff",
-      "name": "setConfig"
+      "data": "b1a87a4d6186beff0600000000e8030300b864d94500000002b2484a2b8d203abfe53e21aa0d48a53f61c89bcdde1e2fb439d24c13ec6bb05f0cffffffffffffffff13803a0900000000001405",
+      "name": "setReserveConfig"
+    },
+    {
+      "args": {
+        "params": [
+          {
+            "__kind": "FeeTakeBps",
+            "fields": [
+              2500
+            ]
+          },
+          {
+            "__kind": "MinCoverageRatioBps",
+            "fields": [
+              2000
+            ]
+          },
+          {
+            "__kind": "MaxCoverAdjustBpsCeiling",
+            "fields": [
+              450
+            ]
+          }
+        ]
+      },
+      "data": "cbbadae18e1b186c0300000000c40901d00702c201",
+      "name": "setProtocolConfig"
     },
     {
       "args": {
@@ -4226,10 +4286,27 @@
     },
     {
       "args": {
-        "role": 1
+        "role": 2
       },
-      "data": "341907e7c4eb77fd01",
+      "data": "341907e7c4eb77fd02",
       "name": "acceptRole"
+    },
+    {
+      "args": {
+        "key": "CzwWD7uMkd8mBYgYZFVwCQvLkuDRra34c8BQZAASvN8W"
+      },
+      "data": "2ab78ab0e1001e22b2484a2b8d203abfe53e21aa0d48a53f61c89bcdde1e2fb439d24c13ec6bb05f",
+      "name": "proposeOperator"
+    },
+    {
+      "args": {},
+      "data": "d8b97482fe373980",
+      "name": "acceptOperator"
+    },
+    {
+      "args": {},
+      "data": "c466e7cebd8c70dd",
+      "name": "cancelPendingOperator"
     },
     {
       "args": {
@@ -5887,23 +5964,24 @@
   ],
   "pdas": {
     "expected": {
-      "claimFiling": "EZLKZiCKEgFmtpdr3hThzcupQo3n9bS9nsREDJimS4SE",
-      "claims": "Cvj7kjKjRv8U6irfju7CpxRTtUx4DgQNKnbpjdVEwbhy",
-      "config": "HB5PvLL8RxD3MERsAPAYA1A7gpCTbHynjuAMv9u1qwYb",
-      "depositRequest": "5ir7h7np6WrkR98WVXyZfMCFZLSv5vcRkTLgWuq7rJqj",
+      "claimFiling": "Fg8ASEGwJxbaG3DoKiccD5wm16FSPurd4KpiUtAZv5LN",
+      "claims": "3twJJNCRnCrsb1YQHs4XrNeAz53mxpwGBUixoyf28X4k",
+      "config": "6GKyBERSo5DnybkxkpJeQQvGANmzFDL9T4tzgPmqLfPv",
+      "depositRequest": "DQk6eLQe6Wrvp8rvARAaoGB5YxRXXDCoHd8yx4sHdb7Q",
       "eventAuthority": "AquHfairQemYYusuBkppBWmgBK6zgmtw1vk5aoAZnHWx",
-      "feeReceipt": "HjF51caRJJ6GF9dfiNdee6MWDo4mtj2NBuP2o4jn878p",
-      "guarantee": "62Zn6fsrPz9r4hGzyqGLPQUVK5Ei7TKvpbtSxtfikmKE",
-      "incomeInbox": "7TCjZGKoygFtbUSKyKouVrDfqboYP9gHMdgpzh7trRsU",
-      "incomeReceipt": "J9ntnisezFWQmzyWv1msAJoruVwhY9msKVY3RpPvWhZV",
-      "pendingDeposits": "r37P8TZe1wQ9AoZ4dDHsqt8Qa5GH2fgx2pe8ej4kpL6",
-      "pendingRedemptions": "9Lyx9TakxxiFyQLr93HVRmPoMo8f8GFH4Tc6bu1jm1zs",
-      "redeemRequest": "5AbDVSvTxbxnGxVoiRUaiMimHzM4QQ2Ka51CpBdnnCxo",
-      "reserve": "GwxWFRSgG5N2j1dgXAJuhLtKmbQ4rvkffBwDnf3jmfZe",
-      "shareMint": "8YjrZLUC7M52gXoFvmh8WRXmcexQRj4qX5Fi6PUo9cSf",
-      "state": "CuVJUrrXYzaXJr4P97yxjAN6gNGofQo8wS5NGNFXchn7",
-      "unsolicited": "6FcBfz3y7yYztoWvzofAu2pyEE7rnDUKGQW3gBeTXdL7",
-      "vaultAuthority": "BSPjvvD6wmmCA7QXSthACnjAJVz1BmhqDsf4CKzQRoSk"
+      "feeReceipt": "GD8Yd8QfTFqbxXP7MXpm59ihH9JADMPvJnScoiJd5dbd",
+      "guarantee": "FegnSoZzyxLgc4qhAYyYq2PRELHcVzmguaz3Y2DMi3AW",
+      "incomeInbox": "CANpypAVPaFyw5JKRmE4K8kLRrz9beyEzPWSiLYuoFmo",
+      "incomeReceipt": "Ea6w2LDusjAofD5aDJ8vuBJyDQvj5sQcwqwUdbXk2tEM",
+      "pendingDeposits": "ALt6twLjruPYHQfatAeFWWic3b7xmEpfTtshES3YtXEz",
+      "pendingRedemptions": "2vgn3PaKynXdreGHvJSmkoVqJqrEuGrSgtP6tCZF1nE7",
+      "protocol": "7TDCFBtuuwqfmrJYz2aEi9zQ22tjuEbV8PhFUXYTBsBM",
+      "redeemRequest": "DBRjfBS7WmX7qQrrPNWxHxKdn98M7aFLwkL9FMsToJ9L",
+      "reserve": "9ay3eeUYrnXtqun1jYRgPxR8Y2J2Hduy7ZLxGF21ZxiY",
+      "shareMint": "qCUSeuusrc7B7zBEghVPb9BxAwebRu4L1nAAENXJCuc",
+      "state": "C1KE9KX6jSndQ9HFPKo3EmZ7vu3cv5PfpWV52hy6ifJ3",
+      "unsolicited": "9FNum22HXpXPK521BKSkR6ryY3KC8yFY7j5pgMbG79mN",
+      "vaultAuthority": "7maPJL4oaL1AHm4WxpWKm1aTa9cHAxXo5MtyccnkbjBQ"
     },
     "inputs": {
       "guaranteeId": "f5ec8d56ec65f56b11865d5a2bf598bd5421550c5df527c6b381c1a475052b55",
@@ -5911,6 +5989,7 @@
       "invoiceRefHash": "8e24fb3884a8aa09d63376cb076231f6e8f22afdd2e558ce0d7470f20fe17054",
       "noticeRefHash": "ade1c8950b29536b645e4694609950fbb11a9fb4abde5c53e3f94e96cdfbe4d4",
       "owner": "HQhHVyHkdMbimPeP7FsMoZJT2bXHYvc6v8nQmHWA23Cm",
+      "reserveIndex": 0,
       "reserveMint": "6L7bzNnvTXvoLcnVQUWs6kb4FuXfGxNmMjti3Kv2DrXF",
       "seq": "42"
     },
@@ -11489,36 +11568,36 @@
   "records": {
     "agencyDigest": [
       {
-        "agencyId": "51ec4eca64624df08b885ca3bc8357c7212829552454ce12b83c57cfbe11969e",
-        "agencyDigest": "6d827e9067780ea8ad291ccab5c9bcf4"
+        "agencyDigest": "6d827e9067780ea8ad291ccab5c9bcf4",
+        "agencyId": "51ec4eca64624df08b885ca3bc8357c7212829552454ce12b83c57cfbe11969e"
       },
       {
-        "agencyId": "788154f2ff82dd5dfdd1e38056e0fdd57a7302237161bd72b92b27f55c7c4c2a",
-        "agencyDigest": "22a3e3f606828975e2a31d685bac64dd"
+        "agencyDigest": "22a3e3f606828975e2a31d685bac64dd",
+        "agencyId": "788154f2ff82dd5dfdd1e38056e0fdd57a7302237161bd72b92b27f55c7c4c2a"
       },
       {
-        "agencyId": "6b9dd43c1b6a9ac69c244dfdcb175fa58975e2971c9e92f3c24b0ac7087a7af5",
-        "agencyDigest": "d9a5a599f630c5d7e132d2de4db91781"
+        "agencyDigest": "d9a5a599f630c5d7e132d2de4db91781",
+        "agencyId": "6b9dd43c1b6a9ac69c244dfdcb175fa58975e2971c9e92f3c24b0ac7087a7af5"
       },
       {
-        "agencyId": "d8f20363f03df895550ff24110f758f162e69a6d2d24e30b035f4eb92fedb6ad",
-        "agencyDigest": "8b00d44980ff676e807cf4b907b3913b"
+        "agencyDigest": "8b00d44980ff676e807cf4b907b3913b",
+        "agencyId": "d8f20363f03df895550ff24110f758f162e69a6d2d24e30b035f4eb92fedb6ad"
       },
       {
-        "agencyId": "9c1a1a3b43346c697a9ae971ef36561fad7a3200065f39bfad54d3232329158d",
-        "agencyDigest": "8d8eb38971cae71ad638f7d4fca0b379"
+        "agencyDigest": "8d8eb38971cae71ad638f7d4fca0b379",
+        "agencyId": "9c1a1a3b43346c697a9ae971ef36561fad7a3200065f39bfad54d3232329158d"
       },
       {
-        "agencyId": "b045f9e0e81138bfe2b529a0400a3316c1bbda0b615133ecfa5a167f0558dc88",
-        "agencyDigest": "1e0defb3eaa1d2e61bcefb31145d821d"
+        "agencyDigest": "1e0defb3eaa1d2e61bcefb31145d821d",
+        "agencyId": "b045f9e0e81138bfe2b529a0400a3316c1bbda0b615133ecfa5a167f0558dc88"
       },
       {
-        "agencyId": "d4a6ebaa79f61c1c3b9870cff1e8233606c8fe46838750425dc9bae20f6bf117",
-        "agencyDigest": "22497f83a332d4d16e9c672c3c6824ae"
+        "agencyDigest": "22497f83a332d4d16e9c672c3c6824ae",
+        "agencyId": "d4a6ebaa79f61c1c3b9870cff1e8233606c8fe46838750425dc9bae20f6bf117"
       },
       {
-        "agencyId": "89ad8b9c20641bdd24714f9548c79b969b72f548eb2fa2abab1aa44b355007ff",
-        "agencyDigest": "de1944a35a10a33cb375580933215ebb"
+        "agencyDigest": "de1944a35a10a33cb375580933215ebb",
+        "agencyId": "89ad8b9c20641bdd24714f9548c79b969b72f548eb2fa2abab1aa44b355007ff"
       }
     ],
     "filingHash": [

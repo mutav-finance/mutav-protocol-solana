@@ -8,7 +8,7 @@ use crate::{
     errors::MutavError,
     events::QueueHeadsAdvanced,
     instructions::capital::{deposit_request_address, load_slot, redeem_request_address, Slot},
-    state::{DepositRequest, RedeemRequest, VaultConfig, VaultState},
+    state::{DepositRequest, RedeemRequest, ReserveConfig, VaultState},
 };
 
 /// Remaining accounts: request PDAs of `queue` (`QUEUE_DEPOSIT` or
@@ -19,15 +19,15 @@ use crate::{
 #[derive(Accounts)]
 pub struct AdvanceQueueHead<'info> {
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -40,7 +40,7 @@ pub struct AdvanceQueueHead<'info> {
 /// the first live request, which is never skipped, or at the tail. An
 /// unknown `queue` is `InvalidParameter`.
 pub fn handle_advance_queue_head(ctx: Context<AdvanceQueueHead>, queue: u8, max: u8) -> Result<()> {
-    let config_key = ctx.accounts.config.key();
+    let config_key = ctx.accounts.reserve_config.key();
     let state = &ctx.accounts.state;
     let (mut head, next) = match queue {
         QUEUE_DEPOSIT => (state.deposit_head, state.next_deposit_seq),

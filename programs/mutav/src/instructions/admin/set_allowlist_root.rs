@@ -2,12 +2,12 @@
 
 use anchor_lang::prelude::*;
 
-use crate::constants::CONFIG_SEED;
+use crate::constants::{PROTOCOL_SEED, SEGMENT_SEED};
 use crate::{
     constants::field,
     errors::MutavError,
     events::{emit_config_changes, AllowlistRootUpdated, ConfigChanges},
-    state::VaultConfig,
+    state::{ProtocolConfig, ReserveConfig},
 };
 
 #[event_cpi]
@@ -16,27 +16,35 @@ pub struct SetAllowlistRoot<'info> {
     pub admin: Signer<'info>,
 
     #[account(
-        mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.admin == admin.key() @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        mut,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 }
 
 /// Sets the Merkle root of allowlisted investor wallets. A zero root
 /// allowlists nobody.
 pub fn handle_set_allowlist_root(ctx: Context<SetAllowlistRoot>, root: [u8; 32]) -> Result<()> {
-    let config = &mut ctx.accounts.config;
+    let reserve_config = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
     ch.set(
         field::INVESTOR_ALLOWLIST_ROOT,
-        &mut config.investor_allowlist_root,
+        &mut reserve_config.investor_allowlist_root,
         root,
     );
 
-    let config_key = config.key();
+    let config_key = reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
     emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
     emit_event!(

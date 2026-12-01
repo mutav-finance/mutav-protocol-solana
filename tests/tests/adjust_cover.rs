@@ -10,7 +10,7 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{CoverAdjusted, CoverAdjustmentCancelled, CoverAdjustmentProposed},
-    AdjustCoverArgs, ConfigParam, RegisterGuaranteeArgs,
+    AdjustCoverArgs, RegisterGuaranteeArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -28,7 +28,7 @@ const E: u64 = 12_000 * BRL;
 fn setup() -> (Fixture, RegisterGuaranteeArgs) {
     let mut f = Fixture::new();
     f.fund_reserve(40_000 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(CAP_BPS)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(CAP_BPS)])
         .expect("post the cap");
     set_time(&mut f.svm, T0);
     let args = guarantee_args(unique_hash(), D, E);
@@ -46,7 +46,7 @@ fn now(f: &Fixture) -> i64 {
 /// Dates the posted cap 45 days from now (ADR 0032 decision C).
 fn date_cap(f: &mut Fixture) {
     let until = now(f) + MAX_COVER_ADJUST_VALIDITY_SECS;
-    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(until)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(until)])
         .expect("date the cap");
 }
 
@@ -171,7 +171,7 @@ fn a_leg_above_the_cap_is_refused() {
 fn the_cap_rounds_down() {
     let mut f = Fixture::new();
     f.fund_reserve(40_000 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(1)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(1)])
         .unwrap();
     set_time(&mut f.svm, T0);
     // 9_999 × 1.0001 = 9_999.9999 → 9_999: no room on this leg.
@@ -209,7 +209,7 @@ fn an_unchanged_cover_is_refused() {
 #[test]
 fn adjustments_are_off_until_the_admin_posts_a_cap() {
     let (mut f, g) = setup();
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(0)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(0)])
         .unwrap();
     assert_mutav_err(adjust(&mut f, g.id, full()), MutavError::CoverAdjustmentOff);
 }
@@ -224,12 +224,12 @@ fn a_fresh_config_has_adjustments_off() {
 fn the_cap_is_bounded_by_the_program() {
     let mut f = Fixture::new();
     assert_mutav_err(
-        f.set_config(vec![ConfigParam::MaxCoverAdjustBps(
+        f.set_config(vec![ReserveParam::MaxCoverAdjustBps(
             MAX_COVER_ADJUST_BPS + 1,
         )]),
         MutavError::InvalidParameter,
     );
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS)])
         .expect("at the bound");
 }
 
@@ -237,7 +237,7 @@ fn the_cap_is_bounded_by_the_program() {
 fn only_the_admin_sets_the_cap() {
     let mut f = Fixture::new();
     let op = f.operator.insecure_clone();
-    let ix = f.set_config_ix(&op.pubkey(), vec![ConfigParam::MaxCoverAdjustBps(CAP_BPS)]);
+    let ix = f.set_config_ix(&op.pubkey(), vec![ReserveParam::MaxCoverAdjustBps(CAP_BPS)]);
     assert_mutav_err(f.send(ix, &op), MutavError::Unauthorized);
 }
 
@@ -245,7 +245,7 @@ fn only_the_admin_sets_the_cap() {
 fn a_per_guarantee_cap_lowered_after_registration_blocks_the_increase() {
     // The guarantee stays valid above the new cap; it just cannot grow.
     let (mut f, g) = setup();
-    f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E - BRL)])
+    f.set_config(vec![ReserveParam::MaxCoverPerGuarantee(D + E - BRL)])
         .unwrap();
     assert_mutav_err(
         adjust(&mut f, g.id, full()),
@@ -259,7 +259,7 @@ fn a_per_guarantee_cap_lowered_after_registration_blocks_the_increase() {
 #[test]
 fn the_per_guarantee_cap_still_binds() {
     let (mut f, g) = setup();
-    f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E)])
+    f.set_config(vec![ReserveParam::MaxCoverPerGuarantee(D + E)])
         .unwrap();
     assert_mutav_err(
         adjust(&mut f, g.id, up(D + 1, E)),
@@ -544,7 +544,7 @@ fn the_cap_in_force_at_each_adjustment_applies() {
     let (mut f, g) = setup();
     adjust(&mut f, g.id, full()).unwrap();
     let (d1, e1) = (6_270 * BRL, 12_540 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(100)])
         .unwrap();
     // The next anniversary of the first adjustment (`T0 + YEAR`).
     set_time(&mut f.svm, T0 + 2 * YEAR);
@@ -631,7 +631,7 @@ fn the_increase_must_fit_in_free_capital() {
     // Funded with exactly the cover at c = 1.0: no room for the increase.
     let mut f = Fixture::new();
     f.fund_reserve(D + E);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(CAP_BPS)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(CAP_BPS)])
         .unwrap();
     set_time(&mut f.svm, T0);
     let g = guarantee_args(unique_hash(), D, E);
@@ -652,7 +652,7 @@ fn adjustments_until_free_capital_runs_out_then_a_redemption_fill_is_refused() {
     let inv = f.investor(20_000 * BRL);
     let list = f.allowlist(&[inv.pubkey()]);
     f.deposit(&inv, &list, 20_000 * BRL);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(MAX_COVER_ADJUST_BPS)])
         .unwrap();
     // 18,000 of cover at c = 1.0: free capital 2,000.
     let ids: Vec<[u8; 32]> = (0..10)
@@ -926,7 +926,7 @@ fn finalize_refused_in_stored_under_covered_mode() {
 fn finalize_uses_the_cap_in_force_then() {
     // Lowered below the proposed step.
     let (mut f, g, _) = proposed();
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(100)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(100)])
         .unwrap();
     set_time(&mut f.svm, T0 + YEAR + DELAY);
     assert_mutav_err(
@@ -934,7 +934,7 @@ fn finalize_uses_the_cap_in_force_then() {
         MutavError::CoverAdjustmentOutOfBounds,
     );
     // Turned off.
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(0)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(0)])
         .unwrap();
     assert_mutav_err(
         f.finalize_cover_adjustment(g.id),
@@ -943,7 +943,7 @@ fn finalize_uses_the_cap_in_force_then() {
 
     // The per-guarantee cap lowered.
     let (mut f, g, _) = proposed();
-    f.set_config(vec![ConfigParam::MaxCoverPerGuarantee(D + E)])
+    f.set_config(vec![ReserveParam::MaxCoverPerGuarantee(D + E)])
         .unwrap();
     set_time(&mut f.svm, T0 + YEAR + DELAY);
     assert_mutav_err(
@@ -956,7 +956,7 @@ fn finalize_uses_the_cap_in_force_then() {
 fn an_expired_cap_blocks_the_finalize() {
     let (mut f, g) = setup();
     // Dated to expire one second before the delay ends.
-    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(
+    f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(
         T0 + YEAR + DELAY - 1,
     )])
     .unwrap();
@@ -1000,7 +1000,7 @@ fn a_stuck_proposal_never_carries_into_the_next_window() {
     // the operator take window 2's one capped step, and no second one.
     let (mut f, g, a) = anchored();
     set_time(&mut f.svm, a + YEAR + 5);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(a + YEAR + 5)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(a + YEAR + 5)])
         .unwrap();
     f.adjust_cover(g.id, bump(&f, &g.id)).unwrap();
     set_time(&mut f.svm, a + YEAR + 5 + DELAY);
@@ -1204,7 +1204,7 @@ fn an_undated_cap_means_adjustments_are_off() {
 #[test]
 fn a_cap_past_its_date_is_refused() {
     let (mut f, g) = setup();
-    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(T0 + YEAR)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(T0 + YEAR)])
         .unwrap();
     f.adjust_cover(g.id, up(D + 1, E))
         .expect("on the date itself");
@@ -1222,22 +1222,22 @@ fn the_cap_is_dated_at_most_45_days_ahead() {
     let mut f = Fixture::new();
     set_time(&mut f.svm, T0);
     assert_mutav_err(
-        f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(
+        f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(
             T0 + MAX_COVER_ADJUST_VALIDITY_SECS + 1,
         )]),
         MutavError::InvalidParameter,
     );
     assert_mutav_err(
-        f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(-1)]),
+        f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(-1)]),
         MutavError::InvalidParameter,
     );
-    f.set_config(vec![ConfigParam::MaxCoverAdjustUntil(
+    f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(
         T0 + MAX_COVER_ADJUST_VALIDITY_SECS,
     )])
     .expect("at the bound");
     // A later, unrelated change still validates: a past date is allowed.
     set_time(&mut f.svm, T0 + 10 * YEAR);
-    f.set_config(vec![ConfigParam::MaxCoverAdjustBps(CAP_BPS)])
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(CAP_BPS)])
         .expect("an old date never blocks set_config");
 }
 

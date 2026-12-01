@@ -3,14 +3,14 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
 
-use crate::constants::CONFIG_SEED;
+use crate::constants::{PROTOCOL_SEED, SEGMENT_SEED};
 use crate::{
     constants::{RESERVE_SEED, STATE_SEED},
     errors::MutavError,
     events::FulfilHaltCleared,
     instructions::{capital::NavBounds, operator::coverage_snapshot},
     pricing::published_nav,
-    state::{VaultConfig, VaultState},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -19,16 +19,24 @@ pub struct ClearFulfilHalt<'info> {
     pub admin: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.admin == admin.key() @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -36,7 +44,7 @@ pub struct ClearFulfilHalt<'info> {
 
     /// Read for its freeze state (ADR 0020): a new baseline is never set
     /// while the reserve's BRS cannot move.
-    #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 }
 
@@ -61,7 +69,11 @@ pub fn handle_clear_fulfil_halt(
     );
     require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
     // Same price rule as `refresh`: a TESOURO position fails closed.
-    let sol = coverage_snapshot(&ctx.accounts.config, &ctx.accounts.state)?;
+    let sol = coverage_snapshot(
+        &ctx.accounts.reserve_config,
+        &ctx.accounts.protocol,
+        &ctx.accounts.state,
+    )?;
     let state = &mut ctx.accounts.state;
     let nav = published_nav(sol.net_assets, state.shares_outstanding)?;
     nav_bounds.check(nav)?;
@@ -74,7 +86,7 @@ pub fn handle_clear_fulfil_halt(
     emit_event!(
         ctx,
         FulfilHaltCleared {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: Clock::get()?.unix_timestamp,
             nav_per_share: nav,
         }

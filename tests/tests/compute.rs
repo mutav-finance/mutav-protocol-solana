@@ -28,7 +28,10 @@ use anchor_lang::{
     AnchorSerialize,
 };
 use litesvm::types::TransactionMetadata;
-use mutav::{constants::MAX_FULFIL_BATCH, ConfigParam};
+use mutav::{
+    constants::{MAX_FULFIL_BATCH, MIN_CLOSE_DELAY_SECS},
+    ReserveParam,
+};
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -146,15 +149,16 @@ fn pending_redeems(n: usize) -> (Fixture, Vec<u64>) {
     (f, seqs)
 }
 
-/// Every settable `set_config` field changed at once (`feature_flags` has no
-/// supported bit, so it is listed at its current value).
-fn every_field_changed(f: &Fixture) -> Vec<ConfigParam> {
-    use ConfigParam::*;
+/// Every settable `set_reserve_config` field changed at once
+/// (`feature_flags` has no supported bit, `product_mask` no product to name
+/// and `max_cover_adjust_until` is bound to the clock, so they are listed at
+/// their current values).
+fn every_field_changed(f: &Fixture) -> Vec<ReserveParam> {
+    use ReserveParam::*;
     let c = f.config();
     let k = &c.caps;
     vec![
         CoverageRatioBps(c.coverage_ratio_bps - 1_000),
-        FeeTakeBps(c.fee_take_bps + 1),
         FeatureFlags(c.feature_flags),
         MutavCapitalWallet(Pubkey::new_unique()),
         MaxTvl(k.max_tvl + 1),
@@ -167,6 +171,14 @@ fn every_field_changed(f: &Fixture) -> Vec<ConfigParam> {
         StressBuffer(k.stress_buffer + 1),
         MaxQueueWaitSecs(k.max_queue_wait_secs + 1),
         MaxReinstateAge(k.max_reinstate_age + 1),
+        MaxCoverAdjustBps(k.max_cover_adjust_bps + 1),
+        MaxCoverAdjustUntil(c.max_cover_adjust_until),
+        ProductMask(c.product_mask),
+        RiskBandMin(c.risk_band_min + 1),
+        RiskBandMax(c.risk_band_max - 1),
+        CloseDelaySecs(MIN_CLOSE_DELAY_SECS),
+        SettleGraceSecs(c.settle_grace_secs + 1),
+        DisabledOps(c.disabled_ops ^ 1),
     ]
 }
 
@@ -184,15 +196,20 @@ fn filed_over_the_call_cap() -> (Fixture, Claim) {
 
 // One worst-case call each, on a fresh fixture; each returns its CU.
 
-fn initialize() -> u64 {
-    // Pilot: a classic SPL Token reserve mint.
+fn initialize_protocol() -> u64 {
     let mut f = Fixture::uninitialized();
-    let ix = initialize_ix(&f.init_accounts(), f.init_args());
-    let payer = f.payer.insecure_clone();
-    // The same explicit limit the deploy scripts send: some fresh fixtures'
-    // bump searches push initialize past the 200k default.
-    let limit = set_compute_unit_limit(INITIALIZE_COMPUTE_UNIT_LIMIT);
-    cu(&send_ixs(&mut f.svm, &[limit, ix], &[&payer]).expect("initialize"))
+    let args = f.init_args();
+    cu(&f.initialize_protocol(&args).expect("initialize_protocol"))
+}
+
+fn init_reserve() -> u64 {
+    // Pilot: a classic SPL Token reserve mint, behind the same explicit limit
+    // the deploy scripts send: some fresh fixtures' bump searches push
+    // init_reserve past the 200k default.
+    let mut f = Fixture::uninitialized();
+    let args = f.init_args();
+    f.initialize_protocol(&args).expect("initialize_protocol");
+    cu(&f.init_reserve(&args).expect("init_reserve"))
 }
 
 fn fill_deposits() -> u64 {
@@ -258,7 +275,8 @@ fn compute_unit_table() {
 
     let n = MAX_FULFIL_BATCH;
     let mut t = Table::default();
-    t.sample("initialize", SAMPLES, initialize);
+    t.sample("initialize_protocol", SAMPLES, initialize_protocol);
+    t.sample("init_reserve", SAMPLES, init_reserve);
     t.sample(
         format!("fulfil_deposits, {n} whole fills"),
         SAMPLES,
@@ -274,12 +292,12 @@ fn compute_unit_table() {
         it.next().unwrap().1
     });
     t.sample(
-        "set_config, every field changed",
+        "set_reserve_config, every field changed",
         SAMPLES,
         set_config_every_field,
     );
     t.sample(
-        "refresh + set_config (every field) + refresh, one transaction",
+        "refresh + set_reserve_config (every field) + refresh, one transaction",
         SAMPLES,
         set_config_bundle,
     );
@@ -541,12 +559,12 @@ mod via {
         Multisig::new(f)
     }
 
-    /// A multisig whose vault is `VaultConfig.admin`.
+    /// A multisig whose vault is `ProtocolConfig.admin`.
     fn admin_multisig(f: &mut Fixture) -> Multisig {
         let ms = multisig(f);
-        let mut c = f.config();
-        c.admin = ms.vault;
-        f.write_config(&c);
+        let mut p = f.protocol();
+        p.admin = ms.vault;
+        f.write_protocol(&p);
         ms
     }
 
@@ -554,12 +572,22 @@ mod via {
         let mut f = Fixture::uninitialized();
         let mut ms = multisig(&mut f);
         set_upgrade_authority(&mut f.svm, Some(ms.vault));
-        let mut a = f.init_accounts();
-        a.payer = ms.vault;
-        a.upgrade_authority = ms.vault;
         let mut args = f.init_args();
         args.admin = ms.vault;
-        cu(&ms.run(&mut f, &[initialize_ix(&a, args)], MAX_LIMIT as u32))
+        let ix = initialize_protocol_ix(&ms.vault, &ms.vault, args.protocol_args());
+        cu(&ms.run(&mut f, &[ix], MAX_LIMIT as u32))
+    }
+
+    pub fn init_reserve() -> u64 {
+        let mut f = Fixture::uninitialized();
+        let mut ms = multisig(&mut f);
+        let mut args = f.init_args();
+        args.admin = ms.vault;
+        f.initialize_protocol(&args).expect("initialize_protocol");
+        let mut a = f.init_accounts();
+        a.payer = ms.vault;
+        let ix = init_reserve_ix(&a, &ms.vault, args.reserve_args(0));
+        cu(&ms.run(&mut f, &[ix], MAX_LIMIT as u32))
     }
 
     pub fn fill_deposits() -> u64 {
@@ -602,9 +630,14 @@ fn squads_execute_overhead() {
     let k = SAMPLES / 2;
     let mut t = Table::default();
     t.sample(
-        "initialize, through the upgrade multisig",
+        "initialize_protocol, through the upgrade multisig",
         k,
         via::initialize,
+    );
+    t.sample(
+        "init_reserve, through the admin multisig",
+        k,
+        via::init_reserve,
     );
     t.sample(
         format!("fulfil_deposits, {n} whole fills"),
@@ -617,7 +650,7 @@ fn squads_execute_overhead() {
         via::fill_redeems,
     );
     t.sample(
-        "refresh + set_config (every field) + refresh",
+        "refresh + set_reserve_config (every field) + refresh",
         k,
         via::set_config_bundle,
     );

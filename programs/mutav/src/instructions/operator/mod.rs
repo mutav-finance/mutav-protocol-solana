@@ -1,5 +1,5 @@
 //! Operator instructions (spec §5.2–§5.4, §5.3a), signed by the mutav-app KMS key.
-//! Every one checks `VaultConfig::is_operator`, so a revoked operator
+//! Every one checks `ReserveConfig::is_operator`, so a revoked operator
 //! (`revoke_operator`) is refused until a new operator accepts its role
 //! (`propose_role` / `accept_role`, ADR 0020). The exceptions sit with
 //! `adjust_cover`: `finalize_cover_adjustment` is permissionless and
@@ -27,16 +27,20 @@ use anchor_lang::prelude::*;
 
 use crate::{
     coverage::{Coverage, CoverageInputs},
-    state::{VaultConfig, VaultState},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// The spec §4 quantities for the current state.
-pub(crate) fn coverage_snapshot(config: &VaultConfig, state: &VaultState) -> Result<Coverage> {
+pub(crate) fn coverage_snapshot(
+    reserve_config: &ReserveConfig,
+    protocol: &ProtocolConfig,
+    state: &VaultState,
+) -> Result<Coverage> {
     Coverage::compute(&CoverageInputs {
         brs_balance: state.brs_balance,
         remaining_cover_total: state.remaining_cover_total,
-        coverage_ratio_bps: config.coverage_ratio_bps,
+        coverage_ratio_bps: reserve_config.c_eff(protocol),
         provisions: state.provisions,
-        stress_buffer: config.caps.stress_buffer,
+        stress_buffer: reserve_config.caps.stress_buffer,
     })
 }

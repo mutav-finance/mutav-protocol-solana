@@ -5,11 +5,11 @@ use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
 
 use crate::{
-    constants::CONFIG_SEED,
+    constants::{PROTOCOL_SEED, SEGMENT_SEED},
     errors::MutavError,
     events::TreasuryAccountUpdated,
     instructions::admin::{install_money_account, Installing},
-    state::VaultConfig,
+    state::{ProtocolConfig, ReserveConfig},
 };
 
 #[event_cpi]
@@ -18,13 +18,21 @@ pub struct SetTreasuryAccount<'info> {
     pub admin: Signer<'info>,
 
     #[account(
-        mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.admin == admin.key() @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        mut,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     /// The new treasury token account (BRS). Its owner is MUTAV's treasury
     /// wallet, an off-chain fact; the program records the account. It may
@@ -34,15 +42,15 @@ pub struct SetTreasuryAccount<'info> {
     /// The current payments token account, to compare (spec §2.1). Read
     /// leniently in the handler (`load_money_account`): a closed account is
     /// skipped, so it never blocks replacing the treasury.
-    /// CHECK: address-bound to `config.payments_account`; decoded in the handler.
-    #[account(address = config.payments_account @ MutavError::InvalidPaymentsAccount)]
+    /// CHECK: address-bound to `reserve_config.payments_account`; decoded in the handler.
+    #[account(address = reserve_config.payments_account @ MutavError::InvalidPaymentsAccount)]
     pub payments_account: UncheckedAccount<'info>,
 }
 
 pub fn handle_set_treasury_account(ctx: Context<SetTreasuryAccount>) -> Result<()> {
     let a = &mut *ctx.accounts;
     let (old, new, ts) = install_money_account(
-        &mut a.config,
+        &mut a.reserve_config,
         &a.treasury_account,
         &a.payments_account,
         Installing::Treasury,
@@ -51,7 +59,7 @@ pub fn handle_set_treasury_account(ctx: Context<SetTreasuryAccount>) -> Result<(
     emit_event!(
         ctx,
         TreasuryAccountUpdated {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts,
             old,
             new,

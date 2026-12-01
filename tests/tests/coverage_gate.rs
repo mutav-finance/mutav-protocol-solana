@@ -6,11 +6,11 @@ use mutav::{
     constants::MIN_COVERAGE_RATIO_BPS,
     coverage::{Coverage, CoverageInputs},
     errors::MutavError,
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -109,7 +109,7 @@ fn provisions_do_not_shrink_registration_capacity() {
 #[test]
 fn registration_at_the_coverage_floor() {
     let mut f = Fixture::new();
-    f.set_config(vec![mutav::ConfigParam::CoverageRatioBps(
+    f.set_config(vec![mutav::ReserveParam::CoverageRatioBps(
         MIN_COVERAGE_RATIO_BPS,
     )])
     .unwrap();
@@ -139,7 +139,7 @@ fn registration_at_the_coverage_floor() {
 #[test]
 fn provisions_bind_coverage_below_one_and_block_registration() {
     let mut f = Fixture::new();
-    f.set_config(vec![mutav::ConfigParam::CoverageRatioBps(
+    f.set_config(vec![mutav::ReserveParam::CoverageRatioBps(
         MIN_COVERAGE_RATIO_BPS,
     )])
     .unwrap();

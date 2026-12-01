@@ -3,7 +3,7 @@
 
 pub mod approve_claim;
 pub mod clear_fulfil_halt;
-pub mod initialize;
+pub mod init;
 pub mod pause;
 pub mod revoke_operator;
 pub mod roles;
@@ -14,7 +14,7 @@ pub mod set_treasury_account;
 
 pub use approve_claim::*;
 pub use clear_fulfil_halt::*;
-pub use initialize::*;
+pub use init::*;
 pub use pause::*;
 pub use revoke_operator::*;
 pub use roles::*;
@@ -28,64 +28,76 @@ use anchor_spl::token_interface::TokenAccount;
 
 use crate::{
     constants::{
-        field, AUTHORITY_SEED, BPS_DENOMINATOR, MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS,
-        MAX_COVER_ADJUST_VALIDITY_SECS, MAX_FEE_TAKE_BPS, MIN_COVERAGE_RATIO_BPS, ROLE_ADMIN,
-        ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
+        field, AUTHORITY_SEED, BPS_DENOMINATOR, KNOWN_DISABLED_OPS, MAX_CLOSE_DELAY_SECS,
+        MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS, MAX_COVER_ADJUST_VALIDITY_SECS,
+        MAX_FEE_TAKE_BPS, MAX_SETTLE_GRACE_SECS, MIN_CLOSE_DELAY_SECS, MIN_COVERAGE_RATIO_BPS,
+        MIN_SETTLE_GRACE_SECS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
     },
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges},
-    state::VaultConfig,
+    state::{ProtocolConfig, ReserveConfig},
 };
 
-/// Roles are set (non-default) and distinct (spec §2, §5.1). `initialize`.
-pub(crate) fn validate_roles(admin: &Pubkey, operator: &Pubkey, pauser: &Pubkey) -> Result<()> {
-    for role in [admin, operator, pauser] {
-        require_keys_neq!(*role, Pubkey::default(), MutavError::InvalidParameter);
-    }
-    require!(
-        operator != admin && pauser != admin && operator != pauser,
-        MutavError::RolesNotDistinct
-    );
-    Ok(())
-}
-
-/// `key` may take `role` (`ROLE_OPERATOR`, `ROLE_PAUSER` or `ROLE_ADMIN`)
-/// in `c` (ADR 0020): it is not the default key, it differs from the keys of
-/// the two other roles, and it is not a guardian. Checked when a handover is
+/// `key` may take `role` (ADR 0020, ADR 0033 §6): it is not the default key,
+/// it differs from the keys of the other roles it is compared with, and it
+/// is not a guardian. `ROLE_ADMIN` and `ROLE_PAUSER` live on
+/// `ProtocolConfig` and are compared with each other; `ROLE_OPERATOR` lives
+/// on one reserve and is compared with both. Checked when a handover is
 /// proposed and again when it is accepted, since the other roles may have
 /// changed in between. An unknown role is `InvalidParameter`.
-pub(crate) fn validate_role_key(c: &VaultConfig, role: u8, key: &Pubkey) -> Result<()> {
+pub(crate) fn validate_role_key(p: &ProtocolConfig, role: u8, key: &Pubkey) -> Result<()> {
     require_keys_neq!(*key, Pubkey::default(), MutavError::InvalidParameter);
     let others = match role {
-        ROLE_OPERATOR => [c.admin, c.pauser],
-        ROLE_PAUSER => [c.admin, c.operator],
-        ROLE_ADMIN => [c.operator, c.pauser],
+        ROLE_OPERATOR => [p.admin, p.pauser],
+        ROLE_PAUSER => [p.admin, p.admin],
+        ROLE_ADMIN => [p.pauser, p.pauser],
         _ => return err!(MutavError::InvalidParameter),
     };
     require!(
-        !others.contains(key) && !c.is_guardian(key),
+        !others.contains(key) && !p.is_guardian(key),
         MutavError::RolesNotDistinct
     );
     Ok(())
 }
 
-/// Program bounds on the whole config, after `initialize` writes it or
-/// `set_config` applies its params (spec §5.1, §7, §8; ADRs 0021, 0022, 0026).
-pub(crate) fn validate_config(c: &VaultConfig, now: i64) -> Result<()> {
+/// Program bounds on `ProtocolConfig`, after `initialize_protocol` writes it
+/// or `set_protocol_config` applies its params (ADR 0033 §5).
+pub(crate) fn validate_protocol_config(p: &ProtocolConfig) -> Result<()> {
+    require!(
+        p.fee_take_bps <= MAX_FEE_TAKE_BPS,
+        MutavError::InvalidParameter
+    );
+    require!(
+        (MIN_COVERAGE_RATIO_BPS..=MAX_COVERAGE_RATIO_BPS).contains(&p.min_coverage_ratio_bps),
+        MutavError::InvalidParameter
+    );
+    require!(
+        p.max_cover_adjust_bps_ceiling <= MAX_COVER_ADJUST_BPS,
+        MutavError::InvalidParameter
+    );
+    Ok(())
+}
+
+/// Program bounds on one reserve's whole config against `p`, after
+/// `init_reserve` writes it or `set_reserve_config` applies its params (spec
+/// §5.1, §7, §8; ADRs 0021, 0022, 0026, 0033, 0036).
+pub(crate) fn validate_reserve_config(
+    c: &ReserveConfig,
+    p: &ProtocolConfig,
+    now: i64,
+) -> Result<()> {
+    require!(c.is_supported(), MutavError::InvalidParameter);
     // Feature bits this binary does not support fail closed (spec §14.3).
     // Clearing a bit is always allowed.
     require!(
         c.feature_flags & !SUPPORTED_FEATURES == 0,
         MutavError::FeatureNotSupported
     );
+    // The protocol floor ≤ c ≤ 1.0 (ADR 0016, ADR 0022, ADR 0033 §5): above
+    // 1.0 the reserve would hold more than every cover it backs.
     require!(
-        c.fee_take_bps <= MAX_FEE_TAKE_BPS,
-        MutavError::InvalidParameter
-    );
-    // 0.10 ≤ c ≤ 1.0 (ADR 0016, ADR 0022): above 1.0 the reserve would hold
-    // more than every cover it backs.
-    require!(
-        (MIN_COVERAGE_RATIO_BPS..=MAX_COVERAGE_RATIO_BPS).contains(&c.coverage_ratio_bps),
+        (p.min_coverage_ratio_bps.max(MIN_COVERAGE_RATIO_BPS)..=MAX_COVERAGE_RATIO_BPS)
+            .contains(&c.coverage_ratio_bps),
         MutavError::InvalidParameter
     );
     let k = &c.caps;
@@ -114,7 +126,8 @@ pub(crate) fn validate_config(c: &VaultConfig, now: i64) -> Result<()> {
         MutavError::InvalidParameter
     );
     require!(
-        k.max_cover_adjust_bps <= MAX_COVER_ADJUST_BPS,
+        k.max_cover_adjust_bps <= MAX_COVER_ADJUST_BPS
+            && k.max_cover_adjust_bps <= p.max_cover_adjust_bps_ceiling,
         MutavError::InvalidParameter
     );
     // The posted index is dated at most 45 days ahead (ADR 0032 decision C).
@@ -130,16 +143,45 @@ pub(crate) fn validate_config(c: &VaultConfig, now: i64) -> Result<()> {
         Pubkey::default(),
         MutavError::InvalidParameter
     );
+    // Eligibility (ADR 0033 §4): only products that exist, a band range, and
+    // no agency proof (not built, plan D18).
+    require!(
+        c.product_mask
+            .checked_shr(u32::from(p.product_count))
+            .unwrap_or(0)
+            == 0,
+        MutavError::InvalidParameter
+    );
+    require!(
+        c.risk_band_min <= c.risk_band_max,
+        MutavError::InvalidParameter
+    );
+    require!(c.agency_root == [0; 32], MutavError::InvalidParameter);
+    // Reclaim (ADR 0036 §6): off, or at least the reinstate age and 30 days.
+    require!(
+        c.close_delay_secs == 0
+            || (MIN_CLOSE_DELAY_SECS.max(k.max_reinstate_age)..=MAX_CLOSE_DELAY_SECS)
+                .contains(&c.close_delay_secs),
+        MutavError::InvalidParameter
+    );
+    require!(
+        (MIN_SETTLE_GRACE_SECS..=MAX_SETTLE_GRACE_SECS).contains(&c.settle_grace_secs),
+        MutavError::InvalidParameter
+    );
+    require!(
+        c.disabled_ops & !KNOWN_DISABLED_OPS == 0,
+        MutavError::InvalidParameter
+    );
     Ok(())
 }
 
 /// Which money account is being installed, and so has to be a plain account
 /// (no delegate, no close authority, not frozen). The account already in
 /// place is not re-checked for plainness: an issuer freeze or a delegate set
-/// on it must not block replacing either account or changing the config.
+/// on it must not block replacing either account or changing the reserve_config.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Installing {
-    /// `initialize`: both accounts are new.
+    /// `init_reserve`: both accounts are new.
     Both,
     /// `set_treasury_account`.
     Treasury,
@@ -177,7 +219,7 @@ impl<'a> Money<'a> {
     }
 }
 
-/// Reads a **current** money account (the one recorded in `VaultConfig`)
+/// Reads a **current** money account (the one recorded in `ReserveConfig`)
 /// leniently, so a closed treasury or payments account never blocks
 /// `set_config`, `accept_role` or replacing either account:
 ///
@@ -253,18 +295,18 @@ pub(crate) fn validate_money_accounts(
 /// writes it and emits its `ConfigUpdated`. Returns `(old, new, ts)` for the
 /// caller's own event.
 pub(crate) fn install_money_account(
-    config: &mut Account<VaultConfig>,
+    reserve_config: &mut Account<ReserveConfig>,
     new_account: &InterfaceAccount<TokenAccount>,
     other: &AccountInfo,
     side: Installing,
     event_authority: &AccountInfo,
 ) -> Result<(Pubkey, Pubkey, i64)> {
     let treasury_side = side == Installing::Treasury;
-    let config_key = config.key();
-    let vault_authority = vault_authority_key(&config_key, config.authority_bump)?;
+    let config_key = reserve_config.key();
+    let vault_authority = vault_authority_key(&config_key, reserve_config.authority_bump)?;
     let current = load_money_account(
         other,
-        &config.reserve_token_program,
+        &reserve_config.reserve_token_program,
         if treasury_side {
             MutavError::InvalidPaymentsAccount
         } else {
@@ -279,20 +321,26 @@ pub(crate) fn install_money_account(
         (in_place, installed)
     };
     validate_money_accounts(
-        &config.reserve_mint,
+        &reserve_config.reserve_mint,
         treasury,
         payments,
-        &config.mutav_capital_wallet,
+        &reserve_config.mutav_capital_wallet,
         &vault_authority,
-        &config.operator,
+        &reserve_config.operator,
         side,
     )?;
 
     let new = new_account.key();
     let (id, slot) = if treasury_side {
-        (field::TREASURY_ACCOUNT, &mut config.treasury_account)
+        (
+            field::TREASURY_ACCOUNT,
+            &mut reserve_config.treasury_account,
+        )
     } else {
-        (field::PAYMENTS_ACCOUNT, &mut config.payments_account)
+        (
+            field::PAYMENTS_ACCOUNT,
+            &mut reserve_config.payments_account,
+        )
     };
     let old = *slot;
     let mut ch = ConfigChanges::default();
@@ -330,7 +378,7 @@ pub(crate) fn require_not_operator_owned(
     Ok(())
 }
 
-/// The vault authority PDA of `config`, from its stored bump.
+/// The vault authority PDA of `reserve_config`, from its stored bump.
 pub(crate) fn vault_authority_key(config_key: &Pubkey, authority_bump: u8) -> Result<Pubkey> {
     Pubkey::create_program_address(
         &[AUTHORITY_SEED, config_key.as_ref(), &[authority_bump]],

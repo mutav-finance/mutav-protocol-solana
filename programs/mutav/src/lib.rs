@@ -28,21 +28,51 @@ declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 pub mod mutav {
     use super::*;
 
-    /// Create the reserve: `VaultConfig`, an empty `VaultState`, the vault
-    /// authority, the share mint, the four reserve token accounts, the
-    /// `unsolicited` token account and the income inbox (ADR 0017). The
-    /// reserve mint must have 6 decimals.
-    /// Upgrade authority only.
-    pub fn initialize(ctx: Context<Initialize>, args: InitializeArgs) -> Result<()> {
-        instructions::admin::initialize::handle_initialize(ctx, args)
+    /// Create the `ProtocolConfig` singleton (ADR 0033). Only the program's
+    /// upgrade authority may call it.
+    pub fn initialize_protocol(
+        ctx: Context<InitializeProtocol>,
+        args: InitializeProtocolArgs,
+    ) -> Result<()> {
+        instructions::admin::init::handle_initialize_protocol(ctx, args)
     }
 
-    /// Set the listed config fields (caps, the NAV-move bound, fee take,
-    /// coverage ratio, feature flags, the MUTAV capital wallet), then check
-    /// the whole resulting config (ADR 0026). At most 16 params, no field
-    /// twice. Admin.
-    pub fn set_config(ctx: Context<SetConfig>, params: Vec<ConfigParam>) -> Result<()> {
-        instructions::admin::set_config::handle_set_config(ctx, params)
+    /// Create reserve `reserve_index` in its sandbox (ADR 0033): its
+    /// `ReserveConfig`, an empty `VaultState`, the vault authority's token
+    /// accounts and the share mint.
+    pub fn init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> Result<()> {
+        instructions::admin::init::handle_init_reserve(ctx, args)
+    }
+
+    /// Clear a reserve's sandbox (ADR 0033 §7).
+    pub fn promote_reserve(ctx: Context<PromoteReserve>) -> Result<()> {
+        instructions::admin::init::handle_promote_reserve(ctx)
+    }
+
+    pub fn set_protocol_config(
+        ctx: Context<SetProtocolConfig>,
+        params: Vec<ProtocolParam>,
+    ) -> Result<()> {
+        instructions::admin::set_config::handle_set_protocol_config(ctx, params)
+    }
+
+    pub fn set_reserve_config(
+        ctx: Context<SetReserveConfig>,
+        params: Vec<ReserveParam>,
+    ) -> Result<()> {
+        instructions::admin::set_config::handle_set_reserve_config(ctx, params)
+    }
+
+    pub fn propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) -> Result<()> {
+        instructions::admin::roles::handle_propose_operator(ctx, key)
+    }
+
+    pub fn accept_operator(ctx: Context<AcceptOperator>) -> Result<()> {
+        instructions::admin::roles::handle_accept_operator(ctx)
+    }
+
+    pub fn cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Result<()> {
+        instructions::admin::roles::handle_cancel_pending_operator(ctx)
     }
 
     /// Propose the next operator (`ROLE_OPERATOR`) or pauser

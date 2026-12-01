@@ -171,7 +171,8 @@ impl Fixture {
             .data(),
             mutav::accounts::ContributeFees {
                 operator: a.operator,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 fee_receipt: fee_receipt_pda(&config, &invoice_ref_hash),
                 source: a.source,
@@ -258,7 +259,8 @@ impl Fixture {
             &mutav::instruction::RegisterGuarantee { args: args.clone() }.data(),
             mutav::accounts::RegisterGuarantee {
                 operator: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 guarantee: guarantee_pda(&config, &args.id),
                 reserve: self.pdas.reserve,
@@ -288,7 +290,8 @@ impl Fixture {
             &mutav::instruction::CloseGuarantee { id, reason }.data(),
             mutav::accounts::CloseGuarantee {
                 operator: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 guarantee: guarantee_pda(&config, &id),
                 event_authority: self.pdas.event_authority,
@@ -310,7 +313,8 @@ impl Fixture {
             &mutav::instruction::AdjustCover { id, args }.data(),
             mutav::accounts::AdjustCover {
                 operator: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 guarantee: guarantee_pda(&config, &id),
                 reserve: self.pdas.reserve,
@@ -335,7 +339,8 @@ impl Fixture {
             mutav::ID,
             &mutav::instruction::FinalizeCoverAdjustment { id }.data(),
             mutav::accounts::FinalizeCoverAdjustment {
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 guarantee: guarantee_pda(&config, &id),
                 reserve: self.pdas.reserve,
@@ -361,7 +366,8 @@ impl Fixture {
             &mutav::instruction::CancelCoverAdjustment { id }.data(),
             mutav::accounts::CancelCoverAdjustment {
                 authority: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 guarantee: guarantee_pda(&config, &id),
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
@@ -480,7 +486,8 @@ impl Fixture {
             .data(),
             mutav::accounts::FileClaim {
                 operator: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 guarantee,
                 claim_filing: claim_pda(&guarantee, &c.notice),
@@ -507,7 +514,8 @@ impl Fixture {
             .data(),
             mutav::accounts::PayClaim {
                 operator: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 guarantee,
                 claim_filing: claim_pda(&guarantee, &c.notice),
@@ -540,7 +548,7 @@ impl Fixture {
             .data(),
             mutav::accounts::SettlePayout {
                 operator: *signer,
-                config,
+                reserve_config: config,
                 guarantee,
                 claim_filing: claim_pda(&guarantee, &c.notice),
                 event_authority: self.pdas.event_authority,
@@ -575,7 +583,8 @@ impl Fixture {
             .data(),
             mutav::accounts::ApproveClaim {
                 admin: *signer,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 guarantee,
                 claim_filing: claim_pda(&guarantee, &c.notice),
                 event_authority: self.pdas.event_authority,

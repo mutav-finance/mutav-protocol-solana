@@ -11,11 +11,11 @@ use mutav::{
     coverage::{nav_per_share, Coverage, CoverageInputs},
     errors::MutavError,
     events::{FulfilHaltCleared, ModeChanged, StateRefreshed},
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -63,7 +63,7 @@ fn book() -> Book {
 /// have stored it.
 fn set_coverage_ratio(f: &mut Fixture, bps: u16) {
     if bps <= mutav::constants::MAX_COVERAGE_RATIO_BPS {
-        f.set_config(vec![mutav::ConfigParam::CoverageRatioBps(bps)])
+        f.set_config(vec![mutav::ReserveParam::CoverageRatioBps(bps)])
             .unwrap();
     } else {
         let mut c = f.config();
@@ -84,7 +84,7 @@ fn a_shortfall_switches_mode_and_freezes_the_gated_instructions() {
     } = book();
     // The filing below moves NAV by 10%; this test is about the mode, so the
     // NAV-move guard takes the devnet value before it.
-    f.set_config(vec![mutav::ConfigParam::MaxNavMoveBps(10_000)])
+    f.set_config(vec![mutav::ReserveParam::MaxNavMoveBps(10_000)])
         .unwrap();
     let c = Claim::on(&g, 3_000 * BRL);
     f.file_claim(c).unwrap();

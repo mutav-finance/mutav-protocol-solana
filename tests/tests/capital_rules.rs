@@ -13,8 +13,8 @@ use mutav::{
     events::FulfilHaltRaised,
     math::assets_for,
     pricing::published_nav,
-    ConfigParam::*,
     RegisterGuaranteeArgs,
+    ReserveParam::*,
 };
 use mutav_tests::helpers::*;
 

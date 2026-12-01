@@ -6,7 +6,7 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{GuaranteeClosed, GuaranteeRegistered},
-    AdjustCoverArgs, ConfigParam,
+    AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -425,8 +425,8 @@ fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
     set_time(&mut f.svm, t0);
     f.fund_reserve(10_000 * BRL);
     f.set_config(vec![
-        ConfigParam::MaxCoverAdjustBps(450),
-        ConfigParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
+        ReserveParam::MaxCoverAdjustBps(450),
+        ReserveParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
     ])
     .unwrap();
     let args = guarantee_args(agency(), 1_000 * BRL, 0);

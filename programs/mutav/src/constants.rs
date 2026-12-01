@@ -7,10 +7,6 @@
 // PDA seeds (spec §3). Every PDA except `VaultConfig` includes the config key.
 // ---------------------------------------------------------------------------
 
-/// `VaultConfig`: `["config", reserve_mint]`. Legacy: retired by the layout
-/// pass (ADR 0033); the instructions that still use it move to
-/// `SEGMENT_SEED` in stage 2.
-pub const CONFIG_SEED: &[u8] = b"config";
 /// `ProtocolConfig`: `["protocol"]` (ADR 0033).
 pub const PROTOCOL_SEED: &[u8] = b"protocol";
 /// `ReserveConfig`: `["segment", reserve_index u32 LE]` (ADR 0033).
@@ -170,11 +166,6 @@ const _: () = assert!(COVER_ADJUST_CLAIM_COOLDOWN_SECS >= COVER_ADJUST_WINDOW_SE
 /// unrelated change until it fits (audit #3 L-R1-5).
 pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
-/// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
-/// at most as many settable fields as this (16 today), and duplicates are
-/// refused. Legacy: `set_config` is split in stage 2.1 of the layout pass.
-pub const LEGACY_MAX_CONFIG_PARAMS: usize = 16;
-
 /// Most `ReserveParam`s one `set_reserve_config` call may carry (ADR 0033):
 /// 21 variants today, append-only.
 pub const MAX_CONFIG_PARAMS: usize = 24;
@@ -265,11 +256,10 @@ pub const CLOSE_RELEASED: u8 = 1;
 /// leg, no open claim.
 pub const CLOSE_VOID: u8 = 2;
 
-/// Roles with a two-step handover (ADR 0020). `ROLE_OPERATOR` is legacy: the
-/// layout pass gives the operator handover its own instructions (ADR 0033). `propose_role` /
-/// `accept_role` take `ROLE_OPERATOR` or `ROLE_PAUSER`; `cancel_pending` also
-/// takes `ROLE_ADMIN` (the admin handover of `propose_admin` /
-/// `accept_admin`).
+/// Roles with a two-step handover (ADR 0020). `propose_role` /
+/// `accept_role` take `ROLE_PAUSER` only; `cancel_pending` takes `ROLE_PAUSER`
+/// or `ROLE_ADMIN`. The operator, one per reserve, has its own instructions
+/// (`propose_operator`, ADR 0033); `ROLE_OPERATOR` names it in role events.
 pub const ROLE_OPERATOR: u8 = 1;
 pub const ROLE_PAUSER: u8 = 2;
 pub const ROLE_ADMIN: u8 = 3;
@@ -344,6 +334,8 @@ pub const RESERVE_SANDBOX: u8 = 1 << 0;
 /// `ReserveConfig.disabled_ops` bit 2 (ADR 0036): stops the reclaim
 /// instructions.
 pub const DISABLED_OP_RECLAIM: u8 = 1 << 2;
+/// Every `disabled_ops` bit this binary knows: deposits, redeems, reclaim.
+pub const KNOWN_DISABLED_OPS: u8 = 0b111;
 
 /// Product timing bounds (ADR 0035, audit #3).
 pub const MIN_COVER_ADJUST_DELAY_SECS: i64 = 24 * 3_600;
@@ -405,8 +397,6 @@ pub const REDEEM_CANCELLED: u8 = 2;
 
 // Legacy sizes of the pilot layout, removed as stage 2 of the layout pass
 // ports each instruction.
-pub const VAULT_CONFIG_SIZE: usize = 1_181;
-pub const LEGACY_VAULT_STATE_SIZE: usize = 688;
 pub const LEGACY_GUARANTEE_SIZE: usize = 377;
 pub const LEGACY_CLAIM_FILING_SIZE: usize = 380;
 pub const LEGACY_DEPOSIT_REQUEST_SIZE: usize = 155;
@@ -460,6 +450,11 @@ pub mod field {
     pub const GUARDIAN_0: u16 = 21;
     pub const GUARDIAN_1: u16 = 22;
     pub const GUARDIAN_2: u16 = 23;
+    // Layout pass (ADR 0033, ADR 0034, ADR 0036).
+    pub const MIN_COVERAGE_RATIO_BPS: u16 = 24;
+    pub const MAX_COVER_ADJUST_BPS_CEILING: u16 = 25;
+    pub const RENT_COLLECTOR: u16 = 26;
+    pub const PENDING_RENT_COLLECTOR: u16 = 27;
 
     pub const CAPS_MAX_TVL: u16 = 100;
     pub const CAPS_MAX_COVER_PER_GUARANTEE: u16 = 101;
@@ -476,6 +471,16 @@ pub mod field {
     /// ADR 0032 decision C. A `VaultConfig` field, not in `Caps`; the id
     /// follows 113 so the two cover-adjustment fields sit together.
     pub const MAX_COVER_ADJUST_UNTIL: u16 = 114;
+    // `ReserveConfig` fields of the layout pass (ADR 0033 to 0036).
+    pub const PRODUCT_MASK: u16 = 115;
+    pub const RISK_BAND_MIN: u16 = 116;
+    pub const RISK_BAND_MAX: u16 = 117;
+    pub const CLOSE_DELAY_SECS: u16 = 118;
+    pub const SETTLE_GRACE_SECS: u16 = 119;
+    pub const DISABLED_OPS: u16 = 120;
+    pub const STATUS_FLAGS: u16 = 121;
+    pub const PENDING_PAYMENTS: u16 = 122;
+    pub const PENDING_TREASURY: u16 = 123;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -519,7 +524,7 @@ const fn fixed(id: u16, name: &'static str) -> ConfigField {
     }
 }
 
-/// Every `VaultConfig` field with a `ConfigUpdated` id. Tests walk this table
+/// Every `ProtocolConfig` and `ReserveConfig` field with a `ConfigUpdated` id. Tests walk this table
 /// and assert each mutable field has an event path.
 pub const CONFIG_FIELDS: &[ConfigField] = &[
     // `admin` is the Squads vault address; it changes only through the
@@ -566,6 +571,22 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
         "caps.max_cover_adjust_bps",
     ),
     f(field::MAX_COVER_ADJUST_UNTIL, "max_cover_adjust_until"),
+    f(field::MIN_COVERAGE_RATIO_BPS, "min_coverage_ratio_bps"),
+    f(
+        field::MAX_COVER_ADJUST_BPS_CEILING,
+        "max_cover_adjust_bps_ceiling",
+    ),
+    f(field::RENT_COLLECTOR, "rent_collector"),
+    f(field::PENDING_RENT_COLLECTOR, "pending_rent_collector"),
+    f(field::PRODUCT_MASK, "product_mask"),
+    f(field::RISK_BAND_MIN, "risk_band_min"),
+    f(field::RISK_BAND_MAX, "risk_band_max"),
+    f(field::CLOSE_DELAY_SECS, "close_delay_secs"),
+    f(field::SETTLE_GRACE_SECS, "settle_grace_secs"),
+    f(field::DISABLED_OPS, "disabled_ops"),
+    f(field::STATUS_FLAGS, "status_flags"),
+    f(field::PENDING_PAYMENTS, "pending_payments_account"),
+    f(field::PENDING_TREASURY, "pending_treasury_account"),
 ];
 
 #[cfg(test)]
@@ -593,7 +614,7 @@ mod tests {
     }
 
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
-    /// deploy. `CONFIG_SEED` and `CLAIM_SEED` are legacy and not listed:
+    /// deploy. `CLAIM_SEED` is legacy and not listed:
     /// `"claim"` prefixes `"claims"`, which is why `FILING_SEED` replaces it.
     const LIVE_SEEDS: [&[u8]; 19] = [
         PROTOCOL_SEED,

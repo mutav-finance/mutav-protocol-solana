@@ -24,7 +24,7 @@ use crate::{
     instructions::capital::{owner_ata, require_eligible, Eligibility},
     instructions::operator::coverage_snapshot,
     math::{assets_for, redeem_size_error},
-    state::{RedeemRequest, VaultConfig, VaultState},
+    state::{ProtocolConfig, RedeemRequest, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -35,15 +35,23 @@ pub struct RequestRedeem<'info> {
     pub owner: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -53,7 +61,7 @@ pub struct RequestRedeem<'info> {
         init,
         payer = owner,
         space = LEGACY_REDEEM_REQUEST_SIZE,
-        seeds = [REDEEM_SEED, config.key().as_ref(), state.next_redeem_seq.to_le_bytes().as_ref()],
+        seeds = [REDEEM_SEED, reserve_config.key().as_ref(), state.next_redeem_seq.to_le_bytes().as_ref()],
         bump,
     )]
     pub redeem_request: Box<Account<'info, RedeemRequest>>,
@@ -63,14 +71,14 @@ pub struct RequestRedeem<'info> {
     #[account(
         mut,
         constraint = owner_shares.owner == owner.key() @ MutavError::Unauthorized,
-        constraint = owner_shares.mint == config.share_mint @ MutavError::InvalidMint,
+        constraint = owner_shares.mint == reserve_config.share_mint @ MutavError::InvalidMint,
     )]
     pub owner_shares: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [PENDING_REDEMPTIONS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [PENDING_REDEMPTIONS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_redemptions: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(address = config.share_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
     pub share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     pub share_token_program: Program<'info, Token>,
@@ -83,18 +91,18 @@ pub fn handle_request_redeem(
     min_assets_out: u64,
     eligibility: Eligibility,
 ) -> Result<()> {
-    let config = &ctx.accounts.config;
+    let reserve_config = &ctx.accounts.reserve_config;
     let owner = ctx.accounts.owner.key();
-    require!(!config.paused, MutavError::Paused);
+    require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
     // The share account's owner is the signer (account constraint). Entry is
     // gated, exit is not: a holder skips the allowlist (ADR 0023).
     let owner_shares = &ctx.accounts.owner_shares;
     if owner_shares.amount == 0 {
-        require_eligible(config, &owner, &eligibility)?;
+        require_eligible(reserve_config, &owner, &eligibility)?;
     }
     require!(shares > 0, MutavError::InvalidParameter);
     // Size in BRS at the current NAV; later NAV drift is ignored.
-    let sol = coverage_snapshot(config, &ctx.accounts.state)?;
+    let sol = coverage_snapshot(reserve_config, &ctx.accounts.protocol, &ctx.accounts.state)?;
     let value = assets_for(
         shares,
         ctx.accounts.state.shares_outstanding,
@@ -106,7 +114,7 @@ pub fn handle_request_redeem(
     // requests, and a share sent into the account does not block the exit.
     let canonical = owner_ata(
         &owner,
-        &config.share_mint,
+        &reserve_config.share_mint,
         &ctx.accounts.share_token_program.key(),
     );
     let remainder = assets_for(
@@ -118,8 +126,8 @@ pub fn handle_request_redeem(
         value,
         remainder,
         owner_shares.key() == canonical,
-        config.caps.min_request,
-        config.caps.max_request,
+        reserve_config.caps.min_request,
+        reserve_config.caps.max_request,
     ) {
         return Err(e.into());
     }
@@ -161,7 +169,7 @@ pub fn handle_request_redeem(
     emit_event!(
         ctx,
         RedeemRequested {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: now,
             owner,
             seq,

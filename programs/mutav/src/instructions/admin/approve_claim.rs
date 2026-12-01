@@ -13,7 +13,7 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::ClaimApproved,
-    state::{ClaimFiling, Guarantee, VaultConfig},
+    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig},
 };
 
 #[event_cpi]
@@ -24,15 +24,23 @@ pub struct ApproveClaim<'info> {
     pub admin: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.admin == admin.key() @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
 
     #[account(
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), guarantee.id.as_ref()],
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    #[account(
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -78,7 +86,7 @@ pub fn handle_approve_claim(
     emit_event!(
         ctx,
         ClaimApproved {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: Clock::get()?.unix_timestamp,
             guarantee_id: ctx.accounts.guarantee.id,
             leg: x.leg,
@@ -86,7 +94,7 @@ pub fn handle_approve_claim(
             amount,
             revision: x.revision,
             previous_amount,
-            max_claim_per_call: ctx.accounts.config.caps.max_claim_per_call,
+            max_claim_per_call: ctx.accounts.reserve_config.caps.max_claim_per_call,
         }
     );
     Ok(())

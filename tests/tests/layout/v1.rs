@@ -9,7 +9,11 @@
 //! The pilot tables are in `legacy_v1.rs` until step 4.7 deletes them.
 
 use anchor_lang::{Discriminator, Space};
-use mutav::{constants::*, state::next::*, state::Caps};
+use mutav::{
+    constants::*,
+    state::next::*,
+    state::{Caps, ProtocolConfig, ReserveConfig, VaultState},
+};
 
 use crate::{padding_of, ser, spans, zeroed, OffsetTable};
 
@@ -353,6 +357,34 @@ fn sizes_are_pinned() {
     contiguous(CAPS, 0, 106);
     contiguous(LEG_RULES, 0, 16);
     contiguous(LEG, 0, 24);
+}
+
+/// The accounts `initialize_protocol` and `init_reserve` create have the
+/// pinned sizes, and the decoded structs re-serialize to exactly their bytes.
+#[test]
+fn live_accounts_match_the_pins() {
+    use anchor_lang::{prelude::Pubkey, AnchorSerialize};
+    let f = mutav_tests::helpers::Fixture::new();
+    fn check<T: AnchorSerialize + Discriminator>(raw: Vec<u8>, size: usize, x: &T, at: &Pubkey) {
+        assert_eq!(raw.len(), size, "{at}");
+        let mut bytes = T::DISCRIMINATOR.to_vec();
+        bytes.extend(ser(x));
+        assert_eq!(bytes, raw, "{at}: round trip");
+    }
+    let p = f.pdas;
+    check(
+        f.raw(&p.protocol),
+        PROTOCOL_CONFIG_SIZE,
+        &f.protocol(),
+        &p.protocol,
+    );
+    check(
+        f.raw(&p.config),
+        RESERVE_CONFIG_SIZE,
+        &f.config(),
+        &p.config,
+    );
+    check(f.raw(&p.state), VAULT_STATE_SIZE, &f.state(), &p.state);
 }
 
 // ---------------------------------------------------------------------------

@@ -21,7 +21,7 @@ use crate::{
     errors::MutavError,
     events::{CoverAdjusted, CoverAdjustmentCancelled, CoverAdjustmentProposed},
     instructions::operator::coverage_snapshot,
-    state::{Guarantee, VaultConfig, VaultState},
+    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// The new absolute covers and the new salted commitment to the lease, the
@@ -40,16 +40,24 @@ pub struct AdjustCover<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     /// Read for the coverage gate; written only by the finalize.
     #[account(
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -57,14 +65,14 @@ pub struct AdjustCover<'info> {
 
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
 
     /// Read for its freeze state, as in `register_guarantee` (ADR 0020).
-    #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 }
 
@@ -74,15 +82,23 @@ pub struct AdjustCover<'info> {
 #[instruction(id: [u8; 32])]
 pub struct FinalizeCoverAdjustment<'info> {
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -90,13 +106,13 @@ pub struct FinalizeCoverAdjustment<'info> {
 
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
 
-    #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 }
 
@@ -107,16 +123,24 @@ pub struct CancelCoverAdjustment<'info> {
     pub authority: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.can_cancel_cover_adjustment(&authority.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = (reserve_config.is_operator(&authority.key()) || protocol.can_veto(&authority.key())) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -161,7 +185,8 @@ pub struct Step {
 /// `adjust_cover` checks it when it proposes, `finalize_cover_adjustment`
 /// again against the state at finalize.
 pub fn check_step(
-    config: &VaultConfig,
+    reserve_config: &ReserveConfig,
+    protocol: &ProtocolConfig,
     state: &VaultState,
     reserve_frozen: bool,
     g: &Guarantee,
@@ -170,10 +195,10 @@ pub fn check_step(
     now: i64,
 ) -> Result<Step> {
     // Rule 1: the entry checks of `register_guarantee`; this adds liability.
-    require!(!config.paused, MutavError::Paused);
+    require!(!protocol.is_paused(), MutavError::Paused);
     require!(state.mode == MODE_NORMAL, MutavError::UnderCovered);
     require!(!reserve_frozen, MutavError::ReserveFrozen);
-    let before = coverage_snapshot(config, state)?;
+    let before = coverage_snapshot(reserve_config, protocol, state)?;
     require!(!before.under_covered(), MutavError::UnderCovered);
 
     // Rule 2: in good standing. A claim filed during the delay blocks the
@@ -186,10 +211,10 @@ pub fn check_step(
     );
 
     // Rule 3 and decision C: a posted, dated, unexpired index.
-    let cap = config.caps.max_cover_adjust_bps;
+    let cap = reserve_config.cap_eff(protocol);
     require!(cap > 0, MutavError::CoverAdjustmentOff);
     require!(
-        now <= config.max_cover_adjust_until,
+        now <= reserve_config.max_cover_adjust_until,
         MutavError::CoverAdjustmentCapExpired
     );
 
@@ -215,7 +240,7 @@ pub fn check_step(
 
     // Rule 6: the per-guarantee cap.
     require!(
-        new_total <= config.caps.max_cover_per_guarantee,
+        new_total <= reserve_config.caps.max_cover_per_guarantee,
         MutavError::GuaranteeCapExceeded
     );
 
@@ -226,9 +251,9 @@ pub fn check_step(
         .ok_or(MutavError::MathOverflow)?;
     let coverage_after = coverage_required(
         cover_total_after,
-        config.coverage_ratio_bps,
+        reserve_config.c_eff(protocol),
         state.provisions,
-        config.caps.stress_buffer,
+        reserve_config.caps.stress_buffer,
     )?;
     require!(
         coverage_after <= before.stable_assets,
@@ -263,7 +288,8 @@ pub fn handle_adjust_cover(
         );
     }
     check_step(
-        &ctx.accounts.config,
+        &ctx.accounts.reserve_config,
+        &ctx.accounts.protocol,
         &ctx.accounts.state,
         ctx.accounts.reserve.is_frozen(),
         g,
@@ -280,7 +306,7 @@ pub fn handle_adjust_cover(
     emit_event!(
         ctx,
         CoverAdjustmentProposed {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: now,
             id,
             refs_hash: args.refs_hash,
@@ -301,7 +327,7 @@ pub fn handle_finalize_cover_adjustment(
     id: [u8; 32],
 ) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
-    let config = &ctx.accounts.config;
+    let reserve_config = &ctx.accounts.reserve_config;
     let state = &mut ctx.accounts.state;
     let g = &mut ctx.accounts.guarantee;
     require!(g.pending_at != 0, MutavError::AdjustmentNotReady);
@@ -319,7 +345,8 @@ pub fn handle_finalize_cover_adjustment(
         .ok_or(MutavError::MathOverflow)?;
     require!(now < expires_at, MutavError::AdjustmentExpired);
     let step = check_step(
-        config,
+        reserve_config,
+        &ctx.accounts.protocol,
         state,
         ctx.accounts.reserve.is_frozen(),
         g,
@@ -346,7 +373,7 @@ pub fn handle_finalize_cover_adjustment(
     emit_event!(
         ctx,
         CoverAdjusted {
-            config: config.key(),
+            config: reserve_config.key(),
             ts: now,
             id,
             old_refs_hash,
@@ -375,7 +402,7 @@ pub fn handle_cancel_cover_adjustment(
     emit_event!(
         ctx,
         CoverAdjustmentCancelled {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: Clock::get()?.unix_timestamp,
             id,
             by: ctx.accounts.authority.key(),

@@ -9,13 +9,13 @@ use mutav::{
     errors::MutavError,
     events::IncomeSwept,
     math::shares_for,
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -95,18 +95,17 @@ fn initialize_succeeds_when_a_third_party_created_the_inbox_first() {
 #[test]
 fn initialize_refuses_another_inbox_address() {
     let mut f = Fixture::uninitialized();
-    let mut ix = initialize_ix(&f.init_accounts(), f.init_args());
+    let args = f.init_args();
+    f.initialize_protocol(&args).expect("initialize_protocol");
+    let admin = f.admin.pubkey();
+    let mut ix = init_reserve_ix(&f.init_accounts(), &admin, args.reserve_args(0));
     let at = ix
         .accounts
         .iter()
         .position(|m| m.pubkey == f.income_inbox())
         .unwrap();
     ix.accounts[at].pubkey = Pubkey::new_unique();
-    let payer = f.payer.insecure_clone();
-    assert_mutav_err(
-        send_ix(&mut f.svm, ix, &[&payer]),
-        MutavError::InvalidIncomeSource,
-    );
+    assert_mutav_err(f.send_init(ix, &admin), MutavError::InvalidIncomeSource);
     assert!(f.svm.get_account(&f.pdas.config).is_none());
 }
 
@@ -595,7 +594,11 @@ fn no_drift_between_the_reserve_and_brs_balance() {
             .filter(|(n, _, _)| {
                 !matches!(
                     *n,
-                    "accept_role" | "accept_admin" | "revoke_operator" | "revoke_pauser"
+                    "accept_role"
+                        | "accept_operator"
+                        | "accept_admin"
+                        | "revoke_operator"
+                        | "revoke_pauser"
                 )
             })
             .collect();

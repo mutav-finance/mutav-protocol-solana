@@ -43,7 +43,9 @@ macro_rules! event_table {
 
 fn all_events() -> Vec<EventRow> {
     event_table!(
-        VaultInitialized,
+        ProtocolInitialized,
+        ReserveInitialized,
+        ReservePromoted,
         ConfigUpdated,
         RoleProposed,
         RoleAccepted,
@@ -174,16 +176,35 @@ fn event_names(
 
 #[test]
 fn pilot_list_emits_the_golden_events_in_the_cpi_wire_format() {
+    use solana_signer::Signer;
     let mut f = Fixture::uninitialized();
     let ea = f.pdas.event_authority;
     let mut got = Vec::new();
     let payer = f.payer.insecure_clone();
-    let init = initialize_ix(&f.init_accounts(), f.init_args());
-    let (res, keys) = f.send_traced(init, &payer);
-    got.push((
-        "initialize",
-        event_names(&res.expect("initialize"), &keys, &ea),
-    ));
+    let args = f.init_args();
+    let admin = f.admin.insecure_clone();
+    let init = [
+        (
+            "initialize_protocol",
+            initialize_protocol_ix(&payer.pubkey(), &payer.pubkey(), args.protocol_args()),
+            payer.insecure_clone(),
+        ),
+        (
+            "init_reserve",
+            init_reserve_ix(&f.init_accounts(), &admin.pubkey(), args.reserve_args(0)),
+            admin.insecure_clone(),
+        ),
+        (
+            "promote_reserve",
+            promote_reserve_ix(&admin.pubkey(), 0),
+            admin.insecure_clone(),
+        ),
+    ];
+    for (name, ix, signer) in init {
+        let (res, keys) = f.send_traced(ix, &signer);
+        let meta = res.unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
+        got.push((name, event_names(&meta, &keys, &ea)));
+    }
     for (name, ix, signer) in f.pilot_instructions() {
         let (res, keys) = f.send_traced(ix, &signer);
         let meta = res.unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
@@ -196,15 +217,15 @@ fn pilot_list_emits_the_golden_events_in_the_cpi_wire_format() {
 /// before `GuaranteeClosed`, in the same wire format.
 #[test]
 fn close_guarantee_reports_a_dropped_adjustment_before_the_close() {
-    use mutav::{constants::MAX_COVER_ADJUST_VALIDITY_SECS, AdjustCoverArgs, ConfigParam};
+    use mutav::{constants::MAX_COVER_ADJUST_VALIDITY_SECS, AdjustCoverArgs, ReserveParam};
     use solana_signer::Signer;
     let t0 = 1_700_000_000;
     let mut f = Fixture::new();
     set_time(&mut f.svm, t0);
     f.fund_reserve(10_000 * BRL);
     f.set_config(vec![
-        ConfigParam::MaxCoverAdjustBps(450),
-        ConfigParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
+        ReserveParam::MaxCoverAdjustBps(450),
+        ReserveParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
     ])
     .unwrap();
     let g = guarantee_args(unique_hash(), 1_000 * BRL, 0);
@@ -228,10 +249,14 @@ fn close_guarantee_reports_a_dropped_adjustment_before_the_close() {
     );
 }
 
-/// Captured from the program with the inlined `emit_cpi!` sites.
+/// Captured from the program with the inlined `emit_cpi!` sites; the
+/// initialize and admin rows follow the ADR 0033 instructions (the old
+/// `set_config` changed two fields, `set_reserve_config` changes one).
 fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
     vec![
-        ("initialize", vec!["VaultInitialized"]),
+        ("initialize_protocol", vec!["ProtocolInitialized"]),
+        ("init_reserve", vec!["ReserveInitialized"]),
+        ("promote_reserve", vec!["ConfigUpdated", "ReservePromoted"]),
         ("contribute_fees", vec!["FeesContributed"]),
         ("register_guarantee", vec!["GuaranteeRegistered"]),
         ("file_claim", vec!["ClaimFiled"]),
@@ -256,10 +281,11 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         ("advance_queue_head", vec!["QueueHeadsAdvanced"]),
         ("advance_queue_head", vec!["QueueHeadsAdvanced"]),
         ("refresh", vec!["StateRefreshed"]),
-        ("set_config", vec!["ConfigUpdated", "ConfigUpdated"]),
-        ("propose_role", vec!["ConfigUpdated", "RoleProposed"]),
+        ("set_reserve_config", vec!["ConfigUpdated"]),
+        ("set_protocol_config", vec!["ConfigUpdated"]),
+        ("propose_operator", vec!["ConfigUpdated", "RoleProposed"]),
         (
-            "accept_role",
+            "accept_operator",
             vec!["ConfigUpdated", "ConfigUpdated", "RoleAccepted"],
         ),
         ("propose_role", vec!["ConfigUpdated", "RoleProposed"]),

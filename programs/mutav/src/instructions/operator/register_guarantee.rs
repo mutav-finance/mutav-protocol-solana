@@ -9,7 +9,7 @@ use crate::{
     errors::MutavError,
     events::GuaranteeRegistered,
     instructions::operator::coverage_snapshot,
-    state::{Guarantee, VaultConfig, VaultState},
+    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// Arguments of `register_guarantee`, in the spec's order (the wire format is
@@ -30,14 +30,22 @@ pub struct RegisterGuarantee<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -47,14 +55,14 @@ pub struct RegisterGuarantee<'info> {
         init,
         payer = payer,
         space = LEGACY_GUARANTEE_SIZE,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), args.id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), args.id.as_ref()],
         bump,
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
 
     /// Read for its freeze state (ADR 0020): a frozen reserve counts as 0
     /// BRS, so no new cover is accepted against it.
-    #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
     #[account(mut)]
@@ -67,15 +75,15 @@ pub fn handle_register_guarantee(
     ctx: Context<RegisterGuarantee>,
     args: RegisterGuaranteeArgs,
 ) -> Result<()> {
-    let config = &ctx.accounts.config;
+    let reserve_config = &ctx.accounts.reserve_config;
     let state = &mut ctx.accounts.state;
 
     // Rule 1: not paused, normal mode (stored, and checked inline, spec §6).
-    require!(!config.paused, MutavError::Paused);
+    require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
     require!(state.mode == MODE_NORMAL, MutavError::UnderCovered);
     // A frozen reserve counts as 0 BRS: refused before any coverage figure.
     require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
-    let before = coverage_snapshot(config, state)?;
+    let before = coverage_snapshot(reserve_config, &ctx.accounts.protocol, state)?;
     require!(!before.under_covered(), MutavError::UnderCovered);
 
     // Rule 2: parameters.
@@ -87,7 +95,7 @@ pub fn handle_register_guarantee(
 
     // Rule 3: the per-guarantee cap. There is no per-agency cap (ADR 0019).
     require!(
-        new_cover <= config.caps.max_cover_per_guarantee,
+        new_cover <= reserve_config.caps.max_cover_per_guarantee,
         MutavError::GuaranteeCapExceeded
     );
 
@@ -98,9 +106,9 @@ pub fn handle_register_guarantee(
         .ok_or(MutavError::MathOverflow)?;
     let coverage_after = coverage_required(
         cover_total_after,
-        config.coverage_ratio_bps,
+        reserve_config.c_eff(&ctx.accounts.protocol),
         state.provisions,
-        config.caps.stress_buffer,
+        reserve_config.caps.stress_buffer,
     )?;
     require!(
         coverage_after <= before.stable_assets,
@@ -130,7 +138,7 @@ pub fn handle_register_guarantee(
     emit_event!(
         ctx,
         GuaranteeRegistered {
-            config: config.key(),
+            config: reserve_config.key(),
             ts: now,
             id: args.id,
             agency_id: args.agency_id,

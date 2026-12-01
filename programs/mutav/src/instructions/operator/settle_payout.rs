@@ -8,7 +8,7 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::PayoutSettled,
-    state::{ClaimFiling, Guarantee, VaultConfig},
+    state::{ClaimFiling, Guarantee, ReserveConfig},
 };
 
 #[event_cpi]
@@ -18,13 +18,13 @@ pub struct SettlePayout<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -57,7 +57,7 @@ pub fn handle_settle_payout(
     emit_event!(
         ctx,
         PayoutSettled {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: now,
             guarantee_id: ctx.accounts.guarantee.id,
             notice_ref_hash,

@@ -1,7 +1,11 @@
 //! Roles, the two-step handover, guardians, pause and operator revocation
-//! (spec §2, §5.1; ADR 0020).
+//! (spec §2, §5.1; ADR 0020, ADR 0033 §6). The admin, the pauser, the
+//! guardians and the pause live on `ProtocolConfig`; the operator and its
+//! handover on each `ReserveConfig`.
 
-use anchor_lang::prelude::Pubkey;
+use anchor_lang::{
+    prelude::Pubkey, solana_program::instruction::Instruction, InstructionData, ToAccountMetas,
+};
 use mutav::{
     constants::*,
     errors::MutavError,
@@ -9,7 +13,7 @@ use mutav::{
         ConfigUpdated, GuardiansUpdated, HandoverCancelled, OperatorRevoked, Paused, RoleAccepted,
         RoleProposed, Unpaused,
     },
-    ConfigParam,
+    ProtocolParam, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -39,6 +43,46 @@ fn accept(f: &mut Fixture, role: u8, key: &Keypair) -> litesvm::types::Transacti
     f.send(ix, key)
 }
 
+/// The protocol-role instructions called with `role`, as raw instructions
+/// (the helpers route `ROLE_OPERATOR` to the operator instructions).
+fn raw_role_ixs(f: &Fixture, admin: &Pubkey, new_key: &Pubkey, role: u8) -> Vec<Instruction> {
+    let admin_metas = mutav::accounts::AdminRoleUpdate {
+        admin: *admin,
+        protocol: f.pdas.protocol,
+        event_authority: f.pdas.event_authority,
+        program: mutav::ID,
+    }
+    .to_account_metas(None);
+    let accept_metas = mutav::accounts::AcceptRole {
+        new_key: *new_key,
+        protocol: f.pdas.protocol,
+        event_authority: f.pdas.event_authority,
+        program: mutav::ID,
+    }
+    .to_account_metas(None);
+    let ix = |data: Vec<u8>, metas: &Vec<_>| {
+        Instruction::new_with_bytes(mutav::ID, &data, metas.clone())
+    };
+    vec![
+        ix(
+            mutav::instruction::ProposeRole {
+                role,
+                key: *new_key,
+            }
+            .data(),
+            &admin_metas,
+        ),
+        ix(
+            mutav::instruction::CancelPending { role }.data(),
+            &admin_metas,
+        ),
+        ix(
+            mutav::instruction::AcceptRole { role }.data(),
+            &accept_metas,
+        ),
+    ]
+}
+
 #[test]
 fn every_admin_instruction_rejects_a_non_admin_signer() {
     let mut f = Fixture::new();
@@ -60,8 +104,12 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
         let new_account = f.token_account(&Pubkey::new_unique());
         let treasury = f.config().treasury_account;
         let ixs = [
-            f.set_config_ix(&k, vec![ConfigParam::MaxTvl(1)]),
+            f.set_config_ix(&k, vec![ReserveParam::MaxTvl(1)]),
+            f.set_protocol_config_ix(&k, vec![ProtocolParam::FeeTakeBps(1)]),
+            promote_reserve_ix(&k, 0),
             f.propose_role_ix(&k, ROLE_OPERATOR, Pubkey::new_unique()),
+            f.cancel_pending_ix(&k, ROLE_OPERATOR),
+            f.propose_role_ix(&k, ROLE_PAUSER, Pubkey::new_unique()),
             f.propose_admin_ix(&k, Pubkey::new_unique()),
             f.cancel_pending_ix(&k, ROLE_PAUSER),
             f.set_guardians_ix(&k, [Pubkey::default(); 3]),
@@ -80,8 +128,9 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
     assert_eq!(c.payments_account, payments);
     assert_eq!(c.investor_allowlist_root, [0; 32]);
     assert_eq!(c.operator, operator.pubkey());
-    assert_ne!(c.pending_pauser, Pubkey::default());
-    assert_eq!(c.guardians[0], guardian.pubkey());
+    let p = f.protocol();
+    assert_ne!(p.pending_pauser, Pubkey::default());
+    assert_eq!(p.guardians[0], guardian.pubkey());
 }
 
 // ===========================================================================
@@ -103,22 +152,26 @@ fn pause_by_pauser_admin_or_guardian() {
     let meta = f
         .send(f.pause_ix(&pauser.pubkey()), &pauser)
         .expect("pauser pauses");
-    assert!(f.config().paused);
+    assert_eq!(f.protocol().paused, 1);
     let ev = events::<Paused>(&meta);
     assert_eq!(ev.len(), 1);
     assert_eq!(ev[0].by, pauser.pubkey());
-    assert_eq!(ev[0].config, f.pdas.config);
+    // The pause is protocol-wide (ADR 0033 §6).
+    assert_eq!(ev[0].config, f.pdas.protocol);
     let cu = events::<ConfigUpdated>(&meta);
     assert_eq!(cu.len(), 1);
-    assert_eq!(cu[0].field, field::PAUSED);
+    assert_eq!(
+        (cu[0].field, cu[0].config),
+        (field::PAUSED, f.pdas.protocol)
+    );
     assert_eq!((cu[0].old[0], cu[0].new[0]), (0, 1));
 
     for who in [&admin, &guardian] {
         f.send(f.unpause_ix(&admin.pubkey()), &admin)
             .expect("admin unpauses");
-        assert!(!f.config().paused);
+        assert_eq!(f.protocol().paused, 0);
         let meta = f.send(f.pause_ix(&who.pubkey()), who).expect("pauses");
-        assert!(f.config().paused);
+        assert_eq!(f.protocol().paused, 1);
         assert_eq!(events::<Paused>(&meta)[0].by, who.pubkey());
     }
 }
@@ -131,7 +184,7 @@ fn pause_rejects_others() {
     for s in [&operator, &stranger] {
         assert_mutav_err(f.send(f.pause_ix(&s.pubkey()), s), MutavError::Unauthorized);
     }
-    assert!(!f.config().paused);
+    assert_eq!(f.protocol().paused, 0);
 }
 
 #[test]
@@ -153,12 +206,12 @@ fn unpause_admin_only() {
             MutavError::Unauthorized,
         );
     }
-    assert!(f.config().paused);
+    assert_eq!(f.protocol().paused, 1);
 
     let meta = f
         .send(f.unpause_ix(&admin.pubkey()), &admin)
         .expect("unpause");
-    assert!(!f.config().paused);
+    assert_eq!(f.protocol().paused, 0);
     let ev = events::<Unpaused>(&meta);
     assert_eq!(ev.len(), 1);
     assert_eq!(ev[0].by, admin.pubkey());
@@ -177,7 +230,7 @@ fn set_guardians_sets_and_empties_slots() {
 
     let ix = f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), d, g1.pubkey()]);
     let meta = f.send(ix, &admin).expect("set_guardians");
-    assert_eq!(f.config().guardians, [g0.pubkey(), d, g1.pubkey()]);
+    assert_eq!(f.protocol().guardians, [g0.pubkey(), d, g1.pubkey()]);
     // One `ConfigUpdated` per changed slot, none for the unchanged empty one.
     assert_eq!(fields(&meta), vec![field::GUARDIAN_0, field::GUARDIAN_2]);
     let ev = events::<GuardiansUpdated>(&meta);
@@ -209,19 +262,71 @@ fn set_guardians_sets_and_empties_slots() {
 fn set_guardians_refuses_role_keys_and_repeats() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let c = f.config();
+    let p = f.protocol();
     let g = Pubkey::new_unique();
     let d = Pubkey::default();
     for keys in [
-        [c.admin, d, d],
-        [d, c.operator, d],
-        [d, d, c.pauser],
+        [p.admin, d, d],
+        [d, p.admin, d],
+        [d, d, p.pauser],
+        [p.pauser, d, d],
         [g, d, g],
+        [d, g, g],
     ] {
         let ix = f.set_guardians_ix(&admin.pubkey(), keys);
         assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
     }
-    assert_eq!(f.config().guardians, [d; 3]);
+    assert_eq!(f.protocol().guardians, [d; 3]);
+}
+
+#[test]
+fn a_guardian_is_never_proposed_or_accepted_as_operator() {
+    // `set_guardians` compares with the protocol roles only: an operator is
+    // per reserve (ADR 0033 §6). The operator side refuses a guardian.
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let d = Pubkey::default();
+    let op = f.operator.pubkey();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [op, d, d]);
+    f.send(ix, &admin)
+        .expect("a reserve operator is not compared");
+    assert_eq!(f.protocol().guardians, [op, d, d]);
+
+    let g = funded(&mut f);
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    assert_mutav_err(
+        propose(&mut f, ROLE_OPERATOR, g.pubkey()),
+        MutavError::RolesNotDistinct,
+    );
+    // Made a guardian after its proposal: refused at acceptance.
+    let k = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), k.pubkey(), d]);
+    f.send(ix, &admin).unwrap();
+    assert_mutav_err(
+        accept(&mut f, ROLE_OPERATOR, &k),
+        MutavError::RolesNotDistinct,
+    );
+    assert_eq!(f.config().operator, op);
+}
+
+#[test]
+fn the_protocol_role_instructions_refuse_the_operator_role() {
+    // The operator is handed over per reserve by `propose_operator`,
+    // `accept_operator` and `cancel_pending_operator` (ADR 0033 §6).
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let k = funded(&mut f);
+    // With an operator handover pending, so nothing is "missing".
+    propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
+    let ixs = raw_role_ixs(&f, &admin.pubkey(), &k.pubkey(), ROLE_OPERATOR);
+    let signers = [&admin, &admin, &k];
+    for (ix, s) in ixs.into_iter().zip(signers) {
+        assert_mutav_err(f.send(ix, s), MutavError::InvalidParameter);
+    }
+    assert_eq!(f.config().pending_operator, k.pubkey());
+    accept(&mut f, ROLE_OPERATOR, &k).expect("accept_operator");
 }
 
 // ===========================================================================
@@ -278,7 +383,7 @@ fn pauser_handover_in_two_steps() {
     let new = funded(&mut f);
     propose(&mut f, ROLE_PAUSER, new.pubkey()).unwrap();
     let meta = accept(&mut f, ROLE_PAUSER, &new).expect("accept");
-    assert_eq!(f.config().pauser, new.pubkey());
+    assert_eq!(f.protocol().pauser, new.pubkey());
     assert_eq!(fields(&meta), vec![field::PENDING_PAUSER, field::PAUSER]);
     assert_mutav_err(
         f.send(f.pause_ix(&old.pubkey()), &old),
@@ -327,7 +432,8 @@ fn accept_rules() {
 #[test]
 fn propose_rules() {
     let mut f = Fixture::new();
-    let c = f.config();
+    let c = f.protocol();
+    let operator = f.config().operator;
     let admin = f.admin.insecure_clone();
     let g = Pubkey::new_unique();
     let ix = f.set_guardians_ix(&admin.pubkey(), [g, Pubkey::default(), Pubkey::default()]);
@@ -351,10 +457,12 @@ fn propose_rules() {
         propose(&mut f, ROLE_OPERATOR, c.pauser),
         MutavError::RolesNotDistinct,
     );
-    assert_mutav_err(
-        propose(&mut f, ROLE_PAUSER, c.operator),
-        MutavError::RolesNotDistinct,
-    );
+    // A pauser proposal is compared with the admin only: an operator is per
+    // reserve (ADR 0033 §6; the operator side compares with the pauser).
+    propose(&mut f, ROLE_PAUSER, operator).expect("pauser not compared with operators");
+    let admin = f.admin.insecure_clone();
+    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_PAUSER);
+    f.send(ix, &admin).unwrap();
 
     // While a handover waits, a new proposal is refused: the admin cancels
     // first (both can be in one proposal). An expired one is replaced.
@@ -384,20 +492,34 @@ fn accept_re_checks_the_roles_of_now() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let x = funded(&mut f);
-    // The same key proposed for both roles: the first accept wins, the
-    // second is refused.
+    // The same key proposed for both roles: once it is the pauser, the
+    // operator acceptance is refused (the operator is compared with the
+    // protocol roles; the pauser is not compared with reserve operators,
+    // ADR 0033 §6).
     propose(&mut f, ROLE_OPERATOR, x.pubkey()).unwrap();
     propose(&mut f, ROLE_PAUSER, x.pubkey()).unwrap();
-    accept(&mut f, ROLE_OPERATOR, &x).unwrap();
+    accept(&mut f, ROLE_PAUSER, &x).unwrap();
     assert_mutav_err(
-        accept(&mut f, ROLE_PAUSER, &x),
+        accept(&mut f, ROLE_OPERATOR, &x),
         MutavError::RolesNotDistinct,
     );
+    // Likewise a key that became the admin after its operator proposal.
+    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_OPERATOR);
+    f.send(ix, &admin).unwrap();
+    let z = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, z.pubkey()).unwrap();
+    let ix = f.propose_admin_ix(&admin.pubkey(), z.pubkey());
+    f.send(ix, &admin).unwrap();
+    f.send(f.accept_admin_ix(&z.pubkey()), &z).unwrap();
+    f.admin = z.insecure_clone();
+    assert_mutav_err(
+        accept(&mut f, ROLE_OPERATOR, &z),
+        MutavError::RolesNotDistinct,
+    );
+    let admin = z;
 
     // A key made a guardian after its proposal cannot accept.
     let y = funded(&mut f);
-    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_PAUSER);
-    f.send(ix, &admin).unwrap();
     propose(&mut f, ROLE_PAUSER, y.pubkey()).unwrap();
     let ix = f.set_guardians_ix(
         &admin.pubkey(),
@@ -463,11 +585,32 @@ fn cancel_pending_clears_a_handover() {
         );
     }
 
+    // The operator handover is cancelled on its reserve.
+    propose(&mut f, ROLE_OPERATOR, x.pubkey()).unwrap();
+    let meta = f
+        .send(f.cancel_pending_ix(&a, ROLE_OPERATOR), &admin)
+        .expect("cancel_pending_operator");
+    let c = f.config();
+    assert_eq!(
+        (c.pending_operator, c.pending_operator_expires_at),
+        (Pubkey::default(), 0)
+    );
+    assert_eq!(fields(&meta), vec![field::PENDING_OPERATOR]);
+    assert!(events::<ConfigUpdated>(&meta)
+        .iter()
+        .all(|e| e.config == f.pdas.config));
+    let ev = events::<HandoverCancelled>(&meta);
+    assert_eq!((ev[0].role, ev[0].key), (ROLE_OPERATOR, x.pubkey()));
+    assert_mutav_err(
+        accept(&mut f, ROLE_OPERATOR, &x),
+        MutavError::NoPendingHandover,
+    );
+
     propose(&mut f, ROLE_PAUSER, x.pubkey()).unwrap();
     let meta = f
         .send(f.cancel_pending_ix(&a, ROLE_PAUSER), &admin)
         .expect("cancel");
-    let c = f.config();
+    let c = f.protocol();
     assert_eq!(
         (c.pending_pauser, c.pending_pauser_expires_at),
         (Pubkey::default(), 0)
@@ -500,13 +643,19 @@ fn admin_handover_in_two_steps() {
     let old = f.admin.insecure_clone();
     let new = funded(&mut f);
     let stranger = funded(&mut f);
-    let c = f.config();
+    let c = f.protocol();
+    let guardian = Pubkey::new_unique();
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&old.pubkey(), [guardian, d, d]);
+    f.send(ix, &old).unwrap();
 
     for bad in [Pubkey::default()] {
         let ix = f.propose_admin_ix(&old.pubkey(), bad);
         assert_mutav_err(f.send(ix, &old), MutavError::InvalidParameter);
     }
-    for bad in [c.operator, c.pauser] {
+    // The admin is compared with the pauser and the guardians; a reserve
+    // operator is compared with the admin from its side (ADR 0033 §6).
+    for bad in [c.pauser, guardian] {
         let ix = f.propose_admin_ix(&old.pubkey(), bad);
         assert_mutav_err(f.send(ix, &old), MutavError::RolesNotDistinct);
     }
@@ -519,7 +668,7 @@ fn admin_handover_in_two_steps() {
         f.send(f.accept_admin_ix(&stranger.pubkey()), &stranger),
         MutavError::Unauthorized,
     );
-    let exp = f.config().pending_admin_expires_at;
+    let exp = f.protocol().pending_admin_expires_at;
     set_time(&mut f.svm, exp + 1);
     assert_mutav_err(
         f.send(f.accept_admin_ix(&new.pubkey()), &new),
@@ -529,7 +678,7 @@ fn admin_handover_in_two_steps() {
     let meta = f
         .send(f.accept_admin_ix(&new.pubkey()), &new)
         .expect("accept_admin");
-    let c = f.config();
+    let c = f.protocol();
     assert_eq!(c.admin, new.pubkey());
     assert_eq!(c.pending_admin, Pubkey::default());
     assert_eq!(fields(&meta), vec![field::PENDING_ADMIN, field::ADMIN]);
@@ -540,10 +689,14 @@ fn admin_handover_in_two_steps() {
     );
 
     // The old admin has no power left; the new one has it all.
-    let ix = f.set_config_ix(&old.pubkey(), vec![ConfigParam::MaxTvl(1)]);
+    let ix = f.set_config_ix(&old.pubkey(), vec![ReserveParam::MaxTvl(1)]);
     assert_mutav_err(f.send(ix, &old), MutavError::Unauthorized);
-    let ix = f.set_config_ix(&new.pubkey(), vec![ConfigParam::MaxTvl(1)]);
+    let ix = f.set_config_ix(&new.pubkey(), vec![ReserveParam::MaxTvl(1)]);
     f.send(ix, &new).expect("new admin");
+    let ix = f.set_protocol_config_ix(&new.pubkey(), vec![ProtocolParam::FeeTakeBps(1)]);
+    f.send(ix, &new).expect("new admin sets the protocol");
+    let ix = f.set_protocol_config_ix(&old.pubkey(), vec![ProtocolParam::FeeTakeBps(2)]);
+    assert_mutav_err(f.send(ix, &old), MutavError::Unauthorized);
     f.send(f.pause_ix(&new.pubkey()), &new).unwrap();
     f.send(f.unpause_ix(&new.pubkey()), &new).unwrap();
 }
@@ -581,8 +734,9 @@ fn revoke_operator_until_a_new_operator_accepts() {
         (c.pending_operator, c.pending_operator_expires_at),
         (Pubkey::default(), 0)
     );
-    assert_eq!(c.pending_pauser, stale_pa.pubkey());
-    assert_eq!(c.pending_admin, new_admin);
+    let p = f.protocol();
+    assert_eq!(p.pending_pauser, stale_pa.pubkey());
+    assert_eq!(p.pending_admin, new_admin);
     let ev = events::<OperatorRevoked>(&meta);
     assert_eq!(ev.len(), 1);
     assert_eq!(ev[0].by, pauser.pubkey());
@@ -667,9 +821,9 @@ fn a_doubtful_pauser_cannot_cancel_its_own_replacement() {
     propose(&mut f, ROLE_PAUSER, new.pubkey()).unwrap();
     f.send(f.revoke_operator_ix(&old.pubkey()), &old)
         .expect("old pauser revokes the operator");
-    assert_eq!(f.config().pending_pauser, new.pubkey());
+    assert_eq!(f.protocol().pending_pauser, new.pubkey());
     accept(&mut f, ROLE_PAUSER, &new).expect("handover completes");
-    assert_eq!(f.config().pauser, new.pubkey());
+    assert_eq!(f.protocol().pauser, new.pubkey());
     assert_mutav_err(
         f.send(f.pause_ix(&old.pubkey()), &old),
         MutavError::Unauthorized,
@@ -691,7 +845,7 @@ fn revoke_pauser_removes_the_pauser_at_once() {
     let meta = send_ixs(&mut f.svm, &ixs, &[&payer, &admin]).expect("revoke + propose");
     let ev = events::<mutav::events::PauserRevoked>(&meta);
     assert_eq!(ev[0].by, admin.pubkey());
-    assert_eq!(f.config().pauser, Pubkey::default());
+    assert_eq!(f.protocol().pauser, Pubkey::default());
     for ix in [
         f.pause_ix(&old.pubkey()),
         f.revoke_operator_ix(&old.pubkey()),
@@ -716,7 +870,7 @@ fn revoke_pauser_removes_the_pauser_at_once() {
     }
     let meta = f.send(f.revoke_pauser_ix(&admin.pubkey()), &admin).unwrap();
     assert_eq!(fields(&meta), vec![field::PAUSER, field::PENDING_PAUSER]);
-    let c = f.config();
+    let c = f.protocol();
     assert_eq!(
         (c.pauser, c.pending_pauser),
         (Pubkey::default(), Pubkey::default())
@@ -728,8 +882,10 @@ fn revoke_pauser_removes_the_pauser_at_once() {
 }
 
 #[test]
-fn accept_admin_clears_the_old_admins_pending_handovers() {
-    // Proposals by the old admin do not survive the admin handover.
+fn accept_admin_clears_the_old_admins_pending_pauser_only() {
+    // The old admin's pending pauser does not survive the admin handover. A
+    // reserve's pending operator stays until it expires or the new admin
+    // cancels it (ADR 0033 §6: `accept_admin` touches the protocol only).
     let mut f = Fixture::new();
     let (op, pa, new) = (funded(&mut f), funded(&mut f), funded(&mut f));
     propose(&mut f, ROLE_OPERATOR, op.pubkey()).unwrap();
@@ -740,25 +896,26 @@ fn accept_admin_clears_the_old_admins_pending_handovers() {
     let meta = f
         .send(f.accept_admin_ix(&new.pubkey()), &new)
         .expect("accept_admin");
-    let c = f.config();
-    assert_eq!(c.admin, new.pubkey());
+    let p = f.protocol();
+    assert_eq!(p.admin, new.pubkey());
     assert_eq!(
-        (
-            c.pending_operator,
-            c.pending_operator_expires_at,
-            c.pending_pauser,
-            c.pending_pauser_expires_at
-        ),
-        (Pubkey::default(), 0, Pubkey::default(), 0)
+        (p.pending_pauser, p.pending_pauser_expires_at),
+        (Pubkey::default(), 0)
     );
+    assert_eq!(f.config().pending_operator, op.pubkey());
     let ids = fields(&meta);
-    assert!(ids.contains(&field::PENDING_OPERATOR) && ids.contains(&field::PENDING_PAUSER));
-    assert_mutav_err(
-        accept(&mut f, ROLE_OPERATOR, &op),
-        MutavError::NoPendingHandover,
-    );
+    assert!(ids.contains(&field::PENDING_PAUSER) && !ids.contains(&field::PENDING_OPERATOR));
     assert_mutav_err(
         accept(&mut f, ROLE_PAUSER, &pa),
+        MutavError::NoPendingHandover,
+    );
+    // The old admin can no longer cancel it; the new admin can.
+    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_OPERATOR);
+    assert_mutav_err(f.send(ix, &admin), MutavError::Unauthorized);
+    let ix = f.cancel_pending_ix(&new.pubkey(), ROLE_OPERATOR);
+    f.send(ix, &new).expect("new admin cancels");
+    assert_mutav_err(
+        accept(&mut f, ROLE_OPERATOR, &op),
         MutavError::NoPendingHandover,
     );
 }
@@ -767,24 +924,24 @@ fn accept_admin_clears_the_old_admins_pending_handovers() {
 fn a_pauser_handover_does_not_need_the_money_accounts() {
     let mut f = Fixture::new();
     // Freeze both money accounts: the pauser still takes its role, passing
-    // neither account.
+    // neither account (`accept_role` takes none).
     let (treasury, payments) = (f.config().treasury_account, f.config().payments_account);
     f.set_frozen(&treasury, true);
     f.set_frozen(&payments, true);
     let pa = funded(&mut f);
     propose(&mut f, ROLE_PAUSER, pa.pubkey()).unwrap();
-    let ix = f.accept_role_accounts_ix(&pa.pubkey(), ROLE_PAUSER, None, None);
-    f.send(ix, &pa)
-        .expect("pauser accepts without the money accounts");
-    assert_eq!(f.config().pauser, pa.pubkey());
+    accept(&mut f, ROLE_PAUSER, &pa).expect("pauser accepts without the money accounts");
+    assert_eq!(f.protocol().pauser, pa.pubkey());
 
-    // The operator still needs both, for the ownership check (ADR 0020).
+    // The operator needs both, the configured ones, for the ownership check
+    // (ADR 0020).
     let op = funded(&mut f);
     propose(&mut f, ROLE_OPERATOR, op.pubkey()).unwrap();
-    let ix = f.accept_role_accounts_ix(&op.pubkey(), ROLE_OPERATOR, None, None);
-    assert_mutav_err(f.send(ix, &op), MutavError::InvalidParameter);
-    let ix = f.accept_role_accounts_ix(&op.pubkey(), ROLE_OPERATOR, Some(treasury), None);
-    assert_mutav_err(f.send(ix, &op), MutavError::InvalidParameter);
+    let other = f.token_account(&Pubkey::new_unique());
+    let ix = f.accept_operator_ix(&op.pubkey(), &other, &payments);
+    assert_mutav_err(f.send(ix, &op), MutavError::InvalidTreasuryAccount);
+    let ix = f.accept_operator_ix(&op.pubkey(), &treasury, &other);
+    assert_mutav_err(f.send(ix, &op), MutavError::InvalidPaymentsAccount);
     accept(&mut f, ROLE_OPERATOR, &op).expect("operator accepts with both accounts");
     assert_eq!(f.config().operator, op.pubkey());
 }

@@ -11,7 +11,7 @@ use crate::{
     events::FeesContributed,
     math::{mul_div, Rounding},
     pricing::inflow_nav,
-    state::{IncomeReceipt, VaultConfig, VaultState},
+    state::{IncomeReceipt, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -22,14 +22,22 @@ pub struct ContributeFees<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -41,7 +49,7 @@ pub struct ContributeFees<'info> {
         init,
         payer = payer,
         space = LEGACY_INCOME_RECEIPT_SIZE,
-        seeds = [FEE_SEED, config.key().as_ref(), invoice_ref_hash.as_ref()],
+        seeds = [FEE_SEED, reserve_config.key().as_ref(), invoice_ref_hash.as_ref()],
         bump,
     )]
     pub fee_receipt: Box<Account<'info, IncomeReceipt>>,
@@ -51,22 +59,22 @@ pub struct ContributeFees<'info> {
     /// (spec §5.3).
     #[account(
         mut,
-        constraint = source.mint == config.reserve_mint @ MutavError::InvalidMint,
+        constraint = source.mint == reserve_config.reserve_mint @ MutavError::InvalidMint,
         constraint = source.owner == operator.key() @ MutavError::InvalidParameter,
     )]
     pub source: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// The whitelisted MUTAV treasury: receives the take directly.
-    #[account(mut, address = config.treasury_account @ MutavError::InvalidTreasuryAccount)]
+    #[account(mut, address = reserve_config.treasury_account @ MutavError::InvalidTreasuryAccount)]
     pub treasury_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     #[account(mut)]
@@ -92,7 +100,7 @@ pub fn handle_contribute_fees(
 
     let take = mul_div(
         amount,
-        ctx.accounts.config.fee_take_bps as u64,
+        ctx.accounts.protocol.fee_take_bps as u64,
         BPS_DENOMINATOR as u64,
         Rounding::Down,
     )?;
@@ -142,7 +150,7 @@ pub fn handle_contribute_fees(
     emit_event!(
         ctx,
         FeesContributed {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: clock.unix_timestamp,
             invoice_ref_hash,
             gross: amount,

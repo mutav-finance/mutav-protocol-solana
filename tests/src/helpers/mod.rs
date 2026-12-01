@@ -27,8 +27,8 @@ use litesvm_token::{CreateAccount, CreateMint};
 use mutav::{
     constants::*,
     errors::MutavError,
-    state::{CapsInput, VaultConfig, VaultState},
-    ConfigParam, InitializeArgs,
+    state::{CapsInput, ProtocolConfig, ReserveConfig, VaultState},
+    InitReserveArgs, InitializeProtocolArgs, ProtocolParam, ReserveParam,
 };
 use solana_instruction::error::InstructionError;
 use solana_keypair::Keypair;
@@ -234,9 +234,12 @@ pub fn events<E: AnchorDeserialize + Discriminator>(meta: &TransactionMetadata) 
     out
 }
 
-/// Every PDA of one reserve.
+/// Every PDA of one reserve, and the protocol singleton.
 #[derive(Clone, Copy, Debug)]
 pub struct Pdas {
+    /// `ProtocolConfig`: `["protocol"]`.
+    pub protocol: Pubkey,
+    /// The reserve's `ReserveConfig`: `["segment", index]`.
     pub config: Pubkey,
     pub state: Pubkey,
     pub authority: Pubkey,
@@ -250,11 +253,12 @@ pub struct Pdas {
 }
 
 impl Pdas {
-    pub fn new(reserve_mint: &Pubkey) -> Self {
+    pub fn new(reserve_index: u32) -> Self {
         let pda = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &mutav::ID).0;
-        let config = pda(&[CONFIG_SEED, reserve_mint.as_ref()]);
+        let config = reserve_pda(reserve_index);
         let c = config.as_ref();
         Self {
+            protocol: pda(&[PROTOCOL_SEED]),
             config,
             state: pda(&[STATE_SEED, c]),
             authority: pda(&[AUTHORITY_SEED, c]),
@@ -267,6 +271,16 @@ impl Pdas {
             event_authority: pda(&[b"__event_authority"]),
         }
     }
+}
+
+/// `ReserveConfig` of reserve `index`: `["segment", index LE]`.
+pub fn reserve_pda(index: u32) -> Pubkey {
+    Pubkey::find_program_address(&[SEGMENT_SEED, &index.to_le_bytes()], &mutav::ID).0
+}
+
+/// `ProtocolConfig`: `["protocol"]`.
+pub fn protocol_pda() -> Pubkey {
+    Pubkey::find_program_address(&[PROTOCOL_SEED], &mutav::ID).0
 }
 
 /// Test caps: the spec §8 proposed pilot values (not decided values).
@@ -305,17 +319,87 @@ pub fn income_inbox_address(authority: &Pubkey, mint: &Pubkey, token_program: &P
     )
 }
 
-pub fn initialize_ix(a: &InitAccounts, args: InitializeArgs) -> Instruction {
-    let p = Pdas::new(&a.reserve_mint);
+/// The arguments of the pilot `initialize`, split by `initialize` below
+/// into `initialize_protocol` and `init_reserve(0)` (ADR 0033). The other
+/// protocol and reserve fields take the plan defaults (D10–D12, D17).
+#[derive(Clone, Debug)]
+pub struct InitializeArgs {
+    pub admin: Pubkey,
+    pub operator: Pubkey,
+    pub pauser: Pubkey,
+    pub mutav_capital_wallet: Pubkey,
+    pub coverage_ratio_bps: u16,
+    pub fee_take_bps: u16,
+    pub caps: CapsInput,
+}
+
+/// `ProtocolConfig.min_coverage_ratio_bps` and `.max_cover_adjust_bps_ceiling`
+/// at init (plan D12).
+pub const TEST_MIN_COVERAGE_RATIO_BPS: u16 = 1_000;
+pub const TEST_MAX_COVER_ADJUST_BPS_CEILING: u16 = 5_000;
+/// `ReserveConfig.settle_grace_secs` at init (plan D8).
+pub const TEST_SETTLE_GRACE_SECS: i64 = 30 * 86_400;
+
+impl InitializeArgs {
+    pub fn protocol_args(&self) -> InitializeProtocolArgs {
+        InitializeProtocolArgs {
+            admin: self.admin,
+            pauser: self.pauser,
+            fee_take_bps: self.fee_take_bps,
+            min_coverage_ratio_bps: TEST_MIN_COVERAGE_RATIO_BPS,
+            max_cover_adjust_bps_ceiling: TEST_MAX_COVER_ADJUST_BPS_CEILING,
+            rent_collector: Pubkey::default(),
+        }
+    }
+
+    pub fn reserve_args(&self, reserve_index: u32) -> InitReserveArgs {
+        InitReserveArgs {
+            reserve_index,
+            jurisdiction: *b"BR",
+            operator: self.operator,
+            mutav_capital_wallet: self.mutav_capital_wallet,
+            coverage_ratio_bps: self.coverage_ratio_bps,
+            caps: self.caps,
+            product_mask: 0,
+            risk_band_min: 0,
+            risk_band_max: u8::MAX,
+            settle_grace_secs: TEST_SETTLE_GRACE_SECS,
+        }
+    }
+}
+
+pub fn initialize_protocol_ix(
+    payer: &Pubkey,
+    upgrade_authority: &Pubkey,
+    args: InitializeProtocolArgs,
+) -> Instruction {
     Instruction::new_with_bytes(
         mutav::ID,
-        &mutav::instruction::Initialize { args }.data(),
-        mutav::accounts::Initialize {
-            payer: a.payer,
-            upgrade_authority: a.upgrade_authority,
+        &mutav::instruction::InitializeProtocol { args }.data(),
+        mutav::accounts::InitializeProtocol {
+            payer: *payer,
+            upgrade_authority: *upgrade_authority,
             program_data: program_data_address(),
+            protocol: protocol_pda(),
+            system_program: anchor_lang::solana_program::system_program::ID,
+            event_authority: Pdas::new(0).event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None),
+    )
+}
+
+pub fn init_reserve_ix(a: &InitAccounts, admin: &Pubkey, args: InitReserveArgs) -> Instruction {
+    let p = Pdas::new(args.reserve_index);
+    Instruction::new_with_bytes(
+        mutav::ID,
+        &mutav::instruction::InitReserve { args }.data(),
+        mutav::accounts::InitReserve {
+            admin: *admin,
+            payer: a.payer,
+            protocol: p.protocol,
             reserve_mint: a.reserve_mint,
-            config: p.config,
+            reserve_config: p.config,
             state: p.state,
             vault_authority: p.authority,
             share_mint: p.share_mint,
@@ -335,6 +419,22 @@ pub fn initialize_ix(a: &InitAccounts, args: InitializeArgs) -> Instruction {
             share_token_program: TOKEN_PROGRAM,
             system_program: anchor_lang::solana_program::system_program::ID,
             associated_token_program: anchor_spl::associated_token::ID,
+            event_authority: p.event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None),
+    )
+}
+
+pub fn promote_reserve_ix(admin: &Pubkey, reserve_index: u32) -> Instruction {
+    let p = Pdas::new(reserve_index);
+    Instruction::new_with_bytes(
+        mutav::ID,
+        &mutav::instruction::PromoteReserve {}.data(),
+        mutav::accounts::PromoteReserve {
+            admin: *admin,
+            protocol: p.protocol,
+            reserve_config: p.config,
             event_authority: p.event_authority,
             program: mutav::ID,
         }
@@ -415,15 +515,23 @@ impl Fixture {
             payments_owner,
             treasury,
             payments,
-            pdas: Pdas::new(&reserve_mint),
+            pdas: Pdas::new(0),
         }
     }
 
-    /// A fully initialized reserve with the default test args.
+    /// The protocol and reserve 0, initialized with the default test args
+    /// and promoted out of the sandbox.
     pub fn new() -> Self {
         let mut f = Self::uninitialized();
         f.initialize(f.init_args()).expect("initialize");
+        f.promote().expect("promote_reserve");
         f
+    }
+
+    /// `promote_reserve(0)` signed by the admin.
+    pub fn promote(&mut self) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        self.send(promote_reserve_ix(&admin.pubkey(), 0), &admin)
     }
 
     pub fn init_args(&self) -> InitializeArgs {
@@ -452,13 +560,43 @@ impl Fixture {
     /// Sends `initialize` with the same explicit compute-unit limit the deploy
     /// scripts use (`INITIALIZE_COMPUTE_UNIT_LIMIT`, scripts/devnet/lib/compute.ts):
     /// at opt-level "z" a Token-2022 initialize passes the 200k default.
+    ///
+    /// `initialize_protocol` then `init_reserve(0)` (signed by `args.admin`
+    /// when it is the fixture's admin), in two transactions; the first
+    /// failure is returned. The reserve stays in its sandbox.
     pub fn initialize(&mut self, args: InitializeArgs) -> TransactionResult {
-        let ix = initialize_ix(&self.init_accounts(), args);
+        self.initialize_protocol(&args)?;
+        self.init_reserve(&args)
+    }
+
+    /// `initialize_protocol` alone, signed by the payer (the upgrade
+    /// authority).
+    pub fn initialize_protocol(&mut self, args: &InitializeArgs) -> TransactionResult {
         let payer = self.payer.insecure_clone();
+        let ix = initialize_protocol_ix(&payer.pubkey(), &payer.pubkey(), args.protocol_args());
+        send_ix(&mut self.svm, ix, &[&payer])
+    }
+
+    /// `init_reserve(0)` alone, with `args`' reserve fields.
+    pub fn init_reserve(&mut self, args: &InitializeArgs) -> TransactionResult {
+        let ix = init_reserve_ix(&self.init_accounts(), &args.admin, args.reserve_args(0));
+        self.send_init(ix, &args.admin)
+    }
+
+    /// Sends an `init_reserve` instruction behind the compute-unit limit,
+    /// signed by the payer and, when `admin` is the fixture's admin, by it.
+    pub fn send_init(&mut self, ix: Instruction, admin: &Pubkey) -> TransactionResult {
+        let payer = self.payer.insecure_clone();
+        let admin_kp = self.admin.insecure_clone();
+        let signers: Vec<&Keypair> = if *admin == admin_kp.pubkey() {
+            vec![&payer, &admin_kp]
+        } else {
+            vec![&payer]
+        };
         send_ixs(
             &mut self.svm,
             &[set_compute_unit_limit(INITIALIZE_COMPUTE_UNIT_LIMIT), ix],
-            &[&payer],
+            &signers,
         )
     }
 
@@ -472,9 +610,15 @@ impl Fixture {
         }
     }
 
-    pub fn config(&self) -> VaultConfig {
+    /// Reserve 0's `ReserveConfig`.
+    pub fn config(&self) -> ReserveConfig {
         let acc = self.svm.get_account(&self.pdas.config).expect("config");
-        VaultConfig::try_deserialize(&mut acc.data.as_slice()).expect("decode config")
+        ReserveConfig::try_deserialize(&mut acc.data.as_slice()).expect("decode config")
+    }
+
+    pub fn protocol(&self) -> ProtocolConfig {
+        let acc = self.svm.get_account(&self.pdas.protocol).expect("protocol");
+        ProtocolConfig::try_deserialize(&mut acc.data.as_slice()).expect("decode protocol")
     }
 
     pub fn state(&self) -> VaultState {
@@ -495,13 +639,13 @@ impl Fixture {
 // Admin instruction builders
 // ---------------------------------------------------------------------------
 
-/// Every `ConfigParam` at its current value in `c` (a no-op `set_config`).
-pub fn all_params(c: &VaultConfig) -> Vec<ConfigParam> {
-    use ConfigParam::*;
+/// Every `ReserveParam` at its current value in `c` (a no-op
+/// `set_reserve_config`).
+pub fn all_params(c: &ReserveConfig) -> Vec<ReserveParam> {
+    use ReserveParam::*;
     let k = &c.caps;
     vec![
         CoverageRatioBps(c.coverage_ratio_bps),
-        FeeTakeBps(c.fee_take_bps),
         FeatureFlags(c.feature_flags),
         MutavCapitalWallet(c.mutav_capital_wallet),
         MaxTvl(k.max_tvl),
@@ -516,6 +660,12 @@ pub fn all_params(c: &VaultConfig) -> Vec<ConfigParam> {
         MaxReinstateAge(k.max_reinstate_age),
         MaxCoverAdjustBps(k.max_cover_adjust_bps),
         MaxCoverAdjustUntil(c.max_cover_adjust_until),
+        ProductMask(c.product_mask),
+        RiskBandMin(c.risk_band_min),
+        RiskBandMax(c.risk_band_max),
+        CloseDelaySecs(c.close_delay_secs),
+        SettleGraceSecs(c.settle_grace_secs),
+        DisabledOps(c.disabled_ops),
     ]
 }
 
@@ -530,13 +680,38 @@ impl Fixture {
         Instruction::new_with_bytes(mutav::ID, &data, metas)
     }
 
-    pub fn set_config_ix(&self, signer: &Pubkey, params: Vec<ConfigParam>) -> Instruction {
+    pub fn set_protocol_config_ix(
+        &self,
+        signer: &Pubkey,
+        params: Vec<ProtocolParam>,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::SetProtocolConfig { params }.data(),
+            mutav::accounts::SetProtocolConfig {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `set_protocol_config(params)` signed by the admin.
+    pub fn set_protocol_config(&mut self, params: Vec<ProtocolParam>) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.set_protocol_config_ix(&admin.pubkey(), params);
+        self.send(ix, &admin)
+    }
+
+    pub fn set_config_ix(&self, signer: &Pubkey, params: Vec<ReserveParam>) -> Instruction {
         let c = self.config();
         self.ix(
-            mutav::instruction::SetConfig { params }.data(),
-            mutav::accounts::SetConfig {
+            mutav::instruction::SetReserveConfig { params }.data(),
+            mutav::accounts::SetReserveConfig {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
                 state: self.pdas.state,
                 treasury_account: c.treasury_account,
                 payments_account: c.payments_account,
@@ -550,14 +725,18 @@ impl Fixture {
     fn admin_role_metas(&self, signer: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
         mutav::accounts::AdminRoleUpdate {
             admin: *signer,
-            config: self.pdas.config,
+            protocol: self.pdas.protocol,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
         .to_account_metas(None)
     }
 
+    /// `propose_role`, or `propose_operator` for `ROLE_OPERATOR`.
     pub fn propose_role_ix(&self, signer: &Pubkey, role: u8, key: Pubkey) -> Instruction {
+        if role == mutav::constants::ROLE_OPERATOR {
+            return self.propose_operator_ix(signer, key);
+        }
         self.ix(
             mutav::instruction::ProposeRole { role, key }.data(),
             self.admin_role_metas(signer),
@@ -571,7 +750,11 @@ impl Fixture {
         )
     }
 
+    /// `cancel_pending`, or `cancel_pending_operator` for `ROLE_OPERATOR`.
     pub fn cancel_pending_ix(&self, signer: &Pubkey, role: u8) -> Instruction {
+        if role == mutav::constants::ROLE_OPERATOR {
+            return self.cancel_pending_operator_ix(signer);
+        }
         self.ix(
             mutav::instruction::CancelPending { role }.data(),
             self.admin_role_metas(signer),
@@ -585,36 +768,68 @@ impl Fixture {
         )
     }
 
-    /// `accept_role`; the money accounts are passed for the operator only.
+    /// `accept_role` (the pauser), or `accept_operator` for
+    /// `ROLE_OPERATOR`.
     pub fn accept_role_ix(&self, new_key: &Pubkey, role: u8) -> Instruction {
-        let c = self.config();
-        let money = role == mutav::constants::ROLE_OPERATOR;
-        self.accept_role_accounts_ix(
-            new_key,
-            role,
-            money.then_some(c.treasury_account),
-            money.then_some(c.payments_account),
-        )
-    }
-
-    pub fn accept_role_accounts_ix(
-        &self,
-        new_key: &Pubkey,
-        role: u8,
-        treasury_account: Option<Pubkey>,
-        payments_account: Option<Pubkey>,
-    ) -> Instruction {
+        if role == mutav::constants::ROLE_OPERATOR {
+            let c = self.config();
+            return self.accept_operator_ix(new_key, &c.treasury_account, &c.payments_account);
+        }
         self.ix(
             mutav::instruction::AcceptRole { role }.data(),
             mutav::accounts::AcceptRole {
                 new_key: *new_key,
-                config: self.pdas.config,
-                treasury_account,
-                payments_account,
+                protocol: self.pdas.protocol,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
             .to_account_metas(None),
+        )
+    }
+
+    pub fn accept_operator_ix(
+        &self,
+        new_operator: &Pubkey,
+        treasury_account: &Pubkey,
+        payments_account: &Pubkey,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::AcceptOperator {}.data(),
+            mutav::accounts::AcceptOperator {
+                new_operator: *new_operator,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                treasury_account: *treasury_account,
+                payments_account: *payments_account,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    fn operator_role_metas(&self, signer: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
+        mutav::accounts::OperatorRoleUpdate {
+            admin: *signer,
+            protocol: self.pdas.protocol,
+            reserve_config: self.pdas.config,
+            event_authority: self.pdas.event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None)
+    }
+
+    pub fn propose_operator_ix(&self, signer: &Pubkey, key: Pubkey) -> Instruction {
+        self.ix(
+            mutav::instruction::ProposeOperator { key }.data(),
+            self.operator_role_metas(signer),
+        )
+    }
+
+    pub fn cancel_pending_operator_ix(&self, signer: &Pubkey) -> Instruction {
+        self.ix(
+            mutav::instruction::CancelPendingOperator {}.data(),
+            self.operator_role_metas(signer),
         )
     }
 
@@ -623,7 +838,7 @@ impl Fixture {
             mutav::instruction::AcceptAdmin {}.data(),
             mutav::accounts::AcceptAdmin {
                 new_admin: *new_admin,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -645,7 +860,7 @@ impl Fixture {
             mutav::instruction::RevokePauser {}.data(),
             mutav::accounts::RevokePauser {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -658,7 +873,8 @@ impl Fixture {
             mutav::instruction::SetTreasuryAccount {}.data(),
             mutav::accounts::SetTreasuryAccount {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
                 treasury_account: *treasury,
                 payments_account: self.config().payments_account,
                 event_authority: self.pdas.event_authority,
@@ -678,7 +894,8 @@ impl Fixture {
             mutav::instruction::SetPaymentsAccount {}.data(),
             mutav::accounts::SetPaymentsAccount {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
                 payments_account: *payments,
                 treasury_account: *treasury,
                 event_authority: self.pdas.event_authority,
@@ -693,7 +910,8 @@ impl Fixture {
             mutav::instruction::SetAllowlistRoot { root }.data(),
             mutav::accounts::SetAllowlistRoot {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -706,7 +924,7 @@ impl Fixture {
             mutav::instruction::Pause {}.data(),
             mutav::accounts::Pause {
                 signer: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -719,7 +937,7 @@ impl Fixture {
             mutav::instruction::Unpause {}.data(),
             mutav::accounts::Unpause {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -732,7 +950,8 @@ impl Fixture {
             mutav::instruction::RevokeOperator {}.data(),
             mutav::accounts::RevokeOperator {
                 signer: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -743,7 +962,7 @@ impl Fixture {
     /// `refresh` then `set_config(params)` signed by the admin, in one
     /// transaction, as `/admin` composes it (a change of `c`, the NAV-move
     /// bound or the stress buffer needs a `refresh` in the same slot).
-    pub fn set_config(&mut self, params: Vec<ConfigParam>) -> TransactionResult {
+    pub fn set_config(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
         let ix = self.set_config_ix(&self.admin.pubkey(), params);
         let admin = self.admin.insecure_clone();
         let payer = self.payer.insecure_clone();
@@ -752,7 +971,7 @@ impl Fixture {
     }
 
     /// `set_config(params)` alone, without a `refresh` first.
-    pub fn set_config_alone(&mut self, params: Vec<ConfigParam>) -> TransactionResult {
+    pub fn set_config_alone(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
         let ix = self.set_config_ix(&self.admin.pubkey(), params);
         let admin = self.admin.insecure_clone();
         self.send(ix, &admin)
@@ -779,10 +998,18 @@ impl Fixture {
     }
 
     /// Serializes `c` over the config account (discriminator included).
-    pub fn write_config(&mut self, c: &VaultConfig) {
-        let mut data = VaultConfig::DISCRIMINATOR.to_vec();
+    pub fn write_config(&mut self, c: &ReserveConfig) {
+        let mut data = ReserveConfig::DISCRIMINATOR.to_vec();
         anchor_lang::AnchorSerialize::serialize(c, &mut data).unwrap();
         let addr = self.pdas.config;
+        self.write_raw(&addr, &data);
+    }
+
+    /// Serializes `p` over the protocol account (discriminator included).
+    pub fn write_protocol(&mut self, p: &ProtocolConfig) {
+        let mut data = ProtocolConfig::DISCRIMINATOR.to_vec();
+        anchor_lang::AnchorSerialize::serialize(p, &mut data).unwrap();
+        let addr = self.pdas.protocol;
         self.write_raw(&addr, &data);
     }
 
@@ -814,10 +1041,12 @@ impl Fixture {
 
         let set_config = self.set_config_ix(
             &admin.pubkey(),
-            vec![
-                ConfigParam::FeeTakeBps(c.fee_take_bps + 1),
-                ConfigParam::MaxTvl(c.caps.max_tvl + 1),
-            ],
+            vec![ReserveParam::MaxTvl(c.caps.max_tvl + 1)],
+        );
+        let p = self.protocol();
+        let set_protocol_config = self.set_protocol_config_ix(
+            &admin.pubkey(),
+            vec![ProtocolParam::FeeTakeBps(p.fee_take_bps + 1)],
         );
 
         // The treasury moves first; the payments move then checks against
@@ -837,14 +1066,19 @@ impl Fixture {
         let guardian = Pubkey::new_unique();
         let a = admin.pubkey();
         vec![
-            ("set_config", set_config, admin.insecure_clone()),
+            ("set_reserve_config", set_config, admin.insecure_clone()),
             (
-                "propose_role",
+                "set_protocol_config",
+                set_protocol_config,
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_operator",
                 self.propose_role_ix(&a, ROLE_OPERATOR, op.pubkey()),
                 admin.insecure_clone(),
             ),
             (
-                "accept_role",
+                "accept_operator",
                 self.accept_role_ix(&op.pubkey(), ROLE_OPERATOR),
                 op.insecure_clone(),
             ),

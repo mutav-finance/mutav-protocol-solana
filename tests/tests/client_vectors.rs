@@ -31,7 +31,8 @@ use mutav::{
     hashing,
     math::{assets_for, conversion_nav, mul_div, redeem_size_error, shares_for, Rounding},
     state::CapsInput,
-    ConfigParam, Eligibility, InitializeArgs, NavBounds, RegisterGuaranteeArgs,
+    Eligibility, InitReserveArgs, InitializeProtocolArgs, NavBounds, ProtocolParam,
+    RegisterGuaranteeArgs, ReserveParam,
 };
 use serde_json::{json, Value};
 
@@ -362,13 +363,16 @@ fn pda_vectors(rng: &mut Rng) -> Value {
     let notice = rng.bytes32();
     let seq: u64 = 42;
     let pda = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &program).0;
-    let config = pda(&[CONFIG_SEED, reserve_mint.as_ref()]);
+    // ADR 0033: one `ReserveConfig` per index; the mint is no longer a seed.
+    let reserve_index: u32 = 0;
+    let config = pda(&[SEGMENT_SEED, &reserve_index.to_le_bytes()]);
     let c = config.as_ref();
     let guarantee = pda(&[GUARANTEE_SEED, c, &id]);
     json!({
         "programAddress": program.to_string(),
         "inputs": {
             "reserveMint": reserve_mint.to_string(),
+            "reserveIndex": reserve_index,
             "owner": owner.to_string(),
             "guaranteeId": hex(&id),
             "invoiceRefHash": hex(&invoice),
@@ -377,6 +381,7 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "incomeRefHash": hex(&INCOME_REF_HASH),
         },
         "expected": {
+            "protocol": pda(&[PROTOCOL_SEED]).to_string(),
             "config": config.to_string(),
             "state": pda(&[STATE_SEED, c]).to_string(),
             "vaultAuthority": pda(&[AUTHORITY_SEED, c]).to_string(),
@@ -448,14 +453,25 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         max_queue_wait_secs: 0,
         max_reinstate_age: 30 * 86_400,
     };
-    let init = InitializeArgs {
+    let protocol_args = InitializeProtocolArgs {
         admin: rng.pubkey(),
-        operator,
         pauser,
+        fee_take_bps: 2_000,
+        min_coverage_ratio_bps: 1_000,
+        max_cover_adjust_bps_ceiling: 500,
+        rent_collector: Pubkey::default(),
+    };
+    let reserve_args = InitReserveArgs {
+        reserve_index: 0,
+        jurisdiction: *b"BR",
+        operator,
         mutav_capital_wallet: rng.pubkey(),
         coverage_ratio_bps: 10_000,
-        fee_take_bps: 2_000,
         caps,
+        product_mask: 0,
+        risk_band_min: 0,
+        risk_band_max: u8::MAX,
+        settle_grace_secs: 30 * 86_400,
     };
     let caps_json = json!({
         "maxTvl": s(caps.max_tvl),
@@ -475,37 +491,85 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
     };
     let nav_json = json!({ "min": s(nav_bounds.min), "max": s(nav_bounds.max) });
     let params = vec![
-        ConfigParam::CoverageRatioBps(1_000),
-        ConfigParam::MaxTvl(300_000_000_000),
-        ConfigParam::MutavCapitalWallet(operator),
-        ConfigParam::MaxReinstateAge(-1),
+        ReserveParam::CoverageRatioBps(1_000),
+        ReserveParam::MaxTvl(300_000_000_000),
+        ReserveParam::MutavCapitalWallet(operator),
+        ReserveParam::MaxReinstateAge(-1),
+        ReserveParam::SettleGraceSecs(7 * 86_400),
+        ReserveParam::DisabledOps(0b101),
     ];
     let params_json = json!([
         { "__kind": "CoverageRatioBps", "fields": [1_000] },
         { "__kind": "MaxTvl", "fields": [s(300_000_000_000)] },
         { "__kind": "MutavCapitalWallet", "fields": [operator.to_string()] },
         { "__kind": "MaxReinstateAge", "fields": ["-1"] },
+        { "__kind": "SettleGraceSecs", "fields": [s(7 * 86_400)] },
+        { "__kind": "DisabledOps", "fields": [0b101] },
+    ]);
+    let protocol_params = vec![
+        ProtocolParam::FeeTakeBps(2_500),
+        ProtocolParam::MinCoverageRatioBps(2_000),
+        ProtocolParam::MaxCoverAdjustBpsCeiling(450),
+    ];
+    let protocol_params_json = json!([
+        { "__kind": "FeeTakeBps", "fields": [2_500] },
+        { "__kind": "MinCoverageRatioBps", "fields": [2_000] },
+        { "__kind": "MaxCoverAdjustBpsCeiling", "fields": [450] },
     ]);
     let guardians = [rng.pubkey(), Pubkey::default(), rng.pubkey()];
     let hexes = |v: &[[u8; 32]]| v.iter().map(|p| hex(p)).collect::<Vec<_>>();
     Value::Array(vec![
         ix(
-            "initialize",
+            "initializeProtocol",
             json!({ "args": {
-                "admin": init.admin.to_string(),
-                "operator": init.operator.to_string(),
-                "pauser": init.pauser.to_string(),
-                "mutavCapitalWallet": init.mutav_capital_wallet.to_string(),
-                "coverageRatioBps": init.coverage_ratio_bps,
-                "feeTakeBps": init.fee_take_bps,
-                "caps": caps_json,
+                "admin": protocol_args.admin.to_string(),
+                "pauser": protocol_args.pauser.to_string(),
+                "feeTakeBps": protocol_args.fee_take_bps,
+                "minCoverageRatioBps": protocol_args.min_coverage_ratio_bps,
+                "maxCoverAdjustBpsCeiling": protocol_args.max_cover_adjust_bps_ceiling,
+                "rentCollector": protocol_args.rent_collector.to_string(),
             }}),
-            mutav::instruction::Initialize { args: init }.data(),
+            mutav::instruction::InitializeProtocol {
+                args: protocol_args.clone(),
+            }
+            .data(),
         ),
         ix(
-            "setConfig",
+            "initReserve",
+            json!({ "args": {
+                "reserveIndex": reserve_args.reserve_index,
+                "jurisdiction": hex(&reserve_args.jurisdiction),
+                "operator": reserve_args.operator.to_string(),
+                "mutavCapitalWallet": reserve_args.mutav_capital_wallet.to_string(),
+                "coverageRatioBps": reserve_args.coverage_ratio_bps,
+                "caps": caps_json,
+                "productMask": s(reserve_args.product_mask),
+                "riskBandMin": reserve_args.risk_band_min,
+                "riskBandMax": reserve_args.risk_band_max,
+                "settleGraceSecs": s(reserve_args.settle_grace_secs as u64),
+            }}),
+            mutav::instruction::InitReserve {
+                args: reserve_args.clone(),
+            }
+            .data(),
+        ),
+        ix(
+            "promoteReserve",
+            json!({}),
+            mutav::instruction::PromoteReserve {}.data(),
+        ),
+        ix(
+            "setReserveConfig",
             json!({ "params": params_json }),
-            mutav::instruction::SetConfig { params }.data(),
+            mutav::instruction::SetReserveConfig { params }.data(),
+        ),
+        ix(
+            "setProtocolConfig",
+            json!({ "params": protocol_params_json }),
+            mutav::instruction::SetProtocolConfig {
+                params: protocol_params,
+            }
+            .data(),
         ),
         ix(
             "proposeRole",
@@ -518,11 +582,23 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "acceptRole",
-            json!({ "role": ROLE_OPERATOR }),
-            mutav::instruction::AcceptRole {
-                role: ROLE_OPERATOR,
-            }
-            .data(),
+            json!({ "role": ROLE_PAUSER }),
+            mutav::instruction::AcceptRole { role: ROLE_PAUSER }.data(),
+        ),
+        ix(
+            "proposeOperator",
+            json!({ "key": operator.to_string() }),
+            mutav::instruction::ProposeOperator { key: operator }.data(),
+        ),
+        ix(
+            "acceptOperator",
+            json!({}),
+            mutav::instruction::AcceptOperator {}.data(),
+        ),
+        ix(
+            "cancelPendingOperator",
+            json!({}),
+            mutav::instruction::CancelPendingOperator {}.data(),
         ),
         ix(
             "proposeAdmin",

@@ -1,14 +1,15 @@
-//! `VaultState` (spec §3.2): the reserve's internal accounting.
+//! `VaultState` (spec §3.2; ADR 0033, ADR 0036): one reserve's internal
+//! accounting, with `reserve_config` after `mode` and the registry counters
+//! at the end.
 
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    CLAIM_WINDOW_DAYS, LEGACY_VAULT_STATE_SIZE, MODE_NORMAL, MODE_UNDER_COVERED,
-    PROGRAM_LAYOUT_VERSION,
+    CLAIM_WINDOW_DAYS, MODE_NORMAL, MODE_UNDER_COVERED, PROGRAM_LAYOUT_VERSION, VAULT_STATE_SIZE,
 };
 
-/// Seeds: `["state", config]`. Written by every state-changing instruction;
-/// recomputed by `refresh`. Starts empty (all zero) at `initialize`.
+/// Seeds: `["state", reserve_config]`. Created by `init_reserve`; written by
+/// every state-changing instruction of its reserve.
 #[account]
 #[derive(InitSpace)]
 pub struct VaultState {
@@ -16,18 +17,18 @@ pub struct VaultState {
     pub bump: u8,
     /// `MODE_NORMAL` / `MODE_UNDER_COVERED`.
     pub mode: u8,
-    /// Tracked BRS in `reserve` (internal accounting). The reserve's stable
-    /// assets: the pilot holds BRS only (ADR 0018).
+    /// The `ReserveConfig` this state belongs to.
+    pub reserve_config: Pubkey,
     pub brs_balance: u64,
     pub remaining_cover_total: u64,
     pub coverage_required: u64,
     pub provisions: u64,
     pub shares_outstanding: u64,
-    /// Last published NAV per share (`NAV_SCALE`).
     pub nav_per_share: u64,
     pub pending_deposits_total: u64,
     pub pending_redeem_shares: u64,
     pub claimable_assets_total: u64,
+    /// Guarantees not `CLOSED`.
     pub active_guarantees: u32,
     pub next_deposit_seq: u64,
     pub deposit_head: u64,
@@ -39,38 +40,31 @@ pub struct VaultState {
     pub fulfil_halted: bool,
     pub last_refresh_ts: i64,
     pub last_refresh_slot: u64,
-    /// Lifetime issuer income swept into `reserve` (`sweep_income`).
     pub income_total: u64,
-    /// NAV per share (`NAV_SCALE`) added by verified inflows
-    /// (`contribute_fees`, `sweep_income`) since the last `refresh`: the sum
-    /// of `ceil(net × NAV_SCALE / shares_outstanding)` at each inflow
-    /// (`pricing::inflow_nav`; `0` while no shares are outstanding),
-    /// saturating. Per share, so fills in the window leave it exact. The
-    /// NAV-move guard measures net of it; `refresh` and `clear_fulfil_halt`
-    /// reset it to 0.
     pub inflow_nav: u64,
-    /// Claim payments per UTC day over the last `CLAIM_WINDOW_DAYS`, a ring
-    /// indexed by `day % CLAIM_WINDOW_DAYS` (ADR 0019).
     pub claim_day_buckets: [u64; CLAIM_WINDOW_DAYS],
-    /// The day (`unix_ts / 86_400`) the ring was last rolled to. `0` = never.
     pub claim_day_anchor: i64,
-    // -- Lifetime capital counters (ADR 0019 carve, written from the first
-    // fill). Monotonic; for the transparency page and reconciliation. --
-    /// BRS moved into `reserve` by deposit fills.
     pub deposited_assets_total: u64,
-    /// Shares created by deposit fills.
     pub minted_shares_total: u64,
-    /// Shares burned by redemption fills.
     pub redeemed_shares_total: u64,
-    /// BRS moved to `claims` by redemption fills.
     pub redeemed_assets_total: u64,
-    /// Zeroed. Holds the planned carves (phase-2 `InstantExitState` 88 bytes
-    /// and the buffer earmark, the claim-notice counter, the ADR 0012
-    /// counters) without a migration (spec §14.2, ADR 0019).
-    pub _reserved: [u8; 224],
+    /// `AgencyBook`s opened (ADR 0036): the number of books.
+    pub books_opened: u32,
+    /// Guarantees ever registered: `Σ book.next_agency_seq`.
+    pub guarantees_created: u64,
+    /// Fold of every reclaimed record's final hash (ADR 0036 §6).
+    pub closed_history_root: [u8; 32],
+    pub closed_history_count: u64,
+    /// `+= 1` on every guarantee mutation; carried by `GuaranteeState`.
+    pub mutation_seq: u64,
+    /// Zeroed. Never read or written by logic. Planned: phase-2
+    /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
+    /// the ADR 0012 counters 16, the ADR 0034 d4 new-cover ring 256, the
+    /// registry tree and root 64.
+    pub _reserved: [u8; 564],
 }
 
-const _: () = assert!(8 + VaultState::INIT_SPACE == LEGACY_VAULT_STATE_SIZE);
+const _: () = assert!(8 + VaultState::INIT_SPACE == VAULT_STATE_SIZE);
 
 impl VaultState {
     /// Version guard (spec §14.2 R1b): a layout version this binary

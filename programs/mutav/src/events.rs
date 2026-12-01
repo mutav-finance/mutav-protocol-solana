@@ -14,6 +14,8 @@ use anchor_lang::{
     Discriminator,
 };
 
+use crate::state::Caps;
+
 // ---------------------------------------------------------------------------
 // `ConfigUpdated` value encoding
 // ---------------------------------------------------------------------------
@@ -168,17 +170,50 @@ pub fn emit_config_changes(
 // ---------------------------------------------------------------------------
 
 #[event]
-pub struct VaultInitialized {
-    pub config: Pubkey,
+pub struct ProtocolInitialized {
+    pub protocol: Pubkey,
     pub ts: i64,
     pub admin: Pubkey,
-    pub operator: Pubkey,
     pub pauser: Pubkey,
-    pub reserve_mint: Pubkey,
-    pub share_mint: Pubkey,
+    pub fee_take_bps: u16,
+    pub min_coverage_ratio_bps: u16,
+    pub max_cover_adjust_bps_ceiling: u16,
+    pub rent_collector: Pubkey,
 }
 
-/// One per changed `VaultConfig` field. `field` ids: `constants::field`.
+/// The whole config of a new reserve (ADR 0033), in its sandbox.
+#[event]
+pub struct ReserveInitialized {
+    pub reserve: Pubkey,
+    pub ts: i64,
+    pub reserve_index: u32,
+    pub jurisdiction: [u8; 2],
+    pub status_flags: u8,
+    pub operator: Pubkey,
+    pub reserve_mint: Pubkey,
+    pub reserve_token_program: Pubkey,
+    pub share_mint: Pubkey,
+    pub coverage_ratio_bps: u16,
+    pub payments_account: Pubkey,
+    pub treasury_account: Pubkey,
+    pub mutav_capital_wallet: Pubkey,
+    pub caps: Caps,
+    pub product_mask: u64,
+    pub risk_band_min: u8,
+    pub risk_band_max: u8,
+    pub close_delay_secs: i64,
+    pub settle_grace_secs: i64,
+}
+
+/// `promote_reserve` cleared the sandbox (ADR 0033 §7).
+#[event]
+pub struct ReservePromoted {
+    pub reserve: Pubkey,
+    pub ts: i64,
+}
+
+/// One per changed `ProtocolConfig` or `ReserveConfig` field; `config` is the
+/// account written. `field` ids: `constants::field`.
 #[event]
 pub struct ConfigUpdated {
     pub config: Pubkey,

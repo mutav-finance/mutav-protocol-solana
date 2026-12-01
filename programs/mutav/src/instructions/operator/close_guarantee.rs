@@ -9,7 +9,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::{CoverAdjustmentCancelled, GuaranteeClosed},
-    state::{Guarantee, VaultConfig, VaultState},
+    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -19,16 +19,24 @@ pub struct CloseGuarantee<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -36,7 +44,7 @@ pub struct CloseGuarantee<'info> {
 
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -76,9 +84,9 @@ pub fn handle_close_guarantee(
         .ok_or(MutavError::MathOverflow)?;
     state.coverage_required = coverage_required_saturating(
         state.remaining_cover_total,
-        ctx.accounts.config.coverage_ratio_bps,
+        ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
         state.provisions,
-        ctx.accounts.config.caps.stress_buffer,
+        ctx.accounts.reserve_config.caps.stress_buffer,
     );
     state.active_guarantees = state
         .active_guarantees
@@ -97,7 +105,7 @@ pub fn handle_close_guarantee(
         emit_event!(
             ctx,
             CoverAdjustmentCancelled {
-                config: ctx.accounts.config.key(),
+                config: ctx.accounts.reserve_config.key(),
                 ts: now,
                 id,
                 by: ctx.accounts.operator.key(),
@@ -109,7 +117,7 @@ pub fn handle_close_guarantee(
     emit_event!(
         ctx,
         GuaranteeClosed {
-            config: ctx.accounts.config.key(),
+            config: ctx.accounts.reserve_config.key(),
             ts: now,
             id,
             reason,

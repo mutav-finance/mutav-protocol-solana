@@ -12,8 +12,8 @@ use mutav::{
     coverage::{Coverage, CoverageInputs},
     errors::MutavError,
     events::{ClaimApproved, ClaimPaid},
-    state::{VaultConfig, VaultState},
-    ConfigParam, RegisterGuaranteeArgs,
+    state::{ReserveConfig, VaultState},
+    RegisterGuaranteeArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use proptest::{prelude::*, test_runner::FileFailurePersistence};
@@ -22,7 +22,7 @@ use solana_signer::Signer;
 
 const OVER: u64 = 10_000 * BRL + 1;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -189,7 +189,7 @@ fn an_approval_survives_a_lower_per_call_cap() {
     // `max_claim_per_call` afterwards and the approved filing still pays.
     let (mut f, _, c) = filed(OVER);
     f.approve_claim(c).unwrap();
-    f.set_config(vec![ConfigParam::MaxClaimPerCall(BRL)])
+    f.set_config(vec![ReserveParam::MaxClaimPerCall(BRL)])
         .unwrap();
     f.pay_claim(c).expect("approved exactly");
 }
@@ -304,8 +304,9 @@ fn approve_claim_refuses_a_filing_of_another_guarantee() {
     f.register(g2.clone()).unwrap();
     let admin = f.admin.insecure_clone();
     let mut ix = f.approve_claim_ix(&admin.pubkey(), c, OVER);
-    // accounts: admin, config, guarantee, claim_filing, ...
-    ix.accounts[2].pubkey = guarantee_pda(&f.pdas.config, &g2.id);
+    let own = guarantee_pda(&f.pdas.config, &c.id);
+    let at = ix.accounts.iter().position(|m| m.pubkey == own).unwrap();
+    ix.accounts[at].pubkey = guarantee_pda(&f.pdas.config, &g2.id);
     assert_anchor_err(
         f.send(ix, &admin),
         anchor_lang::error::ErrorCode::ConstraintSeeds,
@@ -315,7 +316,7 @@ fn approve_claim_refuses_a_filing_of_another_guarantee() {
     let other_config = Pubkey::new_unique();
     let foreign = guarantee_pda(&other_config, &c.id);
     let mut ix = f.approve_claim_ix(&admin.pubkey(), c, OVER);
-    ix.accounts[2].pubkey = foreign;
+    ix.accounts[at].pubkey = foreign;
     assert!(f.send(ix, &admin).is_err(), "foreign guarantee accepted");
     assert_eq!(f.claim_filing(&c).approved_amount, 0);
 }
@@ -469,7 +470,7 @@ fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
         f.refresh_ix(),
         f.set_config_ix(
             &admin.pubkey(),
-            vec![ConfigParam::MaxClaimPerPeriod(25_000 * BRL)],
+            vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)],
         ),
         f.approve_claim_ix(&admin.pubkey(), c, 25_000 * BRL),
     ];
@@ -489,7 +490,7 @@ fn approval_boundary_at_the_per_call_cap() {
     let over = Claim::on(&g, OVER);
     f.file_claim(over).unwrap();
     // R$10k paid: the window still has R$10k; OVER needs it raised by 1.
-    f.set_config(vec![ConfigParam::MaxClaimPerPeriod(20_000 * BRL + 1)])
+    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(20_000 * BRL + 1)])
         .unwrap();
     assert_mutav_err(f.pay_claim(over), MutavError::ClaimCallCapExceeded);
     f.approve_claim(over).unwrap();

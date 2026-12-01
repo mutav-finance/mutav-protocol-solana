@@ -2,16 +2,17 @@
 //! `_reserved` all zero, and bytes a newer binary may have written into
 //! `_reserved` survive every instruction (accounts are updated in place).
 
-use mutav::{constants::PROGRAM_LAYOUT_VERSION, state::VaultConfig};
+use mutav::{constants::PROGRAM_LAYOUT_VERSION, state::ReserveConfig};
 use mutav_tests::helpers::*;
 
-/// Top-level `_reserved` length of `VaultConfig` and `VaultState`.
-/// 411 in v1, less the ADR 0032 `max_cover_adjust_until` carve (8).
-const CONFIG_PAD: usize = 403;
-const STATE_PAD: usize = 224;
+/// Top-level `_reserved` length of `ReserveConfig`, `VaultState` and
+/// `ProtocolConfig` (the ADR 0033 layouts).
+const CONFIG_PAD: usize = 512;
+const STATE_PAD: usize = 564;
+const PROTOCOL_PAD: usize = 201;
 
-/// Every `_reserved` region of `VaultConfig`, top-level and nested.
-fn config_padding(c: &VaultConfig) -> Vec<Vec<u8>> {
+/// Every `_reserved` region of `ReserveConfig`, top-level and nested.
+fn config_padding(c: &ReserveConfig) -> Vec<Vec<u8>> {
     vec![c._reserved.to_vec(), c.caps._reserved.to_vec()]
 }
 
@@ -37,6 +38,10 @@ fn inject_noise(f: &mut Fixture, seed: u64) {
     let mut s = f.state();
     s._reserved.copy_from_slice(&noise(seed + 100, STATE_PAD));
     f.write_state(&s);
+    let mut p = f.protocol();
+    p._reserved
+        .copy_from_slice(&noise(seed + 200, PROTOCOL_PAD));
+    f.write_protocol(&p);
 }
 
 #[test]
@@ -48,12 +53,15 @@ fn init_leaves_padding_zero() {
     }
     assert_eq!(config_padding(&c).len(), 2);
     assert_eq!(f.state()._reserved, [0; STATE_PAD]);
+    assert_eq!(f.protocol()._reserved, [0; PROTOCOL_PAD]);
 
-    // `VaultState` starts empty: after the discriminator, only `version` and
-    // `bump` are non-zero.
+    // `VaultState` starts empty: after the discriminator, only `version`,
+    // `bump` and the `reserve_config` back-reference (ADR 0033) are set.
     let raw = f.raw(&f.pdas.state);
     assert_eq!(raw[8], PROGRAM_LAYOUT_VERSION);
-    assert!(raw[10..].iter().all(|b| *b == 0), "state not empty at init");
+    assert_eq!(raw[10], 0, "mode");
+    assert_eq!(&raw[11..43], f.pdas.config.as_ref());
+    assert!(raw[43..].iter().all(|b| *b == 0), "state not empty at init");
 }
 
 #[test]
@@ -62,6 +70,7 @@ fn padding_survives_every_instruction() {
     inject_noise(&mut f, 0x5eed);
     let config_before = config_padding(&f.config());
     let state_before = f.state()._reserved;
+    let protocol_before = f.protocol()._reserved;
 
     for (name, ix, signer) in f.pilot_instructions() {
         f.send(ix, &signer)
@@ -69,12 +78,17 @@ fn padding_survives_every_instruction() {
         assert_eq!(
             config_padding(&f.config()),
             config_before,
-            "{name} changed VaultConfig padding"
+            "{name} changed ReserveConfig padding"
         );
         assert_eq!(
             f.state()._reserved,
             state_before,
             "{name} changed VaultState padding"
+        );
+        assert_eq!(
+            f.protocol()._reserved,
+            protocol_before,
+            "{name} changed ProtocolConfig padding"
         );
     }
 }
@@ -82,7 +96,7 @@ fn padding_survives_every_instruction() {
 #[test]
 fn padding_bytes_are_where_the_layout_says() {
     // Raw-byte check, independent of the struct decode: the last `CONFIG_PAD` bytes of
-    // `VaultConfig` and the last `STATE_PAD` of `VaultState` are the `_reserved`
+    // `ReserveConfig` and the last `STATE_PAD` of `VaultState` are the `_reserved`
     // arrays (after the carves), and the injected noise sits exactly
     // there.
     let mut f = Fixture::new();
@@ -91,6 +105,11 @@ fn padding_bytes_are_where_the_layout_says() {
     assert_eq!(&c[c.len() - CONFIG_PAD..], noise(42, CONFIG_PAD).as_slice());
     let s = f.raw(&f.pdas.state);
     assert_eq!(&s[s.len() - STATE_PAD..], noise(142, STATE_PAD).as_slice());
+    let p = f.raw(&f.pdas.protocol);
+    assert_eq!(
+        &p[p.len() - PROTOCOL_PAD..],
+        noise(242, PROTOCOL_PAD).as_slice()
+    );
 }
 
 #[test]

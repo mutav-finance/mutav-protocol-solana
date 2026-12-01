@@ -1,10 +1,11 @@
 //! The account layouts of the layout pass (ADR 0033 to 0036): a reset of the
 //! pilot layout for a new program ID, `PROGRAM_LAYOUT_VERSION = 1` again.
 //!
-//! Stage 1 defines them beside the pilot structs, which the instructions
-//! still use. Stage 2 moves each one up to `state::` as it ports the
-//! instructions that read it, and deletes the pilot struct it replaces. Until
-//! then nothing in the program creates or reads these accounts.
+//! Stage 1 defined them beside the pilot structs. Stage 2 moves each one up
+//! to `state::` as it ports the instructions that read it, and deletes the
+//! pilot struct it replaces (`ProtocolConfig`, `ReserveConfig` and
+//! `VaultState` moved in step 2.1). Until then nothing creates or reads the
+//! ones still here.
 //!
 //! Every account starts with `version`, `bump`, ends with `_reserved` (except
 //! the transient `PendingAdjustment`, R9), uses fixed-size types only (R2) and
@@ -15,20 +16,14 @@ pub mod claim;
 pub mod guarantee;
 pub mod income;
 pub mod product;
-pub mod protocol;
 pub mod request;
-pub mod reserve;
-pub mod state;
 
 pub use book::*;
 pub use claim::*;
 pub use guarantee::*;
 pub use income::*;
 pub use product::*;
-pub use protocol::*;
 pub use request::*;
-pub use reserve::*;
-pub use state::*;
 
 /// Asserts, for each listed account, that a zeroed account decodes, that it
 /// re-serializes to `SIZE - 8` bytes, and that a newer `version` fails the
@@ -59,6 +54,7 @@ macro_rules! account_basics {
 mod tests {
     use super::*;
     use crate::constants::*;
+    use crate::state::{ProtocolConfig, ReserveConfig, VaultState};
 
     account_basics!(
         ProtocolConfig => PROTOCOL_CONFIG_SIZE,

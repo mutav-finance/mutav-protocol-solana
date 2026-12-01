@@ -1,12 +1,14 @@
-//! `set_config(params)`, `set_payments_account` and `set_treasury_account`
-//! (spec §5.1, §2.1, §14.3; ADR 0026).
+//! `set_reserve_config(params)`, `set_protocol_config(params)`,
+//! `set_payments_account` and `set_treasury_account` (spec §5.1, §2.1, §14.3;
+//! ADR 0026, ADR 0033 §5).
 
 use anchor_lang::prelude::Pubkey;
 use mutav::{
     constants::*,
     errors::MutavError,
     events::{ConfigUpdated, PaymentsAccountUpdated, TreasuryAccountUpdated},
-    ConfigParam::{self, *},
+    ProtocolParam,
+    ReserveParam::{self, *},
 };
 use mutav_tests::helpers::*;
 use solana_signer::Signer;
@@ -37,7 +39,7 @@ fn only_the_listed_fields_change() {
     let meta = f
         .set_config(vec![
             MaxTvl(before.caps.max_tvl + 1),
-            FeeTakeBps(before.fee_take_bps),
+            RiskBandMin(before.risk_band_min),
             StressBuffer(19_000 * BRL),
         ])
         .expect("set_config");
@@ -90,17 +92,17 @@ fn duplicates_and_long_lists_are_refused() {
     );
     // The same value twice is still a duplicate.
     assert_mutav_err(
-        f.set_config(vec![FeeTakeBps(0), FeeTakeBps(0)]),
+        f.set_config(vec![RiskBandMin(0), RiskBandMin(0)]),
         MutavError::DuplicateParam,
     );
-    // More than 16 params, even with no duplicate field among the first 16.
+    // More than 24 params, even with no duplicate field among the first 21.
     let mut long = all_params(&c);
     long.extend(
         all_params(&c)
             .into_iter()
-            .take(LEGACY_MAX_CONFIG_PARAMS - long.len() + 1),
+            .take(MAX_CONFIG_PARAMS - long.len() + 1),
     );
-    assert_eq!(long.len(), LEGACY_MAX_CONFIG_PARAMS + 1);
+    assert_eq!(long.len(), MAX_CONFIG_PARAMS + 1);
     assert_mutav_err(f.set_config(long), MutavError::InvalidParameter);
     assert_eq!(f.config().caps, c.caps);
 }
@@ -112,31 +114,37 @@ fn reserve_mint_and_token_program_never_change() {
     // `set_config` carries no mint, token program, decimals or share mint;
     // change everything it can and check those stay put.
     let mut params = all_params(&before);
+    let protocol_before = f.protocol();
     params[0] = CoverageRatioBps(5_000);
-    params[1] = FeeTakeBps(100);
-    params[3] = MutavCapitalWallet(Pubkey::new_unique());
-    params[4] = MaxTvl(before.caps.max_tvl + 1);
+    params[2] = MutavCapitalWallet(Pubkey::new_unique());
+    params[3] = MaxTvl(before.caps.max_tvl + 1);
     f.set_config(params).expect("set_config");
     let c = f.config();
     assert_eq!(c.reserve_mint, before.reserve_mint);
     assert_eq!(c.reserve_token_program, before.reserve_token_program);
     assert_eq!(c.reserve_decimals, before.reserve_decimals);
     assert_eq!(c.share_mint, before.share_mint);
-    assert_eq!(c.admin, before.admin);
-    assert_eq!(f.pdas.config, Pdas::new(&before.reserve_mint).config);
+    assert_eq!(
+        (c.reserve_index, c.protocol),
+        (before.reserve_index, before.protocol)
+    );
+    assert_eq!(f.protocol().admin, protocol_before.admin);
+    assert_eq!(f.pdas.config, reserve_pda(before.reserve_index));
 }
 
 #[test]
 fn single_field_bounds() {
     let mut f = Fixture::new();
 
+    // The fee take is a protocol bound now (ADR 0033 §5).
     assert_mutav_err(
-        f.set_config(vec![FeeTakeBps(MAX_FEE_TAKE_BPS + 1)]),
+        f.set_protocol_config(vec![ProtocolParam::FeeTakeBps(MAX_FEE_TAKE_BPS + 1)]),
         MutavError::InvalidParameter,
     );
-    f.set_config(vec![FeeTakeBps(MAX_FEE_TAKE_BPS)])
+    f.set_protocol_config(vec![ProtocolParam::FeeTakeBps(MAX_FEE_TAKE_BPS)])
         .expect("3_000 bps allowed");
-    f.set_config(vec![FeeTakeBps(0)]).expect("0 bps allowed");
+    f.set_protocol_config(vec![ProtocolParam::FeeTakeBps(0)])
+        .expect("0 bps allowed");
 
     // 0.10 ≤ c ≤ 1.0.
     for c in [MIN_COVERAGE_RATIO_BPS, 5_000, MAX_COVERAGE_RATIO_BPS] {
@@ -144,7 +152,7 @@ fn single_field_bounds() {
             .expect("c inside the bounds");
         assert_eq!(f.config().coverage_ratio_bps, c);
     }
-    let refused: Vec<ConfigParam> = vec![
+    let refused: Vec<ReserveParam> = vec![
         CoverageRatioBps(MIN_COVERAGE_RATIO_BPS - 1),
         CoverageRatioBps(0),
         CoverageRatioBps(MAX_COVERAGE_RATIO_BPS + 1),
@@ -267,10 +275,12 @@ fn set_config_checks_its_money_accounts() {
     let admin = f.admin.insecure_clone();
     // A treasury other than the configured one.
     let mut ix = f.set_config_ix(&admin.pubkey(), vec![MaxTvl(1)]);
-    ix.accounts[3].pubkey = f.token_account(&Pubkey::new_unique());
+    assert_eq!(ix.accounts[4].pubkey, f.config().treasury_account);
+    ix.accounts[4].pubkey = f.token_account(&Pubkey::new_unique());
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidTreasuryAccount);
     let mut ix = f.set_config_ix(&admin.pubkey(), vec![MaxTvl(1)]);
-    ix.accounts[4].pubkey = f.token_account(&Pubkey::new_unique());
+    assert_eq!(ix.accounts[5].pubkey, f.config().payments_account);
+    ix.accounts[5].pubkey = f.token_account(&Pubkey::new_unique());
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidPaymentsAccount);
 }
 
@@ -366,7 +376,8 @@ fn set_treasury_account_rules() {
     // A payments account other than the configured one.
     let new_treasury = f.token_account(&Pubkey::new_unique());
     let mut ix = f.set_treasury_account_ix(&a, &new_treasury);
-    ix.accounts[3].pubkey = f.token_account(&Pubkey::new_unique());
+    assert_eq!(ix.accounts[4].pubkey, payments);
+    ix.accounts[4].pubkey = f.token_account(&Pubkey::new_unique());
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidPaymentsAccount);
     assert_eq!(f.config().treasury_account, f.treasury);
 
@@ -447,7 +458,7 @@ fn a_change_to_c_the_nav_bound_or_the_stress_buffer_needs_a_refresh_first() {
         CoverageRatioBps(c.coverage_ratio_bps),
         StressBuffer(c.caps.stress_buffer),
         MaxTvl(c.caps.max_tvl + 1),
-        FeeTakeBps(0),
+        RiskBandMin(1),
     ])
     .expect("no refresh needed");
     // A refresh in an earlier slot does not count.
@@ -603,4 +614,361 @@ fn only_a_token_account_or_a_closed_account_passes_at_a_money_address() {
         },
         MutavError::InvalidMint,
     );
+}
+
+// ===========================================================================
+// Protocol bounds and effective values (ADR 0033 §5)
+// ===========================================================================
+
+#[test]
+fn set_protocol_config_bounds_and_authority() {
+    use ProtocolParam::*;
+    let mut f = Fixture::new();
+    let refused = [
+        FeeTakeBps(MAX_FEE_TAKE_BPS + 1),
+        MinCoverageRatioBps(MIN_COVERAGE_RATIO_BPS - 1),
+        MinCoverageRatioBps(MAX_COVERAGE_RATIO_BPS + 1),
+        MinCoverageRatioBps(0),
+        MaxCoverAdjustBpsCeiling(MAX_COVER_ADJUST_BPS + 1),
+        MaxCoverAdjustBpsCeiling(u16::MAX),
+    ];
+    let before = f.protocol();
+    for p in refused {
+        assert_mutav_err(f.set_protocol_config(vec![p]), MutavError::InvalidParameter);
+    }
+    // 1..=3 params, no field twice.
+    assert_mutav_err(f.set_protocol_config(vec![]), MutavError::InvalidParameter);
+    assert_mutav_err(
+        f.set_protocol_config(vec![FeeTakeBps(1), FeeTakeBps(1)]),
+        MutavError::DuplicateParam,
+    );
+    assert_mutav_err(
+        f.set_protocol_config(vec![
+            FeeTakeBps(1),
+            MinCoverageRatioBps(2_000),
+            MaxCoverAdjustBpsCeiling(1),
+            FeeTakeBps(2),
+        ]),
+        MutavError::InvalidParameter,
+    );
+    // Only the admin: not the operator, not the pauser.
+    for k in [f.operator.insecure_clone(), f.pauser.insecure_clone()] {
+        let ix = f.set_protocol_config_ix(&k.pubkey(), vec![FeeTakeBps(1)]);
+        assert_mutav_err(f.send(ix, &k), MutavError::Unauthorized);
+    }
+    let after = f.protocol();
+    assert_eq!(
+        (
+            after.fee_take_bps,
+            after.min_coverage_ratio_bps,
+            after.max_cover_adjust_bps_ceiling
+        ),
+        (
+            before.fee_take_bps,
+            before.min_coverage_ratio_bps,
+            before.max_cover_adjust_bps_ceiling
+        )
+    );
+
+    // The edges, all three in one call: one event each, on the protocol.
+    let meta = f
+        .set_protocol_config(vec![
+            FeeTakeBps(MAX_FEE_TAKE_BPS),
+            MinCoverageRatioBps(MAX_COVERAGE_RATIO_BPS),
+            MaxCoverAdjustBpsCeiling(0),
+        ])
+        .expect("edges");
+    let ev = events::<ConfigUpdated>(&meta);
+    assert_eq!(
+        ev.iter().map(|e| e.field).collect::<Vec<_>>(),
+        vec![
+            field::FEE_TAKE_BPS,
+            field::MIN_COVERAGE_RATIO_BPS,
+            field::MAX_COVER_ADJUST_BPS_CEILING
+        ]
+    );
+    assert!(ev.iter().all(|e| e.config == f.pdas.protocol));
+    let p = f.protocol();
+    assert_eq!(
+        (
+            p.fee_take_bps,
+            p.min_coverage_ratio_bps,
+            p.max_cover_adjust_bps_ceiling
+        ),
+        (MAX_FEE_TAKE_BPS, MAX_COVERAGE_RATIO_BPS, 0)
+    );
+}
+
+#[test]
+fn coverage_uses_the_protocol_floor_above_the_reserve_ratio() {
+    // c_eff = max(R.c, P.min_coverage_ratio_bps).
+    let mut f = Fixture::new();
+    f.fund_reserve(50_000 * BRL);
+    f.register(guarantee_args(unique_hash(), 20_001 * BRL, 0))
+        .unwrap();
+    f.set_config(vec![CoverageRatioBps(2_000)]).unwrap();
+    let cover = f.state().remaining_cover_total;
+    assert_eq!(f.state().coverage_required, (cover * 2).div_ceil(10));
+
+    // The floor rises above R's c (no reserve is rewritten): coverage uses
+    // the floor from the next refresh on.
+    f.set_protocol_config(vec![ProtocolParam::MinCoverageRatioBps(5_000)])
+        .unwrap();
+    assert_eq!(f.config().coverage_ratio_bps, 2_000);
+    f.refresh().unwrap();
+    assert_eq!(f.state().coverage_required, cover.div_ceil(2));
+
+    // While R's c is below the floor, every `set_reserve_config` is refused
+    // until the call also lifts c to at least the floor.
+    assert_mutav_err(
+        f.set_config(vec![MaxTvl(f.config().caps.max_tvl + 1)]),
+        MutavError::InvalidParameter,
+    );
+    assert_mutav_err(
+        f.set_config(vec![CoverageRatioBps(4_999)]),
+        MutavError::InvalidParameter,
+    );
+    f.set_config(vec![CoverageRatioBps(6_000)]).unwrap();
+    assert_eq!(f.state().coverage_required, (cover * 6).div_ceil(10));
+
+    // The floor drops back: R's own c applies again.
+    f.set_protocol_config(vec![ProtocolParam::MinCoverageRatioBps(1_000)])
+        .unwrap();
+    f.refresh().unwrap();
+    assert_eq!(f.state().coverage_required, (cover * 6).div_ceil(10));
+}
+
+#[test]
+fn cover_adjustment_uses_the_protocol_ceiling_below_the_reserve_cap() {
+    // cap_eff = min(R.max_cover_adjust_bps, P.max_cover_adjust_bps_ceiling).
+    use mutav::AdjustCoverArgs;
+    let t0 = 1_700_000_000;
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, t0);
+    f.fund_reserve(10_000 * BRL);
+    f.set_config(vec![
+        MaxCoverAdjustBps(450),
+        MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
+    ])
+    .unwrap();
+    // A cap above the ceiling is refused when written.
+    f.set_protocol_config(vec![ProtocolParam::MaxCoverAdjustBpsCeiling(100)])
+        .unwrap();
+    assert_mutav_err(
+        f.set_config(vec![MaxCoverAdjustBps(101)]),
+        MutavError::InvalidParameter,
+    );
+    assert_eq!(f.config().caps.max_cover_adjust_bps, 450);
+
+    let g = guarantee_args(unique_hash(), 1_000 * BRL, 0);
+    f.register(g.clone()).unwrap();
+    let adjust = |f: &mut Fixture, default_cover| {
+        f.adjust_cover(
+            g.id,
+            AdjustCoverArgs {
+                default_cover,
+                exit_cover: 0,
+                refs_hash: unique_hash(),
+            },
+        )
+    };
+    // R's 4.5% is cut to the ceiling's 1%.
+    assert_mutav_err(
+        adjust(&mut f, 1_045 * BRL),
+        MutavError::CoverAdjustmentOutOfBounds,
+    );
+    assert_mutav_err(
+        adjust(&mut f, 1_010 * BRL + 1),
+        MutavError::CoverAdjustmentOutOfBounds,
+    );
+    // A zero ceiling turns adjustments off whatever R says.
+    f.set_protocol_config(vec![ProtocolParam::MaxCoverAdjustBpsCeiling(0)])
+        .unwrap();
+    assert_mutav_err(adjust(&mut f, 1_001 * BRL), MutavError::CoverAdjustmentOff);
+    f.set_protocol_config(vec![ProtocolParam::MaxCoverAdjustBpsCeiling(100)])
+        .unwrap();
+    adjust(&mut f, 1_010 * BRL).expect("within the ceiling");
+}
+
+#[test]
+fn layout_pass_reserve_params_bounds() {
+    let mut f = Fixture::new();
+    let c = f.config();
+    // No product exists yet: no mask bit names one.
+    assert_eq!(f.protocol().product_count, 0);
+    for m in [1u64, 1 << 63, u64::MAX] {
+        assert_mutav_err(
+            f.set_config(vec![ProductMask(m)]),
+            MutavError::InvalidParameter,
+        );
+    }
+    // Bands ordered.
+    f.set_config(vec![RiskBandMin(3), RiskBandMax(3)])
+        .expect("min = max");
+    assert_mutav_err(
+        f.set_config(vec![RiskBandMin(4)]),
+        MutavError::InvalidParameter,
+    );
+    assert_mutav_err(
+        f.set_config(vec![RiskBandMax(2)]),
+        MutavError::InvalidParameter,
+    );
+    // close_delay ∈ {0} ∪ [max(30d, max_reinstate_age), 365d].
+    for d in [1, MIN_CLOSE_DELAY_SECS - 1, MAX_CLOSE_DELAY_SECS + 1, -1] {
+        assert_mutav_err(
+            f.set_config(vec![CloseDelaySecs(d)]),
+            MutavError::InvalidParameter,
+        );
+    }
+    for d in [MIN_CLOSE_DELAY_SECS, MAX_CLOSE_DELAY_SECS, 0] {
+        f.set_config(vec![CloseDelaySecs(d)]).expect("close delay");
+    }
+    let age = MIN_CLOSE_DELAY_SECS + 86_400;
+    f.set_config(vec![MaxReinstateAge(age)]).unwrap();
+    assert_mutav_err(
+        f.set_config(vec![CloseDelaySecs(MIN_CLOSE_DELAY_SECS)]),
+        MutavError::InvalidParameter,
+    );
+    f.set_config(vec![CloseDelaySecs(age)])
+        .expect("at the reinstate age");
+    // Raising the reinstate age past a set delay is refused too.
+    assert_mutav_err(
+        f.set_config(vec![MaxReinstateAge(age + 1)]),
+        MutavError::InvalidParameter,
+    );
+    // settle_grace ∈ [7d, 365d].
+    for g in [0, MIN_SETTLE_GRACE_SECS - 1, MAX_SETTLE_GRACE_SECS + 1] {
+        assert_mutav_err(
+            f.set_config(vec![SettleGraceSecs(g)]),
+            MutavError::InvalidParameter,
+        );
+    }
+    for g in [MIN_SETTLE_GRACE_SECS, MAX_SETTLE_GRACE_SECS] {
+        f.set_config(vec![SettleGraceSecs(g)])
+            .expect("settle grace");
+    }
+    // disabled_ops ⊆ 0b111.
+    for d in [0b1000u8, 0xff] {
+        assert_mutav_err(
+            f.set_config(vec![DisabledOps(d)]),
+            MutavError::InvalidParameter,
+        );
+    }
+    f.set_config(vec![DisabledOps(KNOWN_DISABLED_OPS)])
+        .expect("every known op");
+    f.set_config(vec![DisabledOps(0)]).unwrap();
+    assert_eq!(f.config().product_mask, c.product_mask);
+
+    // An agency root (no proof is built yet, plan D18) fails closed: a
+    // stored one blocks every update.
+    let mut c = f.config();
+    c.agency_root = [1; 32];
+    f.write_config(&c);
+    assert_mutav_err(
+        f.set_config(vec![MaxTvl(c.caps.max_tvl + 1)]),
+        MutavError::InvalidParameter,
+    );
+}
+
+#[test]
+fn a_product_mask_names_only_products_that_exist() {
+    let mut f = Fixture::new();
+    // Products land in a later step: inject the count.
+    let mut p = f.protocol();
+    p.product_count = 3;
+    f.write_protocol(&p);
+    f.set_config(vec![ProductMask(0b111)])
+        .expect("three products");
+    assert_mutav_err(
+        f.set_config(vec![ProductMask(0b1000)]),
+        MutavError::InvalidParameter,
+    );
+    assert_eq!(f.config().product_mask, 0b111);
+}
+
+// ===========================================================================
+// Two reserves: a reserve's accounts never stand in for another's
+// ===========================================================================
+
+/// The fixture's reserve 0, promoted, and a reserve 1 on a second mint.
+fn two_reserves() -> Fixture {
+    let mut f = Fixture::new();
+    let payer = f.payer.insecure_clone();
+    let mint = create_brs_mint(&mut f.svm, &payer, &Pubkey::new_unique());
+    let mut account = || {
+        create_token_account(
+            &mut f.svm,
+            &payer,
+            &mint,
+            &Pubkey::new_unique(),
+            &TOKEN_PROGRAM,
+        )
+    };
+    let (treasury, payments) = (account(), account());
+    let accts = InitAccounts {
+        payer: payer.pubkey(),
+        upgrade_authority: payer.pubkey(),
+        reserve_mint: mint,
+        reserve_token_program: TOKEN_PROGRAM,
+        treasury,
+        payments,
+    };
+    let admin = f.admin.pubkey();
+    let ix = init_reserve_ix(&accts, &admin, f.init_args().reserve_args(1));
+    f.send_init(ix, &admin).expect("reserve 1");
+    f
+}
+
+/// The Anchor error code a failed transaction returned.
+fn anchor_code(res: litesvm::types::TransactionResult) -> u32 {
+    use solana_instruction::error::InstructionError;
+    use solana_transaction_error::TransactionError;
+    match res {
+        Err(e) => match e.err {
+            TransactionError::InstructionError(_, InstructionError::Custom(c)) => c,
+            other => panic!("expected a custom error, got {other:?}"),
+        },
+        Ok(_) => panic!("expected a refusal, transaction succeeded"),
+    }
+}
+
+#[test]
+fn another_reserves_config_never_matches_this_reserves_accounts() {
+    use anchor_lang::error::ErrorCode::{ConstraintHasOne, ConstraintSeeds};
+    let mut f = two_reserves();
+    let (p0, p1) = (Pdas::new(0), Pdas::new(1));
+    let admin = f.admin.insecure_clone();
+    let mismatch = [ConstraintHasOne as u32, ConstraintSeeds as u32];
+
+    // set_reserve_config: reserve 1's config with reserve 0's state and
+    // money accounts, and reserve 0's config with reserve 1's state.
+    let mut ix = f.set_config_ix(&admin.pubkey(), vec![MaxTvl(1)]);
+    assert_eq!(ix.accounts[2].pubkey, p0.config);
+    ix.accounts[2].pubkey = p1.config;
+    let code = anchor_code(f.send(ix, &admin));
+    assert!(mismatch.contains(&code), "set_reserve_config: {code}");
+    let mut ix = f.set_config_ix(&admin.pubkey(), vec![MaxTvl(1)]);
+    assert_eq!(ix.accounts[3].pubkey, p0.state);
+    ix.accounts[3].pubkey = p1.state;
+    let code = anchor_code(f.send(ix, &admin));
+    assert!(mismatch.contains(&code), "set_reserve_config state: {code}");
+
+    // refresh: reserve 1's config with reserve 0's children, and the reverse
+    // for the state.
+    let payer = f.payer.insecure_clone();
+    let mut ix = f.refresh_ix();
+    assert_eq!(ix.accounts[1].pubkey, p0.config);
+    ix.accounts[1].pubkey = p1.config;
+    let code = anchor_code(send_ix(&mut f.svm, ix, &[&payer]));
+    assert!(mismatch.contains(&code), "refresh: {code}");
+    let mut ix = f.refresh_ix();
+    ix.accounts[2].pubkey = p1.state;
+    let code = anchor_code(send_ix(&mut f.svm, ix, &[&payer]));
+    assert!(mismatch.contains(&code), "refresh state: {code}");
+
+    // Reserve 0 is untouched; each reserve still refreshes on its own.
+    assert_eq!(f.config().caps.max_tvl, test_caps().max_tvl);
+    f.refresh().expect("reserve 0 refresh");
+    f.pdas = p1;
+    f.refresh().expect("reserve 1 refresh");
 }

@@ -59,6 +59,32 @@ impl ProtocolConfig {
     pub fn is_supported(&self) -> bool {
         self.version <= PROGRAM_LAYOUT_VERSION && self.paused <= 1
     }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused != 0
+    }
+
+    /// `true` for the pauser or the admin.
+    pub fn is_pauser_or_admin(&self, key: &Pubkey) -> bool {
+        *key == self.pauser || *key == self.admin
+    }
+
+    /// `true` for a set guardian slot holding `key` (ADR 0020). The default
+    /// key, which marks an empty slot, is never a guardian.
+    pub fn is_guardian(&self, key: &Pubkey) -> bool {
+        *key != Pubkey::default() && self.guardians.contains(key)
+    }
+
+    /// Who may `pause`: the pauser, the admin or a guardian (ADR 0020).
+    pub fn can_pause(&self, key: &Pubkey) -> bool {
+        self.is_pauser_or_admin(key) || self.is_guardian(key)
+    }
+
+    /// Who may veto (`cancel_cover_adjustment`) besides the operator: the
+    /// set pauser or a guardian (ADR 0032 decision A).
+    pub fn can_veto(&self, key: &Pubkey) -> bool {
+        (self.pauser != Pubkey::default() && *key == self.pauser) || self.is_guardian(key)
+    }
 }
 
 #[cfg(test)]
@@ -74,5 +100,25 @@ mod tests {
         assert!(p.is_supported());
         p.paused = 2;
         assert!(!p.is_supported());
+    }
+
+    #[test]
+    fn guardians_never_include_the_default_key() {
+        let mut c = ProtocolConfig::deserialize(&mut &[0u8; 1024][..]).unwrap();
+        c.admin = Pubkey::new_unique();
+        c.pauser = Pubkey::new_unique();
+        let g = Pubkey::new_unique();
+        assert!(!c.is_guardian(&Pubkey::default()));
+        assert!(!c.can_pause(&Pubkey::default()));
+        c.guardians[1] = g;
+        assert!(c.is_guardian(&g) && c.can_pause(&g) && c.can_veto(&g));
+        assert!(!c.is_guardian(&Pubkey::default()), "empty slots stay empty");
+        assert!(c.can_pause(&c.admin.clone()) && c.can_pause(&c.pauser.clone()));
+        assert!(!c.can_pause(&Pubkey::new_unique()));
+        c.pauser = Pubkey::default();
+        assert!(
+            !c.can_veto(&Pubkey::default()),
+            "an unset pauser vetoes nothing"
+        );
     }
 }

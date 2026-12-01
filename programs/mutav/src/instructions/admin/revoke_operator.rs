@@ -3,10 +3,10 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{field, CONFIG_SEED},
+    constants::{field, PROTOCOL_SEED, SEGMENT_SEED},
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges, OperatorRevoked, PauserRevoked},
-    state::VaultConfig,
+    state::{ProtocolConfig, ReserveConfig},
 };
 
 #[event_cpi]
@@ -16,18 +16,26 @@ pub struct RevokeOperator<'info> {
     pub signer: Signer<'info>,
 
     #[account(
-        mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_pauser_or_admin(&signer.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        mut,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.is_pauser_or_admin(&signer.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 }
 
 /// Sets `operator = Pubkey::default()` and clears the pending operator key
 /// (ADR 0020), so an operator key proposed before the incident cannot accept
-/// afterwards. Operator instructions fail (`VaultConfig::is_operator`) until
+/// afterwards. Operator instructions fail (`ReserveConfig::is_operator`) until
 /// the admin proposes a new operator and it accepts. Only the admin
 /// appoints.
 ///
@@ -37,17 +45,21 @@ pub struct RevokeOperator<'info> {
 /// removes a doubtful pauser at once with `revoke_pauser`.
 pub fn handle_revoke_operator(ctx: Context<RevokeOperator>) -> Result<()> {
     let by = ctx.accounts.signer.key();
-    let config = &mut ctx.accounts.config;
+    let reserve_config = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
-    ch.set(field::OPERATOR, &mut config.operator, Pubkey::default());
     ch.set(
-        field::PENDING_OPERATOR,
-        &mut config.pending_operator,
+        field::OPERATOR,
+        &mut reserve_config.operator,
         Pubkey::default(),
     );
-    config.pending_operator_expires_at = 0;
+    ch.set(
+        field::PENDING_OPERATOR,
+        &mut reserve_config.pending_operator,
+        Pubkey::default(),
+    );
+    reserve_config.pending_operator_expires_at = 0;
 
-    let config_key = config.key();
+    let config_key = reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
     emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
     emit_event!(
@@ -68,31 +80,27 @@ pub struct RevokePauser<'info> {
 
     #[account(
         mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.admin == admin.key() @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
 }
 
-/// Sets `pauser = Pubkey::default()` and clears the pending pauser key, in
-/// one step (ADR 0020). Admin only. The admin and the guardians can still
-/// `pause`; a new pauser is appointed with `propose_role` / `accept_role`,
-/// which may follow in the same proposal.
 pub fn handle_revoke_pauser(ctx: Context<RevokePauser>) -> Result<()> {
     let by = ctx.accounts.admin.key();
-    let config = &mut ctx.accounts.config;
+    let protocol = &mut ctx.accounts.protocol;
     let mut ch = ConfigChanges::default();
-    ch.set(field::PAUSER, &mut config.pauser, Pubkey::default());
+    ch.set(field::PAUSER, &mut protocol.pauser, Pubkey::default());
     ch.set(
         field::PENDING_PAUSER,
-        &mut config.pending_pauser,
+        &mut protocol.pending_pauser,
         Pubkey::default(),
     );
-    config.pending_pauser_expires_at = 0;
+    protocol.pending_pauser_expires_at = 0;
 
-    let config_key = config.key();
+    let config_key = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
     emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
     emit_event!(

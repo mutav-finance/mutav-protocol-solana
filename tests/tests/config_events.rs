@@ -1,36 +1,71 @@
 //! `ConfigUpdated` coverage (spec §9): walks the field-id table in
-//! `constants.rs` and checks that every mutable `VaultConfig` field has an
+//! `constants.rs` and checks that every mutable `ReserveConfig` field has an
 //! event path, with the right id and the right old/new encoding.
 
 use anchor_lang::{prelude::Pubkey, AccountDeserialize, AnchorSerialize, Discriminator};
 use mutav::{
-    constants::{field, CONFIG_FIELDS, INSTANT_EXIT, ROLE_OPERATOR, ROLE_PAUSER},
+    constants::{
+        field, CONFIG_FIELDS, INSTANT_EXIT, MIN_CLOSE_DELAY_SECS, RESERVE_SANDBOX, ROLE_OPERATOR,
+        ROLE_PAUSER,
+    },
     events::{ConfigUpdated, FieldBytes},
-    state::VaultConfig,
-    ConfigParam,
+    state::{ProtocolConfig, ReserveConfig},
+    ProtocolParam, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-/// The value of field `id` in `c`, encoded as `ConfigUpdated` encodes it.
-/// Independent of the program's mapping, so a mis-wired id is caught.
-fn value_bytes(c: &VaultConfig, id: u16) -> [u8; 32] {
+/// Mutable fields whose instruction lands in a later layout-pass step (the
+/// rent-collector handover, ADR 0036; the time-locked money-account
+/// changes): no event path yet.
+const NO_PATH_YET: [u16; 4] = [
+    field::RENT_COLLECTOR,
+    field::PENDING_RENT_COLLECTOR,
+    field::PENDING_PAYMENTS,
+    field::PENDING_TREASURY,
+];
+
+/// `true` for the fields that live on `ProtocolConfig` (ADR 0033): their
+/// `ConfigUpdated.config` is the protocol account.
+fn is_protocol_field(id: u16) -> bool {
+    use field::*;
+    [
+        ADMIN,
+        PAUSER,
+        FEE_TAKE_BPS,
+        PAUSED,
+        PENDING_ADMIN,
+        PENDING_PAUSER,
+        GUARDIAN_0,
+        GUARDIAN_1,
+        GUARDIAN_2,
+        MIN_COVERAGE_RATIO_BPS,
+        MAX_COVER_ADJUST_BPS_CEILING,
+        RENT_COLLECTOR,
+        PENDING_RENT_COLLECTOR,
+    ]
+    .contains(&id)
+}
+
+/// The value of field `id` in `(p, c)`, encoded as `ConfigUpdated` encodes
+/// it. Independent of the program's mapping, so a mis-wired id is caught.
+fn value_bytes(p: &ProtocolConfig, c: &ReserveConfig, id: u16) -> [u8; 32] {
     use field::*;
     match id {
-        ADMIN => c.admin.field_bytes(),
+        ADMIN => p.admin.field_bytes(),
         OPERATOR => c.operator.field_bytes(),
-        PAUSER => c.pauser.field_bytes(),
+        PAUSER => p.pauser.field_bytes(),
         RESERVE_MINT => c.reserve_mint.field_bytes(),
         RESERVE_TOKEN_PROGRAM => c.reserve_token_program.field_bytes(),
         RESERVE_DECIMALS => c.reserve_decimals.field_bytes(),
         SHARE_MINT => c.share_mint.field_bytes(),
         COVERAGE_RATIO_BPS => c.coverage_ratio_bps.field_bytes(),
-        FEE_TAKE_BPS => c.fee_take_bps.field_bytes(),
+        FEE_TAKE_BPS => p.fee_take_bps.field_bytes(),
         PAYMENTS_ACCOUNT => c.payments_account.field_bytes(),
         TREASURY_ACCOUNT => c.treasury_account.field_bytes(),
         INVESTOR_ALLOWLIST_ROOT => c.investor_allowlist_root.field_bytes(),
-        PAUSED => c.paused.field_bytes(),
+        PAUSED => p.paused.field_bytes(),
         FEATURE_FLAGS => c.feature_flags.field_bytes(),
         MUTAV_CAPITAL_WALLET => c.mutav_capital_wallet.field_bytes(),
         CAPS_MAX_TVL => c.caps.max_tvl.field_bytes(),
@@ -40,30 +75,43 @@ fn value_bytes(c: &VaultConfig, id: u16) -> [u8; 32] {
         CAPS_MIN_REQUEST => c.caps.min_request.field_bytes(),
         CAPS_MAX_REQUEST => c.caps.max_request.field_bytes(),
         MAX_NAV_MOVE_BPS => c.caps.max_nav_move_bps.field_bytes(),
-        PENDING_ADMIN => c.pending_admin.field_bytes(),
+        PENDING_ADMIN => p.pending_admin.field_bytes(),
         PENDING_OPERATOR => c.pending_operator.field_bytes(),
-        PENDING_PAUSER => c.pending_pauser.field_bytes(),
-        GUARDIAN_0 => c.guardians[0].field_bytes(),
-        GUARDIAN_1 => c.guardians[1].field_bytes(),
-        GUARDIAN_2 => c.guardians[2].field_bytes(),
+        PENDING_PAUSER => p.pending_pauser.field_bytes(),
+        GUARDIAN_0 => p.guardians[0].field_bytes(),
+        GUARDIAN_1 => p.guardians[1].field_bytes(),
+        GUARDIAN_2 => p.guardians[2].field_bytes(),
         CAPS_STRESS_BUFFER => c.caps.stress_buffer.field_bytes(),
         CAPS_MAX_QUEUE_WAIT_SECS => c.caps.max_queue_wait_secs.field_bytes(),
         CAPS_MAX_REINSTATE_AGE => c.caps.max_reinstate_age.field_bytes(),
         CAPS_MAX_COVER_ADJUST_BPS => c.caps.max_cover_adjust_bps.field_bytes(),
         MAX_COVER_ADJUST_UNTIL => c.max_cover_adjust_until.field_bytes(),
+        MIN_COVERAGE_RATIO_BPS => p.min_coverage_ratio_bps.field_bytes(),
+        MAX_COVER_ADJUST_BPS_CEILING => p.max_cover_adjust_bps_ceiling.field_bytes(),
+        RENT_COLLECTOR => p.rent_collector.field_bytes(),
+        PENDING_RENT_COLLECTOR => p.pending_rent_collector.field_bytes(),
+        PRODUCT_MASK => c.product_mask.field_bytes(),
+        RISK_BAND_MIN => c.risk_band_min.field_bytes(),
+        RISK_BAND_MAX => c.risk_band_max.field_bytes(),
+        CLOSE_DELAY_SECS => c.close_delay_secs.field_bytes(),
+        SETTLE_GRACE_SECS => c.settle_grace_secs.field_bytes(),
+        DISABLED_OPS => c.disabled_ops.field_bytes(),
+        STATUS_FLAGS => c.status_flags.field_bytes(),
+        PENDING_PAYMENTS => c.pending_payments_account.field_bytes(),
+        PENDING_TREASURY => c.pending_treasury_account.field_bytes(),
         other => panic!("field id {other} has no value mapping in this test"),
     }
 }
 
-/// A `set_config` param that changes only field `id`, or `None` if the field
-/// is not a `set_config` field.
-fn change_in_set_config(c: &VaultConfig, id: u16) -> Option<ConfigParam> {
+/// A `set_reserve_config` param that changes only field `id`, or `None` if
+/// the field is not one it can change on the fixture as it stands
+/// (`product_mask` needs a product: `change_field` injects one).
+fn change_in_set_config(c: &ReserveConfig, id: u16) -> Option<ReserveParam> {
     use field::*;
-    use ConfigParam::*;
+    use ReserveParam::*;
     let k = &c.caps;
     Some(match id {
         COVERAGE_RATIO_BPS => CoverageRatioBps(c.coverage_ratio_bps - 1),
-        FEE_TAKE_BPS => FeeTakeBps(c.fee_take_bps + 1),
         MUTAV_CAPITAL_WALLET => MutavCapitalWallet(Pubkey::new_unique()),
         CAPS_MAX_TVL => MaxTvl(k.max_tvl + 1),
         CAPS_MAX_COVER_PER_GUARANTEE => MaxCoverPerGuarantee(k.max_cover_per_guarantee + 1),
@@ -77,6 +125,29 @@ fn change_in_set_config(c: &VaultConfig, id: u16) -> Option<ConfigParam> {
         CAPS_MAX_REINSTATE_AGE => MaxReinstateAge(k.max_reinstate_age + 1),
         CAPS_MAX_COVER_ADJUST_BPS => MaxCoverAdjustBps(k.max_cover_adjust_bps + 1),
         MAX_COVER_ADJUST_UNTIL => MaxCoverAdjustUntil(c.max_cover_adjust_until + 1),
+        RISK_BAND_MIN => RiskBandMin(c.risk_band_min + 1),
+        RISK_BAND_MAX => RiskBandMax(c.risk_band_max - 1),
+        CLOSE_DELAY_SECS => CloseDelaySecs(if c.close_delay_secs == 0 {
+            MIN_CLOSE_DELAY_SECS
+        } else {
+            0
+        }),
+        SETTLE_GRACE_SECS => SettleGraceSecs(c.settle_grace_secs + 1),
+        DISABLED_OPS => DisabledOps(c.disabled_ops ^ 1),
+        _ => return None,
+    })
+}
+
+/// A `set_protocol_config` param that changes only field `id`.
+fn change_in_protocol_config(p: &ProtocolConfig, id: u16) -> Option<ProtocolParam> {
+    use field::*;
+    use ProtocolParam::*;
+    Some(match id {
+        FEE_TAKE_BPS => FeeTakeBps(p.fee_take_bps + 1),
+        MIN_COVERAGE_RATIO_BPS => MinCoverageRatioBps(p.min_coverage_ratio_bps + 1),
+        MAX_COVER_ADJUST_BPS_CEILING => {
+            MaxCoverAdjustBpsCeiling(p.max_cover_adjust_bps_ceiling - 1)
+        }
         _ => return None,
     })
 }
@@ -86,12 +157,12 @@ fn inject_feature_flags(f: &mut Fixture, flags: u64) {
     let mut c = f.config();
     c.feature_flags = flags;
     let mut acc = f.svm.get_account(&f.pdas.config).unwrap();
-    let mut data = VaultConfig::DISCRIMINATOR.to_vec();
+    let mut data = ReserveConfig::DISCRIMINATOR.to_vec();
     c.serialize(&mut data).unwrap();
     acc.data[..data.len()].copy_from_slice(&data);
     f.svm.set_account(f.pdas.config, acc).unwrap();
     assert_eq!(
-        VaultConfig::try_deserialize(
+        ReserveConfig::try_deserialize(
             &mut f.svm.get_account(&f.pdas.config).unwrap().data.as_slice()
         )
         .unwrap()
@@ -145,7 +216,7 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
             res
         }
         field::GUARDIAN_0 | field::GUARDIAN_1 | field::GUARDIAN_2 => {
-            let mut g = f.config().guardians;
+            let mut g = f.protocol().guardians;
             g[(id - field::GUARDIAN_0) as usize] = Pubkey::new_unique();
             let ix = f.set_guardians_ix(&a, g);
             f.send(ix, &admin)
@@ -172,12 +243,25 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
         // The pilot cannot set a feature bit, but clearing one is always
         // allowed: the caller injects `INSTANT_EXIT` as a newer binary would
         // have, then this clears it.
-        field::FEATURE_FLAGS => f.set_config(vec![ConfigParam::FeatureFlags(0)]),
-        id => {
-            let p = change_in_set_config(&f.config(), id)
-                .unwrap_or_else(|| panic!("mutable field {id} has no event path"));
-            f.set_config(vec![p])
+        field::FEATURE_FLAGS => f.set_config(vec![ReserveParam::FeatureFlags(0)]),
+        // The caller injects the sandbox bit; `promote_reserve` clears it.
+        field::STATUS_FLAGS => f.promote(),
+        // Products land in a later step: a product the mask can name is
+        // injected into the count.
+        field::PRODUCT_MASK => {
+            let mut p = f.protocol();
+            p.product_count = 1;
+            f.write_protocol(&p);
+            f.set_config(vec![ReserveParam::ProductMask(f.config().product_mask ^ 1)])
         }
+        id => match change_in_protocol_config(&f.protocol(), id) {
+            Some(p) => f.set_protocol_config(vec![p]),
+            None => {
+                let p = change_in_set_config(&f.config(), id)
+                    .unwrap_or_else(|| panic!("mutable field {id} has no event path"));
+                f.set_config(vec![p])
+            }
+        },
     }
     .unwrap_or_else(|e| {
         panic!(
@@ -196,14 +280,19 @@ fn every_mutable_config_field_emits_config_updated() {
         if row.id == field::FEATURE_FLAGS {
             inject_feature_flags(&mut f, INSTANT_EXIT);
         }
-        let before = f.config();
+        if row.id == field::STATUS_FLAGS {
+            let mut c = f.config();
+            c.status_flags |= RESERVE_SANDBOX;
+            f.write_config(&c);
+        }
+        let before = (f.protocol(), f.config());
         // Every row maps to a value (catches a table entry with no field).
-        let _ = value_bytes(&before, row.id);
-        if !row.mutable {
+        let _ = value_bytes(&before.0, &before.1, row.id);
+        if !row.mutable || NO_PATH_YET.contains(&row.id) {
             continue;
         }
         let meta = change_field(&mut f, row.id);
-        let after = f.config();
+        let after = (f.protocol(), f.config());
         // An acceptance also clears its pending key; every other path changes
         // one field. Either way the field appears exactly once.
         let ev: Vec<ConfigUpdated> = events::<ConfigUpdated>(&meta)
@@ -213,16 +302,23 @@ fn every_mutable_config_field_emits_config_updated() {
         assert_eq!(ev.len(), 1, "{}: expected one ConfigUpdated", row.name);
         let e = &ev[0];
         assert_eq!(e.field, row.id, "{}", row.name);
-        assert_eq!(e.config, f.pdas.config);
-        assert_eq!(e.old, value_bytes(&before, row.id), "{} old", row.name);
-        assert_eq!(e.new, value_bytes(&after, row.id), "{} new", row.name);
+        let account = if is_protocol_field(row.id) {
+            f.pdas.protocol
+        } else {
+            f.pdas.config
+        };
+        assert_eq!(e.config, account, "{} account", row.name);
+        let old = value_bytes(&before.0, &before.1, row.id);
+        assert_eq!(e.old, old, "{} old", row.name);
+        let new = value_bytes(&after.0, &after.1, row.id);
+        assert_eq!(e.new, new, "{} new", row.name);
         assert_ne!(e.old, e.new, "{}", row.name);
         covered += 1;
     }
     assert_eq!(
         covered,
-        CONFIG_FIELDS.iter().filter(|r| r.mutable).count(),
-        "every mutable field was exercised"
+        CONFIG_FIELDS.iter().filter(|r| r.mutable).count() - NO_PATH_YET.len(),
+        "every mutable field with an instruction was exercised"
     );
 }
 
@@ -242,7 +338,7 @@ fn fixed_fields_have_no_path() {
             "share_mint"
         ]
     );
-    // `set_config` args carry none of them (compile-time: `ConfigParam` has
+    // `set_config` args carry none of them (compile-time: `ReserveParam` has
     // no such variants); `reserve_mint_and_token_program_never_change` in
     // `set_config.rs` checks the values survive every update.
 }
@@ -251,7 +347,7 @@ fn fixed_fields_have_no_path() {
 fn many_fields_in_one_set_config() {
     let mut f = Fixture::new();
     let before = f.config();
-    let params: Vec<ConfigParam> = CONFIG_FIELDS
+    let params: Vec<ReserveParam> = CONFIG_FIELDS
         .iter()
         .filter_map(|r| change_in_set_config(&before, r.id))
         .collect();

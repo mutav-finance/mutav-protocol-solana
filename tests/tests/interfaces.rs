@@ -14,7 +14,7 @@ use mutav::{
         DepositFilled, DepositsFulfilled, FeesContributed, FulfilHaltRaised, GuaranteeClosed,
         GuaranteeRegistered, IncomeSwept, RedeemsFulfilled, StateRefreshed,
     },
-    ConfigParam, NavBounds,
+    NavBounds, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -90,7 +90,7 @@ fn initialize_refuses_money_accounts_the_operator_owns() {
 
 #[test]
 fn initialize_applies_the_whole_config_bounds() {
-    let cases: Vec<Box<dyn Fn(&mut mutav::InitializeArgs)>> = vec![
+    let cases: Vec<Box<dyn Fn(&mut InitializeArgs)>> = vec![
         Box::new(|a| a.coverage_ratio_bps = MAX_COVERAGE_RATIO_BPS + 1),
         Box::new(|a| a.caps.max_claim_per_call = 0),
         Box::new(|a| a.caps.max_claim_per_period = a.caps.max_claim_per_call - 1),
@@ -178,7 +178,7 @@ fn only_the_installed_money_account_must_be_plain() {
     f.set_frozen(&treasury, true);
     f.set_frozen(&payments, true);
 
-    f.set_config(vec![ConfigParam::MaxTvl(f.config().caps.max_tvl - 1)])
+    f.set_config(vec![ReserveParam::MaxTvl(f.config().caps.max_tvl - 1)])
         .expect("set_config with both money accounts frozen");
 
     let new_payments = f.token_account(&Pubkey::new_unique());
@@ -192,7 +192,7 @@ fn only_the_installed_money_account_must_be_plain() {
     f.send(ix, &admin).expect("set_treasury_account(fresh)");
     assert_eq!(f.config().treasury_account, new_treasury);
 
-    f.set_config(vec![ConfigParam::MaxTvl(f.config().caps.max_tvl - 1)])
+    f.set_config(vec![ReserveParam::MaxTvl(f.config().caps.max_tvl - 1)])
         .expect("set_config after the replacement");
 
     // The owner rules still apply to the account in place: a new payments

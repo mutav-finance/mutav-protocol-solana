@@ -78,7 +78,7 @@ impl Fixture {
             .data(),
             mutav::accounts::SweepIncome {
                 operator: a.operator,
-                config,
+                reserve_config: config,
                 state: self.pdas.state,
                 income_receipt: income_receipt_pda(&config, &income_ref_hash),
                 income_inbox: a.income_inbox,

@@ -23,7 +23,7 @@ use std::{cell::RefCell, collections::BTreeMap};
 use litesvm::types::TransactionResult;
 use mutav::{
     constants::*, coverage::coverage_required_saturating, errors::MutavError, state::Guarantee,
-    AdjustCoverArgs, ConfigParam,
+    AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use proptest::{
@@ -863,13 +863,13 @@ impl<'a> H<'a> {
         set_time(&mut f.svm, T0);
         f.fund_reserve(s.fund);
         f.set_config(vec![
-            ConfigParam::MaxClaimPerCall(CLAIM_CAP),
-            ConfigParam::MaxClaimPerPeriod(CLAIM_CAP),
-            ConfigParam::CoverageRatioBps(s.c),
-            ConfigParam::MaxCoverAdjustBps(s.cap),
-            ConfigParam::StressBuffer(s.stress),
-            ConfigParam::MaxCoverAdjustUntil(T0 + VALID),
-            ConfigParam::MaxCoverPerGuarantee(
+            ReserveParam::MaxClaimPerCall(CLAIM_CAP),
+            ReserveParam::MaxClaimPerPeriod(CLAIM_CAP),
+            ReserveParam::CoverageRatioBps(s.c),
+            ReserveParam::MaxCoverAdjustBps(s.cap),
+            ReserveParam::StressBuffer(s.stress),
+            ReserveParam::MaxCoverAdjustUntil(T0 + VALID),
+            ReserveParam::MaxCoverPerGuarantee(
                 s.per_g.unwrap_or(test_caps().max_cover_per_guarantee),
             ),
         ])
@@ -968,7 +968,7 @@ impl<'a> H<'a> {
         Ok(())
     }
 
-    fn set_config(&mut self, what: &str, params: Vec<ConfigParam>, next: Model) -> R {
+    fn set_config(&mut self, what: &str, params: Vec<ReserveParam>, next: Model) -> R {
         let raws = self.raws();
         let pred = self.m.valid(&next);
         let res = self.f.set_config(params);
@@ -1287,7 +1287,7 @@ impl<'a> H<'a> {
             Op::SetCap(v) => {
                 let mut next = self.m.clone();
                 next.cap = v;
-                self.set_config("set_cap", vec![ConfigParam::MaxCoverAdjustBps(v)], next)?;
+                self.set_config("set_cap", vec![ReserveParam::MaxCoverAdjustBps(v)], next)?;
             }
             Op::SetUntil(u) => {
                 let v = match u {
@@ -1300,26 +1300,30 @@ impl<'a> H<'a> {
                 let mut next = self.m.clone();
                 next.until = v;
                 next.until_written_at = now;
-                self.set_config("set_until", vec![ConfigParam::MaxCoverAdjustUntil(v)], next)?;
+                self.set_config(
+                    "set_until",
+                    vec![ReserveParam::MaxCoverAdjustUntil(v)],
+                    next,
+                )?;
             }
             Op::SetPerGuaranteeCap(v) => {
                 let mut next = self.m.clone();
                 next.per_g_cap = v;
                 self.set_config(
                     "set_per_g_cap",
-                    vec![ConfigParam::MaxCoverPerGuarantee(v)],
+                    vec![ReserveParam::MaxCoverPerGuarantee(v)],
                     next,
                 )?;
             }
             Op::SetRatio(v) => {
                 let mut next = self.m.clone();
                 next.c = v;
-                self.set_config("set_ratio", vec![ConfigParam::CoverageRatioBps(v)], next)?;
+                self.set_config("set_ratio", vec![ReserveParam::CoverageRatioBps(v)], next)?;
             }
             Op::SetStress(v) => {
                 let mut next = self.m.clone();
                 next.stress = v;
-                self.set_config("set_stress", vec![ConfigParam::StressBuffer(v)], next)?;
+                self.set_config("set_stress", vec![ReserveParam::StressBuffer(v)], next)?;
             }
             Op::Pause => {
                 let pauser = self.f.pauser.insecure_clone();
@@ -1644,9 +1648,9 @@ impl<'a> H<'a> {
         };
         // T3a, read from the chain before the payment (A2 keeps the stored
         // `coverage_required` current, so the snapshot is the live one).
-        let (s, cfg) = (self.f.state(), self.f.config());
+        let s = self.f.state();
         let gates = [
-            ("paused", cfg.paused),
+            ("paused", self.f.protocol().paused != 0),
             ("under(mode)", s.mode == MODE_UNDER_COVERED),
             ("under(snapshot)", s.brs_balance < s.coverage_required),
         ];
@@ -1824,14 +1828,14 @@ impl<'a> H<'a> {
         // The rest of the model.
         check!(
             self,
-            cfg.paused == m.paused
+            (self.f.protocol().paused != 0) == m.paused
                 && (s.mode == MODE_UNDER_COVERED) == m.under
                 && cfg.caps.max_cover_adjust_bps == m.cap
                 && cfg.coverage_ratio_bps == m.c
                 && cfg.caps.stress_buffer == m.stress
                 && cfg.caps.max_cover_per_guarantee == m.per_g_cap,
             "model scalars: paused {} mode {}",
-            cfg.paused,
+            self.f.protocol().paused,
             s.mode
         );
         Ok(())

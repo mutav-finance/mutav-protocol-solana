@@ -17,7 +17,7 @@ fn reserve() -> Fixture {
 }
 
 fn set_take(f: &mut Fixture, bps: u16) {
-    f.set_config(vec![mutav::ConfigParam::FeeTakeBps(bps)])
+    f.set_protocol_config(vec![mutav::ProtocolParam::FeeTakeBps(bps)])
         .unwrap();
 }
 

@@ -19,7 +19,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::ClaimPaid,
-    state::{ClaimFiling, Guarantee, VaultConfig, VaultState},
+    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -29,16 +29,24 @@ pub struct PayClaim<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -46,7 +54,7 @@ pub struct PayClaim<'info> {
 
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -62,25 +70,25 @@ pub struct PayClaim<'info> {
     )]
     pub claim_filing: UncheckedAccount<'info>,
 
-    #[account(mut, seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    /// Must be `config.payments_account` (spec §5.4 rule 5).
+    /// Must be `reserve_config.payments_account` (spec §5.4 rule 5).
     #[account(
         mut,
-        constraint = payments_account.key() == config.payments_account
+        constraint = payments_account.key() == reserve_config.payments_account
             @ MutavError::InvalidPaymentsAccount,
     )]
     pub payments_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// CHECK: data-less PDA that owns `reserve`; signs the transfer.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 }
 
@@ -128,7 +136,7 @@ pub fn handle_pay_claim(
 
     // Rule 4: per-call cap. Above it, only the exact amount the reserve
     // admin approved (ADR 0021).
-    let caps = &ctx.accounts.config.caps;
+    let caps = &ctx.accounts.reserve_config.caps;
     if amount > caps.max_claim_per_call {
         require!(
             filing.approved_amount == amount,
@@ -173,7 +181,7 @@ pub fn handle_pay_claim(
     require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
     // Rule 8: no coverage check, no mode check, no pause check.
 
-    let config_key = ctx.accounts.config.key();
+    let config_key = ctx.accounts.reserve_config.key();
     vault_transfer(
         ctx.accounts.token_program.key(),
         ctx.accounts.reserve.to_account_info(),
@@ -181,7 +189,7 @@ pub fn handle_pay_claim(
         ctx.accounts.payments_account.to_account_info(),
         ctx.accounts.vault_authority.to_account_info(),
         &config_key,
-        ctx.accounts.config.authority_bump,
+        ctx.accounts.reserve_config.authority_bump,
         amount,
         ctx.accounts.reserve_mint.decimals,
     )?;
@@ -221,9 +229,9 @@ pub fn handle_pay_claim(
     // (ADR 0022 decision 3).
     state.coverage_required = coverage_required_saturating(
         state.remaining_cover_total,
-        ctx.accounts.config.coverage_ratio_bps,
+        ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
         state.provisions,
-        ctx.accounts.config.caps.stress_buffer,
+        ctx.accounts.reserve_config.caps.stress_buffer,
     );
     let bucket = state.claim_bucket_mut(day);
     *bucket = bucket.checked_add(amount).ok_or(MutavError::MathOverflow)?;

@@ -11,40 +11,47 @@ use crate::{
     errors::MutavError,
     events::{FulfilHaltRaised, ModeChanged, ReserveFrozenDetected, StateRefreshed},
     pricing::{guard_nav, nav_move_exceeds, published_nav},
-    state::{VaultConfig, VaultState},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
 #[derive(Accounts)]
 pub struct Refresh<'info> {
-    #[account(constraint = config.is_supported() @ MutavError::UnsupportedVersion)]
-    pub config: Box<Account<'info, VaultConfig>>,
+    #[account(
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion)]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
 
     /// The four reserve token accounts (spec §3.3), for freeze detection.
-    #[account(seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(seeds = [PENDING_DEPOSITS_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [PENDING_DEPOSITS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_deposits: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(seeds = [PENDING_REDEMPTIONS_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [PENDING_REDEMPTIONS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_redemptions: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(seeds = [CLAIMS_SEED, config.key().as_ref()], bump)]
+    #[account(seeds = [CLAIMS_SEED, reserve_config.key().as_ref()], bump)]
     pub claims: Box<InterfaceAccount<'info, TokenAccount>>,
 }
 
 pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
-    let config = &ctx.accounts.config;
-    let config_key = config.key();
+    let reserve_config = &ctx.accounts.reserve_config;
+    let config_key = reserve_config.key();
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
 
@@ -52,7 +59,7 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
     // does not count in `stable_assets` (fail closed). The tracked
     // `brs_balance` is unchanged.
     // No adapter in this binary: a reserve with adapters fails closed.
-    crate::instructions::capital::split_adapter_accounts(config, ctx.remaining_accounts)?;
+    crate::instructions::capital::split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     let a = &ctx.accounts;
     let mut reserve_frozen = false;
     for (account, counts) in [
@@ -79,13 +86,13 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
     let sol = Coverage::compute(&CoverageInputs {
         brs_balance: if reserve_frozen { 0 } else { state.brs_balance },
         remaining_cover_total: state.remaining_cover_total,
-        coverage_ratio_bps: config.coverage_ratio_bps,
+        coverage_ratio_bps: reserve_config.c_eff(&ctx.accounts.protocol),
         provisions: state.provisions,
-        stress_buffer: config.caps.stress_buffer,
+        stress_buffer: reserve_config.caps.stress_buffer,
     })?;
     let nav = published_nav(sol.net_assets, state.shares_outstanding)?;
 
-    let max_nav_move_bps = config.caps.max_nav_move_bps;
+    let max_nav_move_bps = reserve_config.caps.max_nav_move_bps;
     let state = &mut ctx.accounts.state;
 
     // 3. NAV-move guard (spec §7): measured against the last published NAV,

@@ -6,7 +6,7 @@ use mutav::{
     coverage::{Coverage, CoverageInputs},
     errors::MutavError,
     events::{ClaimFiled, ClaimPaid, PayoutSettled},
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
     RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
@@ -24,7 +24,7 @@ fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, Register
     (f, args)
 }
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -406,7 +406,7 @@ fn pay_claim_per_call_cap_at_the_boundary() {
     // amount but the provision (`approve_claim.rs`).
     let (mut f, g) = book(40_000 * BRL, 30_000 * BRL, 0);
     // The admin raises the period cap so the window does not bind here.
-    f.set_config(vec![mutav::ConfigParam::MaxClaimPerPeriod(30_000 * BRL)])
+    f.set_config(vec![mutav::ReserveParam::MaxClaimPerPeriod(30_000 * BRL)])
         .unwrap();
     let at = Claim::on(&g, 10_000 * BRL);
     f.file_claim(at).unwrap();
