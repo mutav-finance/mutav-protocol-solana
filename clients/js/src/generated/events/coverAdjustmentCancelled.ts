@@ -44,6 +44,7 @@ export type CoverAdjustmentCancelledEvent = {
   ts: bigint;
   id: ReadonlyUint8Array;
   by: Address;
+  refsHash: ReadonlyUint8Array;
 };
 
 export type CoverAdjustmentCancelledEventArgs = {
@@ -51,6 +52,7 @@ export type CoverAdjustmentCancelledEventArgs = {
   ts: number | bigint;
   id: ReadonlyUint8Array;
   by: Address;
+  refsHash: ReadonlyUint8Array;
 };
 
 /** Gets the encoder for {@link CoverAdjustmentCancelledEventArgs} event data. */
@@ -61,6 +63,7 @@ export function getCoverAdjustmentCancelledEventEncoder(): FixedSizeEncoder<Cove
       ["ts", getI64Encoder()],
       ["id", fixEncoderSize(getBytesEncoder(), 32)],
       ["by", getAddressEncoder()],
+      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     [getConstantEncoder(COVER_ADJUSTMENT_CANCELLED_EVENT_DISCRIMINATOR)],
   );
@@ -74,6 +77,7 @@ export function getCoverAdjustmentCancelledEventDecoder(): FixedSizeDecoder<Cove
       ["ts", getI64Decoder()],
       ["id", fixDecoderSize(getBytesDecoder(), 32)],
       ["by", getAddressDecoder()],
+      ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
     ]),
     [getConstantDecoder(COVER_ADJUSTMENT_CANCELLED_EVENT_DISCRIMINATOR)],
   );

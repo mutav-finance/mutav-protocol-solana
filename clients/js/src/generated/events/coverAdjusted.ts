@@ -54,6 +54,12 @@ export type CoverAdjustedEvent = {
   /** Running totals after the adjustment. */
   remainingCoverTotal: bigint;
   coverageRequired: bigint;
+  /**
+   * The proposal time, which dates the window this step used (up to 30
+   * days before `ts`), and the anniversary anchor after the step.
+   */
+  coverAdjustedAt: bigint;
+  coverAnniversaryAt: bigint;
 };
 
 export type CoverAdjustedEventArgs = {
@@ -69,6 +75,12 @@ export type CoverAdjustedEventArgs = {
   /** Running totals after the adjustment. */
   remainingCoverTotal: number | bigint;
   coverageRequired: number | bigint;
+  /**
+   * The proposal time, which dates the window this step used (up to 30
+   * days before `ts`), and the anniversary anchor after the step.
+   */
+  coverAdjustedAt: number | bigint;
+  coverAnniversaryAt: number | bigint;
 };
 
 /** Gets the encoder for {@link CoverAdjustedEventArgs} event data. */
@@ -86,6 +98,8 @@ export function getCoverAdjustedEventEncoder(): FixedSizeEncoder<CoverAdjustedEv
       ["exitCover", getU64Encoder()],
       ["remainingCoverTotal", getU64Encoder()],
       ["coverageRequired", getU64Encoder()],
+      ["coverAdjustedAt", getI64Encoder()],
+      ["coverAnniversaryAt", getI64Encoder()],
     ]),
     [getConstantEncoder(COVER_ADJUSTED_EVENT_DISCRIMINATOR)],
   );
@@ -106,6 +120,8 @@ export function getCoverAdjustedEventDecoder(): FixedSizeDecoder<CoverAdjustedEv
       ["exitCover", getU64Decoder()],
       ["remainingCoverTotal", getU64Decoder()],
       ["coverageRequired", getU64Decoder()],
+      ["coverAdjustedAt", getI64Decoder()],
+      ["coverAnniversaryAt", getI64Decoder()],
     ]),
     [getConstantDecoder(COVER_ADJUSTED_EVENT_DISCRIMINATOR)],
   );

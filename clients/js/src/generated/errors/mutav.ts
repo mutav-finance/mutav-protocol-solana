@@ -122,12 +122,15 @@ export const MUTAV_ERROR__ADJUSTMENT_NOT_READY = 0x17a3; // 6051
 export const MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED = 0x17a4; // 6052
 /** AdjustmentExpired: The pending cover adjustment is older than its 30-day lifetime; cancel it */
 export const MUTAV_ERROR__ADJUSTMENT_EXPIRED = 0x17a5; // 6053
+/** ClaimNeedsApproval: A claim filed soon after a cover adjustment needs the protocol admin's approval */
+export const MUTAV_ERROR__CLAIM_NEEDS_APPROVAL = 0x17a6; // 6054
 
 export type MutavError =
   | typeof MUTAV_ERROR__ADJUSTMENT_EXPIRED
   | typeof MUTAV_ERROR__ADJUSTMENT_NOT_READY
   | typeof MUTAV_ERROR__ADJUSTMENT_PENDING
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
+  | typeof MUTAV_ERROR__CLAIM_NEEDS_APPROVAL
   | typeof MUTAV_ERROR__CLAIM_NOT_FILED
   | typeof MUTAV_ERROR__CLAIM_NOT_PAID
   | typeof MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED
@@ -186,6 +189,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__ADJUSTMENT_NOT_READY]: `No pending cover adjustment, or its delay has not passed`,
     [MUTAV_ERROR__ADJUSTMENT_PENDING]: `A cover adjustment is already pending on this guarantee`,
     [MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED]: `Above the per-call claim cap without a matching approval`,
+    [MUTAV_ERROR__CLAIM_NEEDS_APPROVAL]: `A claim filed soon after a cover adjustment needs the protocol admin's approval`,
     [MUTAV_ERROR__CLAIM_NOT_FILED]: `Claim has not been filed`,
     [MUTAV_ERROR__CLAIM_NOT_PAID]: `Claim has not been paid`,
     [MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED]: `Per-period claim payment cap exceeded`,
