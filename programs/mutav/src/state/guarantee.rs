@@ -46,13 +46,29 @@ pub struct Guarantee {
     /// `CLOSE_RELEASED` or `CLOSE_VOID`, written by `close_guarantee`
     /// (ADR 0020). `0` while active.
     pub close_reason: u8,
+    /// When `adjust_cover` last raised the covers (ADR 0032). `0` until the
+    /// first adjustment; carved from the front of `_reserved`.
+    pub cover_adjusted_at: i64,
+    /// The first adjustment's time: the anchor of the guarantee's yearly
+    /// anniversary windows (ADR 0032). `0` until then; carved after
+    /// `cover_adjusted_at`.
+    pub cover_anniversary_at: i64,
+    /// The pending adjustment `adjust_cover` proposed (ADR 0032 decision A):
+    /// the new covers and commitment `finalize_cover_adjustment` applies
+    /// after `COVER_ADJUST_DELAY_SECS`. Carved after `cover_anniversary_at`.
+    pub pending_default_cover: u64,
+    pub pending_exit_cover: u64,
+    pub pending_refs_hash: [u8; 32],
+    /// When the pending adjustment was proposed. `0` = none pending.
+    pub pending_at: i64,
     /// Zeroed. Never read or written by logic. The pilot budget (spec §14.2)
     /// holds the ADR 0012 lifecycle fields (88 bytes) without a migration; it
     /// was grown from 64 before the layout freeze, the 12 bytes of the
     /// removed display fields (`rent`, `default_multiplier_bps`,
     /// `exit_multiplier_bps`) returned to it, and `close_reason` took one
-    /// (ADR 0019).
-    pub _reserved: [u8; 203],
+    /// (ADR 0019). The ADR 0032 fields took 72: `cover_adjusted_at`,
+    /// `cover_anniversary_at` and the pending adjustment.
+    pub _reserved: [u8; 131],
 }
 
 const _: () = assert!(8 + Guarantee::INIT_SPACE == GUARANTEE_SIZE);

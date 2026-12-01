@@ -229,7 +229,7 @@ pub fn handle_initialize(ctx: Context<Initialize>, args: InitializeArgs) -> Resu
     // `feature_flags`, `investor_allowlist_root`, `paused`, the pending
     // handovers, the guardians and every `_reserved` stay zero.
     // The same bounds as every `set_config` (ADR 0026).
-    validate_config(config)?;
+    validate_config(config, Clock::get()?.unix_timestamp)?;
 
     let state = &mut ctx.accounts.state;
     state.version = PROGRAM_LAYOUT_VERSION;

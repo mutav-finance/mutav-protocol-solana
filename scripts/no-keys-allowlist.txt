@@ -54,6 +54,8 @@ scripts/governance/notify.ts import \{ existsSync, readFileSync \} from 'node:fs
 scripts/devnet/deploy.ts import \{ readFileSync, statSync \} from 'node:fs'|readSo: \(p\) => readFileSync\(p\)
 
 # Reads the intent JSON (--intent, .json) and the locally built program (--so, .so) to verify a proposal; never a key.
+# The veto command reads the expected-state JSON (addresses only).
+scripts/release/cancel-cover-adjustment.ts import \{ readFileSync, writeFileSync \} from 'node:fs'|readFileSync\(resolve\(opt\(args, 'expected'\) \?\? 'governance/expected-state\.devnet\.json'\), 'utf8'\)
 scripts/release/verify-proposal.ts import \{ readFileSync \} from 'node:fs'|const readLocal = \(p: string\) => new Uint8Array\(readFileSync\(p\)\)
 
 # The program keypair path handed to the Solana CLI; never opened.
