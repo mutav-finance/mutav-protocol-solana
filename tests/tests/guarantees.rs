@@ -6,6 +6,7 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{GuaranteeClosed, GuaranteeRegistered},
+    AdjustCoverArgs, ConfigParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -414,6 +415,47 @@ fn guarantee_padding_is_zero_at_init_and_preserved() {
     // A close updates the account in place.
     f.close_guarantee(args.id).unwrap();
     assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 131]);
+}
+
+#[test]
+fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
+    // Audit #3 L-R2-4: the cover adjustment instructions write in place too.
+    let t0 = 1_700_000_000;
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, t0);
+    f.fund_reserve(10_000 * BRL);
+    f.set_config(vec![
+        ConfigParam::MaxCoverAdjustBps(450),
+        ConfigParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
+    ])
+    .unwrap();
+    let args = guarantee_args(agency(), 1_000 * BRL, 0);
+    f.register(args.clone()).unwrap();
+    let mut g = f.guarantee(&args.id);
+    g._reserved = [0xa5; 131];
+    f.write_guarantee(&g);
+    let up = |n: u64| AdjustCoverArgs {
+        default_cover: 1_000 * BRL + n,
+        exit_cover: 0,
+        refs_hash: unique_hash(),
+    };
+
+    // Propose → cancel.
+    f.adjust_cover(args.id, up(1)).unwrap();
+    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 131]);
+    let op = f.operator.insecure_clone();
+    f.cancel_cover_adjustment(&op, args.id).unwrap();
+    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 131]);
+
+    // Propose → finalize.
+    f.adjust_cover(args.id, up(2)).unwrap();
+    set_time(&mut f.svm, t0 + COVER_ADJUST_DELAY_SECS);
+    f.finalize_cover_adjustment(args.id).unwrap();
+    let x = f.guarantee(&args.id);
+    assert_eq!(
+        (x.default_cover, x._reserved),
+        (1_000 * BRL + 2, [0xa5; 131])
+    );
 }
 
 // ---------------------------------------------------------------------------

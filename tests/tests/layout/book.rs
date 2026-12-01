@@ -53,9 +53,17 @@ fn guarantee_layout_is_frozen() {
     let mut v1_bytes = Guarantee::DISCRIMINATOR.to_vec();
     v1_bytes.extend(ser(&zeroed::<GuaranteeV1>()));
     let x = Guarantee::try_deserialize(&mut v1_bytes.as_slice()).unwrap();
+    // All six carves read 0 on v1 bytes (audit #3 L-R2-4).
     assert_eq!(
-        (x.cover_adjusted_at, x.cover_anniversary_at, x.pending_at),
-        (0, 0, 0)
+        (
+            x.cover_adjusted_at,
+            x.cover_anniversary_at,
+            x.pending_default_cover,
+            x.pending_exit_cover,
+            x.pending_refs_hash,
+            x.pending_at
+        ),
+        (0, 0, 0, 0, [0; 32], 0)
     );
     // sha256("account:Guarantee")[..8], computed independently and committed.
     assert_eq!(

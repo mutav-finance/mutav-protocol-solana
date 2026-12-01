@@ -367,6 +367,12 @@ fn committed_fixtures_decode() {
             let c = VaultConfig::try_deserialize(&mut bytes.as_slice()).expect("decode");
             assert!(c.is_supported(), "{name}");
             assert_eq!(c.feature_flags, 0, "{name}");
+            // The ADR 0032 carves decode to "adjustments off" (audit #3 L-R2-4).
+            assert_eq!(
+                (c.max_cover_adjust_until, c.caps.max_cover_adjust_bps),
+                (0, 0),
+                "{name}"
+            );
             assert_eq!(ser(&c), bytes[8..], "{name}: round trip");
             VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else if disc == VaultState::DISCRIMINATOR {
