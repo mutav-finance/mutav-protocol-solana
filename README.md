@@ -64,14 +64,14 @@ mutav-protocol-solana/
 
 | Tool | Version |
 |---|---|
-| Anchor CLI (via `avm`) | 1.2.0 |
+| Anchor CLI (via `avm`) | 1.2.2 |
 | Solana CLI (Agave) | 4.1.2 |
 | Rust | ≥ 1.89 (pinned to 1.94.1 in `rust-toolchain.toml`) |
 | Surfpool | 1.6.0 |
 | Bun | current stable |
 
 ```sh
-avm install 1.2.0 && avm use 1.2.0
+avm install 1.2.2 && avm use 1.2.2
 agave-install init 4.1.2
 ```
 
