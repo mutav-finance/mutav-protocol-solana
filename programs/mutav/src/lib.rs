@@ -10,6 +10,7 @@ pub mod coverage;
 pub mod errors;
 #[macro_use]
 pub mod events;
+pub mod hashing;
 pub mod instructions;
 pub mod math;
 pub mod pricing;

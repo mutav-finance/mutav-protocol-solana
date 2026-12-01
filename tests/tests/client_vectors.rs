@@ -1,7 +1,7 @@
 //! Test vectors shared with the TypeScript client (plan Task 11).
 //!
 //! The Rust program is the reference. This test computes the math, PDA,
-//! allowlist and instruction-encoding vectors from the program crate and
+//! allowlist, record-hash and instruction-encoding vectors from the program crate and
 //! compares them with `tests/fixtures/client/vectors.json`. The client's Bun
 //! tests (`clients/js/test/`) check the TypeScript mirror against the same
 //! file, so the two sides cannot drift apart silently.
@@ -28,6 +28,7 @@ use mutav::{
     constants::*,
     coverage::{is_underwater, nav_per_share, Coverage, CoverageInputs},
     errors::MutavError,
+    hashing,
     math::{assets_for, conversion_nav, mul_div, redeem_size_error, shares_for, Rounding},
     state::CapsInput,
     ConfigParam, Eligibility, InitializeArgs, NavBounds, RegisterGuaranteeArgs,
@@ -697,6 +698,76 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
     ])
 }
 
+// ---------------------------------------------------------------------------
+// Record hashes (layout pass, ADR 0036 decision 2 and 9)
+// ---------------------------------------------------------------------------
+
+/// `agency_key`, `state_hash`, `filing_hash` and the closed-history fold over
+/// random inputs. `record` is the account data after the discriminator.
+fn record_hash_vectors(rng: &mut Rng) -> Value {
+    let key16 = |rng: &mut Rng| -> [u8; 16] { rng.bytes32()[..16].try_into().unwrap() };
+    let agency_key: Vec<Value> = (0..8)
+        .map(|_| {
+            let id = rng.bytes32();
+            json!({ "agencyId": hex(&id), "agencyDigest": hex(&hashing::agency_key(&id)) })
+        })
+        .collect();
+    let state_hash: Vec<Value> = (0..8)
+        .map(|_| {
+            let reserve = rng.pubkey();
+            let k = key16(rng);
+            let seq = rng.next() as u32;
+            let mut record = [0u8; hashing::GUARANTEE_RECORD_LEN];
+            for chunk in record.chunks_mut(32) {
+                chunk.copy_from_slice(&rng.bytes32()[..chunk.len()]);
+            }
+            json!({
+                "reserve": reserve.to_string(), "agencyDigest": hex(&k), "agencySeq": seq,
+                "record": hex(&record),
+                "hash": hex(&hashing::state_hash(&reserve, &k, seq, &record)),
+            })
+        })
+        .collect();
+    let filing_hash: Vec<Value> = (0..8)
+        .map(|_| {
+            let reserve = rng.pubkey();
+            let k = key16(rng);
+            let seq = rng.next() as u32;
+            let notice = rng.bytes32();
+            let mut record = [0u8; hashing::FILING_RECORD_LEN];
+            for chunk in record.chunks_mut(32) {
+                chunk.copy_from_slice(&rng.bytes32()[..chunk.len()]);
+            }
+            json!({
+                "reserve": reserve.to_string(), "agencyDigest": hex(&k), "agencySeq": seq,
+                "noticeRefHash": hex(&notice), "record": hex(&record),
+                "hash": hex(&hashing::filing_hash(&reserve, &k, seq, &notice, &record)),
+            })
+        })
+        .collect();
+    // A chain of folds from the zero root, as `VaultState` starts.
+    let mut root = [0u8; 32];
+    let history: Vec<Value> = (0..8)
+        .map(|_| {
+            let account = rng.pubkey();
+            let final_state_hash = rng.bytes32();
+            let next = hashing::fold_history(&root, &account, &final_state_hash);
+            let v = json!({
+                "root": hex(&root), "account": account.to_string(),
+                "finalStateHash": hex(&final_state_hash), "next": hex(&next),
+            });
+            root = next;
+            v
+        })
+        .collect();
+    json!({
+        "agencyDigest": agency_key,
+        "stateHash": state_hash,
+        "filingHash": filing_hash,
+        "history": history,
+    })
+}
+
 fn build() -> Value {
     let mut rng = Rng(0x4d55_5441_565f_5631); // "MUTAV_V1"
     json!({
@@ -721,6 +792,8 @@ fn build() -> Value {
         "instructions": instruction_vectors(&mut rng),
         // Own seed, after the others, so the vectors above do not move.
         "capitalRules": capital_rule_vectors(&mut Rng(0x4558_4954_5f52_554c)),
+        // Layout pass (ADR 0036): own seed, so nothing above moves.
+        "records": record_hash_vectors(&mut Rng(0x5245_434f_5244_5331)),
     })
 }
 
