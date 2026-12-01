@@ -5,6 +5,8 @@ pub mod claim;
 pub mod config;
 pub mod guarantee;
 pub mod income;
+/// The layout-pass accounts (ADR 0033 to 0036), wired in stage 2.
+pub mod next;
 pub mod request;
 pub mod state;
 

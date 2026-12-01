@@ -119,4 +119,11 @@ pub enum MutavError {
     AdjustmentExpired,
     #[msg("A claim filed soon after a cover adjustment needs the protocol admin's approval")]
     ClaimNeedsApproval,
+    // -- Layout pass (ADR 0036). Appended; step 2.8 renumbers once. --
+    #[msg("The claims tail of this guarantee has ended")]
+    ClaimsTailEnded,
+    #[msg("The claims tail of this guarantee is still open")]
+    ClaimsTailOpen,
+    #[msg("The guarantee's status does not allow this")]
+    InvalidGuaranteeStatus,
 }
