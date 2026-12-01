@@ -52,7 +52,7 @@ pub struct RequestRedeem<'info> {
     #[account(
         init,
         payer = owner,
-        space = REDEEM_REQUEST_SIZE,
+        space = LEGACY_REDEEM_REQUEST_SIZE,
         seeds = [REDEEM_SEED, config.key().as_ref(), state.next_redeem_seq.to_le_bytes().as_ref()],
         bump,
     )]

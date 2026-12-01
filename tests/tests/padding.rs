@@ -139,7 +139,7 @@ fn income_receipt_padding_is_zero_at_init_and_never_written() {
     f.inject_shares(1_000 * BRL);
     let r = f.pay_and_sweep(1_000 * BRL);
     let raw = f.raw(&income_receipt_pda(&f.pdas.config, &r));
-    assert_eq!(raw.len(), mutav::constants::INCOME_RECEIPT_SIZE);
+    assert_eq!(raw.len(), mutav::constants::LEGACY_INCOME_RECEIPT_SIZE);
     assert_eq!(&raw[raw.len() - 64..], &[0; 64]);
     let receipt = f.income_receipt(&r);
     assert_eq!(receipt._reserved, [0; 64]);

@@ -98,9 +98,9 @@ fn duplicates_and_long_lists_are_refused() {
     long.extend(
         all_params(&c)
             .into_iter()
-            .take(MAX_CONFIG_PARAMS - long.len() + 1),
+            .take(LEGACY_MAX_CONFIG_PARAMS - long.len() + 1),
     );
-    assert_eq!(long.len(), MAX_CONFIG_PARAMS + 1);
+    assert_eq!(long.len(), LEGACY_MAX_CONFIG_PARAMS + 1);
     assert_mutav_err(f.set_config(long), MutavError::InvalidParameter);
     assert_eq!(f.config().caps, c.caps);
 }

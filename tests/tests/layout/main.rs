@@ -160,16 +160,22 @@ pub fn padding_of(t: OffsetTable) -> usize {
 #[test]
 fn sizes_are_pinned() {
     assert_eq!(8 + VaultConfig::INIT_SPACE, VAULT_CONFIG_SIZE);
-    assert_eq!(8 + VaultState::INIT_SPACE, VAULT_STATE_SIZE);
+    assert_eq!(8 + VaultState::INIT_SPACE, LEGACY_VAULT_STATE_SIZE);
     assert_eq!(VAULT_CONFIG_SIZE, 1_181);
-    assert_eq!(VAULT_STATE_SIZE, 688);
+    assert_eq!(LEGACY_VAULT_STATE_SIZE, 688);
     assert_eq!(VAULT_CONFIG_SIZE, 8 + VAULT_CONFIG_V1_LEN);
-    assert_eq!(VAULT_STATE_SIZE, 8 + VAULT_STATE_V1_LEN);
+    assert_eq!(LEGACY_VAULT_STATE_SIZE, 8 + VAULT_STATE_V1_LEN);
     // Serialized length (current and v1) equals the allocation.
     assert_eq!(8 + ser(&zeroed::<VaultConfig>()).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultState>()).len(), VAULT_STATE_SIZE);
+    assert_eq!(
+        8 + ser(&zeroed::<VaultState>()).len(),
+        LEGACY_VAULT_STATE_SIZE
+    );
     assert_eq!(8 + ser(&zeroed::<VaultConfigV1>()).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultStateV1>()).len(), VAULT_STATE_SIZE);
+    assert_eq!(
+        8 + ser(&zeroed::<VaultStateV1>()).len(),
+        LEGACY_VAULT_STATE_SIZE
+    );
     assert_eq!(ser(&zeroed::<Caps>()).len(), CAPS_V1_LEN);
 }
 
@@ -177,7 +183,7 @@ fn sizes_are_pinned() {
 fn allocations_match_the_pins() {
     let f = Fixture::new();
     assert_eq!(f.raw(&f.pdas.config).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(f.raw(&f.pdas.state).len(), VAULT_STATE_SIZE);
+    assert_eq!(f.raw(&f.pdas.state).len(), LEGACY_VAULT_STATE_SIZE);
     // The decoded struct re-serializes to exactly the account bytes.
     let mut c = VaultConfig::DISCRIMINATOR.to_vec();
     c.extend(ser(&f.config()));
@@ -217,7 +223,7 @@ fn current_structs_keep_every_v1_offset() {
 #[test]
 fn v1_bytes_decode_under_the_current_structs() {
     // Every byte distinct-ish, so a shifted field would read different bytes.
-    let state = pattern(VAULT_STATE_SIZE - 8, &state_bools());
+    let state = pattern(LEGACY_VAULT_STATE_SIZE - 8, &state_bools());
     let v1 = VaultStateV1::deserialize(&mut state.as_slice()).unwrap();
     assert_eq!(ser(&v1), state);
     let mut account = VaultState::DISCRIMINATOR.to_vec();
@@ -376,7 +382,7 @@ fn committed_fixtures_decode() {
             assert_eq!(ser(&c), bytes[8..], "{name}: round trip");
             VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else if disc == VaultState::DISCRIMINATOR {
-            assert_eq!(bytes.len(), VAULT_STATE_SIZE, "{name}");
+            assert_eq!(bytes.len(), LEGACY_VAULT_STATE_SIZE, "{name}");
             let s = VaultState::try_deserialize(&mut bytes.as_slice()).expect("decode");
             assert!(s.is_supported(), "{name}");
             assert_eq!(ser(&s), bytes[8..], "{name}: round trip");

@@ -46,7 +46,7 @@ pub struct RegisterGuarantee<'info> {
     #[account(
         init,
         payer = payer,
-        space = GUARANTEE_SIZE,
+        space = LEGACY_GUARANTEE_SIZE,
         seeds = [GUARANTEE_SEED, config.key().as_ref(), args.id.as_ref()],
         bump,
     )]

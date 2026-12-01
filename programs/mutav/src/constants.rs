@@ -7,8 +7,28 @@
 // PDA seeds (spec §3). Every PDA except `VaultConfig` includes the config key.
 // ---------------------------------------------------------------------------
 
-/// `VaultConfig`: `["config", reserve_mint]`.
+/// `VaultConfig`: `["config", reserve_mint]`. Legacy: retired by the layout
+/// pass (ADR 0033); the instructions that still use it move to
+/// `SEGMENT_SEED` in stage 2.
 pub const CONFIG_SEED: &[u8] = b"config";
+/// `ProtocolConfig`: `["protocol"]` (ADR 0033).
+pub const PROTOCOL_SEED: &[u8] = b"protocol";
+/// `ReserveConfig`: `["segment", reserve_index u32 LE]` (ADR 0033).
+pub const SEGMENT_SEED: &[u8] = b"segment";
+/// `Product`: `["product", product_id u16 LE, product_version u16 LE]`
+/// (ADR 0035).
+pub const PRODUCT_SEED: &[u8] = b"product";
+/// `AgencyBook`: `["book", reserve_config, agency_key]` (ADR 0036). Not
+/// `"agency_book"`: `"agency"` is retired.
+pub const BOOK_SEED: &[u8] = b"book";
+/// `ClaimFiling` of the layout pass: `["filing", reserve_config, agency_key,
+/// agency_seq u32 LE, notice_ref_hash]` (ADR 0036). Not `"claim"`, which
+/// prefixes the live `"claims"` (spec §14.7 item 9).
+pub const FILING_SEED: &[u8] = b"filing";
+/// `PendingAdjustment`: `["adjustment", guarantee]` (ADR 0036). Not
+/// `"pending"`, which prefixes `"pending_deposits"` and
+/// `"pending_redemptions"`.
+pub const ADJUSTMENT_SEED: &[u8] = b"adjustment";
 /// `VaultState`: `["state", config]`.
 pub const STATE_SEED: &[u8] = b"state";
 /// Vault authority (no data): `["authority", config]`. Owns every reserve
@@ -47,6 +67,9 @@ pub const INCOME_SEED: &[u8] = b"income";
 pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 
 /// `ClaimFiling`: `["claim", guarantee, notice_ref_hash]` (spec §3.6).
+/// Legacy: replaced by `FILING_SEED` in stage 2 of the layout pass. Never
+/// retired: it prefixes the live `"claims"`, and it was never used on the
+/// new program ID.
 pub const CLAIM_SEED: &[u8] = b"claim";
 
 /// `DepositRequest`: `["deposit", config, seq]`, `seq` as `u64` LE (spec §3.8).
@@ -60,18 +83,24 @@ pub const REDEEM_SEED: &[u8] = b"redeem";
 /// them: phase 2's instant exit, the per-adapter `AdapterState` at
 /// `["adapter_state", config, adapter_program_id]` (ADR 0018), built with the
 /// first adapter upgrade, and the claim notice (`["notice", guarantee,
-/// notice_ref_hash]`), built with the claim-notice gate.
-pub const RESERVED_SEED_PREFIXES: [&[u8]; 5] = [
+/// notice_ref_hash]`), built with the claim-notice gate. ADR 0036 adds the
+/// guarantee extension (`["extension", reserve_config, agency_key,
+/// agency_seq, k]`), the compressed registry tree and the hot record.
+pub const RESERVED_SEED_PREFIXES: [&[u8]; 8] = [
     b"exit_buffer",
     b"exit_limit",
     b"instant_exit",
     b"adapter_state",
     b"notice",
+    b"extension",
+    b"registry_tree",
+    b"hot",
 ];
 
-/// Seeds of PDAs retired before the freeze (ADR 0019). No PDA may ever use
-/// them again, so a stale client can never address a new account by mistake.
-pub const RETIRED_SEEDS: [&[u8]; 3] = [b"agency", b"payout", b"holder"];
+/// Seeds of PDAs retired (ADR 0019; `"config"` by ADR 0033). No PDA may ever
+/// use them again, so a stale client can never address a new account by
+/// mistake.
+pub const RETIRED_SEEDS: [&[u8]; 4] = [b"agency", b"payout", b"holder", b"config"];
 
 // ---------------------------------------------------------------------------
 // Program constants (spec §8, §14).
@@ -103,8 +132,9 @@ pub const RESERVE_DECIMALS: u8 = 6;
 /// 2021 IGP-M peak (about 37%).
 pub const MAX_COVER_ADJUST_BPS: u16 = 5_000;
 
-/// The period of a guarantee's cover anniversaries, counted from its first
-/// adjustment: a lease index clause runs at most yearly (Lei 10.192/2001
+/// Legacy (removed in stage 2.6 of the layout pass: the product carries the
+/// interval, window and delay, ADR 0035). The period of a guarantee's cover
+/// anniversaries, counted from its first adjustment: a lease index clause runs at most yearly (Lei 10.192/2001
 /// art. 2 §1; ADR 0032).
 pub const COVER_ADJUST_INTERVAL_SECS: i64 = 365 * 86_400;
 
@@ -142,8 +172,12 @@ pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
 /// at most as many settable fields as this (16 today), and duplicates are
-/// refused.
-pub const MAX_CONFIG_PARAMS: usize = 16;
+/// refused. Legacy: `set_config` is split in stage 2.1 of the layout pass.
+pub const LEGACY_MAX_CONFIG_PARAMS: usize = 16;
+
+/// Most `ReserveParam`s one `set_reserve_config` call may carry (ADR 0033):
+/// 21 variants today, append-only.
+pub const MAX_CONFIG_PARAMS: usize = 24;
 
 /// How long a proposed role or admin key may be accepted, from the proposal
 /// (ADR 0020): 72 hours. After that `accept_role` / `accept_admin` fail and the
@@ -201,9 +235,23 @@ pub const SUPPORTED_FEATURES: u64 = 0;
 pub const MODE_NORMAL: u8 = 0;
 pub const MODE_UNDER_COVERED: u8 = 1;
 
-/// `Guarantee.status` (spec §3.5).
+/// `Guarantee.status` (spec §3.5; ADR 0036 adds the lifecycle of ADR 0012).
 pub const GUARANTEE_ACTIVE: u8 = 0;
 pub const GUARANTEE_CLOSED: u8 = 1;
+/// Liability end recorded, still in the future.
+pub const GUARANTEE_ENDING: u8 = 2;
+/// Liability ended; claims may be filed until the claims tail runs out.
+pub const GUARANTEE_ENDED: u8 = 3;
+/// Every leg paid in full.
+pub const GUARANTEE_EXHAUSTED: u8 = 4;
+
+/// `Guarantee.flags` (ADR 0036): the asset (keys) was returned.
+pub const G_FLAG_RETURNED: u8 = 1 << 0;
+/// `Guarantee.flags`: a `PendingAdjustment` exists for this guarantee.
+pub const G_FLAG_PENDING_ADJ: u8 = 1 << 1;
+
+/// Legs per guarantee (ADR 0035). Leg ids are `1..=MAX_LEGS`.
+pub const MAX_LEGS: usize = 4;
 
 // `u8` selectors taken as instruction arguments start at 1: a zero (an
 // unset or defaulted field in a client) is never a meaningful choice and
@@ -217,7 +265,8 @@ pub const CLOSE_RELEASED: u8 = 1;
 /// leg, no open claim.
 pub const CLOSE_VOID: u8 = 2;
 
-/// Roles with a two-step handover (ADR 0020). `propose_role` /
+/// Roles with a two-step handover (ADR 0020). `ROLE_OPERATOR` is legacy: the
+/// layout pass gives the operator handover its own instructions (ADR 0033). `propose_role` /
 /// `accept_role` take `ROLE_OPERATOR` or `ROLE_PAUSER`; `cancel_pending` also
 /// takes `ROLE_ADMIN` (the admin handover of `propose_admin` /
 /// `accept_admin`).
@@ -237,7 +286,9 @@ pub const QUEUE_DEPOSIT: u8 = 1;
 pub const QUEUE_REDEEM: u8 = 2;
 
 /// `ClaimFiling.leg` (spec §3.6). Ids start at 1 so a zeroed field never
-/// names a leg; 0 and any other value are `InvalidParameter`.
+/// names a leg; 0 and any other value are `InvalidParameter`. The layout
+/// pass makes leg ids generic, `1..=MAX_LEGS`; these two are the rental
+/// product's meanings.
 pub const LEG_DEFAULT: u8 = 1;
 pub const LEG_EXIT: u8 = 2;
 
@@ -249,6 +300,79 @@ pub const CLAIM_PAID: u8 = 1;
 pub const CLAIM_WITHDRAWN: u8 = 2;
 /// Paid and settled by PIX (`settle_payout`). Terminal.
 pub const CLAIM_SETTLED: u8 = 3;
+
+/// `ClaimFiling.flags` (ADR 0036): paid on the protocol admin's approval.
+pub const PAYOUT_ADMIN_PATH: u8 = 1 << 0;
+/// Reserved: a payout that reimburses the backstop. Not written yet.
+pub const PAYOUT_BACKSTOP_REIMBURSEMENT: u8 = 1 << 1;
+
+/// `Product.status` (ADR 0035).
+pub const PRODUCT_DRAFT: u8 = 0;
+pub const PRODUCT_ACTIVE: u8 = 1;
+pub const PRODUCT_RETIRED: u8 = 2;
+/// Product ids are `1..=MAX_PRODUCTS`, bit `id − 1` of
+/// `ReserveConfig.product_mask` (ADR 0033, ADR 0035).
+pub const MAX_PRODUCTS: u16 = 64;
+/// `Product.kind`: the residential lease guarantee.
+pub const PRODUCT_KIND_RESIDENTIAL_LEASE: u8 = 1;
+
+/// Claim categories (ADR 0035), the bit index in a leg's `category_mask`.
+/// Category 0 is never valid.
+pub const CAT_UNPAID_OBLIGATION: u8 = 1;
+pub const CAT_CHARGES: u8 = 2;
+pub const CAT_DAMAGE: u8 = 3;
+pub const CAT_LEGAL_COSTS: u8 = 4;
+pub const CAT_EARLY_TERMINATION: u8 = 5;
+pub const CAT_RECOVERY_COSTS: u8 = 6;
+pub const CAT_OTHER: u8 = 7;
+pub const KNOWN_CATEGORIES: u32 = 0b1111_1110;
+
+/// `Product.category_rules` bits (ADR 0035).
+pub const RULE_ACCRUAL_WITHIN_LIABILITY: u8 = 1 << 0;
+pub const RULE_REQUIRES_RETURN: u8 = 1 << 1;
+pub const KNOWN_RULES: u8 = 0b11;
+
+/// `Product.end_reason_rules` bits (ADR 0036).
+pub const END_RETURNS_ASSET: u8 = 1 << 0;
+pub const END_BY_GUARANTOR_NOTICE: u8 = 1 << 1;
+pub const END_DEFINED: u8 = 1 << 7;
+pub const KNOWN_END_BITS: u8 = 0b1000_0011;
+
+/// `ReserveConfig.status_flags` bit 0 (ADR 0033): set by `init_reserve`,
+/// cleared by `promote_reserve`.
+pub const RESERVE_SANDBOX: u8 = 1 << 0;
+/// `ReserveConfig.disabled_ops` bit 2 (ADR 0036): stops the reclaim
+/// instructions.
+pub const DISABLED_OP_RECLAIM: u8 = 1 << 2;
+
+/// Product timing bounds (ADR 0035, audit #3).
+pub const MIN_COVER_ADJUST_DELAY_SECS: i64 = 24 * 3_600;
+pub const MAX_CLAIMS_TAIL_SECS: i64 = 3 * 365 * 86_400;
+pub const MAX_GUARANTOR_NOTICE_SECS: i64 = 365 * 86_400;
+pub const MAX_PAYMENT_TERM_SECS: i64 = 365 * 86_400;
+
+/// Reclaim bounds per reserve (ADR 0036): `close_delay_secs` is 0 (off) or
+/// in `[max(MIN_CLOSE_DELAY_SECS, max_reinstate_age), MAX_CLOSE_DELAY_SECS]`.
+pub const MIN_CLOSE_DELAY_SECS: i64 = 30 * 86_400;
+pub const MAX_CLOSE_DELAY_SECS: i64 = 365 * 86_400;
+pub const MIN_SETTLE_GRACE_SECS: i64 = 7 * 86_400;
+pub const MAX_SETTLE_GRACE_SECS: i64 = 365 * 86_400;
+
+/// Destination delay with veto (ADR 0034 decision 7).
+pub const DESTINATION_DELAY_SECS: i64 = 48 * 3_600;
+/// Delay before a proposed admin may accept (ADR 0034 decision 7).
+pub const ADMIN_HANDOVER_DELAY_SECS: i64 = 24 * 3_600;
+
+/// `propose_destination` kinds (ADR 0034 decision 7).
+pub const DEST_PAYMENTS: u8 = 1;
+pub const DEST_TREASURY: u8 = 2;
+pub const DEST_RENT_COLLECTOR: u8 = 3;
+
+/// Domain tags of the record hashes (ADR 0036 decision 9).
+pub const AGENCY_KEY_TAG: &[u8] = b"mutav:agency_key:v1";
+pub const GUARANTEE_HASH_TAG: &[u8] = b"mutav:guarantee:v1";
+pub const FILING_HASH_TAG: &[u8] = b"mutav:filing:v1";
+pub const CLOSED_HISTORY_TAG: &[u8] = b"mutav:closed-history:v1";
 
 /// `IncomeReceipt.kind` (ADR 0019).
 pub const INCOME_KIND_ISSUER_STATEMENT: u8 = 0;
@@ -279,13 +403,28 @@ pub const REDEEM_CANCELLED: u8 = 2;
 // against `8 + INIT_SPACE` in `state/`.
 // ---------------------------------------------------------------------------
 
+// Legacy sizes of the pilot layout, removed as stage 2 of the layout pass
+// ports each instruction.
 pub const VAULT_CONFIG_SIZE: usize = 1_181;
-pub const VAULT_STATE_SIZE: usize = 688;
-pub const GUARANTEE_SIZE: usize = 377;
-pub const CLAIM_FILING_SIZE: usize = 380;
-pub const DEPOSIT_REQUEST_SIZE: usize = 155;
-pub const REDEEM_REQUEST_SIZE: usize = 155;
-pub const INCOME_RECEIPT_SIZE: usize = 143;
+pub const LEGACY_VAULT_STATE_SIZE: usize = 688;
+pub const LEGACY_GUARANTEE_SIZE: usize = 377;
+pub const LEGACY_CLAIM_FILING_SIZE: usize = 380;
+pub const LEGACY_DEPOSIT_REQUEST_SIZE: usize = 155;
+pub const LEGACY_REDEEM_REQUEST_SIZE: usize = 155;
+pub const LEGACY_INCOME_RECEIPT_SIZE: usize = 143;
+
+// The layout pass (ADR 0033 to 0036; R9 as amended by ADR 0036).
+pub const PROTOCOL_CONFIG_SIZE: usize = 544;
+pub const RESERVE_CONFIG_SIZE: usize = 1_256;
+pub const VAULT_STATE_SIZE: usize = 1_120;
+pub const PRODUCT_SIZE: usize = 353;
+pub const AGENCY_BOOK_SIZE: usize = 256;
+pub const GUARANTEE_SIZE: usize = 192;
+pub const CLAIM_FILING_SIZE: usize = 160;
+pub const PENDING_ADJUSTMENT_SIZE: usize = 110;
+pub const DEPOSIT_REQUEST_SIZE: usize = 187;
+pub const REDEEM_REQUEST_SIZE: usize = 187;
+pub const INCOME_RECEIPT_SIZE: usize = 367;
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated.field` ids (spec §9). Append-only. Top-level fields use
@@ -453,53 +592,144 @@ mod tests {
         }
     }
 
+    /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
+    /// deploy. `CONFIG_SEED` and `CLAIM_SEED` are legacy and not listed:
+    /// `"claim"` prefixes `"claims"`, which is why `FILING_SEED` replaces it.
+    const LIVE_SEEDS: [&[u8]; 19] = [
+        PROTOCOL_SEED,
+        SEGMENT_SEED,
+        STATE_SEED,
+        AUTHORITY_SEED,
+        SHARE_MINT_SEED,
+        RESERVE_SEED,
+        PENDING_DEPOSITS_SEED,
+        PENDING_REDEMPTIONS_SEED,
+        CLAIMS_SEED,
+        UNSOLICITED_SEED,
+        DEPOSIT_SEED,
+        REDEEM_SEED,
+        FEE_SEED,
+        INCOME_SEED,
+        PRODUCT_SEED,
+        BOOK_SEED,
+        GUARANTEE_SEED,
+        FILING_SEED,
+        ADJUSTMENT_SEED,
+    ];
+
+    /// Spec §14.7 item 9: across every pair of live, reserved and retired
+    /// seeds (live × live included), no seed equals or prefixes another, so
+    /// two PDA kinds can never derive the same address from different args.
     #[test]
-    fn pilot_seeds_avoid_reserved_prefixes() {
-        let pilot = [
-            CONFIG_SEED,
-            STATE_SEED,
-            AUTHORITY_SEED,
-            SHARE_MINT_SEED,
-            RESERVE_SEED,
-            PENDING_DEPOSITS_SEED,
-            PENDING_REDEMPTIONS_SEED,
-            CLAIMS_SEED,
-            DEPOSIT_SEED,
-            REDEEM_SEED,
-            FEE_SEED,
-            INCOME_SEED,
-            UNSOLICITED_SEED,
-            GUARANTEE_SEED,
-            CLAIM_SEED,
-        ];
-        for seed in pilot {
-            for retired in RETIRED_SEEDS {
+    fn seeds_are_prefix_free() {
+        let all: Vec<&[u8]> = LIVE_SEEDS
+            .iter()
+            .chain(RESERVED_SEED_PREFIXES.iter())
+            .chain(RETIRED_SEEDS.iter())
+            .copied()
+            .collect();
+        assert_eq!(all.len(), 19 + 8 + 4);
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
                 assert!(
-                    !seed.starts_with(retired) && !retired.starts_with(seed),
-                    "{:?} collides with retired {:?}",
-                    std::str::from_utf8(seed),
-                    std::str::from_utf8(retired)
-                );
-            }
-            for reserved in RESERVED_SEED_PREFIXES {
-                assert!(
-                    !seed.starts_with(reserved) && !reserved.starts_with(seed),
-                    "{:?} collides with reserved {:?}",
-                    std::str::from_utf8(seed),
-                    std::str::from_utf8(reserved)
+                    !a.starts_with(b) && !b.starts_with(a),
+                    "{:?} and {:?} collide",
+                    std::str::from_utf8(a),
+                    std::str::from_utf8(b)
                 );
             }
         }
+    }
+
+    /// The seed strings are part of the address of every account: pinned.
+    #[test]
+    fn seed_sets_are_pinned() {
+        let s = |v: &[&[u8]]| -> Vec<String> {
+            v.iter()
+                .map(|x| String::from_utf8(x.to_vec()).unwrap())
+                .collect()
+        };
         assert_eq!(
-            RESERVED_SEED_PREFIXES,
+            s(&LIVE_SEEDS),
             [
-                &b"exit_buffer"[..],
-                b"exit_limit",
-                b"instant_exit",
-                b"adapter_state",
-                b"notice"
+                "protocol",
+                "segment",
+                "state",
+                "authority",
+                "share_mint",
+                "reserve",
+                "pending_deposits",
+                "pending_redemptions",
+                "claims",
+                "unsolicited",
+                "deposit",
+                "redeem",
+                "fee",
+                "income",
+                "product",
+                "book",
+                "guarantee",
+                "filing",
+                "adjustment",
             ]
         );
+        assert_eq!(
+            s(&RESERVED_SEED_PREFIXES),
+            [
+                "exit_buffer",
+                "exit_limit",
+                "instant_exit",
+                "adapter_state",
+                "notice",
+                "extension",
+                "registry_tree",
+                "hot",
+            ]
+        );
+        assert_eq!(s(&RETIRED_SEEDS), ["agency", "payout", "holder", "config"]);
+    }
+
+    /// A negative control for the prefix check: the legacy `"claim"` seed
+    /// would collide with `"claims"` (the reason for `FILING_SEED`).
+    #[test]
+    fn the_legacy_claim_seed_would_collide() {
+        assert!(CLAIMS_SEED.starts_with(CLAIM_SEED));
+        assert!(PENDING_DEPOSITS_SEED.starts_with(b"pending"));
+    }
+
+    #[test]
+    fn layout_pass_bounds_are_consistent() {
+        // ADR 0035: the product's delay floor stays below the program's
+        // cooldown, and the cooldown runs >= 30 days past any proposal
+        // lifetime a product may set (D15).
+        assert!(MIN_COVER_ADJUST_DELAY_SECS < COVER_ADJUST_CLAIM_COOLDOWN_SECS - 30 * 86_400);
+        assert!(MIN_CLOSE_DELAY_SECS <= MAX_CLOSE_DELAY_SECS);
+        assert!(MIN_SETTLE_GRACE_SECS <= MAX_SETTLE_GRACE_SECS);
+        assert_eq!(KNOWN_CATEGORIES & 1, 0, "category 0 is never valid");
+        assert_eq!(
+            KNOWN_CATEGORIES,
+            [
+                CAT_UNPAID_OBLIGATION,
+                CAT_CHARGES,
+                CAT_DAMAGE,
+                CAT_LEGAL_COSTS,
+                CAT_EARLY_TERMINATION,
+                CAT_RECOVERY_COSTS,
+                CAT_OTHER
+            ]
+            .iter()
+            .fold(0u32, |m, c| m | 1 << c)
+        );
+        assert_eq!(
+            KNOWN_RULES,
+            RULE_ACCRUAL_WITHIN_LIABILITY | RULE_REQUIRES_RETURN
+        );
+        assert_eq!(
+            KNOWN_END_BITS,
+            END_RETURNS_ASSET | END_BY_GUARANTOR_NOTICE | END_DEFINED
+        );
+        assert_eq!(MAX_PRODUCTS, 64, "one bit of a u64 product_mask each");
+        assert!(MAX_CONFIG_PARAMS >= 21);
     }
 
     #[test]

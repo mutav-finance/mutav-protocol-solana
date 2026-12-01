@@ -21,7 +21,7 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{field, CONFIG_SEED, MAX_CONFIG_PARAMS, STATE_SEED},
+    constants::{field, CONFIG_SEED, LEGACY_MAX_CONFIG_PARAMS, STATE_SEED},
     coverage::coverage_required,
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges},
@@ -160,7 +160,7 @@ const NEEDS_REFRESH: [u16; 3] = [
 
 pub fn handle_set_config(ctx: Context<SetConfig>, params: Vec<ConfigParam>) -> Result<()> {
     require!(
-        !params.is_empty() && params.len() <= MAX_CONFIG_PARAMS,
+        !params.is_empty() && params.len() <= LEGACY_MAX_CONFIG_PARAMS,
         MutavError::InvalidParameter
     );
     for (i, p) in params.iter().enumerate() {
@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn every_param_maps_to_a_mutable_field() {
         let vs = every_variant();
-        assert!(vs.len() <= MAX_CONFIG_PARAMS);
+        assert!(vs.len() <= LEGACY_MAX_CONFIG_PARAMS);
         for (i, p) in vs.iter().enumerate() {
             let row = CONFIG_FIELDS.iter().find(|r| r.id == p.field()).unwrap();
             assert!(row.mutable, "{}", row.name);

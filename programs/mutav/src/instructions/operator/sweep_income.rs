@@ -47,7 +47,7 @@ pub struct SweepIncome<'info> {
     #[account(
         init,
         payer = payer,
-        space = INCOME_RECEIPT_SIZE,
+        space = LEGACY_INCOME_RECEIPT_SIZE,
         seeds = [INCOME_SEED, config.key().as_ref(), income_ref_hash.as_ref()],
         bump,
     )]

@@ -40,7 +40,7 @@ pub struct ContributeFees<'info> {
     #[account(
         init,
         payer = payer,
-        space = INCOME_RECEIPT_SIZE,
+        space = LEGACY_INCOME_RECEIPT_SIZE,
         seeds = [FEE_SEED, config.key().as_ref(), invoice_ref_hash.as_ref()],
         bump,
     )]

@@ -89,7 +89,7 @@ pub struct Initialize<'info> {
     #[account(
         init,
         payer = payer,
-        space = VAULT_STATE_SIZE,
+        space = LEGACY_VAULT_STATE_SIZE,
         seeds = [STATE_SEED, config.key().as_ref()],
         bump,
     )]

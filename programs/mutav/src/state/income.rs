@@ -5,7 +5,7 @@
 
 use anchor_lang::prelude::*;
 
-use crate::constants::{INCOME_KIND_FEE, INCOME_KIND_ISSUER_STATEMENT, INCOME_RECEIPT_SIZE};
+use crate::constants::{INCOME_KIND_FEE, INCOME_KIND_ISSUER_STATEMENT, LEGACY_INCOME_RECEIPT_SIZE};
 
 /// Seeds: `["income", config, ref_hash]` for issuer statements and
 /// `["fee", config, ref_hash]` for guarantee fees (separate prefixes, so an
@@ -34,7 +34,7 @@ pub struct IncomeReceipt {
     pub _reserved: [u8; 64],
 }
 
-const _: () = assert!(8 + IncomeReceipt::INIT_SPACE == INCOME_RECEIPT_SIZE);
+const _: () = assert!(8 + IncomeReceipt::INIT_SPACE == LEGACY_INCOME_RECEIPT_SIZE);
 
 impl IncomeReceipt {
     /// Version guard (spec §14.2 R1b): a kind this binary writes.

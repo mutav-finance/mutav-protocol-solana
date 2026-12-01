@@ -7,7 +7,7 @@
 //! `RedeemRequestV2` (the ADR 0010 partial-fill carve) is at the end.
 
 use anchor_lang::{prelude::*, AccountDeserialize, Discriminator};
-use mutav::{constants::VAULT_STATE_SIZE, state::VaultState};
+use mutav::{constants::LEGACY_VAULT_STATE_SIZE, state::VaultState};
 use mutav_tests::helpers::*;
 
 use super::{pattern, ser, span, spans, state_bools, v1::*, zeroed, Sentinel};
@@ -100,7 +100,10 @@ fn v2(account: &[u8]) -> VaultStateV2 {
 fn carve_sizes_are_pinned() {
     assert_eq!(ser(&InstantExitState::default()).len(), 88);
     assert_eq!(ser(&zeroed::<VaultStateV2>()._reserved).len(), V2_PAD);
-    assert_eq!(8 + ser(&zeroed::<VaultStateV2>()).len(), VAULT_STATE_SIZE);
+    assert_eq!(
+        8 + ser(&zeroed::<VaultStateV2>()).len(),
+        LEGACY_VAULT_STATE_SIZE
+    );
     // The carve starts where v1 `_reserved` starts.
     let (_, reserved_at, reserved_len) = *VAULT_STATE_V1.last().unwrap();
     assert_eq!(reserved_len, V1_PAD);
@@ -126,7 +129,7 @@ fn v2_keeps_every_v1_offset() {
 #[test]
 fn v1_bytes_read_as_v2_with_zero_carve() {
     // A v1 account: every v1 field set, padding zero (as the pilot writes).
-    let mut bytes = pattern(VAULT_STATE_SIZE - 8, &state_bools());
+    let mut bytes = pattern(LEGACY_VAULT_STATE_SIZE - 8, &state_bools());
     let (at, len) = (VAULT_STATE_V1.last().unwrap().1, V1_PAD);
     bytes[at..at + len].fill(0);
     let v1 = VaultStateV1::deserialize(&mut bytes.as_slice()).unwrap();
@@ -244,7 +247,7 @@ fn redeem_carve_starts_where_v1_padding_starts() {
     assert_eq!(len, 48);
     assert_eq!(
         8 + ser(&zeroed::<RedeemRequestV2>()).len(),
-        mutav::constants::REDEEM_REQUEST_SIZE
+        mutav::constants::LEGACY_REDEEM_REQUEST_SIZE
     );
     assert_eq!(
         span::<RedeemRequestV2>(|x| x.assets_claimed = Sentinel::sentinel()),

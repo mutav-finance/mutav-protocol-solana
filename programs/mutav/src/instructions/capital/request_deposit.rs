@@ -39,7 +39,7 @@ pub struct RequestDeposit<'info> {
     #[account(
         init,
         payer = owner,
-        space = DEPOSIT_REQUEST_SIZE,
+        space = LEGACY_DEPOSIT_REQUEST_SIZE,
         seeds = [DEPOSIT_SEED, config.key().as_ref(), state.next_deposit_seq.to_le_bytes().as_ref()],
         bump,
     )]

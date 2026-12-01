@@ -63,7 +63,7 @@ fn initialize_creates_the_reserve() {
     // VaultState: empty.
     let acc = f.svm.get_account(&p.state).unwrap();
     assert_eq!(acc.owner, mutav::ID);
-    assert_eq!(acc.data.len(), VAULT_STATE_SIZE);
+    assert_eq!(acc.data.len(), LEGACY_VAULT_STATE_SIZE);
     let s = f.state();
     assert_eq!(s.version, PROGRAM_LAYOUT_VERSION);
     assert_eq!(s.mode, MODE_NORMAL);

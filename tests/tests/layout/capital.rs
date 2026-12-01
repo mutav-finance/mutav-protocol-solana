@@ -12,18 +12,21 @@ use crate::{book::v1_round_trip, ser, v1::*, zeroed};
 
 #[test]
 fn capital_sizes_are_pinned() {
-    assert_eq!(8 + DepositRequest::INIT_SPACE, DEPOSIT_REQUEST_SIZE);
-    assert_eq!(8 + RedeemRequest::INIT_SPACE, REDEEM_REQUEST_SIZE);
-    assert_eq!((DEPOSIT_REQUEST_SIZE, REDEEM_REQUEST_SIZE), (155, 155));
-    assert_eq!(8 + DEPOSIT_REQUEST_V1_LEN, DEPOSIT_REQUEST_SIZE);
-    assert_eq!(8 + REDEEM_REQUEST_V1_LEN, REDEEM_REQUEST_SIZE);
+    assert_eq!(8 + DepositRequest::INIT_SPACE, LEGACY_DEPOSIT_REQUEST_SIZE);
+    assert_eq!(8 + RedeemRequest::INIT_SPACE, LEGACY_REDEEM_REQUEST_SIZE);
+    assert_eq!(
+        (LEGACY_DEPOSIT_REQUEST_SIZE, LEGACY_REDEEM_REQUEST_SIZE),
+        (155, 155)
+    );
+    assert_eq!(8 + DEPOSIT_REQUEST_V1_LEN, LEGACY_DEPOSIT_REQUEST_SIZE);
+    assert_eq!(8 + REDEEM_REQUEST_V1_LEN, LEGACY_REDEEM_REQUEST_SIZE);
     assert_eq!(
         8 + ser(&zeroed::<DepositRequest>()).len(),
-        DEPOSIT_REQUEST_SIZE
+        LEGACY_DEPOSIT_REQUEST_SIZE
     );
     assert_eq!(
         8 + ser(&zeroed::<RedeemRequest>()).len(),
-        REDEEM_REQUEST_SIZE
+        LEGACY_REDEEM_REQUEST_SIZE
     );
 }
 
@@ -49,8 +52,8 @@ fn capital_offsets_match_v1() {
 
 #[test]
 fn capital_v1_bytes_decode_under_the_current_structs() {
-    v1_round_trip::<DepositRequestV1, DepositRequest>(DEPOSIT_REQUEST_SIZE);
-    v1_round_trip::<RedeemRequestV1, RedeemRequest>(REDEEM_REQUEST_SIZE);
+    v1_round_trip::<DepositRequestV1, DepositRequest>(LEGACY_DEPOSIT_REQUEST_SIZE);
+    v1_round_trip::<RedeemRequestV1, RedeemRequest>(LEGACY_REDEEM_REQUEST_SIZE);
 }
 
 #[test]

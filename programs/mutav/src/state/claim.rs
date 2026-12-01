@@ -6,7 +6,7 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    CLAIM_FILED, CLAIM_FILING_SIZE, CLAIM_PAID, CLAIM_SETTLED, LEG_DEFAULT, LEG_EXIT,
+    CLAIM_FILED, CLAIM_PAID, CLAIM_SETTLED, LEGACY_CLAIM_FILING_SIZE, LEG_DEFAULT, LEG_EXIT,
     PROGRAM_LAYOUT_VERSION,
 };
 
@@ -58,7 +58,7 @@ pub struct ClaimFiling {
     pub _reserved: [u8; 190],
 }
 
-const _: () = assert!(8 + ClaimFiling::INIT_SPACE == CLAIM_FILING_SIZE);
+const _: () = assert!(8 + ClaimFiling::INIT_SPACE == LEGACY_CLAIM_FILING_SIZE);
 
 impl ClaimFiling {
     /// Version guard (spec §14.2 R1b): known version, leg and status.

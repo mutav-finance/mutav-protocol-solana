@@ -29,10 +29,10 @@ pub fn v1_round_trip<
 
 #[test]
 fn guarantee_layout_is_frozen() {
-    assert_eq!(8 + Guarantee::INIT_SPACE, GUARANTEE_SIZE);
-    assert_eq!(GUARANTEE_SIZE, 377);
-    assert_eq!(8 + GUARANTEE_V1_LEN, GUARANTEE_SIZE);
-    assert_eq!(8 + ser(&zeroed::<Guarantee>()).len(), GUARANTEE_SIZE);
+    assert_eq!(8 + Guarantee::INIT_SPACE, LEGACY_GUARANTEE_SIZE);
+    assert_eq!(LEGACY_GUARANTEE_SIZE, 377);
+    assert_eq!(8 + GUARANTEE_V1_LEN, LEGACY_GUARANTEE_SIZE);
+    assert_eq!(8 + ser(&zeroed::<Guarantee>()).len(), LEGACY_GUARANTEE_SIZE);
     assert_eq!(guarantee_fields!(GuaranteeV1), GUARANTEE_V1.to_vec());
     // The ADR 0032 fields carved from the front of `_reserved`, in order:
     // live v1 guarantees read `0` (no adjustment, none pending).
@@ -49,7 +49,7 @@ fn guarantee_layout_is_frozen() {
         .iter()
         .fold(GUARANTEE_V1.to_vec(), |t, &(n, len)| carved(&t, n, len))
     );
-    v1_round_trip::<GuaranteeV1, Guarantee>(GUARANTEE_SIZE);
+    v1_round_trip::<GuaranteeV1, Guarantee>(LEGACY_GUARANTEE_SIZE);
     let mut v1_bytes = Guarantee::DISCRIMINATOR.to_vec();
     v1_bytes.extend(ser(&zeroed::<GuaranteeV1>()));
     let x = Guarantee::try_deserialize(&mut v1_bytes.as_slice()).unwrap();
@@ -74,10 +74,13 @@ fn guarantee_layout_is_frozen() {
 
 #[test]
 fn claim_filing_layout_is_frozen() {
-    assert_eq!(8 + ClaimFiling::INIT_SPACE, CLAIM_FILING_SIZE);
-    assert_eq!(CLAIM_FILING_SIZE, 380);
-    assert_eq!(8 + CLAIM_FILING_V1_LEN, CLAIM_FILING_SIZE);
-    assert_eq!(8 + ser(&zeroed::<ClaimFiling>()).len(), CLAIM_FILING_SIZE);
+    assert_eq!(8 + ClaimFiling::INIT_SPACE, LEGACY_CLAIM_FILING_SIZE);
+    assert_eq!(LEGACY_CLAIM_FILING_SIZE, 380);
+    assert_eq!(8 + CLAIM_FILING_V1_LEN, LEGACY_CLAIM_FILING_SIZE);
+    assert_eq!(
+        8 + ser(&zeroed::<ClaimFiling>()).len(),
+        LEGACY_CLAIM_FILING_SIZE
+    );
     assert_eq!(
         claim_filing_fields!(ClaimFilingV1),
         CLAIM_FILING_V1.to_vec()
@@ -91,7 +94,7 @@ fn claim_filing_layout_is_frozen() {
     current.push(("revision", at, 2));
     current.push(("_reserved", at + 2, n - 2));
     assert_eq!(claim_filing_current_fields!(ClaimFiling), current);
-    v1_round_trip::<ClaimFilingV1, ClaimFiling>(CLAIM_FILING_SIZE);
+    v1_round_trip::<ClaimFilingV1, ClaimFiling>(LEGACY_CLAIM_FILING_SIZE);
     let mut v1_bytes = ClaimFiling::DISCRIMINATOR.to_vec();
     v1_bytes.extend(ser(&zeroed::<ClaimFilingV1>()));
     let x = ClaimFiling::try_deserialize(&mut v1_bytes.as_slice()).unwrap();
@@ -104,12 +107,12 @@ fn claim_filing_layout_is_frozen() {
 
 #[test]
 fn income_receipt_layout_is_frozen() {
-    assert_eq!(8 + IncomeReceipt::INIT_SPACE, INCOME_RECEIPT_SIZE);
-    assert_eq!(INCOME_RECEIPT_SIZE, 143);
-    assert_eq!(8 + INCOME_RECEIPT_V1_LEN, INCOME_RECEIPT_SIZE);
+    assert_eq!(8 + IncomeReceipt::INIT_SPACE, LEGACY_INCOME_RECEIPT_SIZE);
+    assert_eq!(LEGACY_INCOME_RECEIPT_SIZE, 143);
+    assert_eq!(8 + INCOME_RECEIPT_V1_LEN, LEGACY_INCOME_RECEIPT_SIZE);
     assert_eq!(
         8 + ser(&zeroed::<IncomeReceipt>()).len(),
-        INCOME_RECEIPT_SIZE
+        LEGACY_INCOME_RECEIPT_SIZE
     );
     assert_eq!(
         income_receipt_fields!(IncomeReceiptV1),
@@ -119,7 +122,7 @@ fn income_receipt_layout_is_frozen() {
         income_receipt_fields!(IncomeReceipt),
         INCOME_RECEIPT_V1.to_vec()
     );
-    v1_round_trip::<IncomeReceiptV1, IncomeReceipt>(INCOME_RECEIPT_SIZE);
+    v1_round_trip::<IncomeReceiptV1, IncomeReceipt>(LEGACY_INCOME_RECEIPT_SIZE);
     // sha256("account:IncomeReceipt")[..8], computed independently.
     assert_eq!(
         IncomeReceipt::DISCRIMINATOR,

@@ -3,7 +3,8 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    CLAIM_WINDOW_DAYS, MODE_NORMAL, MODE_UNDER_COVERED, PROGRAM_LAYOUT_VERSION, VAULT_STATE_SIZE,
+    CLAIM_WINDOW_DAYS, LEGACY_VAULT_STATE_SIZE, MODE_NORMAL, MODE_UNDER_COVERED,
+    PROGRAM_LAYOUT_VERSION,
 };
 
 /// Seeds: `["state", config]`. Written by every state-changing instruction;
@@ -69,7 +70,7 @@ pub struct VaultState {
     pub _reserved: [u8; 224],
 }
 
-const _: () = assert!(8 + VaultState::INIT_SPACE == VAULT_STATE_SIZE);
+const _: () = assert!(8 + VaultState::INIT_SPACE == LEGACY_VAULT_STATE_SIZE);
 
 impl VaultState {
     /// Version guard (spec §14.2 R1b): a layout version this binary

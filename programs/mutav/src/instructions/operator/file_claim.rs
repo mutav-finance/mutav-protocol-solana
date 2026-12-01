@@ -41,7 +41,7 @@ pub struct FileClaim<'info> {
     #[account(
         init,
         payer = payer,
-        space = CLAIM_FILING_SIZE,
+        space = LEGACY_CLAIM_FILING_SIZE,
         seeds = [CLAIM_SEED, guarantee.key().as_ref(), notice_ref_hash.as_ref()],
         bump,
     )]

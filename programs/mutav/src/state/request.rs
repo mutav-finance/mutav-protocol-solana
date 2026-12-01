@@ -7,8 +7,9 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    DEPOSIT_CANCELLED, DEPOSIT_FULFILLED, DEPOSIT_PENDING, DEPOSIT_REQUEST_SIZE,
-    PROGRAM_LAYOUT_VERSION, REDEEM_CANCELLED, REDEEM_FILLED, REDEEM_PENDING, REDEEM_REQUEST_SIZE,
+    DEPOSIT_CANCELLED, DEPOSIT_FULFILLED, DEPOSIT_PENDING, LEGACY_DEPOSIT_REQUEST_SIZE,
+    LEGACY_REDEEM_REQUEST_SIZE, PROGRAM_LAYOUT_VERSION, REDEEM_CANCELLED, REDEEM_FILLED,
+    REDEEM_PENDING,
 };
 
 /// Seeds: `["deposit", config, seq]` (`seq` as `u64` little-endian). Rent is
@@ -42,7 +43,7 @@ pub struct DepositRequest {
     pub _reserved: [u8; 56],
 }
 
-const _: () = assert!(8 + DepositRequest::INIT_SPACE == DEPOSIT_REQUEST_SIZE);
+const _: () = assert!(8 + DepositRequest::INIT_SPACE == LEGACY_DEPOSIT_REQUEST_SIZE);
 
 impl DepositRequest {
     /// Version guard (spec §14.2 R1b): known version and status.
@@ -93,7 +94,7 @@ pub struct RedeemRequest {
     pub _reserved: [u8; 48],
 }
 
-const _: () = assert!(8 + RedeemRequest::INIT_SPACE == REDEEM_REQUEST_SIZE);
+const _: () = assert!(8 + RedeemRequest::INIT_SPACE == LEGACY_REDEEM_REQUEST_SIZE);
 
 impl RedeemRequest {
     /// Version guard (spec §14.2 R1b): known version and status.

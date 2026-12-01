@@ -3,7 +3,7 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_SIZE, LEG_DEFAULT, LEG_EXIT},
+    constants::{GUARANTEE_ACTIVE, GUARANTEE_CLOSED, LEGACY_GUARANTEE_SIZE, LEG_DEFAULT, LEG_EXIT},
     errors::MutavError,
 };
 
@@ -71,7 +71,7 @@ pub struct Guarantee {
     pub _reserved: [u8; 131],
 }
 
-const _: () = assert!(8 + Guarantee::INIT_SPACE == GUARANTEE_SIZE);
+const _: () = assert!(8 + Guarantee::INIT_SPACE == LEGACY_GUARANTEE_SIZE);
 
 impl Guarantee {
     /// Version guard (spec §14.2 R1b): a known layout version and status.
