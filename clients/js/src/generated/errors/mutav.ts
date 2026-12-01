@@ -108,13 +108,37 @@ export const MUTAV_ERROR__RESERVE_UNDERWATER = 0x179c; // 6044
 export const MUTAV_ERROR__NO_SHARES_OUTSTANDING = 0x179d; // 6045
 /** ClaimRevisionMismatch: The claim filing changed since the approval was proposed */
 export const MUTAV_ERROR__CLAIM_REVISION_MISMATCH = 0x179e; // 6046
+/** CoverAdjustmentOff: Cover adjustments are off */
+export const MUTAV_ERROR__COVER_ADJUSTMENT_OFF = 0x179f; // 6047
+/** CoverAdjustTooSoon: Outside the guarantee's cover anniversary window, or already adjusted in it */
+export const MUTAV_ERROR__COVER_ADJUST_TOO_SOON = 0x17a0; // 6048
+/** CoverAdjustmentOutOfBounds: New cover is below the current cover or above the adjustment cap */
+export const MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS = 0x17a1; // 6049
+/** AdjustmentPending: A cover adjustment is already pending on this guarantee */
+export const MUTAV_ERROR__ADJUSTMENT_PENDING = 0x17a2; // 6050
+/** AdjustmentNotReady: No pending cover adjustment, or its delay has not passed */
+export const MUTAV_ERROR__ADJUSTMENT_NOT_READY = 0x17a3; // 6051
+/** CoverAdjustmentCapExpired: The cover adjustment cap is undated or its date has passed */
+export const MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED = 0x17a4; // 6052
+/** AdjustmentExpired: The pending cover adjustment is older than its 30-day lifetime; cancel it */
+export const MUTAV_ERROR__ADJUSTMENT_EXPIRED = 0x17a5; // 6053
+/** ClaimNeedsApproval: A claim filed soon after a cover adjustment needs the protocol admin's approval */
+export const MUTAV_ERROR__CLAIM_NEEDS_APPROVAL = 0x17a6; // 6054
 
 export type MutavError =
+  | typeof MUTAV_ERROR__ADJUSTMENT_EXPIRED
+  | typeof MUTAV_ERROR__ADJUSTMENT_NOT_READY
+  | typeof MUTAV_ERROR__ADJUSTMENT_PENDING
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
+  | typeof MUTAV_ERROR__CLAIM_NEEDS_APPROVAL
   | typeof MUTAV_ERROR__CLAIM_NOT_FILED
   | typeof MUTAV_ERROR__CLAIM_NOT_PAID
   | typeof MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED
   | typeof MUTAV_ERROR__CLAIM_REVISION_MISMATCH
+  | typeof MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED
+  | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OFF
+  | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS
+  | typeof MUTAV_ERROR__COVER_ADJUST_TOO_SOON
   | typeof MUTAV_ERROR__DUPLICATE_PARAM
   | typeof MUTAV_ERROR__EXCEEDS_REMAINING_COVER
   | typeof MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH
@@ -161,11 +185,19 @@ export type MutavError =
 let mutavErrorMessages: Record<MutavError, string> | undefined;
 if (process.env["NODE_ENV"] !== "production") {
   mutavErrorMessages = {
+    [MUTAV_ERROR__ADJUSTMENT_EXPIRED]: `The pending cover adjustment is older than its 30-day lifetime; cancel it`,
+    [MUTAV_ERROR__ADJUSTMENT_NOT_READY]: `No pending cover adjustment, or its delay has not passed`,
+    [MUTAV_ERROR__ADJUSTMENT_PENDING]: `A cover adjustment is already pending on this guarantee`,
     [MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED]: `Above the per-call claim cap without a matching approval`,
+    [MUTAV_ERROR__CLAIM_NEEDS_APPROVAL]: `A claim filed soon after a cover adjustment needs the protocol admin's approval`,
     [MUTAV_ERROR__CLAIM_NOT_FILED]: `Claim has not been filed`,
     [MUTAV_ERROR__CLAIM_NOT_PAID]: `Claim has not been paid`,
     [MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED]: `Per-period claim payment cap exceeded`,
     [MUTAV_ERROR__CLAIM_REVISION_MISMATCH]: `The claim filing changed since the approval was proposed`,
+    [MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED]: `The cover adjustment cap is undated or its date has passed`,
+    [MUTAV_ERROR__COVER_ADJUSTMENT_OFF]: `Cover adjustments are off`,
+    [MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS]: `New cover is below the current cover or above the adjustment cap`,
+    [MUTAV_ERROR__COVER_ADJUST_TOO_SOON]: `Outside the guarantee's cover anniversary window, or already adjusted in it`,
     [MUTAV_ERROR__DUPLICATE_PARAM]: `A config parameter appears more than once`,
     [MUTAV_ERROR__EXCEEDS_REMAINING_COVER]: `Amount exceeds the remaining cover`,
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,

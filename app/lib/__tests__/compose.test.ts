@@ -179,6 +179,33 @@ describe("compose", () => {
     await expect(composeInstructions({ kind: "set_config", caps: { minRequest: r.config.caps.maxRequest + 1n } }, WALLET, { reserve: r })).rejects.toThrow(/min_request/);
   });
 
+  it("set_config refuses a locked cap from the request: no param 113 (A-R3-10)", async () => {
+    const r = await reserve();
+    for (const caps of [{ maxCoverAdjustBps: 450 }, { stressBuffer: 1n }, { maxQueueWaitSecs: 1n }, { maxReinstateAge: 1n }]) {
+      await expect(composeInstructions({ kind: "set_config", feeTakeBps: 1_500, caps } as never, WALLET, { reserve: r })).rejects.toThrow(/not editable from the app/);
+    }
+    const [ix] = await composeInstructions({ kind: "set_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
+    expect(getSetConfigInstructionDataDecoder().decode(ix!.data!).params.map((p) => p.__kind)).toEqual(["MaxTvl"]);
+  });
+
+  it("cancel_cover_adjustment: the operator, the pauser or a guardian signs it directly (NEW-R3-6)", async () => {
+    const { findGuaranteePda, getCancelCoverAdjustmentInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const pauser = TREASURY;
+    const none = address("11111111111111111111111111111111");
+    r.config = { ...r.config, operator: PAYMENTS, pauser, guardians: [none, none, none] } as never;
+    const id = "07".repeat(32);
+    const [ix] = await composeInstructions({ kind: "cancel_cover_adjustment", id }, pauser, { reserve: r });
+    expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.CancelCoverAdjustment);
+    expect(Uint8Array.from(getCancelCoverAdjustmentInstructionDataDecoder().decode(ix!.data!).id)).toEqual(new Uint8Array(32).fill(7));
+    const [g] = await findGuaranteePda({ config: address(r.addresses.config), id: new Uint8Array(32).fill(7) });
+    const acc = describeInstructions([ix!])[0]!.accounts;
+    expect(acc.filter((a) => a.signer).map((a) => a.address)).toEqual([pauser]);
+    expect(acc.find((a) => a.address === g)?.writable).toBe(true);
+    await expect(composeInstructions({ kind: "cancel_cover_adjustment", id }, WALLET, { reserve: r })).rejects.toThrow(/operator, the pauser or a guardian/);
+    await expect(composeInstructions({ kind: "cancel_cover_adjustment", id: "07" }, pauser, { reserve: r })).rejects.toThrow(/32 bytes/);
+  });
+
   it("set_config shows approvers exactly which fields differ from on-chain", async () => {
     const r = await reserve();
     const ixs = await composeInstructions({ kind: "set_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });

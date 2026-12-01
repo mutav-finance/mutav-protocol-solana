@@ -149,6 +149,12 @@ export type VaultConfig = {
   /** Bumped to invalidate every attestation issued before. */
   attesterEpoch: number;
   /**
+   * Until when `caps.max_cover_adjust_bps` may be used (unix seconds;
+   * ADR 0032 decision C). `0` = undated, so adjustments are off. Carved
+   * from the front of `_reserved`.
+   */
+  maxCoverAdjustUntil: bigint;
+  /**
    * Zeroed. Never read or written by logic. Holds the planned carves
    * (phase-2 exit parameters, the ADR 0012 config fields) without a
    * migration (spec §14.2, ADR 0019).
@@ -239,6 +245,12 @@ export type VaultConfigArgs = {
   /** Bumped to invalidate every attestation issued before. */
   attesterEpoch: number;
   /**
+   * Until when `caps.max_cover_adjust_bps` may be used (unix seconds;
+   * ADR 0032 decision C). `0` = undated, so adjustments are off. Carved
+   * from the front of `_reserved`.
+   */
+  maxCoverAdjustUntil: number | bigint;
+  /**
    * Zeroed. Never read or written by logic. Holds the planned carves
    * (phase-2 exit parameters, the ADR 0012 config fields) without a
    * migration (spec §14.2, ADR 0019).
@@ -284,7 +296,8 @@ export function getVaultConfigEncoder(): FixedSizeEncoder<VaultConfigArgs> {
       ["attestationProgram", getAddressEncoder()],
       ["requiredAttestationType", fixEncoderSize(getBytesEncoder(), 32)],
       ["attesterEpoch", getU32Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 411)],
+      ["maxCoverAdjustUntil", getI64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 403)],
     ]),
     (value) => ({ ...value, discriminator: VAULT_CONFIG_DISCRIMINATOR }),
   );
@@ -327,7 +340,8 @@ export function getVaultConfigDecoder(): FixedSizeDecoder<VaultConfig> {
     ["attestationProgram", getAddressDecoder()],
     ["requiredAttestationType", fixDecoderSize(getBytesDecoder(), 32)],
     ["attesterEpoch", getU32Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 411)],
+    ["maxCoverAdjustUntil", getI64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 403)],
   ]);
 }
 

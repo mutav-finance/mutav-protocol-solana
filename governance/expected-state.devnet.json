@@ -46,6 +46,7 @@
     "paused": false,
     "coverageRatioBps": 2500,
     "feeTakeBps": 2000,
+    "maxCoverAdjustUntil": "0",
     "caps": {
       "maxTvl": "1000000000000",
       "maxCoverPerGuarantee": "120000000000",
@@ -56,12 +57,14 @@
       "maxNavMoveBps": 10000,
       "stressBuffer": "19000000000",
       "maxQueueWaitSecs": "0",
-      "maxReinstateAge": "0"
+      "maxReinstateAge": "0",
+      "maxCoverAdjustBps": 0
     }
   },
   "reserve": {
     "tokenAccount": "FWvkQzQXxUjUSy89iJFveZfdnNpp2g43b8MHUdr1vCKa",
     "outflowAlertThreshold": "1000000000",
     "outflowWindowSecs": 25200
-  }
+  },
+  "pendingAdjustments": { "alertCount": 3, "windowSecs": 86400 }
 }

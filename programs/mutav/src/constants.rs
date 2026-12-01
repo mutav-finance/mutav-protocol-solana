@@ -99,8 +99,50 @@ pub const MAX_COVERAGE_RATIO_BPS: u16 = 10_000;
 /// any other mint, so every cap keeps its meaning in R$.
 pub const RESERVE_DECIMALS: u8 = 6;
 
+/// Highest `caps.max_cover_adjust_bps` (ADR 0032): a typo guard above the
+/// 2021 IGP-M peak (about 37%).
+pub const MAX_COVER_ADJUST_BPS: u16 = 5_000;
+
+/// The period of a guarantee's cover anniversaries, counted from its first
+/// adjustment: a lease index clause runs at most yearly (Lei 10.192/2001
+/// art. 2 §1; ADR 0032).
+pub const COVER_ADJUST_INTERVAL_SECS: i64 = 365 * 86_400;
+
+/// How long after each anniversary an adjustment may be made (ADR 0032). It
+/// also absorbs the leap-day drift of a 365-day period (one day in four years).
+pub const COVER_ADJUST_WINDOW_SECS: i64 = 30 * 86_400;
+
+/// How long a proposed cover adjustment waits before anyone may finalize it
+/// (ADR 0032 decision A): the time for the pauser or a guardian to veto it.
+pub const COVER_ADJUST_DELAY_SECS: i64 = 48 * 3_600;
+
+// A finalize after the delay still lands inside the proposal's window, and
+// windows never overlap.
+const _: () = assert!(
+    COVER_ADJUST_DELAY_SECS < COVER_ADJUST_WINDOW_SECS
+        && COVER_ADJUST_WINDOW_SECS <= COVER_ADJUST_INTERVAL_SECS
+);
+
+/// How long after a cover adjustment's proposal (`cover_adjusted_at`) a claim
+/// filing needs the protocol admin's exact approval before `pay_claim` pays
+/// it, whatever its amount (ADR 0032, audit #3 NEW-R1-1). A finalize lands
+/// at most `COVER_ADJUST_WINDOW_SECS` after the proposal, so this runs at
+/// least 30 days past any finalize.
+pub const COVER_ADJUST_CLAIM_COOLDOWN_SECS: i64 = 60 * 86_400;
+
+const _: () = assert!(COVER_ADJUST_CLAIM_COOLDOWN_SECS >= COVER_ADJUST_WINDOW_SECS + 30 * 86_400);
+
+/// The furthest ahead the protocol admin may date the cover adjustment cap
+/// (`max_cover_adjust_until`, ADR 0032 decision C): an index older than this
+/// must be posted again. Never lower it without first migrating
+/// `max_cover_adjust_until`: `validate_config` checks the stored date on every
+/// `set_config`, so a stored date beyond a lowered bound would refuse every
+/// unrelated change until it fits (audit #3 L-R1-5).
+pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
+
 /// Most `ConfigParam`s one `set_config` call may carry (ADR 0026). There are
-/// fewer settable fields than this, and duplicates are refused.
+/// at most as many settable fields as this (16 today), and duplicates are
+/// refused.
 pub const MAX_CONFIG_PARAMS: usize = 16;
 
 /// How long a proposed role or admin key may be accepted, from the proposal
@@ -290,6 +332,11 @@ pub mod field {
     pub const CAPS_STRESS_BUFFER: u16 = 110;
     pub const CAPS_MAX_QUEUE_WAIT_SECS: u16 = 111;
     pub const CAPS_MAX_REINSTATE_AGE: u16 = 112;
+    /// ADR 0032 carve.
+    pub const CAPS_MAX_COVER_ADJUST_BPS: u16 = 113;
+    /// ADR 0032 decision C. A `VaultConfig` field, not in `Caps`; the id
+    /// follows 113 so the two cover-adjustment fields sit together.
+    pub const MAX_COVER_ADJUST_UNTIL: u16 = 114;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -375,6 +422,11 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::CAPS_STRESS_BUFFER, "caps.stress_buffer"),
     f(field::CAPS_MAX_QUEUE_WAIT_SECS, "caps.max_queue_wait_secs"),
     f(field::CAPS_MAX_REINSTATE_AGE, "caps.max_reinstate_age"),
+    f(
+        field::CAPS_MAX_COVER_ADJUST_BPS,
+        "caps.max_cover_adjust_bps",
+    ),
+    f(field::MAX_COVER_ADJUST_UNTIL, "max_cover_adjust_until"),
 ];
 
 #[cfg(test)]

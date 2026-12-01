@@ -84,6 +84,23 @@ describe('compareIdl', () => {
     expect(compareIdl(base(), next)).toEqual([]);
   });
 
+  test('a bool or enum carve is refused (rule R3), also nested', () => {
+    const carve = (type: unknown, types: unknown[] = []) => {
+      const next = base();
+      next.types.push(...(types as never[]));
+      typeOf(next, 'VaultState').splice(4, 1, { name: 'flag', type }, { name: '_reserved', type: { array: ['u8', 255] } });
+      return compareIdl(base(), next).join('\n');
+    };
+    expect(carve('bool')).toContain('VaultState.flag: carved as "bool"; rule R3');
+    expect(carve({ defined: { name: 'Mode' } }, [{ name: 'Mode', type: { kind: 'enum', variants: [{ name: 'A' }, { name: 'B' }] } }])).toContain('rule R3');
+    // An option has no fixed size: the size check already throws on it.
+    expect(() => carve({ option: 'u8' })).toThrow('no fixed size');
+    expect(carve({ array: ['bool', 1] })).toContain('rule R3');
+    expect(carve({ defined: { name: 'Inner' } }, [struct('Inner', [['on', 'bool']])])).toContain('rule R3');
+    expect(carve('u8')).toBe('');
+    expect(carve({ defined: { name: 'Inner' } }, [struct('Inner', [['x', 'u8']])])).toBe('');
+  });
+
   test('a carve that changes the size is refused', () => {
     const next = base();
     typeOf(next, 'VaultState').splice(4, 1, { name: 'buffer', type: 'u64' }, { name: '_reserved', type: { array: ['u8', 256] } });

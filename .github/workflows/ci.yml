@@ -76,6 +76,13 @@ jobs:
       - name: cargo test (LiteSVM)
         run: cargo test -p mutav-tests
 
+      # The adjust_cover model on a second fixed seed: every required
+      # outcome must be reached on both.
+      - name: cargo test (adjust_cover model, seed 2)
+        run: cargo test -p mutav-tests --test adjust_cover_props
+        env:
+          MUTAV_MODEL_SEED: "11"
+
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"

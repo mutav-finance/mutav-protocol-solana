@@ -31,6 +31,8 @@ export type ExpectedCaps = {
   stressBuffer: bigint;
   maxQueueWaitSecs: bigint;
   maxReinstateAge: bigint;
+  /** Field 113 (ADR 0032): `0` = cover adjustments off; any change alerts. */
+  maxCoverAdjustBps: number;
 };
 
 export type ExpectedState = {
@@ -49,10 +51,20 @@ export type ExpectedState = {
     paused: boolean;
     coverageRatioBps: number;
     feeTakeBps: number;
+    /** Field 114 (ADR 0032): the cover adjustment cap's date; `0` = off. Any change alerts. */
+    maxCoverAdjustUntil: bigint;
     caps: ExpectedCaps;
   };
   reserve: { tokenAccount: Address; outflowAlertThreshold: bigint; outflowWindowSecs: number };
+  /**
+   * Pending cover adjustments (ADR 0032, audit #3 NEW-R3-6): each one is HIGH;
+   * more than `alertCount` proposed within `windowSecs`, or more than
+   * `alertCount` at the full cap, is CRITICAL. Optional; defaults 3 in 24 h.
+   */
+  pendingAdjustments: { alertCount: number; windowSecs: number };
 };
+
+export const DEFAULT_PENDING_ADJUSTMENTS = { alertCount: 3, windowSecs: 86_400 };
 
 type Json = Record<string, unknown>;
 
@@ -134,6 +146,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       paused: bool(c.paused, 'config.paused'),
       coverageRatioBps: int(c.coverageRatioBps, 'config.coverageRatioBps', 0xffff),
       feeTakeBps: int(c.feeTakeBps, 'config.feeTakeBps', 0xffff),
+      maxCoverAdjustUntil: u64(c.maxCoverAdjustUntil, 'config.maxCoverAdjustUntil'),
       caps: {
         maxTvl: u64(caps.maxTvl, 'config.caps.maxTvl'),
         maxCoverPerGuarantee: u64(caps.maxCoverPerGuarantee, 'config.caps.maxCoverPerGuarantee'),
@@ -145,6 +158,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
         stressBuffer: u64(caps.stressBuffer, 'config.caps.stressBuffer'),
         maxQueueWaitSecs: u64(caps.maxQueueWaitSecs, 'config.caps.maxQueueWaitSecs'),
         maxReinstateAge: u64(caps.maxReinstateAge, 'config.caps.maxReinstateAge'),
+        maxCoverAdjustBps: int(caps.maxCoverAdjustBps, 'config.caps.maxCoverAdjustBps', 0xffff),
       },
     },
     reserve: {
@@ -152,6 +166,16 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       outflowAlertThreshold: u64(res.outflowAlertThreshold, 'reserve.outflowAlertThreshold'),
       outflowWindowSecs: int(res.outflowWindowSecs, 'reserve.outflowWindowSecs'),
     },
+    pendingAdjustments: pendingAdjustments(r.pendingAdjustments),
+  };
+}
+
+function pendingAdjustments(v: unknown): ExpectedState['pendingAdjustments'] {
+  if (v === undefined) return { ...DEFAULT_PENDING_ADJUSTMENTS };
+  const p = obj(v, 'pendingAdjustments');
+  return {
+    alertCount: int(p.alertCount, 'pendingAdjustments.alertCount'),
+    windowSecs: int(p.windowSecs, 'pendingAdjustments.windowSecs'),
   };
 }
 
