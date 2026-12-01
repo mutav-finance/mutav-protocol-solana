@@ -37,6 +37,7 @@ import {
   isQueued,
   type ClaimFiling,
   getCancelPendingInstruction,
+  getCancelCoverAdjustmentInstructionAsync,
   getProposeRoleInstruction,
   publishedNav,
   navBoundsAround,
@@ -84,7 +85,7 @@ import { capsError, generalConfigError, rolesError } from "../admin";
 import { pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange } from "../config-diff";
 import { fromHex } from "../serde";
 import type { TxRequest } from "../tx-kinds";
-import { ADMIN_KINDS } from "../tx-kinds";
+import { ADMIN_KINDS, EDITABLE_CAPS } from "../tx-kinds";
 import type { Ledger, ReserveView } from "../view";
 import { READ, rpcFor } from "./chain";
 import { serverEnv, type ServerEnv } from "./env";
@@ -642,6 +643,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       // Write only what changed; carry every other field over as it is on-chain.
       const c = r.config;
       const caps = capsInputFromConfig(c.caps);
+      // A-R3-10: only the editable caps; a locked carve sent in the body is refused.
+      const locked = Object.keys(req.caps ?? {}).filter((k) => !(EDITABLE_CAPS as readonly string[]).includes(k));
+      if (locked.length) throw new ComposeError(`caps.${locked.join(", caps.")}: not editable from the app`);
       const bad = generalConfigError(req) ?? capsError({ ...caps, ...(req.caps ?? {}) });
       if (bad) throw new ComposeError(bad);
       // Sparse (ADR 0026): one param per field that differs from on-chain.
@@ -651,8 +655,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         featureFlags: c.featureFlags,
         mutavCapitalWallet: c.mutavCapitalWallet,
         maxCoverAdjustUntil: c.maxCoverAdjustUntil,
-        // The /admin forms never edit the cover adjustment cap (CONFIG_FIELD_NOT_EDITED).
-        caps: { ...caps, maxCoverAdjustBps: c.caps.maxCoverAdjustBps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}) },
+        // `req.caps` holds only EDITABLE_CAPS (checked above); the cover adjustment cap is carried (CONFIG_FIELD_NOT_EDITED).
+        caps: { ...caps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}), maxCoverAdjustBps: c.caps.maxCoverAdjustBps },
       });
       if (params.length === 0) throw new ComposeError("nothing to change: every field already has this value");
       const setConfig = getSetConfigInstruction(
@@ -677,6 +681,14 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     }
     case "cancel_pending":
       return [getCancelPendingInstruction({ ...common, admin: signer, role: req.role }, o)];
+    case "cancel_cover_adjustment": {
+      // The veto (ADR 0032; audit #3 NEW-R3-6). The program also refuses when nothing is pending.
+      const c = r.config;
+      if (![c.operator, c.pauser, ...c.guardians].filter((k) => k !== SYSTEM_PROGRAM).includes(signerAddress)) {
+        throw new ComposeError("only the operator, the pauser or a guardian may cancel a cover adjustment: connect that wallet");
+      }
+      return [await getCancelCoverAdjustmentInstructionAsync({ authority: signer, config, eventAuthority: a.eventAuthority, program: programAddress, id: bytes32(req.id, "id") }, o)];
+    }
     case "accept_role": {
       const c = r.config;
       const [pending, expiresAt, name] = req.role === ROLE_OPERATOR ? [c.pendingOperator, c.pendingOperatorExpiresAt, "operator"] : [c.pendingPauser, c.pendingPauserExpiresAt, "pauser"];
