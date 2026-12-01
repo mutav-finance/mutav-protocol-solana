@@ -8,7 +8,7 @@ use mutav::{
     state::{ClaimFiling, Guarantee, IncomeReceipt},
 };
 
-use crate::{carved, pattern, ser, v1::*, zeroed};
+use crate::{carved, legacy_v1::*, pattern, ser, zeroed};
 
 /// Re-decodes v1 bytes under the current account type and checks nothing
 /// moved.

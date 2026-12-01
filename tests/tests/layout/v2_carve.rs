@@ -10,7 +10,7 @@ use anchor_lang::{prelude::*, AccountDeserialize, Discriminator};
 use mutav::{constants::LEGACY_VAULT_STATE_SIZE, state::VaultState};
 use mutav_tests::helpers::*;
 
-use super::{pattern, ser, span, spans, state_bools, v1::*, zeroed, Sentinel};
+use super::{legacy_v1::*, pattern, ser, span, spans, state_bools, zeroed, Sentinel};
 
 /// Phase-2 instant-exit counters (spec §13.2). Zero is the correct starting
 /// value of every field.

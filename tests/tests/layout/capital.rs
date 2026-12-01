@@ -8,7 +8,7 @@ use mutav::{
     state::{DepositRequest, RedeemRequest},
 };
 
-use crate::{book::v1_round_trip, ser, v1::*, zeroed};
+use crate::{book::v1_round_trip, legacy_v1::*, ser, zeroed};
 
 #[test]
 fn capital_sizes_are_pinned() {

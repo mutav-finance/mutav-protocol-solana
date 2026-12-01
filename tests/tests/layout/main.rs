@@ -1,19 +1,23 @@
 //! Layout stability (spec §14.2, §14.7; plan Task 2a; ADR 0019).
 //!
-//! - `v1`: frozen pilot structs and golden field-offset tables.
+//! - `v1`: the v1 baseline of the layout pass (ADR 0033 to 0036): offset
+//!   tables of the new deploy, size pins and R9 headroom.
+//! - `legacy_v1`: frozen pilot structs and golden field-offset tables, kept
+//!   while the pilot structs live (deleted in layout-pass step 4.7).
 //! - `fields`: the field list of each v1 account, for the tables.
 //! - `v2_carve`: a test-only phase-2 `VaultState` with `InstantExitState`
 //!   carved from `_reserved`.
 //! - `book`, `capital`: the per-record accounts.
 //!
-//! `main.rs` holds the shared machinery, the config and state tests, the
-//! planned-carve padding test and the committed fixtures in
+//! `main.rs` holds the shared machinery, the pilot config and state tests,
+//! the pilot planned-carve padding test and the committed fixtures in
 //! `tests/fixtures/layout/v1/`.
 
 #[macro_use]
 mod fields;
 mod book;
 mod capital;
+mod legacy_v1;
 mod v1;
 mod v2_carve;
 
@@ -22,12 +26,15 @@ use std::path::PathBuf;
 use anchor_lang::{
     prelude::Pubkey, AccountDeserialize, AnchorDeserialize, AnchorSerialize, Discriminator, Space,
 };
+use legacy_v1::*;
 use mutav::{
     constants::*,
-    state::{Caps, ClaimFiling, Guarantee, RedeemRequest, VaultConfig, VaultState},
+    state::{
+        next::{Leg, LegRules},
+        Caps, ClaimFiling, Guarantee, RedeemRequest, VaultConfig, VaultState,
+    },
 };
 use mutav_tests::helpers::*;
-use v1::*;
 
 // ---------------------------------------------------------------------------
 // Machinery
@@ -62,7 +69,7 @@ macro_rules! sentinel_bytes {
         fn sentinel() -> Self { <$t>::deserialize(&mut &[0xffu8; 4096][..]).unwrap() }
     })*};
 }
-sentinel_bytes!(Caps, CapsV1);
+sentinel_bytes!(Caps, CapsV1, LegRules, Leg);
 
 pub fn ser<T: AnchorSerialize>(x: &T) -> Vec<u8> {
     let mut v = Vec::new();
@@ -158,7 +165,7 @@ pub fn padding_of(t: OffsetTable) -> usize {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn sizes_are_pinned() {
+fn legacy_sizes_are_pinned() {
     assert_eq!(8 + VaultConfig::INIT_SPACE, VAULT_CONFIG_SIZE);
     assert_eq!(8 + VaultState::INIT_SPACE, LEGACY_VAULT_STATE_SIZE);
     assert_eq!(VAULT_CONFIG_SIZE, 1_181);
@@ -248,7 +255,7 @@ fn v1_bytes_decode_under_the_current_structs() {
 }
 
 #[test]
-fn account_discriminators_are_frozen() {
+fn legacy_account_discriminators_are_frozen() {
     // Renaming an account struct changes its discriminator (R5):
     // sha256("account:<Name>")[..8], committed.
     assert_eq!(
@@ -269,7 +276,7 @@ fn account_discriminators_are_frozen() {
 /// features removed from v1 (or not built yet) return as carves, without a
 /// migration of live accounts.
 #[test]
-fn padding_holds_every_planned_carve() {
+fn legacy_padding_holds_every_planned_carve() {
     // Phase-2 `ExitParams` (spec §13.2) and the ADR 0012 config fields
     // (`claims_tail_secs`, `payment_term_secs`, `optional_categories`,
     // `backstop_amount`, `backstop_commitment_hash`).
