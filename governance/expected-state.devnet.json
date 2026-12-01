@@ -65,5 +65,6 @@
     "tokenAccount": "FWvkQzQXxUjUSy89iJFveZfdnNpp2g43b8MHUdr1vCKa",
     "outflowAlertThreshold": "1000000000",
     "outflowWindowSecs": 25200
-  }
+  },
+  "pendingAdjustments": { "alertCount": 3, "windowSecs": 86400 }
 }

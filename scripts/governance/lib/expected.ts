@@ -56,7 +56,15 @@ export type ExpectedState = {
     caps: ExpectedCaps;
   };
   reserve: { tokenAccount: Address; outflowAlertThreshold: bigint; outflowWindowSecs: number };
+  /**
+   * Pending cover adjustments (ADR 0032, audit #3 NEW-R3-6): each one is HIGH;
+   * more than `alertCount` proposed within `windowSecs`, or more than
+   * `alertCount` at the full cap, is CRITICAL. Optional; defaults 3 in 24 h.
+   */
+  pendingAdjustments: { alertCount: number; windowSecs: number };
 };
+
+export const DEFAULT_PENDING_ADJUSTMENTS = { alertCount: 3, windowSecs: 86_400 };
 
 type Json = Record<string, unknown>;
 
@@ -158,6 +166,16 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       outflowAlertThreshold: u64(res.outflowAlertThreshold, 'reserve.outflowAlertThreshold'),
       outflowWindowSecs: int(res.outflowWindowSecs, 'reserve.outflowWindowSecs'),
     },
+    pendingAdjustments: pendingAdjustments(r.pendingAdjustments),
+  };
+}
+
+function pendingAdjustments(v: unknown): ExpectedState['pendingAdjustments'] {
+  if (v === undefined) return { ...DEFAULT_PENDING_ADJUSTMENTS };
+  const p = obj(v, 'pendingAdjustments');
+  return {
+    alertCount: int(p.alertCount, 'pendingAdjustments.alertCount'),
+    windowSecs: int(p.windowSecs, 'pendingAdjustments.windowSecs'),
   };
 }
 
