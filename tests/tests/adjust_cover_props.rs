@@ -1907,18 +1907,15 @@ fn run_case(s: &Setup, ops: &[Op], stats: &RefCell<Stats>) -> R {
     h.wind_down()
 }
 
-fn env_cases_u64(var: &str, default: u64) -> u64 {
-    std::env::var(var)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
-fn env_cases(var: &str, default: u32) -> u32 {
-    std::env::var(var)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
+/// `var` parsed, or `default` when unset. A set value that does not parse
+/// panics, so a typo never quietly reruns the default (audit #3 S-R3-6).
+fn env_num<T: std::str::FromStr>(var: &str, default: T) -> T {
+    match std::env::var(var) {
+        Ok(v) => v
+            .parse()
+            .unwrap_or_else(|_| panic!("{var}={v:?} is not a decimal number")),
+        Err(_) => default,
+    }
 }
 
 fn run(
@@ -1930,7 +1927,7 @@ fn run(
     let stats = RefCell::new(Stats::default());
     // A fixed seed by default, so the outcome counts below are stable in
     // CI; `MUTAV_MODEL_SEED=<u64>` explores other sequences.
-    let seed: u64 = env_cases_u64("MUTAV_MODEL_SEED", 0x6d75_7461_76);
+    let seed: u64 = env_num("MUTAV_MODEL_SEED", 0x6d75_7461_76);
     let mut bytes = [0u8; 32];
     bytes[..8].copy_from_slice(&seed.to_le_bytes());
     let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &bytes);
@@ -2094,7 +2091,7 @@ fn assert_t3a(st: &Stats) {
 /// finalize re-check (T1d) and every revoked-role cancel (T1e) is required.
 #[test]
 fn t1_model_short() {
-    let cases = env_cases("MUTAV_MODEL_CASES", 128);
+    let cases = env_num::<u32>("MUTAV_MODEL_CASES", 128);
     let st = run(cases, SHORT, 1..=32, setup().boxed());
     let c = st.cases.min(cases as u64);
     assert!(
@@ -2136,7 +2133,7 @@ fn t1_model_short() {
 /// T1d–f, T3a–c: long, accounting-heavy lifecycles.
 #[test]
 fn t1_model_long() {
-    let cases = env_cases("MUTAV_MODEL_LONG_CASES", 40);
+    let cases = env_num::<u32>("MUTAV_MODEL_LONG_CASES", 40);
     let st = run(cases, LONG, 32..=96, setup().boxed());
     require(
         &st,
@@ -2161,7 +2158,7 @@ fn t1_model_long() {
 /// cap product, leg sum or book total overflows (each predicted exactly).
 #[test]
 fn t1_model_huge() {
-    let cases = env_cases("MUTAV_MODEL_HUGE_CASES", 64);
+    let cases = env_num::<u32>("MUTAV_MODEL_HUGE_CASES", 64);
     let st = run(cases, HUGE, 8..=32, huge_setup().boxed());
     require(&st, &[OVERFLOWS]);
     assert_eq!(st.get("BUG:finalize_ok_under"), 0);
