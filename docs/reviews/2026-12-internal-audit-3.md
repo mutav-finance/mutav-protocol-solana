@@ -2,7 +2,7 @@
 
 *Review date: 2026-12-01. Target: PR #129 (`feat/adjust-cover`) at [`23d9ce4`](https://github.com/mutav-finance/mutav-protocol-solana/commit/23d9ce4), against base [`296e01c`](https://github.com/mutav-finance/mutav-protocol-solana/commit/296e01c) (`main`). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
-**Status: draft.** Findings are under review and their fixes are pending. Every finding is Open until its fix lands.
+**Status: final.** Every finding is fixed on PR #129 (`feat/adjust-cover`) at `7ffe3a0`; section 3 names the commit for each.
 
 ## Contents
 
@@ -98,27 +98,27 @@ Where an internal working note gave a split rating (for example "Low to Medium")
 
 17 findings: **0 Critical, 0 High, 2 Medium, 3 Low, 12 Informational.**
 
-Status for every finding is **Open** and the decision is **Pending Julia**. Resolution is the proposed fix. A fix that changes who can move funds, what is gated or what the caps mean needs an ADR (here, an amendment to ADR 0032) and a spec update in the same PR, as the repository rules require.
+Every finding is **Fixed** on PR #129 and its proposed fix was **Accepted**. Resolution is the fix as proposed; the commits are on the PR branch. A fix that changes who can move funds, what is gated or what the caps mean needs an ADR (here, an amendment to ADR 0032) and a spec update in the same PR, as the repository rules require.
 
 | ID | Title | Severity | Component | Resolution | Status | Decision |
 |---|---|---|---|---|---|---|
-| NEW-R1-1 | Finalize, file and pay in one transaction pay a raised cover without approval; the delay alone does not close M1 | Medium ✅ | Program | Proposed: `pay_claim` requires `approved_amount == amount` for a filing within a cooldown after `cover_adjusted_at`; no new bytes; amend ADR 0032 decision 9 and spec §5.2 | Open | Pending Julia |
-| NEW-R3-6 | The 48-hour veto on a pending cover adjustment has no alert and no tool | Medium ✅ | Scripts, app, runbook | Proposed: a pending-adjustment watch check; a pauser and guardian cancel command (Ledger) and runbook; both gates before field 113 leaves 0 | Open | Pending Julia |
-| E-R1-2 | `close_guarantee` drops a pending adjustment without an event, and the new events miss fields (also R2 E-1) | Low ◐ | Program | Proposed: emit `CoverAdjustmentCancelled` in `close_guarantee`; add `cover_adjusted_at`, `cover_anniversary_at` to `CoverAdjusted` and `refs_hash` to `CoverAdjustmentCancelled` before the IDL freeze | Open | Pending Julia |
-| A-R3-10 | `/api/tx/build` lets `req.caps` set the cover adjustment cap, although the code says the forms never edit it | Low ◐ | App | Proposed: pick only the editable caps keys, apply every locked carve from chain last; one test | Open | Pending Julia |
-| A-R3-11 | The role map lists `cancel_cover_adjustment` as operator-only | Low ◐ | App | Proposed: a role list for the instruction, or a pauser duty entry that links the cancel runbook | Open | Pending Julia |
-| NEW-R1-3 | Once the delay passes, anyone can lock in a wrong proposal; the correction window is exactly the delay | Informational ◐ | Program, ADR | Proposed: none in the program; re-verify each proposal off-chain before `ready_at`; say so in ADR 0032 | Open | Pending Julia |
-| NEW-R1-4 | Zero timestamps double as sentinels; a proposal at `unix_timestamp == 0` breaks them | Informational ◐ | Program, tests | Proposed: `require!(now > 0)` in `adjust_cover`, or keep fixtures off a zero clock | Open | Pending Julia |
-| L-R1-5 | A later binary that tightens `MAX_COVER_ADJUST_VALIDITY_SECS` would make every `set_config` fail for a while | Informational ◐ | Program | Proposed: a comment on the constant, or check the date bound only when field 114 changes | Open | Pending Julia |
-| NEW-R2-1 | A rollback to v1 leaves stale pending data on closed guarantees | Informational ◐ | Runbook | Proposed: rollback runbook step; readers trust `pending_at` only while `ACTIVE` | Open | Pending Julia |
-| NEW-R2-2 | After a rollback from a binary with wider bounds, `set_config` fails until fields 113/114 are reset | Informational ◐ | Runbook | Proposed: rollback runbook step | Open | Pending Julia |
-| L-R2-3 | Stale padding figures in the spec | Informational ◐ | Docs | Proposed: correct `Caps` (30, spare 6), rule R2, `ClaimFiling` (190, spare 76) | Open | Pending Julia |
-| L-R2-4 | Carve tests miss a few assertions | Informational ◐ | Tests | Proposed: three more zero assertions, both new fields in `committed_fixtures_decode`, padding across propose, finalize and cancel | Open | Pending Julia |
-| NEW-R2-5 | `idl-compat` accepts any type for a carved field (rule R3 not enforced) | Informational ◐ | Scripts | Proposed: reject `bool` and enums among carved fields | Open | Pending Julia |
-| NEW-R2-6 | The `MAX_CONFIG_PARAMS` comment is now false | Informational ◐ | Program | Proposed: reword the comment | Open | Pending Julia |
-| A-R3-12 | The field 114 risk text is relative, not time-aware | Informational ◐ | App | Proposed (optional): compare with `now`; "date already past: adjustments stay off" | Open | Pending Julia |
-| S-R3-5 | `expected-state.devnet.json` keeps the old `executableHash` | Informational ◐ | Deploy | Proposed: add the hash update to the deploy checklist | Open | Pending Julia |
-| S-R3-6 | `MUTAV_MODEL_SEED` falls back silently on a value that does not parse | Informational ◐ | Tests, CI | Proposed: panic on a set value that does not parse | Open | Pending Julia |
+| NEW-R1-1 | Finalize, file and pay in one transaction pay a raised cover without approval; the delay alone does not close M1 | Medium ✅ | Program | Proposed: `pay_claim` requires `approved_amount == amount` for a filing within a cooldown after `cover_adjusted_at`; no new bytes; amend ADR 0032 decision 9 and spec §5.2 | Fixed in #129 (`0150c73`) | Accepted |
+| NEW-R3-6 | The 48-hour veto on a pending cover adjustment has no alert and no tool | Medium ✅ | Scripts, app, runbook | Proposed: a pending-adjustment watch check; a pauser and guardian cancel command (Ledger) and runbook; both gates before field 113 leaves 0 | Fixed in #129 (`7bcaae5`, `d2a767b`, `7ffe3a0`) | Accepted |
+| E-R1-2 | `close_guarantee` drops a pending adjustment without an event, and the new events miss fields (also R2 E-1) | Low ◐ | Program | Proposed: emit `CoverAdjustmentCancelled` in `close_guarantee`; add `cover_adjusted_at`, `cover_anniversary_at` to `CoverAdjusted` and `refs_hash` to `CoverAdjustmentCancelled` before the IDL freeze | Fixed in #129 (`1b6dd33`, `a30072e`) | Accepted |
+| A-R3-10 | `/api/tx/build` lets `req.caps` set the cover adjustment cap, although the code says the forms never edit it | Low ◐ | App | Proposed: pick only the editable caps keys, apply every locked carve from chain last; one test | Fixed in #129 (`d2a767b`) | Accepted |
+| A-R3-11 | The role map lists `cancel_cover_adjustment` as operator-only | Low ◐ | App | Proposed: a role list for the instruction, or a pauser duty entry that links the cancel runbook | Fixed in #129 (`d2a767b`) | Accepted |
+| NEW-R1-3 | Once the delay passes, anyone can lock in a wrong proposal; the correction window is exactly the delay | Informational ◐ | Program, ADR | Proposed: none in the program; re-verify each proposal off-chain before `ready_at`; say so in ADR 0032 | Fixed in #129 (`0150c73`) | Accepted |
+| NEW-R1-4 | Zero timestamps double as sentinels; a proposal at `unix_timestamp == 0` breaks them | Informational ◐ | Program, tests | Proposed: `require!(now > 0)` in `adjust_cover`, or keep fixtures off a zero clock | Fixed in #129 (`f342ed3`) | Accepted |
+| L-R1-5 | A later binary that tightens `MAX_COVER_ADJUST_VALIDITY_SECS` would make every `set_config` fail for a while | Informational ◐ | Program | Proposed: a comment on the constant, or check the date bound only when field 114 changes | Fixed in #129 (`0150c73`) | Accepted |
+| NEW-R2-1 | A rollback to v1 leaves stale pending data on closed guarantees | Informational ◐ | Runbook | Proposed: rollback runbook step; readers trust `pending_at` only while `ACTIVE` | Fixed in #129 (`7ffe3a0`) | Accepted |
+| NEW-R2-2 | After a rollback from a binary with wider bounds, `set_config` fails until fields 113/114 are reset | Informational ◐ | Runbook | Proposed: rollback runbook step | Fixed in #129 (`7ffe3a0`) | Accepted |
+| L-R2-3 | Stale padding figures in the spec | Informational ◐ | Docs | Proposed: correct `Caps` (30, spare 6), rule R2, `ClaimFiling` (190, spare 76) | Fixed in #129 (`08a9e4a`) | Accepted |
+| L-R2-4 | Carve tests miss a few assertions | Informational ◐ | Tests | Proposed: three more zero assertions, both new fields in `committed_fixtures_decode`, padding across propose, finalize and cancel | Fixed in #129 (`08a9e4a`) | Accepted |
+| NEW-R2-5 | `idl-compat` accepts any type for a carved field (rule R3 not enforced) | Informational ◐ | Scripts | Proposed: reject `bool` and enums among carved fields | Fixed in #129 (`fe3c800`) | Accepted |
+| NEW-R2-6 | The `MAX_CONFIG_PARAMS` comment is now false | Informational ◐ | Program | Proposed: reword the comment | Fixed in #129 (`f342ed3`) | Accepted |
+| A-R3-12 | The field 114 risk text is relative, not time-aware | Informational ◐ | App | Proposed (optional): compare with `now`; "date already past: adjustments stay off" | Fixed in #129 (`ba307f6`) | Accepted |
+| S-R3-5 | `expected-state.devnet.json` keeps the old `executableHash` | Informational ◐ | Deploy | Proposed: add the hash update to the deploy checklist | Fixed in #129 (`7ffe3a0`) | Accepted |
+| S-R3-6 | `MUTAV_MODEL_SEED` falls back silently on a value that does not parse | Informational ◐ | Tests, CI | Proposed: panic on a set value that does not parse | Fixed in #129 (`ce3b821`) | Accepted |
 
 ---
 
@@ -342,10 +342,8 @@ Reported by R1 (E-1) and R2 (E-1); merged.
 
 ## 5. Design decisions taken during the review
 
-None yet. Proposed for founder decision:
-
-- **NEW-R1-1's fix:** the post-adjustment approval cooldown in `pay_claim` (no new bytes), its length, and whether it lands in PR #129 before merge or in a follow-up before field 113 leaves 0. Either way it needs an ADR 0032 amendment and a spec §5.2 update.
-- **The enable gate:** field 113 stays 0 until NEW-R1-1's fix, the pending-adjustment watch check and the cancel command and runbook (NEW-R3-6) have landed.
+- **NEW-R1-1's fix:** the post-adjustment approval cooldown in `pay_claim` (no new bytes), `COVER_ADJUST_CLAIM_COOLDOWN_SECS` = 60 days, landed in PR #129 before merge, with the ADR 0032 amendment and the spec §5.2 update.
+- **The enable gate:** field 113 stays 0 until NEW-R1-1's fix, the pending-adjustment watch check and the cancel command and runbook (NEW-R3-6) have landed. All three are in PR #129.
 
 The review itself records findings and proposed fixes only. Julia decides each one; fixes come as separate commits or PRs that cite the finding IDs, each with its tests first. This report is updated with each finding's resolution as its fix lands.
 
