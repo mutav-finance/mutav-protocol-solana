@@ -2,8 +2,11 @@
 //!
 //! BRS is valued at par. TESOURO pricing (`min(on-chain price, accrual
 //! curve)` with staleness and deviation bounds) is built later
-//! (`TODO(plan: TESOURO pricing built later, Tasks 8–9)`): until then any
-//! TESOURO position fails closed with `StalePrice`.
+//! (`TODO(plan: TESOURO pricing built later, Tasks 8–9)`): until then this
+//! binary holds no TESOURO position (it has no adapter instructions, and
+//! `StalePrice` was removed by ADR 0019). A reserve with adapters fails closed
+//! with `FeatureNotSupported`, raised by `split_adapter_accounts` in `refresh`,
+//! `fulfil_deposits` and `fulfil_redeems`.
 //!
 //! The NAV-move guard: a NAV-per-share move of more than
 //! `price.max_nav_move_bps` in one `refresh` sets `fulfil_halted`, measured

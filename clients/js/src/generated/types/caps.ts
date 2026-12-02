@@ -55,6 +55,13 @@ export type Caps = {
   maxQueueWaitSecs: bigint;
   /** How long after closing a guarantee may be reinstated. `0` = never. */
   maxReinstateAge: bigint;
+  /**
+   * The most one `adjust_cover` may raise each leg, in bps: the higher of
+   * the IGP-M and IPCA 12-month variation, posted by the protocol admin
+   * (ADR 0032).
+   * `0` = adjustments off. Carved from the front of `_reserved`.
+   */
+  maxCoverAdjustBps: number;
   /** Zeroed. Later caps (PC-43) are carved here. */
   reserved: ReadonlyUint8Array;
 };
@@ -87,6 +94,13 @@ export type CapsArgs = {
   maxQueueWaitSecs: number | bigint;
   /** How long after closing a guarantee may be reinstated. `0` = never. */
   maxReinstateAge: number | bigint;
+  /**
+   * The most one `adjust_cover` may raise each leg, in bps: the higher of
+   * the IGP-M and IPCA 12-month variation, posted by the protocol admin
+   * (ADR 0032).
+   * `0` = adjustments off. Carved from the front of `_reserved`.
+   */
+  maxCoverAdjustBps: number;
   /** Zeroed. Later caps (PC-43) are carved here. */
   reserved: ReadonlyUint8Array;
 };
@@ -103,7 +117,8 @@ export function getCapsEncoder(): FixedSizeEncoder<CapsArgs> {
     ["stressBuffer", getU64Encoder()],
     ["maxQueueWaitSecs", getI64Encoder()],
     ["maxReinstateAge", getI64Encoder()],
-    ["reserved", fixEncoderSize(getBytesEncoder(), 32)],
+    ["maxCoverAdjustBps", getU16Encoder()],
+    ["reserved", fixEncoderSize(getBytesEncoder(), 30)],
   ]);
 }
 
@@ -119,7 +134,8 @@ export function getCapsDecoder(): FixedSizeDecoder<Caps> {
     ["stressBuffer", getU64Decoder()],
     ["maxQueueWaitSecs", getI64Decoder()],
     ["maxReinstateAge", getI64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 32)],
+    ["maxCoverAdjustBps", getU16Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 30)],
   ]);
 }
 

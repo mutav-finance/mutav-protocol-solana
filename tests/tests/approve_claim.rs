@@ -9,16 +9,29 @@ use anchor_lang::prelude::Pubkey;
 use litesvm::types::TransactionResult;
 use mutav::{
     constants::*,
+    coverage::{Coverage, CoverageInputs},
     errors::MutavError,
     events::{ClaimApproved, ClaimPaid},
+    state::{VaultConfig, VaultState},
     ConfigParam, RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
-use proptest::prelude::*;
+use proptest::{prelude::*, test_runner::FileFailurePersistence};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 const OVER: u64 = 10_000 * BRL + 1;
+
+fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+    Coverage::compute(&CoverageInputs {
+        brs_balance: s.brs_balance,
+        remaining_cover_total: s.remaining_cover_total,
+        coverage_ratio_bps: c.coverage_ratio_bps,
+        provisions: s.provisions,
+        stress_buffer: c.caps.stress_buffer,
+    })
+    .unwrap()
+}
 
 /// A reserve holding exactly `capital` with one guarantee of
 /// `default_cover` + `exit_cover` registered.
@@ -485,7 +498,7 @@ fn approval_boundary_at_the_per_call_cap() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// An approved claim above the per-call cap is never refused for the
     /// coverage gate, under-coverage or the pause (spec §1 principle 4): the
@@ -500,6 +513,10 @@ proptest! {
         under_covered_at_approval: bool,
         paused: bool,
         stress_buffer in prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)],
+        // ADR 0032: the guarantee mid-adjustment.
+        pending_proposal: bool,
+        adjusted_bps in prop_oneof![Just(0u64), 1u64..=1_000],
+        stale_cap: bool,
     ) {
         let amount = 10_000 * BRL + over; // above the per-call cap, within the window
         let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
@@ -518,6 +535,7 @@ proptest! {
             f.write_state(&s);
         }
         f.approve_claim(c).unwrap();
+        f.stage_adjustment(&g.id, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         cfg.caps.stress_buffer = stress_buffer;
         f.write_config(&cfg);
@@ -527,7 +545,17 @@ proptest! {
             s.remaining_cover_total += extra_cover;
         }
         s.provisions += extra_provisions;
+        if under_covered {
+            // Really under-covered, not only the stored flag: at c ≥ 0.10,
+            // a book over 10× the liquid BRS needs more than it.
+            s.remaining_cover_total = s
+                .remaining_cover_total
+                .max(s.brs_balance.saturating_mul(10).saturating_add(10));
+        }
         f.write_state(&s);
+        if under_covered {
+            prop_assert!(coverage(&f.config(), &f.state()).under_covered());
+        }
 
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));

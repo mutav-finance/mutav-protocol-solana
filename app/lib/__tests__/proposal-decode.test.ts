@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { configChangeRisk } from "../config-diff";
 import { address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from "@solana/kit";
 import {
   buildAllowlist,
@@ -232,6 +233,29 @@ describe("A3 proposal decoding: set_config", () => {
     expect(warns(d)).toEqual(["caps.max_queue_wait_secs", "caps.max_reinstate_age"]);
     expect(detail(d, "caps.max_queue_wait_secs")?.value).toMatch(/exit fallback/);
     expect(detail(d, "caps.max_reinstate_age")?.value).toMatch(/reinstatement/);
+  });
+  it("flags any change to the cover adjustment cap, field 113 (0 → non-zero turns adjustments on)", () => {
+    const on = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [450] }]), ctx());
+    expect(warns(on)).toEqual(["caps.max_cover_adjust_bps"]);
+    expect(detail(on, "caps.max_cover_adjust_bps")?.value).toMatch(/^0 → 450 \(changes the cover adjustment cap.*\(0 = adjustments off\)\)$/);
+    const off = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [0] }]), { ...ctx(), config: { ...config, caps: { ...config.caps, maxCoverAdjustBps: 450 } } });
+    expect(warns(off)).toEqual(["caps.max_cover_adjust_bps"]);
+  });
+  it("flags dating the cap (field 114, 0 → a date) and lengthening it, not shortening it", () => {
+    const on = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_000n] }]), ctx());
+    expect(warns(on)).toEqual(["max_cover_adjust_until"]);
+    expect(detail(on, "max_cover_adjust_until")?.value).toMatch(/turns adjustments on/);
+    const dated = { ...ctx(), config: { ...config, maxCoverAdjustUntil: 1_900_000_000n } };
+    const longer = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_001n] }]), dated);
+    expect(detail(longer, "max_cover_adjust_until")?.value).toMatch(/lengthens/);
+    expect(warns(decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_800_000_000n] }]), dated))).toEqual([]);
+  });
+  it("a field 114 date already past keeps adjustments off, unflagged (A-R3-12)", () => {
+    const past = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_000_000_000n] }]), ctx());
+    expect(warns(past)).toEqual([]);
+    expect(detail(past, "max_cover_adjust_until")?.value).toBe("0 → 1000000000 (date already past: keeps adjustments off)");
+    expect(configChangeRisk("max_cover_adjust_until", "0", "1900000000", 1_950_000_000)).toBeNull();
+    expect(configChangeRisk("max_cover_adjust_until", "0", "1900000000", 1_850_000_000)).toMatch(/turns adjustments on/);
   });
   it("lists a written field equal to on-chain now, labelled, not hidden", () => {
     const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [config.feeTakeBps] }, { __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }]), ctx());

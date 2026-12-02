@@ -1,8 +1,11 @@
 //! Operator instructions (spec §5.2–§5.4, §5.3a), signed by the mutav-app KMS key.
 //! Every one checks `VaultConfig::is_operator`, so a revoked operator
 //! (`revoke_operator`) is refused until a new operator accepts its role
-//! (`propose_role` / `accept_role`, ADR 0020).
+//! (`propose_role` / `accept_role`, ADR 0020). The exceptions sit with
+//! `adjust_cover`: `finalize_cover_adjustment` is permissionless and
+//! `cancel_cover_adjustment` also takes the pauser or a guardian (ADR 0032).
 
+pub mod adjust_cover;
 pub mod close_guarantee;
 pub mod contribute_fees;
 pub mod file_claim;
@@ -11,6 +14,7 @@ pub mod register_guarantee;
 pub mod settle_payout;
 pub mod sweep_income;
 
+pub use adjust_cover::*;
 pub use close_guarantee::*;
 pub use contribute_fees::*;
 pub use file_claim::*;

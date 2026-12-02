@@ -21,6 +21,11 @@
 //! Report the position's current value in reserve-mint base units, via return
 //! data. The core program applies its own pricing bounds (`pricing.rs`) and
 //! never trusts this figure blindly.
+//!
+//! **Predates ADR 0027.** ADR 0027 (Proposed) has adapters that never report
+//! a value MUTAV books, and two-phase `allocate` / `deallocate` instead of the
+//! synchronous `deposit` above. If that ADR is accepted, this interface
+//! changes with it (spec §5.7).
 
 /// Instruction names every adapter exposes. Discriminators are derived from
 /// these with Anchor's `sha256("global:<name>")[..8]` convention.

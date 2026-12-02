@@ -23,7 +23,8 @@ const caps: Caps = {
   stressBuffer: 11n,
   maxQueueWaitSecs: 12n,
   maxReinstateAge: 13n,
-  reserved: new Uint8Array(32),
+  maxCoverAdjustBps: 450,
+  reserved: new Uint8Array(30),
 };
 
 describe('capsInputFromConfig', () => {
@@ -56,6 +57,7 @@ describe('configParamsDiff', () => {
     feeTakeBps: 2_000,
     featureFlags: 0n,
     mutavCapitalWallet: address('11111111111111111111111111111112'),
+    maxCoverAdjustUntil: 0n,
     caps,
   };
 
@@ -76,6 +78,22 @@ describe('configParamsDiff', () => {
     // Variant tags follow the program's enum.
     expect(getConfigParamEncoder().encode(params[0]!)[0]).toBe(1);
     expect(getConfigParamEncoder().encode(params[2]!)[0]).toBe(11);
+  });
+
+  test('the cover adjustment cap (field 113) is the last variant, tag 14, a u16', () => {
+    const params = configParamsDiff(base, { ...base, caps: { ...caps, maxCoverAdjustBps: 0 } });
+    expect(params).toEqual([{ __kind: 'MaxCoverAdjustBps', fields: [0] }]);
+    expect(configParamsNeedRefresh(params)).toBe(false);
+    expect([...getConfigParamEncoder().encode({ __kind: 'MaxCoverAdjustBps', fields: [450] })]).toEqual([14, 0xc2, 0x01]);
+  });
+
+  test("the cap's date (field 114) is the last variant, tag 15, an i64, after the caps", () => {
+    const params = configParamsDiff(base, { ...base, maxCoverAdjustUntil: 9n, caps: { ...caps, maxTvl: 2n } });
+    expect(params).toEqual([
+      { __kind: 'MaxTvl', fields: [2n] },
+      { __kind: 'MaxCoverAdjustUntil', fields: [9n] },
+    ]);
+    expect([...getConfigParamEncoder().encode(params[1]!)]).toEqual([15, 9, 0, 0, 0, 0, 0, 0, 0]);
   });
 });
 
