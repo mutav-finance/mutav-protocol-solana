@@ -56,8 +56,9 @@ fn initialize_creates_the_reserve() {
     assert_eq!(c.mutav_capital_wallet, args.mutav_capital_wallet);
     // Pilot defaults: no features, zero padding.
     assert_eq!(c.feature_flags, 0);
-    assert_eq!(c.caps._reserved, [0; 32]);
-    assert_eq!(c._reserved, [0; 411]);
+    assert_eq!(c.caps._reserved, [0; 30]);
+    assert_eq!(c._reserved, [0; 403]);
+    assert_eq!(c.max_cover_adjust_until, 0);
 
     // VaultState: empty.
     let acc = f.svm.get_account(&p.state).unwrap();

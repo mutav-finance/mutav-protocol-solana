@@ -73,6 +73,7 @@ function Emergency({ mode }: { mode: Mode }) {
         <PauserAction title="Revoke operator" note={revoked ? "The operator role is already revoked: propose a new key below; it accepts with accept_role." : "Clears the operator key if it is compromised: every operator instruction fails until a key the admin proposes accepts the role."}>
           <Action label={ixLabel("revoke_operator")} ix="revoke_operator" request={{ kind: "revoke_operator" }} variant="destructive-outline" disabled={revoked} />
         </PauserAction>
+        <VetoAdjustment />
         <AdminAction title="Reopen queue fills" label="clear_fulfil_halt" mode={mode} request={halted ? { kind: "clear_fulfil_halt" } : null} note={halted ? "The share-price guard halted both queues. Reopening resets the share-price baseline (ADR 0015)." : "Queue fills are open."} />
         <ConfigCard
           title="Share-price guard"
@@ -84,6 +85,26 @@ function Emergency({ mode }: { mode: Mode }) {
         />
       </Cards>
     </div>
+  );
+}
+
+/**
+ * The veto of a pending cover adjustment (ADR 0032; audit #3 NEW-R3-6,
+ * A-R3-11): the pauser or a guardian signs `cancel_cover_adjustment`
+ * directly. The admin multisig is not on the list (ADR 0020).
+ */
+function VetoAdjustment() {
+  const [id, setId] = useState("");
+  const ok = /^[0-9a-fA-F]{64}$/.test(id.trim());
+  return (
+    <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
+      <h3 style={{ fontSize: 15, margin: 0 }}>Veto a cover adjustment</h3>
+      <Note>
+        The pauser key or a guardian (the operator too) cancels a pending <Mono>adjust_cover</Mono> before its 48-hour delay ends. The governance watch lists each pending one with its id. Runbook: docs/security/incident-response.md, &quot;Veto a cover adjustment&quot;.
+      </Note>
+      <TextField id="adm-veto-id" label="Guarantee id (64 hex)" value={id} onChange={setId} />
+      <Action label={ixLabel("cancel_cover_adjustment")} ix="cancel_cover_adjustment" request={ok ? { kind: "cancel_cover_adjustment", id: id.trim() } : null} variant="destructive-outline" disabled={!ok} />
+    </article>
   );
 }
 

@@ -44,7 +44,7 @@ permissions:
 
 env:
   SOLANA_VERSION: "4.1.2"
-  ANCHOR_VERSION: "1.2.0"
+  ANCHOR_VERSION: "1.2.2"
   SOLANA_VERIFY_VERSION: "0.5.2"
   # Verified-build image for SOLANA_VERSION, pinned by digest (the same digest
   # solana-verify 0.5.2 maps to 4.1.2). Without --base-image, solana-verify

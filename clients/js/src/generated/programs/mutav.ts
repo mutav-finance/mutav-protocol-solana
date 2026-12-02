@@ -60,8 +60,10 @@ import {
 import {
   getAcceptAdminInstruction,
   getAcceptRoleInstruction,
+  getAdjustCoverInstructionAsync,
   getAdvanceQueueHeadInstructionAsync,
   getApproveClaimInstructionAsync,
+  getCancelCoverAdjustmentInstructionAsync,
   getCancelDepositInstructionAsync,
   getCancelPendingInstruction,
   getCancelRedeemInstructionAsync,
@@ -71,6 +73,7 @@ import {
   getCloseGuaranteeInstructionAsync,
   getContributeFeesInstructionAsync,
   getFileClaimInstructionAsync,
+  getFinalizeCoverAdjustmentInstructionAsync,
   getFulfilDepositsInstructionAsync,
   getFulfilRedeemsInstructionAsync,
   getInitializeInstructionAsync,
@@ -94,8 +97,10 @@ import {
   getUnpauseInstruction,
   parseAcceptAdminInstruction,
   parseAcceptRoleInstruction,
+  parseAdjustCoverInstruction,
   parseAdvanceQueueHeadInstruction,
   parseApproveClaimInstruction,
+  parseCancelCoverAdjustmentInstruction,
   parseCancelDepositInstruction,
   parseCancelPendingInstruction,
   parseCancelRedeemInstruction,
@@ -105,6 +110,7 @@ import {
   parseCloseGuaranteeInstruction,
   parseContributeFeesInstruction,
   parseFileClaimInstruction,
+  parseFinalizeCoverAdjustmentInstruction,
   parseFulfilDepositsInstruction,
   parseFulfilRedeemsInstruction,
   parseInitializeInstruction,
@@ -128,8 +134,10 @@ import {
   parseUnpauseInstruction,
   type AcceptAdminInput,
   type AcceptRoleInput,
+  type AdjustCoverAsyncInput,
   type AdvanceQueueHeadAsyncInput,
   type ApproveClaimAsyncInput,
+  type CancelCoverAdjustmentAsyncInput,
   type CancelDepositAsyncInput,
   type CancelPendingInput,
   type CancelRedeemAsyncInput,
@@ -139,13 +147,16 @@ import {
   type CloseGuaranteeAsyncInput,
   type ContributeFeesAsyncInput,
   type FileClaimAsyncInput,
+  type FinalizeCoverAdjustmentAsyncInput,
   type FulfilDepositsAsyncInput,
   type FulfilRedeemsAsyncInput,
   type InitializeAsyncInput,
   type ParsedAcceptAdminInstruction,
   type ParsedAcceptRoleInstruction,
+  type ParsedAdjustCoverInstruction,
   type ParsedAdvanceQueueHeadInstruction,
   type ParsedApproveClaimInstruction,
+  type ParsedCancelCoverAdjustmentInstruction,
   type ParsedCancelDepositInstruction,
   type ParsedCancelPendingInstruction,
   type ParsedCancelRedeemInstruction,
@@ -155,6 +166,7 @@ import {
   type ParsedCloseGuaranteeInstruction,
   type ParsedContributeFeesInstruction,
   type ParsedFileClaimInstruction,
+  type ParsedFinalizeCoverAdjustmentInstruction,
   type ParsedFulfilDepositsInstruction,
   type ParsedFulfilRedeemsInstruction,
   type ParsedInitializeInstruction,
@@ -318,6 +330,9 @@ export enum MutavEvent {
   ClaimFiled,
   ClaimPaid,
   ConfigUpdated,
+  CoverAdjusted,
+  CoverAdjustmentCancelled,
+  CoverAdjustmentProposed,
   DepositCancelled,
   DepositFilled,
   DepositParked,
@@ -422,6 +437,39 @@ export function identifyMutavEvent(
     )
   ) {
     return MutavEvent.ConfigUpdated;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([188, 83, 84, 26, 134, 219, 51, 167]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.CoverAdjusted;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([77, 31, 69, 246, 103, 226, 140, 231]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.CoverAdjustmentCancelled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([82, 129, 123, 33, 71, 18, 45, 56]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.CoverAdjustmentProposed;
   }
   if (
     containsBytes(
@@ -794,8 +842,10 @@ export function identifyMutavEvent(
 export enum MutavInstruction {
   AcceptAdmin,
   AcceptRole,
+  AdjustCover,
   AdvanceQueueHead,
   ApproveClaim,
+  CancelCoverAdjustment,
   CancelDeposit,
   CancelPending,
   CancelRedeem,
@@ -805,6 +855,7 @@ export enum MutavInstruction {
   CloseGuarantee,
   ContributeFees,
   FileClaim,
+  FinalizeCoverAdjustment,
   FulfilDeposits,
   FulfilRedeems,
   Initialize,
@@ -858,6 +909,17 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([130, 210, 58, 102, 87, 145, 61, 163]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.AdjustCover;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([253, 253, 8, 240, 172, 218, 101, 180]),
       ),
       0,
@@ -875,6 +937,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.ApproveClaim;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([243, 183, 240, 173, 127, 47, 242, 180]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.CancelCoverAdjustment;
   }
   if (
     containsBytes(
@@ -974,6 +1047,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.FileClaim;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([30, 153, 189, 254, 196, 78, 137, 53]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.FinalizeCoverAdjustment;
   }
   if (
     containsBytes(
@@ -1222,11 +1306,17 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.AcceptRole;
     } & ParsedAcceptRoleInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.AdjustCover;
+    } & ParsedAdjustCoverInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.AdvanceQueueHead;
     } & ParsedAdvanceQueueHeadInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.ApproveClaim;
     } & ParsedApproveClaimInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.CancelCoverAdjustment;
+    } & ParsedCancelCoverAdjustmentInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.CancelDeposit;
     } & ParsedCancelDepositInstruction<TProgram>)
@@ -1254,6 +1344,9 @@ export type ParsedMutavInstruction<
   | ({
       instructionType: MutavInstruction.FileClaim;
     } & ParsedFileClaimInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.FinalizeCoverAdjustment;
+    } & ParsedFinalizeCoverAdjustmentInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.FulfilDeposits;
     } & ParsedFulfilDepositsInstruction<TProgram>)
@@ -1337,6 +1430,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseAcceptRoleInstruction(instruction),
       };
     }
+    case MutavInstruction.AdjustCover: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.AdjustCover,
+        ...parseAdjustCoverInstruction(instruction),
+      };
+    }
     case MutavInstruction.AdvanceQueueHead: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -1349,6 +1449,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.ApproveClaim,
         ...parseApproveClaimInstruction(instruction),
+      };
+    }
+    case MutavInstruction.CancelCoverAdjustment: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.CancelCoverAdjustment,
+        ...parseCancelCoverAdjustmentInstruction(instruction),
       };
     }
     case MutavInstruction.CancelDeposit: {
@@ -1412,6 +1519,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.FileClaim,
         ...parseFileClaimInstruction(instruction),
+      };
+    }
+    case MutavInstruction.FinalizeCoverAdjustment: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.FinalizeCoverAdjustment,
+        ...parseFinalizeCoverAdjustmentInstruction(instruction),
       };
     }
     case MutavInstruction.FulfilDeposits: {
@@ -1602,6 +1716,10 @@ export type MutavPluginInstructions = {
   acceptRole: (
     input: AcceptRoleInput,
   ) => ReturnType<typeof getAcceptRoleInstruction> & SelfPlanAndSendFunctions;
+  adjustCover: (
+    input: AdjustCoverAsyncInput,
+  ) => ReturnType<typeof getAdjustCoverInstructionAsync> &
+    SelfPlanAndSendFunctions;
   advanceQueueHead: (
     input: AdvanceQueueHeadAsyncInput,
   ) => ReturnType<typeof getAdvanceQueueHeadInstructionAsync> &
@@ -1609,6 +1727,10 @@ export type MutavPluginInstructions = {
   approveClaim: (
     input: ApproveClaimAsyncInput,
   ) => ReturnType<typeof getApproveClaimInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  cancelCoverAdjustment: (
+    input: CancelCoverAdjustmentAsyncInput,
+  ) => ReturnType<typeof getCancelCoverAdjustmentInstructionAsync> &
     SelfPlanAndSendFunctions;
   cancelDeposit: (
     input: CancelDepositAsyncInput,
@@ -1645,6 +1767,10 @@ export type MutavPluginInstructions = {
   fileClaim: (
     input: MakeOptional<FileClaimAsyncInput, "payer">,
   ) => ReturnType<typeof getFileClaimInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  finalizeCoverAdjustment: (
+    input: FinalizeCoverAdjustmentAsyncInput,
+  ) => ReturnType<typeof getFinalizeCoverAdjustmentInstructionAsync> &
     SelfPlanAndSendFunctions;
   fulfilDeposits: (
     input: FulfilDepositsAsyncInput,
@@ -1727,14 +1853,14 @@ export type MutavPluginInstructions = {
 
 export type MutavPluginPdas = {
   state: typeof findStatePda;
+  guarantee: typeof findGuaranteePda;
+  reserve: typeof findReservePda;
   claimFiling: typeof findClaimFilingPda;
   config: typeof findConfigPda;
   pendingDeposits: typeof findPendingDepositsPda;
   vaultAuthority: typeof findVaultAuthorityPda;
   pendingRedemptions: typeof findPendingRedemptionsPda;
   claims: typeof findClaimsPda;
-  reserve: typeof findReservePda;
-  guarantee: typeof findGuaranteePda;
   feeReceipt: typeof findFeeReceiptPda;
   shareMint: typeof findShareMintPda;
   unsolicited: typeof findUnsolicitedPda;
@@ -1777,6 +1903,11 @@ export function mutavProgram() {
               client,
               getAcceptRoleInstruction(input),
             ),
+          adjustCover: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getAdjustCoverInstructionAsync(input),
+            ),
           advanceQueueHead: (input) =>
             addSelfPlanAndSendFunctions(
               client,
@@ -1786,6 +1917,11 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getApproveClaimInstructionAsync(input),
+            ),
+          cancelCoverAdjustment: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getCancelCoverAdjustmentInstructionAsync(input),
             ),
           cancelDeposit: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1837,6 +1973,11 @@ export function mutavProgram() {
                 ...input,
                 payer: input.payer ?? client.payer,
               }),
+            ),
+          finalizeCoverAdjustment: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getFinalizeCoverAdjustmentInstructionAsync(input),
             ),
           fulfilDeposits: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1949,14 +2090,14 @@ export function mutavProgram() {
         },
         pdas: {
           state: findStatePda,
+          guarantee: findGuaranteePda,
+          reserve: findReservePda,
           claimFiling: findClaimFilingPda,
           config: findConfigPda,
           pendingDeposits: findPendingDepositsPda,
           vaultAuthority: findVaultAuthorityPda,
           pendingRedemptions: findPendingRedemptionsPda,
           claims: findClaimsPda,
-          reserve: findReservePda,
-          guarantee: findGuaranteePda,
           feeReceipt: findFeeReceiptPda,
           shareMint: findShareMintPda,
           unsolicited: findUnsolicitedPda,
