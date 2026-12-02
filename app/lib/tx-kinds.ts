@@ -42,6 +42,13 @@ export type PublicTx =
    */
   | { kind: "advance_queue_head"; queue: "deposit" | "redeem"; max?: number };
 
+/**
+ * The veto of a pending cover adjustment (ADR 0032; audit #3 NEW-R3-6),
+ * signed directly by the operator, the pauser or a guardian. `id`: the
+ * guarantee id, 32 bytes of hex.
+ */
+export type CoverVetoTx = { kind: "cancel_cover_adjustment"; id: string };
+
 /** The proposed operator or pauser key takes its role, signing itself (ADR 0020). 1 = operator, 2 = pauser. */
 export type RoleTx = { kind: "accept_role"; role: 1 | 2 };
 
@@ -59,6 +66,10 @@ export type PriceDraft = Partial<{
 /** NAV per share range (`NAV_SCALE`) a fill or halt clear may run at (ADR 0023). */
 export type NavBoundsDraft = { min: bigint; max: bigint };
 
+/** The caps the /admin forms edit; compose takes no other key from a request (audit #3 A-R3-10). */
+export const EDITABLE_CAPS = ["maxTvl", "maxCoverPerGuarantee", "maxClaimPerCall", "maxClaimPerPeriod", "minRequest", "maxRequest"] as const;
+export type EditableCap = (typeof EDITABLE_CAPS)[number];
+
 export type AdminTx =
   /** `navBounds` defaults to the current NAV ± `DEFAULT_NAV_TOLERANCE_BPS`. */
   | { kind: "fulfil_deposits"; count: number; navBounds?: NavBoundsDraft }
@@ -72,10 +83,12 @@ export type AdminTx =
       /** MUTAV's take from each guarantee fee, `≤ MAX_FEE_TAKE_BPS` (3_000). */
       feeTakeBps?: number;
       /**
-       * `stressBuffer` is left out on purpose: ADR 0028 locks it (R$19k,
-       * `DEVNET_LOCKED`), so the app never proposes a change to it.
+       * Only `EDITABLE_CAPS`; compose refuses any other key. The locked
+       * carves (`stressBuffer`, ADR 0028; `maxQueueWaitSecs`,
+       * `maxReinstateAge`; `maxCoverAdjustBps`, field 113) are carried from
+       * the chain, so the app never proposes a change to them.
        */
-      caps?: Partial<Record<"maxTvl" | "maxCoverPerGuarantee" | "maxClaimPerCall" | "maxClaimPerPeriod" | "minRequest" | "maxRequest", bigint>>;
+      caps?: Partial<Record<EditableCap, bigint>>;
       /** `caps.max_nav_move_bps`, the NAV-move guard (spec §7), 0–10_000. */
       maxNavMoveBps?: number;
     }
@@ -103,7 +116,7 @@ export type AdminTx =
   | { kind: "park_deposit"; seq: bigint }
   | { kind: "park_redeem"; seq: bigint };
 
-export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx;
+export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx | CoverVetoTx;
 export type TxKind = TxRequest["kind"];
 
 export const ADMIN_KINDS: ReadonlySet<TxKind> = new Set([
@@ -131,8 +144,9 @@ export const OPERATOR_KINDS: ReadonlySet<TxKind> = new Set([
 ]);
 
 /** Which configured role the program checks as signer, for the UI warning. */
-export function expectedSigner(kind: TxKind): "operator" | "admin" | "pauser-or-admin" | "investor" | "anyone" | "proposed key" {
+export function expectedSigner(kind: TxKind): "operator" | "admin" | "pauser-or-admin" | "operator, pauser or guardian" | "investor" | "anyone" | "proposed key" {
   if (kind === "accept_role") return "proposed key";
+  if (kind === "cancel_cover_adjustment") return "operator, pauser or guardian";
   if (OPERATOR_KINDS.has(kind)) return "operator";
   if (ADMIN_KINDS.has(kind)) return "admin";
   if (kind === "pause" || kind === "revoke_operator") return "pauser-or-admin";
@@ -168,6 +182,7 @@ export const IX_LABEL: Record<string, string> = {
   park_redeem: "Set aside request",
   advance_queue_head: "Advance queue head",
   approve_claim: "Approve claim",
+  cancel_cover_adjustment: "Veto cover adjustment",
 };
 
 /** The human label for an instruction name, or the name itself. */

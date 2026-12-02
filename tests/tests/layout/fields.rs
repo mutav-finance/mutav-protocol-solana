@@ -19,6 +19,27 @@ macro_rules! caps_fields {
     };
 }
 
+/// The current `Caps`: v1 with `max_cover_adjust_bps` carved from the front
+/// of `_reserved` (ADR 0032).
+macro_rules! caps_current_fields {
+    ($t:ty) => {
+        $crate::spans!($t;
+            "max_tvl" => max_tvl,
+            "max_cover_per_guarantee" => max_cover_per_guarantee,
+            "max_claim_per_call" => max_claim_per_call,
+            "max_claim_per_period" => max_claim_per_period,
+            "min_request" => min_request,
+            "max_request" => max_request,
+            "max_nav_move_bps" => max_nav_move_bps,
+            "stress_buffer" => stress_buffer,
+            "max_queue_wait_secs" => max_queue_wait_secs,
+            "max_reinstate_age" => max_reinstate_age,
+            "max_cover_adjust_bps" => max_cover_adjust_bps,
+            "_reserved" => _reserved,
+        )
+    };
+}
+
 macro_rules! vault_config_fields {
     ($t:ty) => {
         $crate::spans!($t;
@@ -55,6 +76,50 @@ macro_rules! vault_config_fields {
             "attestation_program" => attestation_program,
             "required_attestation_type" => required_attestation_type,
             "attester_epoch" => attester_epoch,
+            "_reserved" => _reserved,
+        )
+    };
+}
+
+/// The current `VaultConfig`: v1 with `max_cover_adjust_until` carved from
+/// the front of `_reserved` (ADR 0032 decision C).
+macro_rules! vault_config_current_fields {
+    ($t:ty) => {
+        $crate::spans!($t;
+            "version" => version,
+            "bump" => bump,
+            "authority_bump" => authority_bump,
+            "admin" => admin,
+            "operator" => operator,
+            "pauser" => pauser,
+            "reserve_mint" => reserve_mint,
+            "reserve_token_program" => reserve_token_program,
+            "reserve_decimals" => reserve_decimals,
+            "share_mint" => share_mint,
+            "coverage_ratio_bps" => coverage_ratio_bps,
+            "fee_take_bps" => fee_take_bps,
+            "payments_account" => payments_account,
+            "treasury_account" => treasury_account,
+            "investor_allowlist_root" => investor_allowlist_root,
+            "caps" => caps,
+            "paused" => paused,
+            "feature_flags" => feature_flags,
+            "mutav_capital_wallet" => mutav_capital_wallet,
+            "adapter_count" => adapter_count,
+            "adapter_bitmap" => adapter_bitmap,
+            "pending_admin" => pending_admin,
+            "pending_admin_expires_at" => pending_admin_expires_at,
+            "pending_operator" => pending_operator,
+            "pending_operator_expires_at" => pending_operator_expires_at,
+            "pending_pauser" => pending_pauser,
+            "pending_pauser_expires_at" => pending_pauser_expires_at,
+            "guardians" => guardians,
+            "disabled_ops" => disabled_ops,
+            "kyc_attester" => kyc_attester,
+            "attestation_program" => attestation_program,
+            "required_attestation_type" => required_attestation_type,
+            "attester_epoch" => attester_epoch,
+            "max_cover_adjust_until" => max_cover_adjust_until,
             "_reserved" => _reserved,
         )
     };
@@ -118,6 +183,38 @@ macro_rules! guarantee_fields {
             "registered_at" => registered_at,
             "closed_at" => closed_at,
             "close_reason" => close_reason,
+            "_reserved" => _reserved,
+        )
+    };
+}
+
+/// The current `Guarantee`: v1 with `cover_adjusted_at` and
+/// `cover_anniversary_at` carved from the front of `_reserved` (ADR 0032).
+macro_rules! guarantee_current_fields {
+    ($t:ty) => {
+        $crate::spans!($t;
+            "version" => version,
+            "bump" => bump,
+            "id" => id,
+            "agency_id" => agency_id,
+            "refs_hash" => refs_hash,
+            "default_cover" => default_cover,
+            "exit_cover" => exit_cover,
+            "default_paid" => default_paid,
+            "exit_paid" => exit_paid,
+            "provision_default" => provision_default,
+            "provision_exit" => provision_exit,
+            "open_claims" => open_claims,
+            "status" => status,
+            "registered_at" => registered_at,
+            "closed_at" => closed_at,
+            "close_reason" => close_reason,
+            "cover_adjusted_at" => cover_adjusted_at,
+            "cover_anniversary_at" => cover_anniversary_at,
+            "pending_default_cover" => pending_default_cover,
+            "pending_exit_cover" => pending_exit_cover,
+            "pending_refs_hash" => pending_refs_hash,
+            "pending_at" => pending_at,
             "_reserved" => _reserved,
         )
     };

@@ -14,8 +14,8 @@ license = "MIT"
 repository = "https://github.com/mutav-finance/mutav-protocol-solana"
 
 [workspace.dependencies]
-anchor-lang = "1.2.0"
-anchor-spl = { version = "1.2.0", default-features = false, features = ["token", "token_2022"] }
+anchor-lang = "1.2.2"
+anchor-spl = { version = "1.2.2", default-features = false, features = ["solana-v3", "token", "token_2022"] }
 
 [profile.release]
 # Size over speed: about 229 KB smaller than opt-level 3, so about 1.16 SOL

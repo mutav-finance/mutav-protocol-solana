@@ -4,7 +4,9 @@
 //!
 //! Above `max_claim_per_call` the filing needs the reserve admin's approval
 //! of that exact amount (`ClaimFiling.approved_amount`, written by the admin's
-//! `approve_claim`). MUTAV may still pay such a claim bank-first while the
+//! `approve_claim`). So does any filing made within
+//! `COVER_ADJUST_CLAIM_COOLDOWN_SECS` of a cover adjustment's proposal
+//! (ADR 0032). MUTAV may still pay such a claim bank-first while the
 //! approval waits for the admin time lock; the reserve then reimburses
 //! `payments_account` (ADR 0021).
 
@@ -131,6 +133,22 @@ pub fn handle_pay_claim(
         require!(
             filing.approved_amount == amount,
             MutavError::ClaimCallCapExceeded
+        );
+    }
+    // Rule 4b (ADR 0032, audit #3 NEW-R1-1): a claim filed within the
+    // cooldown after a cover adjustment's proposal needs the same approval at
+    // any amount, so a raised cover is never claimed in the finalize's own
+    // transaction without the protocol admin. An approval, not a coverage
+    // check: rule 8 stands. `cover_adjusted_at` cannot move while a filing is
+    // open (finalize needs `open_claims == 0`).
+    if g.cover_adjusted_at != 0
+        && filing.filed_at
+            < g.cover_adjusted_at
+                .saturating_add(COVER_ADJUST_CLAIM_COOLDOWN_SECS)
+    {
+        require!(
+            filing.approved_amount == amount,
+            MutavError::ClaimNeedsApproval
         );
     }
 
