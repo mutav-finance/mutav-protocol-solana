@@ -125,9 +125,27 @@ The pilot reserve holds BRS only, so this path ships with the first adapter upgr
 
 Undoing any of these (re-enabling, lowering a haircut, raising a limit) goes through the admin time lock. Claims keep paying from BRS throughout.
 
+<a id="veto-a-cover-adjustment"></a>
+
+## Veto a cover adjustment
+
+`adjust_cover` only proposes a raise; anyone can finalize it from `ready_at`, 48 hours after the proposal ([ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md) decision 9). Until then the pauser or any guardian (and the operator) can drop it with `cancel_cover_adjustment`, which is never paused. A correct proposal matches the lease's own readjustment index, reported by the agency. Anything else is vetoed. Several at the full cap at once means the operator key may be compromised.
+
+1. **Detect.** The [governance watch](governance-watch.md) reports each pending adjustment as HIGH with the guarantee id, the covers before and after, the step and `ready_at`. It is CRITICAL when more than three were proposed within 24 hours or more than three sit at the full cap. The `CoverAdjustmentProposed` event carries the same data.
+2. **Decode.** Check the step against the lease index on the operator platform (mutav-app) for that id. If it does not match, or nobody can confirm it before `ready_at`, veto it. If many arrive at once, first run `revoke_operator` (see [Operator compromise](#operator-compromise)): a revoked operator cannot propose more, and its pending proposals stay finalizable until cancelled.
+3. **Cancel.** From the pauser's or a guardian's machine, with its Ledger:
+
+   ```sh
+   bun run cancel-cover-adjustment -- --id <guarantee id, 64 hex> --signer <pauser or guardian> \
+     --url <rpc> --confirm-cluster devnet [--out cancel.b64]
+   ```
+
+   It reads the config and the guarantee, refuses when nothing is pending or the signer may not cancel, prints the covers and `ready_at`, and prints an unsigned transaction (base64, fee payer the signer). Sign and send it at once: it carries a recent blockhash, valid for about a minute. In the app, the same transaction is built by the Veto card in `/admin` General, Emergency, for the connected wallet. A guardian that is a Squads vault passes `--multisig <address> [--vault-index 0] --out proposal.json` instead of `--signer`, and its members create and approve the proposal as usual; the multisig's time lock must end before `ready_at`.
+4. **Verify.** The guarantee's `pending_at` reads 0 and the next watch run no longer lists it. The `CoverAdjustmentCancelled` event names the signer in `by`. Repeat for each pending id.
+
 ## Upgrade rollback
 
-The fast response to a bad upgrade is `pause`. The slow response is a time-locked upgrade back to the previous verified build, whose artefact and hash are kept in the release notes. See [specification §14.6](../spec.md#146-rollback).
+The fast response to a bad upgrade is `pause`. The slow response is a time-locked upgrade back to the previous verified build, whose artefact and hash are kept in the release notes. Before a rollback that crosses the cover adjustment instructions, cancel every pending adjustment (an older binary leaves `pending_*` set on guarantees it closes); when the target binary has narrower bounds for fields 113 and 114, its first `set_config` resets both into those bounds. See [specification §14.6](../spec.md#146-rollback).
 
 ## Sources
 

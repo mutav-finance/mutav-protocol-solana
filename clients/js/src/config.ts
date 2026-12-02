@@ -30,6 +30,8 @@ export type SettableConfig = {
   feeTakeBps: number;
   featureFlags: bigint;
   mutavCapitalWallet: Address;
+  /** Until when the cover adjustment cap may be used (ADR 0032). `0` = undated, adjustments off. */
+  maxCoverAdjustUntil: bigint;
   caps: Pick<
     Caps,
     | 'maxTvl'
@@ -42,6 +44,7 @@ export type SettableConfig = {
     | 'stressBuffer'
     | 'maxQueueWaitSecs'
     | 'maxReinstateAge'
+    | 'maxCoverAdjustBps'
   >;
 };
 
@@ -56,7 +59,7 @@ export const MAX_CONFIG_PARAMS = 16;
  */
 export function configParamsDiff(current: SettableConfig, next: SettableConfig): ConfigParam[] {
   const out: ConfigParam[] = [];
-  const top = <K extends 'coverageRatioBps' | 'feeTakeBps' | 'featureFlags' | 'mutavCapitalWallet'>(
+  const top = <K extends 'coverageRatioBps' | 'feeTakeBps' | 'featureFlags' | 'mutavCapitalWallet' | 'maxCoverAdjustUntil'>(
     key: K,
     kind: ConfigParam['__kind'],
   ) => {
@@ -79,6 +82,8 @@ export function configParamsDiff(current: SettableConfig, next: SettableConfig):
   cap('stressBuffer', 'StressBuffer');
   cap('maxQueueWaitSecs', 'MaxQueueWaitSecs');
   cap('maxReinstateAge', 'MaxReinstateAge');
+  cap('maxCoverAdjustBps', 'MaxCoverAdjustBps');
+  top('maxCoverAdjustUntil', 'MaxCoverAdjustUntil');
   return out;
 }
 

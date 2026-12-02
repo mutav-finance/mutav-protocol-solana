@@ -8,7 +8,7 @@ use crate::{
     constants::*,
     coverage::coverage_required_saturating,
     errors::MutavError,
-    events::GuaranteeClosed,
+    events::{CoverAdjustmentCancelled, GuaranteeClosed},
     state::{Guarantee, VaultConfig, VaultState},
 };
 
@@ -89,6 +89,22 @@ pub fn handle_close_guarantee(
     g.status = GUARANTEE_CLOSED;
     g.closed_at = now;
     g.close_reason = reason;
+    // A pending cover adjustment dies with the guarantee (ADR 0032), and
+    // says so (audit #3 E-R1-2).
+    let dropped = (g.pending_at != 0).then_some(g.pending_refs_hash);
+    crate::instructions::operator::adjust_cover::clear_pending(g);
+    if let Some(refs_hash) = dropped {
+        emit_event!(
+            ctx,
+            CoverAdjustmentCancelled {
+                config: ctx.accounts.config.key(),
+                ts: now,
+                id,
+                by: ctx.accounts.operator.key(),
+                refs_hash,
+            }
+        );
+    }
 
     emit_event!(
         ctx,

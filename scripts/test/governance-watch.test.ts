@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getAddressEncoder, type Address } from '@solana/kit';
-import { getVaultConfigEncoder } from '../../clients/js/src';
+import { getVaultConfigEncoder, type Guarantee } from '../../clients/js/src';
 import { programDataAddress } from '../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, executableHash } from '../devnet/lib/hash';
 import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
@@ -12,7 +12,9 @@ import {
   checkMultisig,
   checkNonces,
   checkOutflows,
+  checkPendingAdjustments,
   checkProgram,
+  COVER_ADJUST_DELAY_SECS,
   checkProposals,
   squadsProposalAddress,
   squadsTransactionAddress,
@@ -79,7 +81,7 @@ function configBytes(e: ExpectedState, o: ConfigOverrides = {}) {
       paymentsAccount: c.paymentsAccount,
       treasuryAccount: c.treasuryAccount,
       investorAllowlistRoot: new Uint8Array(32),
-      caps: { ...c.caps, reserved: new Uint8Array(32), ...(caps ?? {}) } as never,
+      caps: { ...c.caps, reserved: new Uint8Array(30), ...(caps ?? {}) } as never,
       paused: c.paused,
       featureFlags: 0n,
       mutavCapitalWallet: B,
@@ -97,7 +99,8 @@ function configBytes(e: ExpectedState, o: ConfigOverrides = {}) {
       attestationProgram: DEFAULT_PUBKEY,
       requiredAttestationType: new Uint8Array(32),
       attesterEpoch: 0,
-      reserved: new Uint8Array(411),
+      maxCoverAdjustUntil: c.maxCoverAdjustUntil,
+      reserved: new Uint8Array(403),
       ...(rest as object),
     }),
   );
@@ -109,6 +112,7 @@ type Fake = {
   nonces: Record<string, Address[]>;
   sigs: SignatureInfo[];
   txs: Record<string, TxBalances>;
+  guarantees?: { address: Address; data: Guarantee }[];
   failOn?: keyof WatchSource;
 };
 
@@ -137,6 +141,10 @@ function source(f: Fake): WatchSource {
     async transaction(s) {
       guard('transaction');
       return f.txs[s] ?? null;
+    },
+    async guarantees() {
+      guard('guarantees');
+      return f.guarantees ?? [];
     },
   };
 }
@@ -352,11 +360,106 @@ describe('checkConfig', () => {
     expect((await run({ caps: { maxClaimPerCall: 1n } }))[0]!.message).toContain('caps.maxClaimPerCall is 1, expected 15000000000');
   });
 
+  test('dating the cover adjustment cap (field 114) is HIGH', async () => {
+    const out = await run({ maxCoverAdjustUntil: 1_900_000_000n });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain('max_cover_adjust_until is 1900000000, expected 0');
+  });
+
+  test('posting a cover adjustment cap (field 113, 0 → non-zero) is HIGH', async () => {
+    const out = await run({ caps: { maxCoverAdjustBps: 450 } });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain('caps.maxCoverAdjustBps is 450, expected 0');
+  });
+
   test('a config owned by another program is CRITICAL', async () => {
     const e = expected();
     const f = await matching(e);
     f.accounts.set(e.config.address, { owner: A, data: configBytes(e) });
     expect((await checkConfig(source(f), e))[0]!.message).toContain('not the program');
+  });
+});
+
+/** An active guarantee; `pending` sets a proposal of these covers at `pendingAt`. */
+function guarantee(n: number, pending?: { d: bigint; x: bigint; at: bigint }, status = 0): { address: Address; data: Guarantee } {
+  return {
+    address: [A, B, C][n % 3]!,
+    data: {
+      id: new Uint8Array(32).fill(n),
+      defaultCover: 10_000n,
+      exitCover: 5_000n,
+      status,
+      pendingDefaultCover: pending?.d ?? 0n,
+      pendingExitCover: pending?.x ?? 0n,
+      pendingAt: pending?.at ?? 0n,
+    } as unknown as Guarantee,
+  };
+}
+
+describe('checkPendingAdjustments', () => {
+  const run = async (gs: { address: Address; data: Guarantee }[], cap = 1_000, now = NOW) => {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.set(e.config.address, { owner: e.program.id, data: configBytes(e, { caps: { maxCoverAdjustBps: cap } }) });
+    f.guarantees = gs;
+    return checkPendingAdjustments(source(f), e, now);
+  };
+  const at = BigInt(NOW - 3600);
+
+  test('the delay mirrors the program constant', () => {
+    const rs = readFileSync(join(import.meta.dir, '..', '..', 'programs', 'mutav', 'src', 'constants.rs'), 'utf8');
+    expect(rs).toContain('pub const COVER_ADJUST_DELAY_SECS: i64 = 48 * 3_600;');
+    expect(COVER_ADJUST_DELAY_SECS).toBe(48 * 3_600);
+  });
+
+  test('none pending, or only on a closed guarantee: no finding', async () => {
+    expect(await run([guarantee(1), guarantee(2, { d: 10_500n, x: 5_000n, at }, 1)])).toEqual([]);
+  });
+
+  test('each pending adjustment is HIGH with its id, step and ready_at', async () => {
+    const out = await run([guarantee(1, { d: 10_500n, x: 5_000n, at })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain(`guarantee id ${'01'.repeat(32)}`);
+    expect(out[0]!.message).toContain('default 10000 → 10500, exit 5000 → 5000, step 500 bps;');
+    expect(out[0]!.message).toContain(`ready_at ${new Date((Number(at) + 48 * 3600) * 1000).toISOString()}`);
+    expect(out[0]!.message).toContain('cancel-cover-adjustment');
+    expect(out[0]!.message).not.toContain('READY NOW');
+    expect((await run([guarantee(1, { d: 10_500n, x: 5_000n, at: at - 200_000n })]))[0]!.message).toContain('READY NOW');
+  });
+
+  test('more than 3 in 24 h is CRITICAL; old ones do not count', async () => {
+    const four = [1, 2, 3, 4].map((n) => guarantee(n, { d: 10_100n, x: 5_000n, at }));
+    const out = await run(four);
+    expect(out.filter((x) => x.severity === 'HIGH')).toHaveLength(4);
+    expect(out.filter((x) => x.severity === 'CRITICAL').map((x) => x.message)).toEqual([expect.stringContaining('4 cover adjustments proposed in the last 24.0 h, above 3')]);
+    expect(await run([1, 2, 3].map((n) => guarantee(n, { d: 10_100n, x: 5_000n, at })))).toHaveLength(3);
+    const old = [1, 2, 3, 4].map((n) => guarantee(n, { d: 10_100n, x: 5_000n, at: BigInt(NOW - 90_000) }));
+    expect((await run(old)).some((x) => x.severity === 'CRITICAL')).toBe(false);
+  });
+
+  test('more than 3 at the full cap is CRITICAL, however old', async () => {
+    const atCap = [1, 2, 3, 4].map((n) => guarantee(n, { d: 11_000n, x: 5_500n, at: BigInt(NOW - 90_000) }));
+    const out = await run(atCap);
+    expect(out[0]!.message).toContain('step 1000 bps (the full cap, 1000 bps)');
+    expect(out.filter((x) => x.severity === 'CRITICAL').map((x) => x.message)).toEqual([expect.stringContaining('4 pending cover adjustments at the full cap (1000 bps)')]);
+  });
+
+  test('a missing config is a run error', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.delete(e.config.address);
+    await expect(checkPendingAdjustments(source(f), e, NOW)).rejects.toThrow('not found');
+  });
+
+  test('pendingAdjustments defaults to 3 in 24 h and is parsed strictly', () => {
+    const r = structuredClone(RAW);
+    delete r.pendingAdjustments;
+    expect(parseExpectedState(r).pendingAdjustments).toEqual({ alertCount: 3, windowSecs: 86_400 });
+    r.pendingAdjustments = { alertCount: -1, windowSecs: 1 };
+    expect(() => parseExpectedState(r)).toThrow('pendingAdjustments.alertCount');
   });
 });
 

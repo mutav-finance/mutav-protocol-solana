@@ -13,8 +13,9 @@ import type { TxKind } from "./tx-kinds";
 
 /**
  * - `admin`: the Reserve Admin, a Squads v4 multisig vault (`config.admin`).
- *   The pauser key (`config.pauser`) sits on this side: it may `pause` and
- *   `revoke_operator`, nothing else.
+ *   The pauser key (`config.pauser`) and the guardians sit on this side: the
+ *   pauser may `pause`, `revoke_operator` and `cancel_cover_adjustment` (the
+ *   veto, ADR 0032), nothing else.
  * - `operator`: MUTAV's operator key (`config.operator`).
  * - `investor`: the capital provider, an allowlisted wallet that owns its
  *   requests. In the pilot it is MUTAV's capital wallet (`config.mutav_capital_wallet`).
@@ -95,6 +96,11 @@ export const INSTRUCTION_ROLE = {
   revoke_operator: "admin",
   // Operator (`is_operator`), spec §5.2–5.4.
   register_guarantee: "operator",
+  adjust_cover: "operator",
+  // Operator, pauser or a guardian (ADR 0032): the operator corrects with
+  // it; the pauser and guardians (the admin side) veto with it (audit #3
+  // A-R3-11; runbook: docs/security/incident-response.md#veto-a-cover-adjustment).
+  cancel_cover_adjustment: ["operator", "admin"],
   close_guarantee: "operator",
   contribute_fees: "operator",
   sweep_income: "operator",
@@ -111,9 +117,17 @@ export const INSTRUCTION_ROLE = {
   // Permissionless, spec §5.8.
   refresh: "anyone",
   advance_queue_head: "anyone",
-} as const satisfies Record<string, Role>;
+  // Applies a pending cover adjustment after its delay (ADR 0032).
+  finalize_cover_adjustment: "anyone",
+} as const satisfies Record<string, Role | readonly Role[]>;
 
 export type Instruction = keyof typeof INSTRUCTION_ROLE;
+
+/** Every role that may sign `ix`, the first being the one it is labelled with. */
+export const rolesOf = (ix: Instruction): readonly Role[] => {
+  const r: Role | readonly Role[] = INSTRUCTION_ROLE[ix];
+  return typeof r === "string" ? [r] : r;
+};
 
 /** Instructions signed only by the pauser key or the admin (no time lock). */
 export const PAUSER_OR_ADMIN: ReadonlySet<Instruction> = new Set(["pause", "revoke_operator"]);
@@ -124,11 +138,11 @@ export const PAUSER_OR_ADMIN: ReadonlySet<Instruction> = new Set(["pause", "revo
  * `cancel_redeem` (ADR 0030).
  */
 export const roleOf = (ix: Instruction | TxKind): Role =>
-  ix === "set_roles" || ix === "park_deposit" || ix === "park_redeem" ? "admin" : INSTRUCTION_ROLE[ix as Instruction];
+  ix === "set_roles" || ix === "park_deposit" || ix === "park_redeem" ? "admin" : rolesOf(ix as Instruction)[0]!;
 
 /** The instructions each role may sign, in the order above. */
 export function instructionsBy(role: Role): Instruction[] {
-  return (Object.keys(INSTRUCTION_ROLE) as Instruction[]).filter((ix) => INSTRUCTION_ROLE[ix] === role);
+  return (Object.keys(INSTRUCTION_ROLE) as Instruction[]).filter((ix) => rolesOf(ix).includes(role));
 }
 
 /** The roles a wallet holds in this config. The pauser key counts as the admin side. */
@@ -159,7 +173,7 @@ export type AccountRole = { role: Role | null; note: string };
 
 export const ACCOUNT_ROLES = {
   admin: { role: "admin", note: "signs every admin instruction" },
-  pauser: { role: "admin", note: "pause and revoke_operator only" },
+  pauser: { role: "admin", note: "pause, revoke_operator and the cover adjustment veto (cancel_cover_adjustment) only" },
   operator: { role: "operator", note: "signs every operator instruction" },
   capital: { role: "investor", note: "allowlisted capital wallet" },
   /** Written only by admin instructions (spec §3.1). */
