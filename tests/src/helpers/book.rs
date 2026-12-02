@@ -11,7 +11,7 @@ use litesvm_token::MintTo;
 use mutav::{
     constants::*,
     state::{ClaimFiling, Guarantee, IncomeReceipt},
-    RegisterGuaranteeArgs,
+    AdjustCoverArgs, RegisterGuaranteeArgs,
 };
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -298,6 +298,84 @@ impl Fixture {
         )
     }
 
+    pub fn adjust_cover_ix(
+        &self,
+        signer: &Pubkey,
+        id: [u8; 32],
+        args: AdjustCoverArgs,
+    ) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::AdjustCover { id, args }.data(),
+            mutav::accounts::AdjustCover {
+                operator: *signer,
+                config,
+                state: self.pdas.state,
+                guarantee: guarantee_pda(&config, &id),
+                reserve: self.pdas.reserve,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `adjust_cover` (the proposal) signed by the operator.
+    pub fn adjust_cover(&mut self, id: [u8; 32], args: AdjustCoverArgs) -> TransactionResult {
+        let op = self.operator.insecure_clone();
+        let ix = self.adjust_cover_ix(&op.pubkey(), id, args);
+        self.send(ix, &op)
+    }
+
+    /// `finalize_cover_adjustment`: permissionless, no signer account.
+    pub fn finalize_cover_adjustment_ix(&self, id: [u8; 32]) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::FinalizeCoverAdjustment { id }.data(),
+            mutav::accounts::FinalizeCoverAdjustment {
+                config,
+                state: self.pdas.state,
+                guarantee: guarantee_pda(&config, &id),
+                reserve: self.pdas.reserve,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `finalize_cover_adjustment`, signed only by the fixture's fee payer
+    /// (no role key).
+    pub fn finalize_cover_adjustment(&mut self, id: [u8; 32]) -> TransactionResult {
+        let payer = self.payer.insecure_clone();
+        let ix = self.finalize_cover_adjustment_ix(id);
+        self.send(ix, &payer)
+    }
+
+    pub fn cancel_cover_adjustment_ix(&self, signer: &Pubkey, id: [u8; 32]) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::CancelCoverAdjustment { id }.data(),
+            mutav::accounts::CancelCoverAdjustment {
+                authority: *signer,
+                config,
+                guarantee: guarantee_pda(&config, &id),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `cancel_cover_adjustment` signed by `k`.
+    pub fn cancel_cover_adjustment(&mut self, k: &Keypair, id: [u8; 32]) -> TransactionResult {
+        let ix = self.cancel_cover_adjustment_ix(&k.pubkey(), id);
+        self.send(ix, k)
+    }
+
     /// `register_guarantee` signed by the operator.
     pub fn register(&mut self, args: RegisterGuaranteeArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
@@ -336,6 +414,48 @@ impl Fixture {
             .get_account(&guarantee_pda(&self.pdas.config, id))
             .expect("guarantee");
         Guarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
+    }
+
+    /// Puts `id` mid-adjustment (ADR 0032), for the "a claim payment is never
+    /// gated" properties: `adjusted_bps` raises both covers (and the book's
+    /// `remaining_cover_total`) as a finalized adjustment would,
+    /// `pending` leaves a proposal waiting, and `stale_cap` posts a cap whose
+    /// date has passed.
+    pub fn stage_adjustment(
+        &mut self,
+        id: &[u8; 32],
+        adjusted_bps: u64,
+        pending: bool,
+        stale_cap: bool,
+    ) {
+        let now = super::clock(&self.svm).unix_timestamp;
+        let mut g = self.guarantee(id);
+        let (d, e) = (
+            g.default_cover + g.default_cover * adjusted_bps / 10_000,
+            g.exit_cover + g.exit_cover * adjusted_bps / 10_000,
+        );
+        let delta = (d + e) - (g.default_cover + g.exit_cover);
+        if delta > 0 {
+            (g.default_cover, g.exit_cover) = (d, e);
+            g.cover_adjusted_at = now;
+            g.cover_anniversary_at = now;
+        }
+        if pending {
+            g.pending_default_cover = g.default_cover + 1;
+            g.pending_exit_cover = g.exit_cover;
+            g.pending_refs_hash = unique_hash();
+            g.pending_at = now;
+        }
+        self.write_guarantee(&g);
+        let mut s = self.state();
+        s.remaining_cover_total += delta;
+        self.write_state(&s);
+        if stale_cap {
+            let mut c = self.config();
+            c.caps.max_cover_adjust_bps = 450;
+            c.max_cover_adjust_until = now - 1;
+            self.write_config(&c);
+        }
     }
 
     /// Serializes `g` over its account (discriminator included).

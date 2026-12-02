@@ -49,6 +49,8 @@ fn value_bytes(c: &VaultConfig, id: u16) -> [u8; 32] {
         CAPS_STRESS_BUFFER => c.caps.stress_buffer.field_bytes(),
         CAPS_MAX_QUEUE_WAIT_SECS => c.caps.max_queue_wait_secs.field_bytes(),
         CAPS_MAX_REINSTATE_AGE => c.caps.max_reinstate_age.field_bytes(),
+        CAPS_MAX_COVER_ADJUST_BPS => c.caps.max_cover_adjust_bps.field_bytes(),
+        MAX_COVER_ADJUST_UNTIL => c.max_cover_adjust_until.field_bytes(),
         other => panic!("field id {other} has no value mapping in this test"),
     }
 }
@@ -73,6 +75,8 @@ fn change_in_set_config(c: &VaultConfig, id: u16) -> Option<ConfigParam> {
         CAPS_STRESS_BUFFER => StressBuffer(k.stress_buffer + 1),
         CAPS_MAX_QUEUE_WAIT_SECS => MaxQueueWaitSecs(k.max_queue_wait_secs + 1),
         CAPS_MAX_REINSTATE_AGE => MaxReinstateAge(k.max_reinstate_age + 1),
+        CAPS_MAX_COVER_ADJUST_BPS => MaxCoverAdjustBps(k.max_cover_adjust_bps + 1),
+        MAX_COVER_ADJUST_UNTIL => MaxCoverAdjustUntil(c.max_cover_adjust_until + 1),
         _ => return None,
     })
 }

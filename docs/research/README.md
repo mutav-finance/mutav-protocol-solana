@@ -22,6 +22,7 @@ Nothing here is legal or investment advice. Business and legal research (pricing
 | [Eviction and exit costs in South Brazil](brazil-eviction-and-exit-costs.md) | 2026-10-02 | How often leases in South Brazil end in eviction, how long and how much an eviction costs, and the exit costs of an ordinary move-out, from DataJud and public sources | Curated; claim sizing since refined (per-event claims, stress buffer) |
 | [Function-by-function vault comparison](vault-function-comparison.md) | 2026-10-10 | OnRe, Kamino kVault, the Solana Foundation vault standard, SVS and Voltr compared with MUTAV instruction by instruction, with the patterns MUTAV adopted before the layout freeze | Current; inputs to ADRs 0019–0027 |
 | [On-chain exposure and claims registries](onchain-exposure-and-claims-registries.md) | 2026-10-10 | Cover, credit, guarantee and lease registries on-chain and in Brazil: record models, capital requirements, losses, privacy, failures, and what MUTAV's guarantee registry should adopt or avoid | Current |
+| [Rent adjustment and guarantee cover](rent-adjustment-and-cover.md) | 2026-11-28 to 2026-11-29 | How the yearly rent adjustment works in Brazil and abroad, how fiadores, seguro-fiança, garantidoras and foreign guarantee products follow it, and the operator and admin split for `adjust_cover` | Current; input to ADR 0032 (proposed) |
 | [On-chain data cost: current vs lean generic layout](onchain-data-cost-model.md) | 2026-11-30 | The rent deposit the guarantee book ties up under the current layout and the lean generic layout (ADR 0036), with a runnable model to iterate on | Current; living, inputs to ADRs 0035 and 0036 (proposed) |
 
 ## Sources
@@ -34,3 +35,4 @@ Nothing here is legal or investment advice. Business and legal research (pricing
 
 - [ADR 0018: BRS-only pilot reserve](../decisions/0018-brs-only-pilot-reserve.md)
 - [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed)
+- [ADR 0032: The yearly rent adjustment raises a guarantee's cover](../decisions/0032-yearly-rent-adjustment-raises-cover.md) (proposed)

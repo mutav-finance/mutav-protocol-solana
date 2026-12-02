@@ -58,6 +58,9 @@ fn all_events() -> Vec<EventRow> {
         Unpaused,
         GuaranteeRegistered,
         GuaranteeClosed,
+        CoverAdjusted,
+        CoverAdjustmentProposed,
+        CoverAdjustmentCancelled,
         FeesContributed,
         IncomeSwept,
         ClaimFiled,
@@ -187,6 +190,42 @@ fn pilot_list_emits_the_golden_events_in_the_cpi_wire_format() {
         got.push((name, event_names(&meta, &keys, &ea)));
     }
     assert_eq!(got, golden());
+}
+
+/// Audit #3 E-R1-2: `close_guarantee` reports a pending adjustment it drops,
+/// before `GuaranteeClosed`, in the same wire format.
+#[test]
+fn close_guarantee_reports_a_dropped_adjustment_before_the_close() {
+    use mutav::{constants::MAX_COVER_ADJUST_VALIDITY_SECS, AdjustCoverArgs, ConfigParam};
+    use solana_signer::Signer;
+    let t0 = 1_700_000_000;
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, t0);
+    f.fund_reserve(10_000 * BRL);
+    f.set_config(vec![
+        ConfigParam::MaxCoverAdjustBps(450),
+        ConfigParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
+    ])
+    .unwrap();
+    let g = guarantee_args(unique_hash(), 1_000 * BRL, 0);
+    f.register(g.clone()).unwrap();
+    f.adjust_cover(
+        g.id,
+        AdjustCoverArgs {
+            default_cover: 1_000 * BRL + 1,
+            exit_cover: 0,
+            refs_hash: unique_hash(),
+        },
+    )
+    .unwrap();
+    let ea = f.pdas.event_authority;
+    let op = f.operator.insecure_clone();
+    let ix = f.close_guarantee_ix(&op.pubkey(), g.id);
+    let (res, keys) = f.send_traced(ix, &op);
+    assert_eq!(
+        event_names(&res.expect("close"), &keys, &ea),
+        vec!["CoverAdjustmentCancelled", "GuaranteeClosed"]
+    );
 }
 
 /// Captured from the program with the inlined `emit_cpi!` sites.
