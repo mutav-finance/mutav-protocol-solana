@@ -43,6 +43,8 @@ const FIELD: Record<ConfigParam["__kind"], string> = {
   StressBuffer: "caps.stress_buffer",
   MaxQueueWaitSecs: "caps.max_queue_wait_secs",
   MaxReinstateAge: "caps.max_reinstate_age",
+  MaxCoverAdjustBps: "caps.max_cover_adjust_bps",
+  MaxCoverAdjustUntil: "max_cover_adjust_until",
 };
 
 /**
@@ -86,19 +88,20 @@ export function setConfigValues(data: Uint8Array): { field: string; to: string }
  * more of each guarantee fee out of the reserve to the treasury
  * (`contribute_fees`). `caps.max_request`: larger single requests.
  */
-const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps"]);
+const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until"]);
 /** Risk settings a cut loosens (A-R3-3). `caps.min_request`: smaller requests, more of them in the queue. */
 const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "caps.stress_buffer", "caps.min_request"]);
 /**
  * Fields flagged on any change: a wallet, the feature switches, and the carved
- * fallbacks whose `0` means off (a change from 0 turns on the exit fallback,
- * ADR 0025, or reinstatement, ADR 0020).
+ * fields whose `0` means off (a change from 0 turns on the exit fallback,
+ * ADR 0025, reinstatement, ADR 0020, or cover adjustments, ADR 0032).
  */
 const FLAG_ANY_CHANGE: Record<string, string> = {
   mutav_capital_wallet: "changes a wallet",
   feature_flags: "changes a feature switch",
   "caps.max_queue_wait_secs": "changes the exit fallback wait (0 = off)",
   "caps.max_reinstate_age": "changes the reinstatement window (0 = never)",
+  "caps.max_cover_adjust_bps": "changes the cover adjustment cap, the posted index (0 = adjustments off)",
 };
 
 const big = (v: string): bigint | null => {
@@ -116,7 +119,9 @@ const big = (v: string): bigint | null => {
  * wallet, the feature flags or a carved fallback. `from` null: the
  * on-chain value is not known, so every risk field it writes is flagged.
  */
-export function configChangeRisk(field: string, from: string | null, to: string): string | null {
+export function configChangeRisk(field: string, from: string | null, to: string, nowSecs = Math.floor(Date.now() / 1000)): string | null {
+  // A-R3-12: a date already past stays past at execute (the clock only moves on), so it switches nothing on.
+  if (pastAdjustDate(field, to, nowSecs)) return null;
   const any = FLAG_ANY_CHANGE[field];
   if (any) return from === to ? null : any;
   const higher = LOOSER_WHEN_HIGHER.has(field);
@@ -125,10 +130,20 @@ export function configChangeRisk(field: string, from: string | null, to: string)
   const f = from === null ? null : big(from);
   const t = big(to);
   if (f === null || t === null) return "risk cap: on-chain value not compared";
+  if (higher && t > f && field === "max_cover_adjust_until") return f === 0n ? "dates the cover adjustment cap: turns adjustments on (0 = off)" : "lengthens the cover adjustment cap's validity";
   if (higher && t > f) return field === "fee_take_bps" ? "raises MUTAV's take: more of each guarantee fee goes to the treasury, less to the reserve" : "loosens a risk cap (raised)";
   if (lower && t < f) return "loosens a risk cap (lowered)";
   return null;
 }
+
+const pastAdjustDate = (field: string, to: string, nowSecs: number) => {
+  const t = field === "max_cover_adjust_until" ? big(to) : null;
+  return t !== null && t !== 0n && t < BigInt(nowSecs);
+};
+
+/** The note shown instead of a risk when field 114 is written with a date already past (A-R3-12), or null. */
+export const configChangeNote = (field: string, to: string, nowSecs = Math.floor(Date.now() / 1000)) =>
+  pastAdjustDate(field, to, nowSecs) ? "date already past: keeps adjustments off" : null;
 
 /** A proposal as /api/squads lists it. */
 type ProposalLike = { index: bigint; status: string; instructions: string[]; stale?: boolean };

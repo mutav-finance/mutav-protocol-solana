@@ -60,7 +60,8 @@ pub fn handle_clear_fulfil_halt(
         MutavError::InvalidParameter
     );
     require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
-    // Same price rule as `refresh`: a TESOURO position fails closed.
+    // BRS at par, as in `refresh`. No adapter exists in this binary; unlike
+    // `refresh`, this instruction does not call `split_adapter_accounts`.
     let sol = coverage_snapshot(&ctx.accounts.config, &ctx.accounts.state)?;
     let state = &mut ctx.accounts.state;
     let nav = published_nav(sol.net_assets, state.shares_outstanding)?;

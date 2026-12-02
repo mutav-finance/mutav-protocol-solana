@@ -4,6 +4,7 @@
  * live implementation over `@solana/kit`; every call is a read.
  */
 import { address, type Address } from '@solana/kit';
+import { fetchGuaranteesForReserve, type Guarantee } from '../../../clients/js/src';
 import { accountInfo, rpcFor } from '../../devnet/lib/rpc';
 
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
@@ -41,6 +42,8 @@ export interface WatchSource {
   /** Newest first, as `getSignaturesForAddress` returns them. */
   signatures(a: Address, o: { before?: string; limit: number }): Promise<SignatureInfo[]>;
   transaction(signature: string): Promise<TxBalances | null>;
+  /** Every `Guarantee` account of the reserve `config` (one `getProgramAccounts` scan by discriminator). */
+  guarantees(config: Address, programId: Address): Promise<{ address: Address; data: Guarantee }[]>;
 }
 
 type RawBalance = { accountIndex: number; uiTokenAmount: { amount: string } };
@@ -94,5 +97,6 @@ export function kitSource(url: string): WatchSource {
         post: balances(tx.meta.postTokenBalances),
       };
     },
+    guarantees: (config, programId) => fetchGuaranteesForReserve(rpc, config, { programAddress: programId }),
   };
 }
