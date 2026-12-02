@@ -205,6 +205,30 @@ const REGISTRY: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "periods_are_yyyymm",
     ),
+    // The most a cover adjustment may raise to, floor: the reserve is never
+    // asked to cover more than the cap allows (ADR 0032).
+    (
+        "instructions/operator/adjust_cover.rs",
+        "max_adjusted_cover",
+        "/",
+        1,
+        "max_adjusted_cover_is_the_floor",
+    ),
+    // The anniversary index and the offset inside its year, floor (ADR 0032).
+    (
+        "instructions/operator/adjust_cover.rs",
+        "in_new_window",
+        "/",
+        2,
+        "in_new_window_matches_enumeration",
+    ),
+    (
+        "instructions/operator/adjust_cover.rs",
+        "in_new_window",
+        "%",
+        1,
+        "in_new_window_matches_enumeration",
+    ),
 ];
 
 const TOKENS: &[&str] = &[
