@@ -10,7 +10,7 @@
  * Deduplicate `squadsTransactionAddress` / `squadsProposalAddress` once it
  * lands on main.
  */
-import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address } from '@solana/kit';
+import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import { findReserveAddresses, getVaultConfigDecoder } from '../../../clients/js/src';
 import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
@@ -182,7 +182,81 @@ export async function checkConfig(src: WatchSource, e: ExpectedState): Promise<F
   if (c.paused !== ce.paused) out.push(high(`paused is ${c.paused}, expected ${ce.paused}`));
   eq('coverage_ratio_bps', c.coverageRatioBps, ce.coverageRatioBps, high);
   eq('fee_take_bps', c.feeTakeBps, ce.feeTakeBps, high);
+  eq('max_cover_adjust_until', c.maxCoverAdjustUntil, ce.maxCoverAdjustUntil, high);
   for (const k of Object.keys(ce.caps) as (keyof typeof ce.caps)[]) eq(`caps.${k}`, c.caps[k], ce.caps[k], high);
+  return out;
+}
+
+/** `COVER_ADJUST_DELAY_SECS` in programs/mutav/src/constants.rs (a test checks it): `ready_at = pending_at + this`. */
+export const COVER_ADJUST_DELAY_SECS = 48 * 3_600;
+/** `GUARANTEE_ACTIVE`; a closed guarantee's stale `pending_at` (a rollback, audit #3 NEW-R2-1) is ignored. */
+const GUARANTEE_ACTIVE = 0;
+/** At most this many pending adjustments are listed one by one. */
+export const MAX_LISTED_ADJUSTMENTS = 20;
+const VETO = 'veto before ready_at: docs/security/incident-response.md#veto-a-cover-adjustment';
+
+const hex = (b: ReadonlyUint8Array) => Buffer.from(b).toString('hex');
+const iso = (secs: bigint) => new Date(Number(secs) * 1000).toISOString();
+/** The program's bound for one leg: `⌊cover × (10,000 + cap) / 10,000⌋` (`max_adjusted_cover`). */
+const capped = (cover: bigint, capBps: number) => (cover * (10_000n + BigInt(capBps))) / 10_000n;
+/** The larger leg's raise in bps, rounded up. */
+function stepBps(legs: [bigint, bigint][]): bigint {
+  let max = 0n;
+  for (const [old, next] of legs) if (old > 0n && next > old) {
+    const bps = ((next - old) * 10_000n + old - 1n) / old;
+    if (bps > max) max = bps;
+  }
+  return max;
+}
+
+/**
+ * Pending cover adjustments (ADR 0032; audit #3 NEW-R3-6). The pauser or a
+ * guardian may veto each one during its 48-hour delay, so each one is HIGH,
+ * with its id, step and `ready_at`. CRITICAL when more than
+ * `pendingAdjustments.alertCount` were proposed in the window, or more than
+ * that many sit at the full cap: the pattern of a compromised operator key.
+ */
+export async function checkPendingAdjustments(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
+  const check = 'pending adjustments';
+  const acc = await src.account(e.config.address);
+  if (!acc) throw new Error(`config ${e.config.address} not found`);
+  const cap = getVaultConfigDecoder().decode(acc.data).caps.maxCoverAdjustBps;
+  const pending = (await src.guarantees(e.config.address, e.program.id))
+    .filter((g) => g.data.status === GUARANTEE_ACTIVE && g.data.pendingAt !== 0n)
+    .map(({ address, data: g }) => {
+      const legs: [bigint, bigint][] = [
+        [g.defaultCover, g.pendingDefaultCover],
+        [g.exitCover, g.pendingExitCover],
+      ];
+      const atCap = cap > 0 && legs.some(([old, next]) => next > old && next === capped(old, cap));
+      return { address, id: hex(g.id), legs, step: stepBps(legs), atCap, pendingAt: g.pendingAt, readyAt: g.pendingAt + BigInt(COVER_ADJUST_DELAY_SECS) };
+    })
+    .sort((a, b) => (a.readyAt < b.readyAt ? -1 : a.readyAt > b.readyAt ? 1 : 0));
+  const out: Finding[] = pending.slice(0, MAX_LISTED_ADJUSTMENTS).map((p) => {
+    const ready = p.readyAt <= BigInt(nowSecs) ? ' (READY NOW: anyone can finalize it)' : '';
+    const [[d0, d1], [x0, x1]] = p.legs;
+    return {
+      severity: 'HIGH',
+      check,
+      message:
+        `guarantee id ${p.id} (${p.address}): pending cover adjustment, default ${d0} → ${d1}, exit ${x0} → ${x1}, ` +
+        `step ${p.step} bps${p.atCap ? ` (the full cap, ${cap} bps)` : ''}; proposed ${iso(p.pendingAt)}, ready_at ${iso(p.readyAt)}${ready}. ` +
+        `Check it against the lease index; ${VETO} (bun run cancel-cover-adjustment --id ${p.id})`,
+    };
+  });
+  if (pending.length > MAX_LISTED_ADJUSTMENTS) {
+    out.push({ severity: 'HIGH', check, message: `${pending.length - MAX_LISTED_ADJUSTMENTS} more pending adjustments (listing stops at ${MAX_LISTED_ADJUSTMENTS})` });
+  }
+  const { alertCount, windowSecs } = e.pendingAdjustments;
+  const recent = pending.filter((p) => p.pendingAt >= BigInt(nowSecs - windowSecs)).length;
+  const atCap = pending.filter((p) => p.atCap).length;
+  const hours = (windowSecs / 3600).toFixed(1);
+  if (recent > alertCount) {
+    out.push({ severity: 'CRITICAL', check, message: `${recent} cover adjustments proposed in the last ${hours} h, above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
+  }
+  if (atCap > alertCount) {
+    out.push({ severity: 'CRITICAL', check, message: `${atCap} pending cover adjustments at the full cap (${cap} bps), above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
+  }
   return out;
 }
 

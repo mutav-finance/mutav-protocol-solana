@@ -9,6 +9,7 @@ export function config(over: Partial<VaultConfig> = {}): VaultConfig {
     coverageRatioBps: 10_000,
     feeTakeBps: 2_000,
     featureFlags: 0n,
+    maxCoverAdjustUntil: 0n,
     caps: {
       maxTvl: 100_000n * BRL,
       maxCoverPerGuarantee: 30_000n * BRL,
@@ -20,7 +21,8 @@ export function config(over: Partial<VaultConfig> = {}): VaultConfig {
       stressBuffer: 0n,
       maxQueueWaitSecs: 0n,
       maxReinstateAge: 0n,
-      reserved: new Uint8Array(32),
+      maxCoverAdjustBps: 0,
+      reserved: new Uint8Array(30),
     },
     ...over,
   } as unknown as VaultConfig;

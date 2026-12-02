@@ -74,7 +74,7 @@ These live in the separate `mutav` repository. They give the business, market an
 | Transaction fees | <https://solana.com/docs/core/fees> |
 | Tokens (SPL Token, associated token accounts) | <https://solana.com/docs/tokens> |
 | Token-2022 extensions | <https://solana.com/docs/tokens/extensions> |
-| Anchor framework (version 1.2.0 in this repo) | <https://www.anchor-lang.com/docs> |
+| Anchor framework (version 1.2.2 in this repo) | <https://www.anchor-lang.com/docs> |
 | Verifiable builds (`solana-verify`) | <https://github.com/otter-sec/solana-verifiable-build> |
 | LiteSVM (unit and integration tests) | <https://github.com/LiteSVM/litesvm> |
 | Codama (client generation from the IDL) | <https://github.com/codama-idl/codama> |

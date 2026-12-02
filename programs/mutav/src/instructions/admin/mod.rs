@@ -28,8 +28,9 @@ use anchor_spl::token_interface::TokenAccount;
 
 use crate::{
     constants::{
-        field, AUTHORITY_SEED, BPS_DENOMINATOR, MAX_COVERAGE_RATIO_BPS, MAX_FEE_TAKE_BPS,
-        MIN_COVERAGE_RATIO_BPS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
+        field, AUTHORITY_SEED, BPS_DENOMINATOR, MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS,
+        MAX_COVER_ADJUST_VALIDITY_SECS, MAX_FEE_TAKE_BPS, MIN_COVERAGE_RATIO_BPS, ROLE_ADMIN,
+        ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
     },
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges},
@@ -70,7 +71,7 @@ pub(crate) fn validate_role_key(c: &VaultConfig, role: u8, key: &Pubkey) -> Resu
 
 /// Program bounds on the whole config, after `initialize` writes it or
 /// `set_config` applies its params (spec §5.1, §7, §8; ADRs 0021, 0022, 0026).
-pub(crate) fn validate_config(c: &VaultConfig) -> Result<()> {
+pub(crate) fn validate_config(c: &VaultConfig, now: i64) -> Result<()> {
     // Feature bits this binary does not support fail closed (spec §14.3).
     // Clearing a bit is always allowed.
     require!(
@@ -110,6 +111,18 @@ pub(crate) fn validate_config(c: &VaultConfig) -> Result<()> {
     require!(k.stress_buffer <= k.max_tvl, MutavError::InvalidParameter);
     require!(
         k.max_queue_wait_secs >= 0 && k.max_reinstate_age >= 0,
+        MutavError::InvalidParameter
+    );
+    require!(
+        k.max_cover_adjust_bps <= MAX_COVER_ADJUST_BPS,
+        MutavError::InvalidParameter
+    );
+    // The posted index is dated at most 45 days ahead (ADR 0032 decision C).
+    let latest = now
+        .checked_add(MAX_COVER_ADJUST_VALIDITY_SECS)
+        .ok_or(MutavError::MathOverflow)?;
+    require!(
+        (0..=latest).contains(&c.max_cover_adjust_until),
         MutavError::InvalidParameter
     );
     require_keys_neq!(

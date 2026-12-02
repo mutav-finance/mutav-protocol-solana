@@ -8,8 +8,10 @@
 
 export * from "./acceptAdmin";
 export * from "./acceptRole";
+export * from "./adjustCover";
 export * from "./advanceQueueHead";
 export * from "./approveClaim";
+export * from "./cancelCoverAdjustment";
 export * from "./cancelDeposit";
 export * from "./cancelPending";
 export * from "./cancelRedeem";
@@ -19,6 +21,7 @@ export * from "./clearFulfilHalt";
 export * from "./closeGuarantee";
 export * from "./contributeFees";
 export * from "./fileClaim";
+export * from "./finalizeCoverAdjustment";
 export * from "./fulfilDeposits";
 export * from "./fulfilRedeems";
 export * from "./initialize";

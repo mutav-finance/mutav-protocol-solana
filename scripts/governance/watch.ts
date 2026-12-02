@@ -18,7 +18,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { assertConfigCluster, guardCluster, opt, parseArgs, REPO_ROOT, type Args } from '../devnet/lib/cli';
-import { checkConfig, checkMultisig, checkNonces, checkOutflows, checkProgram, checkProposals, type Finding } from './lib/checks';
+import { checkConfig, checkMultisig, checkNonces, checkOutflows, checkPendingAdjustments, checkProgram, checkProposals, type Finding } from './lib/checks';
 import { parseExpectedState, type ExpectedState } from './lib/expected';
 import { kitSource, type WatchSource } from './lib/source';
 
@@ -53,6 +53,7 @@ export async function runChecks(
   }
   await run('program', () => checkProgram(src, e.program));
   await run('config', () => checkConfig(src, e));
+  await run('pending adjustments', () => checkPendingAdjustments(src, e, o.nowSecs));
   const members = [...e.multisigs.admin.members, ...e.multisigs.upgrade.members].map((x) => x.key);
   await run('nonces', () => checkNonces(src, members));
   let summary = '';

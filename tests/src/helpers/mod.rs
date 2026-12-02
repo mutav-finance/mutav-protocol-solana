@@ -514,6 +514,8 @@ pub fn all_params(c: &VaultConfig) -> Vec<ConfigParam> {
         StressBuffer(k.stress_buffer),
         MaxQueueWaitSecs(k.max_queue_wait_secs),
         MaxReinstateAge(k.max_reinstate_age),
+        MaxCoverAdjustBps(k.max_cover_adjust_bps),
+        MaxCoverAdjustUntil(c.max_cover_adjust_until),
     ]
 }
 

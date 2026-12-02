@@ -12,7 +12,9 @@
  *   account fields, event fields): Borsh encodes a variant by its index, so
  *   variants are append-only (ADR 0026);
  * - an error renumbered, renamed or removed, or a new error inserted below
- *   the last released code.
+ *   the last released code;
+ * - a field carved from `_reserved` typed `bool`, an enum, an option or a vec
+ *   (spec §14.2 rule R3: padding bytes must always decode).
  *
  * Appending instructions, account types, events, errors and enum variants is
  * allowed (an appended variant inside account data must not change its size).
@@ -191,6 +193,21 @@ function checkLayout(a: Idl, b: Idl, path: string, ta: IdlType, tb: IdlType, out
   checkStruct(a, b, ta.defined.name, tb.defined.name, out);
 }
 
+/**
+ * Spec §14.2 rule R3: a field carved from `_reserved` must decode from any
+ * byte an older binary left there. `bool`, enums, options and vecs reject
+ * some bytes, so they are refused, also nested in an array or struct.
+ */
+function carveSafe(idl: Idl, t: IdlType): boolean {
+  if (typeof t === 'string') return t !== 'bool';
+  if ('array' in t) return carveSafe(idl, t.array[0]);
+  if ('defined' in t) {
+    const d = lookup(idl, t.defined.name).type;
+    return d.kind === 'struct' && (d.fields ?? []).every((f) => carveSafe(idl, fieldType(f)));
+  }
+  return false;
+}
+
 function checkStruct(a: Idl, b: Idl, nameA: string, nameB: string, out: string[]) {
   const named = (idl: Idl, name: string): Field[] => {
     const fs = lookup(idl, name).type.fields ?? [];
@@ -214,6 +231,9 @@ function checkStruct(a: Idl, b: Idl, nameA: string, nameB: string, out: string[]
   });
   if (carves) {
     if (!isReserved(fb[fb.length - 1])) out.push(`${nameA}: trailing _reserved removed`);
+    for (const g of fb.slice(kept.length, -1)) {
+      if (!carveSafe(b, g.type)) out.push(`${nameA}.${g.name}: carved as ${JSON.stringify(g.type)}; rule R3 allows no bool, enum, option or vec in a carve (use a u8 or bits)`);
+    }
   } else if (fb.length !== fa.length) {
     out.push(`${nameA}: fields added without a _reserved carve`);
   }
