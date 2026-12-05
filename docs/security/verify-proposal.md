@@ -31,8 +31,8 @@ The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/relea
 | `cluster` | `"devnet"` or `"localnet"`. Mainnet is not supported. |
 | `multisig`, `index` | The multisig address and the transaction index. Both must equal `--multisig` and `--index`. |
 | `title`, `notes` | What the proposal does and why, in words. |
-| `mutavProgramId` | The MUTAV program the instructions call. Defaults to the declared ID `8scC79…`; set it to the deployed ID on devnet ([`deployments/devnet.json`](../../deployments/devnet.json)). |
-| `minTimeLockSecs` | Required: the time-lock floor (ADR 0020). The multisig's current time lock and the new value of any `SetTimeLock` action must be at or above it. Devnet and localnet: 300 (admin multisig) or 3600 (upgrade multisig); real pilot: 86400 (admin) or 604800 (upgrade). |
+| `mutavProgramId` | Optional. The MUTAV program comes from `program.id` in `governance/expected-state.<cluster>.json`, not from the intent; if the intent names one, it must equal that ID or the intent is refused. |
+| `minTimeLockSecs` | Required: the time-lock floor (ADR 0020). The floor applied is the larger of this and the multisig's `timeLockSecs` in `governance/expected-state.<cluster>.json`, so an intent can raise it but never lower it. The multisig's current time lock and the new value of any `SetTimeLock` action must be at or above it. Devnet and localnet: 300 (admin multisig) or 3600 (upgrade multisig); real pilot: 86400 (admin) or 604800 (upgrade). |
 | `transaction.kind` | `"vault"` or `"config"`. |
 | `transaction.vaultIndex`, `ephemeralSigners` | Vault transactions: the vault index (0) and the number of ephemeral signers (default 0). |
 | `transaction.instructions` | Vault transactions: the instructions, **in order**. |
@@ -73,7 +73,8 @@ then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
 ## What it checks
 
-- The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets `minTimeLockSecs`; no `SetTimeLock` action goes below it.
+- The repo's `governance/expected-state.<cluster>.json` (or `--expected <file>`; localnet has no committed one) sets the MUTAV program ID and the time-lock floor: the multisig must be its admin or upgrade multisig, the intent's `mutavProgramId` and `upgrade.programId` must be its `program.id`, and that ID is never accepted raw.
+- The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets the floor (the larger of `minTimeLockSecs` and expected-state's `timeLockSecs`); no `SetTimeLock` action goes below it.
 - The account at the index is a `VaultTransaction` or `ConfigTransaction` of that multisig and index, of the kind the intent expects.
 - Vault transactions: the vault index and ephemeral signers match; no address lookup tables; every message signer is the vault (or one of its ephemeral signers); every instruction is decoded and compared with the intent in order. Differences are listed one by one (extra, missing, reordered, other args, other accounts).
 - Every MUTAV and loader instruction, and every decoded kind of the native programs, decodes exactly (no trailing bytes); otherwise the check fails, whatever the intent says.

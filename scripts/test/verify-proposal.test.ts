@@ -8,6 +8,7 @@ import { DEVNET_GENESIS, MAINNET_GENESIS } from '../devnet/lib/cluster';
 import { BUFFER_HEADER, executableHash } from '../devnet/lib/hash';
 import { squadsVaultAddress, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import { decodeInstruction, resolveMessage, sha256Hex, type DecodedInstruction } from '../release/lib/decode';
+import { parseExpectedState } from '../governance/lib/expected';
 import { compareVault, intentPath, parseIntent, type Intent } from '../release/lib/intent';
 import { squadsProposalAddress, squadsTransactionAddress, type ConfigAction, type VaultTransactionMessage } from '../release/lib/squads-tx';
 import type { Account } from '../release/lib/upgrade-check';
@@ -21,6 +22,15 @@ const EXAMPLES = join(import.meta.dir, '..', '..', 'governance', 'intents', 'exa
 const example = (f: string) => JSON.parse(readFileSync(join(EXAMPLES, f), 'utf8'));
 const MS = address('5842jNQd5C7pWXFxcDu3kQ5XtgqH5st25tf2ZBjYaKg8'); // testAddress(60), the examples' multisig
 const MEMBER = testAddress(0); // fixtures A, a member of multisigBytes()
+/** expected-state for the examples: devnet's file, on localnet, with the declared program ID and MS as the admin multisig (300 s). */
+function expectedState(over: { programId?: Address; admin?: Address; timeLockSecs?: number } = {}) {
+  const e = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'governance', 'expected-state.devnet.json'), 'utf8'));
+  e.cluster = 'localnet';
+  e.program.id = over.programId ?? '8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9';
+  e.multisigs.admin.address = over.admin ?? MS;
+  e.multisigs.admin.timeLockSecs = over.timeLockSecs ?? 300;
+  return e;
+}
 const le = (v: bigint | number, n: number) => Array.from({ length: n }, (_, i) => Number((BigInt(v) >> BigInt(8 * i)) & 0xffn));
 
 /** The example's set_config, built with the Codama client from the example's own accounts. */
@@ -56,6 +66,7 @@ type Chain = {
   proposal?: Uint8Array | null;
   extra?: [Address, Account][];
   genesis?: string;
+  expected?: unknown;
 };
 
 /** Runs the CLI against an in-memory chain; returns the exit code and the printed report. */
@@ -68,7 +79,11 @@ async function run(intent: unknown, chain: Chain, args: Record<string, string> =
   if (proposal) reads.set(await squadsProposalAddress(MS, index), { owner: SQUADS_V4_PROGRAM, data: proposal });
   for (const [k, v] of chain.extra ?? []) reads.set(k, v);
   const out: string[] = [];
-  const files: Record<string, Uint8Array> = { 'intent.json': new TextEncoder().encode(JSON.stringify(intent)) };
+  const files: Record<string, Uint8Array> = {
+    'intent.json': new TextEncoder().encode(JSON.stringify(intent)),
+  };
+  const cluster = args.cluster ?? 'localnet';
+  files[`governance/expected-state.${cluster}.json`] = new TextEncoder().encode(JSON.stringify({ ...((chain.expected ?? expectedState()) as object), cluster }));
   if (so) files['mutav.so'] = so;
   const deps: VerifyDeps = {
     genesis: { genesisHash: async () => chain.genesis ?? 'LocalGenesis11111111111111111111111111111111' },
@@ -215,7 +230,7 @@ describe('vault transactions', () => {
     const { tx, entry, d } = await paddedRaw(up);
     expect(d.fatal).toContain('malformed instruction for a known program');
     expect(compareVault([entry], [d], vault).join()).toContain('cannot be pinned raw');
-    const r = await verify({ intent: intentObj([entry]), multisig: MS, index: 5n, read: await reader(tx) });
+    const r = await verify({ intent: intentObj([entry]), multisig: MS, index: 5n, expected: parseExpectedState(expectedState()), read: await reader(tx) });
     expect(r.failures.join('\n')).toContain('malformed instruction for a known program');
     expect(r.failures.join('\n')).toContain('BPF Loader Upgradeable instruction does not decode cleanly');
     expect(r.lines.join('\n')).toContain('MALFORMED INSTRUCTION FOR A KNOWN PROGRAM');
@@ -228,7 +243,7 @@ describe('vault transactions', () => {
   test('a MUTAV set_config with one trailing byte fails even when a raw entry pins it', async () => {
     const { tx, entry, d } = await paddedRaw(await exampleSetConfig());
     expect(d.fatal).toContain('trailing');
-    const r = await verify({ intent: intentObj([entry]), multisig: MS, index: 5n, read: await reader(tx) });
+    const r = await verify({ intent: intentObj([entry]), multisig: MS, index: 5n, expected: parseExpectedState(expectedState()), read: await reader(tx) });
     expect(r.failures.join('\n')).toContain('malformed instruction for a known program');
     expect(r.failures.join('\n')).toContain('cannot be pinned raw');
   });
@@ -292,13 +307,39 @@ describe('multisig and proposal', () => {
     expect(controlled.out).toContain('config_authority');
     const short = await run(example('set-config-max-tvl.json'), { tx, multisig: multisigBytes({ timeLock: 60 }) });
     expect(short.code).toBe(1);
-    expect(short.out).toContain("time lock 60s is below the intent's floor 300s");
+    expect(short.out).toContain('time lock 60s is below the floor 300s');
   });
 
   test('the time-lock floor is required in the intent', () => {
     const { minTimeLockSecs: _m, ...i } = example('set-config-max-tvl.json');
     expect(() => parseIntent(i)).toThrow('missing "minTimeLockSecs"');
     expect(() => parseIntent({ ...example('set-config-max-tvl.json'), minTimeLockSecs: -1 })).toThrow('intent.minTimeLockSecs');
+  });
+
+  test('the program ID and the time-lock floor come from expected-state, not the intent (#145)', async () => {
+    const tx = await vaultTx([await exampleSetConfig()]);
+    // An intent naming another program than expected-state is refused when read.
+    const other = await run({ ...example('set-config-max-tvl.json'), mutavProgramId: testAddress(30) }, { tx });
+    expect(other.code).toBe(2);
+    expect(other.out).toContain(`intent.mutavProgramId: ${testAddress(30)} is not the program in expected-state`);
+    // An intent that lowers its own floor does not lower expected-state's.
+    const low = await run({ ...example('set-config-max-tvl.json'), minTimeLockSecs: 0 }, { tx, multisig: multisigBytes({ timeLock: 60 }) });
+    expect(low.code).toBe(1);
+    expect(low.out).toContain('time lock 60s is below the floor 300s');
+    const lowSet = await run({ ...example('set-time-lock.json'), minTimeLockSecs: 0 }, { index: 6n, tx: configTransactionBytes({ multisig: MS, creator: MEMBER, index: 6n, actions: [{ name: "SetTimeLock", args: { newTimeLock: 60 } }] as ConfigAction[] }) });
+    expect(lowSet.out).toContain('SetTimeLock sets the time lock to 60s, below the floor 300s');
+    // A multisig expected-state does not list is refused.
+    const unknown = await run(example('set-config-max-tvl.json'), { tx, expected: expectedState({ admin: testAddress(31) }) });
+    expect(unknown.code).toBe(1);
+    expect(unknown.out).toContain('is neither the admin nor the upgrade multisig in expected-state');
+    // A devnet-style program ID from expected-state may never be pinned raw, in the intent or in the comparison.
+    const id = testAddress(30);
+    const raw = { ...example('set-config-max-tvl.json'), transaction: { kind: 'vault', vaultIndex: 0, instructions: [{ program: 'raw', programId: id, dataSha256: 'a'.repeat(64), reason: 'r', accounts: [] }] } };
+    expect(() => parseIntent(raw, id)).toThrow('must be named, never listed raw');
+    const want = { program: 'raw' as const, programId: id, dataSha256: 'a'.repeat(64), accounts: [], reason: 'r' };
+    const got: DecodedInstruction = { family: 'raw', programId: id, name: 'raw', args: {}, accounts: [], remaining: [], dataHex: '', dataSha256: 'a'.repeat(64), risks: [] };
+    expect(compareVault([want], [got], MS)).toEqual([]);
+    expect(compareVault([want], [got], MS, id).join()).toContain('is never accepted');
   });
 
   test('proposal status and approvals are reported; stale and absent proposals warn', async () => {
@@ -349,10 +390,10 @@ describe('config transactions', () => {
     // The chain sets 60 s while the intent says 86400: the floor is reported on top of the arg diff.
     const r = await run(example('set-time-lock.json'), { index: 6n, tx: ct([{ name: 'SetTimeLock', args: { newTimeLock: 60 } }]) });
     expect(r.code).toBe(1);
-    expect(r.out).toContain("action #0 SetTimeLock sets the time lock to 60s, below the intent's floor 300s");
+    expect(r.out).toContain("action #0 SetTimeLock sets the time lock to 60s, below the floor 300s");
     // A vault intent checked against a config SetTimeLock still gets the floor check.
     const v = await run({ ...example('set-config-max-tvl.json'), index: 6 }, { index: 6n, tx: ct([{ name: 'SetTimeLock', args: { newTimeLock: 0 } }]) });
-    expect(v.out).toContain("sets the time lock to 0s, below the intent's floor 300s");
+    expect(v.out).toContain("sets the time lock to 0s, below the floor 300s");
   });
 
   test('a config transaction checked against a vault intent is a MISMATCH', async () => {
