@@ -20,8 +20,8 @@ import {
   fetchIncomeInbox,
   findIncomeReceiptPda,
   getIncomeReceiptDecoder,
-  fetchAllMaybeDepositRequest,
-  fetchAllMaybeRedeemRequest,
+  fetchLiveDepositRequests,
+  fetchLiveRedeemRequests,
   GUARANTEE_DISCRIMINATOR,
   findGuaranteePda,
   getGuaranteeDecoder,
@@ -254,7 +254,7 @@ export async function readDepositQueue(env: ServerEnv, reserve: ReserveView, cou
   const addrs = await Promise.all(depositQueueSeqs(reserve.state, count).map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0]));
   const out: Ledger["deposits"] = [];
   for (let k = 0; k < addrs.length; k += ACCOUNT_BATCH) {
-    const accs = await fetchAllMaybeDepositRequest(rpcFor(env), addrs.slice(k, k + ACCOUNT_BATCH), READ);
+    const accs = await fetchLiveDepositRequests(rpcFor(env), addrs.slice(k, k + ACCOUNT_BATCH), { ...READ, ...o });
     for (const a of accs) if (a.exists) out.push({ address: a.address, data: a.data });
   }
   return out;
@@ -291,8 +291,8 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
   // getMultipleAccounts takes at most ACCOUNT_BATCH addresses per call.
   const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
   const [depAccs, redAccs] = await Promise.all([
-    Promise.all(chunks(depAddrs).map((c) => fetchAllMaybeDepositRequest(rpc, c, READ))).then((x) => x.flat()),
-    Promise.all(chunks(redAddrs).map((c) => fetchAllMaybeRedeemRequest(rpc, c, READ))).then((x) => x.flat()),
+    Promise.all(chunks(depAddrs).map((c) => fetchLiveDepositRequests(rpc, c, { ...READ, ...o }))).then((x) => x.flat()),
+    Promise.all(chunks(redAddrs).map((c) => fetchLiveRedeemRequests(rpc, c, { ...READ, ...o }))).then((x) => x.flat()),
   ]);
 
   return {
