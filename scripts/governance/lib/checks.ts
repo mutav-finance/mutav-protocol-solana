@@ -3,19 +3,16 @@
  * reads through a `WatchSource` and returns findings; a check that cannot
  * read what it needs throws, and the runner reports that as a run error.
  *
- * The Squads reads reuse scripts/devnet/lib/squads.ts. The watcher needs only
- * the Multisig fields and whether the transaction and proposal accounts at an
- * index exist; PR #114 (scripts/release/lib/squads-tx.ts) adds full
- * VaultTransaction / ConfigTransaction / Proposal decoders and the same PDAs.
- * Deduplicate `squadsTransactionAddress` / `squadsProposalAddress` once it
- * lands on main.
+ * The Squads reads reuse scripts/devnet/lib/squads.ts (Multisig) and
+ * scripts/release/lib/squads-tx.ts (Proposal decoder and PDAs).
  */
-import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
+import { type Address, type ReadonlyUint8Array } from '@solana/kit';
 import { findReserveAddresses, getVaultConfigDecoder } from '../../../clients/js/src';
 import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, programDataHash } from '../../devnet/lib/hash';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
+import { decodeProposal, squadsProposalAddress, squadsTransactionAddress } from '../../release/lib/squads-tx';
 import { intentPath, type ExpectedMultisig, type ExpectedState } from './expected';
 import type { TxBalances, WatchSource } from './source';
 
@@ -26,26 +23,7 @@ const VERIFY_HINT = 'Run bun run verify-proposal before anyone approves';
 /** At most this many new indexes are listed per multisig (one alert is enough to start the ceremony). */
 export const MAX_NEW_INDEXES = 20;
 
-const utf8 = getUtf8Encoder();
-const u64le = (i: bigint) => getU64Encoder().encode(i);
-
-/** Squads v4 transaction PDA: `["multisig", multisig, "transaction", u64 index]`. */
-export async function squadsTransactionAddress(multisig: Address, index: bigint): Promise<Address> {
-  const [a] = await getProgramDerivedAddress({
-    programAddress: SQUADS_V4_PROGRAM,
-    seeds: [utf8.encode('multisig'), getAddressEncoder().encode(multisig), utf8.encode('transaction'), u64le(index)],
-  });
-  return a;
-}
-
-/** Squads v4 proposal PDA: `["multisig", multisig, "transaction", u64 index, "proposal"]`. */
-export async function squadsProposalAddress(multisig: Address, index: bigint): Promise<Address> {
-  const [a] = await getProgramDerivedAddress({
-    programAddress: SQUADS_V4_PROGRAM,
-    seeds: [utf8.encode('multisig'), getAddressEncoder().encode(multisig), utf8.encode('transaction'), u64le(index), utf8.encode('proposal')],
-  });
-  return a;
-}
+export { squadsProposalAddress, squadsTransactionAddress };
 
 /** Members, permissions, threshold, time lock, config authority and vault: any drift is CRITICAL. */
 export async function checkMultisig(
@@ -80,7 +58,10 @@ export async function checkMultisig(
  * Every transaction index past `lastKnownTransactionIndex` is a proposal the
  * repo has not acknowledged: HIGH, whether or not its intent file is
  * committed (the message says which). Indexes up to `lastKnownTransactionIndex`
- * were acknowledged by the PR that raised it.
+ * were acknowledged by the PR that raised it. Squads v4 can still execute an
+ * Approved proposal after it goes stale (only a threshold cancel stops it),
+ * so every index from 1 has its Proposal decoded: an Active or Approved one
+ * at or below the mark is HIGH too (#147).
  */
 export async function checkProposals(
   src: WatchSource,
@@ -101,6 +82,25 @@ export async function checkProposals(
     ];
   }
   const out: Finding[] = [];
+  const all: bigint[] = [];
+  for (let i = 1n; i <= onChainIndex; i++) all.push(i);
+  const proposals = await src.accounts(await Promise.all(all.map((i) => squadsProposalAddress(e.address, i))));
+  const status = new Map<bigint, string>();
+  all.forEach((i, n) => {
+    const data = proposals[n];
+    // Only Squads can write data at the PDA; a lamports-only account there is no proposal.
+    if (data?.length) status.set(i, decodeProposal(data).status);
+  });
+  for (const i of all) {
+    const s = status.get(i);
+    if (i <= e.lastKnownTransactionIndex && (s === 'Active' || s === 'Approved')) {
+      out.push({
+        severity: 'HIGH',
+        check,
+        message: `open proposal: ${label} multisig transaction ${i} is ${s}, at or below lastKnownTransactionIndex ${e.lastKnownTransactionIndex}; it can still be approved or executed. Cancel it with a threshold vote (signing ceremony step 14) unless it is meant to run. ${VERIFY_HINT}`,
+      });
+    }
+  }
   const last = onChainIndex - e.lastKnownTransactionIndex > BigInt(MAX_NEW_INDEXES) ? e.lastKnownTransactionIndex + BigInt(MAX_NEW_INDEXES) : onChainIndex;
   const indexes: bigint[] = [];
   for (let i = e.lastKnownTransactionIndex + 1n; i <= last; i++) indexes.push(i);
@@ -110,7 +110,7 @@ export async function checkProposals(
   indexes.forEach((i, n) => {
     const path = intentPath(cluster, e.address, i);
     const tx = exists[2 * n] ? 'transaction account present' : 'transaction account closed or absent';
-    const prop = exists[2 * n + 1] ? 'proposal account present' : 'no proposal account';
+    const prop = exists[2 * n + 1] ? `proposal account present${status.has(i) ? `, ${status.get(i)}` : ''}` : 'no proposal account';
     const where = `${label} multisig transaction ${i} (${tx}, ${prop})`;
     out.push(
       intentExists(path)
