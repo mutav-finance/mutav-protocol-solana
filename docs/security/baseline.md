@@ -67,6 +67,8 @@ A separate key for emergencies. It acts at once.
 | Revoke the operator | Be the same key as the admin, the operator or a guardian |
 | Later: the risk-reducing adapter actions listed for guardians | Be held by the same custodian as the operator key at L1 or above **(proposed)** |
 
+Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): a tighten-only set (lower some caps, zero the cover-adjustment cap, stop new deposits), a pause that expires, and a veto of pending destination and protocol-admin changes.
+
 ### Guardians
 
 Up to three keys, appointed by the protocol admin in one step.
@@ -75,6 +77,8 @@ Up to three keys, appointed by the protocol admin in one step.
 |---|---|
 | Pause | Revoke, unpause, change limits, or appoint |
 | After the first adapter upgrade: disable an adapter, raise its haircut, and pull an impaired adapter's value back into the reserve | Move value anywhere except back into the reserve; lower a haircut or raise a limit |
+
+Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): the same tighten-only set and expiring pause as the pauser, and a veto of pending destination and protocol-admin changes.
 
 ### Off-chain: MUTAV staff and the admin app
 
@@ -187,6 +191,8 @@ Status on 2026-10-25 against the devnet test deploy ([`deployments/devnet.json`]
 | 19 | Monitoring | Operator-activity feed in the app; payments-owner watcher; `ModeChanged` alert via the mutav-app indexer | Activity feed in the app; watcher and alerts not confirmed | **Not met** |
 | 20 | No keys in the audited surface; mainnet refused by tooling | `check-no-keys.sh` in CI; `lib/cluster.ts` and script genesis checks | Enforced | Met |
 | 21 | Issuer freeze authority disclosed and raised | Disclosure pages; issuer conversation | Disclosed | **Not met** (not yet raised) |
+
+Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): an on-chain advance-nonce refusal for row 7, and a no-spending-limit check next to row 6.
 
 L1 is reached when rows 3, 4, 5, 8, 12, 14, 15, 18, 19 and 21 turn green on the mainnet deploy, and the start conditions outside security (counsel, instruments, payment provider, capital) are met.
 
