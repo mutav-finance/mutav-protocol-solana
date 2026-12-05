@@ -57,7 +57,9 @@ export type ConfigParam =
   | { __kind: "MaxNavMoveBps"; fields: readonly [number] }
   | { __kind: "StressBuffer"; fields: readonly [bigint] }
   | { __kind: "MaxQueueWaitSecs"; fields: readonly [bigint] }
-  | { __kind: "MaxReinstateAge"; fields: readonly [bigint] };
+  | { __kind: "MaxReinstateAge"; fields: readonly [bigint] }
+  | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] }
+  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [bigint] };
 
 export type ConfigParamArgs =
   | { __kind: "CoverageRatioBps"; fields: readonly [number] }
@@ -73,7 +75,9 @@ export type ConfigParamArgs =
   | { __kind: "MaxNavMoveBps"; fields: readonly [number] }
   | { __kind: "StressBuffer"; fields: readonly [number | bigint] }
   | { __kind: "MaxQueueWaitSecs"; fields: readonly [number | bigint] }
-  | { __kind: "MaxReinstateAge"; fields: readonly [number | bigint] };
+  | { __kind: "MaxReinstateAge"; fields: readonly [number | bigint] }
+  | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] }
+  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [number | bigint] };
 
 export function getConfigParamEncoder(): Encoder<ConfigParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -131,6 +135,14 @@ export function getConfigParamEncoder(): Encoder<ConfigParamArgs> {
     ],
     [
       "MaxReinstateAge",
+      getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
+    ],
+    [
+      "MaxCoverAdjustBps",
+      getStructEncoder([["fields", getTupleEncoder([getU16Encoder()])]]),
+    ],
+    [
+      "MaxCoverAdjustUntil",
       getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
     ],
   ]);
@@ -192,6 +204,14 @@ export function getConfigParamDecoder(): Decoder<ConfigParam> {
     ],
     [
       "MaxReinstateAge",
+      getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
+    ],
+    [
+      "MaxCoverAdjustBps",
+      getStructDecoder([["fields", getTupleDecoder([getU16Decoder()])]]),
+    ],
+    [
+      "MaxCoverAdjustUntil",
       getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
     ],
   ]);
@@ -322,6 +342,26 @@ export function configParam(
     "MaxReinstateAge"
   >["fields"],
 ): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxReinstateAge">;
+export function configParam(
+  kind: "MaxCoverAdjustBps",
+  data: GetDiscriminatedUnionVariantContent<
+    ConfigParamArgs,
+    "__kind",
+    "MaxCoverAdjustBps"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxCoverAdjustBps">;
+export function configParam(
+  kind: "MaxCoverAdjustUntil",
+  data: GetDiscriminatedUnionVariantContent<
+    ConfigParamArgs,
+    "__kind",
+    "MaxCoverAdjustUntil"
+  >["fields"],
+): GetDiscriminatedUnionVariant<
+  ConfigParamArgs,
+  "__kind",
+  "MaxCoverAdjustUntil"
+>;
 export function configParam<K extends ConfigParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,

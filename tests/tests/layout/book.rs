@@ -8,7 +8,7 @@ use mutav::{
     state::{ClaimFiling, Guarantee, IncomeReceipt},
 };
 
-use crate::{pattern, ser, v1::*, zeroed};
+use crate::{carved, pattern, ser, v1::*, zeroed};
 
 /// Re-decodes v1 bytes under the current account type and checks nothing
 /// moved.
@@ -34,8 +34,37 @@ fn guarantee_layout_is_frozen() {
     assert_eq!(8 + GUARANTEE_V1_LEN, GUARANTEE_SIZE);
     assert_eq!(8 + ser(&zeroed::<Guarantee>()).len(), GUARANTEE_SIZE);
     assert_eq!(guarantee_fields!(GuaranteeV1), GUARANTEE_V1.to_vec());
-    assert_eq!(guarantee_fields!(Guarantee), GUARANTEE_V1.to_vec());
+    // The ADR 0032 fields carved from the front of `_reserved`, in order:
+    // live v1 guarantees read `0` (no adjustment, none pending).
+    assert_eq!(
+        guarantee_current_fields!(Guarantee),
+        [
+            ("cover_adjusted_at", 8),
+            ("cover_anniversary_at", 8),
+            ("pending_default_cover", 8),
+            ("pending_exit_cover", 8),
+            ("pending_refs_hash", 32),
+            ("pending_at", 8),
+        ]
+        .iter()
+        .fold(GUARANTEE_V1.to_vec(), |t, &(n, len)| carved(&t, n, len))
+    );
     v1_round_trip::<GuaranteeV1, Guarantee>(GUARANTEE_SIZE);
+    let mut v1_bytes = Guarantee::DISCRIMINATOR.to_vec();
+    v1_bytes.extend(ser(&zeroed::<GuaranteeV1>()));
+    let x = Guarantee::try_deserialize(&mut v1_bytes.as_slice()).unwrap();
+    // All six carves read 0 on v1 bytes (audit #3 L-R2-4).
+    assert_eq!(
+        (
+            x.cover_adjusted_at,
+            x.cover_anniversary_at,
+            x.pending_default_cover,
+            x.pending_exit_cover,
+            x.pending_refs_hash,
+            x.pending_at
+        ),
+        (0, 0, 0, 0, [0; 32], 0)
+    );
     // sha256("account:Guarantee")[..8], computed independently and committed.
     assert_eq!(
         Guarantee::DISCRIMINATOR,

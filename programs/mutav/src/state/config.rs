@@ -94,10 +94,14 @@ pub struct VaultConfig {
     pub required_attestation_type: [u8; 32],
     /// Bumped to invalidate every attestation issued before.
     pub attester_epoch: u32,
+    /// Until when `caps.max_cover_adjust_bps` may be used (unix seconds;
+    /// ADR 0032 decision C). `0` = undated, so adjustments are off. Carved
+    /// from the front of `_reserved`.
+    pub max_cover_adjust_until: i64,
     /// Zeroed. Never read or written by logic. Holds the planned carves
     /// (phase-2 exit parameters, the ADR 0012 config fields) without a
     /// migration (spec §14.2, ADR 0019).
-    pub _reserved: [u8; 411],
+    pub _reserved: [u8; 403],
 }
 
 const _: () = assert!(8 + VaultConfig::INIT_SPACE == VAULT_CONFIG_SIZE);
@@ -122,6 +126,14 @@ impl VaultConfig {
     /// key, which marks an empty slot, is never a guardian.
     pub fn is_guardian(&self, key: &Pubkey) -> bool {
         *key != Pubkey::default() && self.guardians.contains(key)
+    }
+
+    /// Who may `cancel_cover_adjustment`: the operator, the pauser or a
+    /// guardian (ADR 0032 decision A).
+    pub fn can_cancel_cover_adjustment(&self, key: &Pubkey) -> bool {
+        self.is_operator(key)
+            || (self.pauser != Pubkey::default() && *key == self.pauser)
+            || self.is_guardian(key)
     }
 
     /// Who may `pause`: the pauser, the admin or a guardian (ADR 0020).
@@ -188,8 +200,9 @@ pub struct Caps {
     /// in bps, between two `refresh`es halts fulfilment.
     pub max_nav_move_bps: u16,
     // -- ADR 0019 carves, set by `initialize` and `set_config` (ADR 0026).
-    // No instruction of this binary reads them yet; the rules that use them
-    // come later. Zero is the pilot behaviour. --
+    // `stress_buffer` is read by the coverage gate (`coverage_required`); no
+    // instruction reads `max_queue_wait_secs` or `max_reinstate_age` yet.
+    // Zero is the pilot behaviour. --
     /// R$ amount of claims that could be filed next, for the stress term of
     /// `coverage_required`. `0` = no stress term.
     pub stress_buffer: u64,
@@ -198,8 +211,13 @@ pub struct Caps {
     pub max_queue_wait_secs: i64,
     /// How long after closing a guarantee may be reinstated. `0` = never.
     pub max_reinstate_age: i64,
+    /// The most one `adjust_cover` may raise each leg, in bps: the higher of
+    /// the IGP-M and IPCA 12-month variation, posted by the protocol admin
+    /// (ADR 0032).
+    /// `0` = adjustments off. Carved from the front of `_reserved`.
+    pub max_cover_adjust_bps: u16,
     /// Zeroed. Later caps (PC-43) are carved here.
-    pub _reserved: [u8; 32],
+    pub _reserved: [u8; 30],
 }
 
 // ---------------------------------------------------------------------------
@@ -259,8 +277,8 @@ mod tests {
     #[test]
     fn apply_never_touches_padding() {
         let mut c = zeroed();
-        c.caps._reserved = [7; 32];
-        c._reserved = [9; 411];
+        c.caps._reserved = [7; 30];
+        c._reserved = [9; 403];
         // Role carves are not caps.
         c.pending_admin = Pubkey::new_unique();
         c.guardians[2] = Pubkey::new_unique();
@@ -274,8 +292,8 @@ mod tests {
             },
             &mut ch,
         );
-        assert_eq!(c.caps._reserved, [7; 32]);
-        assert_eq!(c._reserved, [9; 411]);
+        assert_eq!(c.caps._reserved, [7; 30]);
+        assert_eq!(c._reserved, [9; 403]);
         assert_eq!((c.pending_admin, c.guardians), carved);
         assert_eq!(ch.0.len(), 2);
     }

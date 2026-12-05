@@ -10,7 +10,7 @@ use mutav::{
     RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
-use proptest::prelude::*;
+use proptest::{prelude::*, test_runner::FileFailurePersistence};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
@@ -578,7 +578,7 @@ fn demo_pay_claim_succeeds_while_under_covered() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: None, ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 32, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// `pay_claim` is never refused by the coverage gate or for under-coverage (spec §1
     /// principle 4, §5.4 rule 7): fuzz `stable_assets` far below
@@ -598,6 +598,10 @@ proptest! {
         drain in 0u64..=100,
         coverage_ratio_bps in MIN_COVERAGE_RATIO_BPS..=20_000,
         stress_buffer in prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)],
+        // ADR 0032: the guarantee mid-adjustment.
+        pending_proposal: bool,
+        adjusted_bps in prop_oneof![Just(0u64), 1u64..=1_000],
+        stale_cap: bool,
         income in 0u64..=10_000,
     ) {
         let cover = cover * BRL;
@@ -621,6 +625,7 @@ proptest! {
             let pauser = f.pauser.insecure_clone();
             f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
         }
+        f.stage_adjustment(&g.id, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         // Any c the program accepts, below and above 1.0 (ADR 0016).
         cfg.coverage_ratio_bps = coverage_ratio_bps;
@@ -632,8 +637,25 @@ proptest! {
         s.provisions += extra_provisions;
         // Liquid BRS anywhere between the amount and the whole reserve.
         s.brs_balance = amount + (cover - amount) * drain / 100;
+        if under_covered {
+            // Really under-covered, not only the stored flag: at c ≥ 0.10,
+            // a book over 10× the liquid BRS needs more than it.
+            s.remaining_cover_total = s
+                .remaining_cover_total
+                .max(s.brs_balance.saturating_mul(10).saturating_add(10));
+        }
         f.write_state(&s);
+        if under_covered {
+            prop_assert!(coverage(&f.config(), &f.state()).under_covered());
+        }
 
+        if f.guarantee(&g.id).cover_adjusted_at != 0 {
+            // Inside the post-adjustment cooldown the only refusal is the
+            // missing approval, never coverage (audit #3 NEW-R1-1); the
+            // protocol admin's `approve_claim` (never gated) then unlocks it.
+            assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
+            f.approve_claim(c).unwrap();
+        }
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));
         let after = f.state();
@@ -834,11 +856,11 @@ fn claim_padding_is_preserved_in_place() {
     x._reserved = [0x3c; 190];
     f.write_claim_filing(&c, &x);
     let mut gg = f.guarantee(&g.id);
-    gg._reserved = [0xc3; 203];
+    gg._reserved = [0xc3; 131];
     f.write_guarantee(&gg);
     f.pay_claim(c).unwrap();
     assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 190]);
-    assert_eq!(f.guarantee(&g.id)._reserved, [0xc3; 203]);
+    assert_eq!(f.guarantee(&g.id)._reserved, [0xc3; 131]);
     let mut p = f.payout(&c);
     p._reserved = [0x77; 190];
     f.write_claim_filing(&c, &p);

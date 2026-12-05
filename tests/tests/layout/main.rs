@@ -104,6 +104,21 @@ fn table(t: OffsetTable) -> Vec<(&'static str, usize, usize)> {
     t.to_vec()
 }
 
+/// `t` with a field of `n` bytes carved from the front of its trailing
+/// `_reserved`: every earlier offset and the total size unchanged.
+pub fn carved(
+    t: &[(&'static str, usize, usize)],
+    name: &'static str,
+    n: usize,
+) -> Vec<(&'static str, usize, usize)> {
+    let mut v = t.to_vec();
+    let (last, at, len) = v.pop().unwrap();
+    assert_eq!(last, "_reserved");
+    v.push((name, at, n));
+    v.push(("_reserved", at + n, len - n));
+    v
+}
+
 /// Deterministic bytes where every byte differs from its neighbours; the
 /// listed offsets are forced to `1` (Borsh `bool`s must be 0 or 1).
 pub fn pattern(len: usize, bools: &[usize]) -> Vec<u8> {
@@ -186,8 +201,17 @@ fn v1_offset_tables_match_the_frozen_structs() {
 #[test]
 fn current_structs_keep_every_v1_offset() {
     assert_eq!(vault_state_fields!(VaultState), table(VAULT_STATE_V1));
-    assert_eq!(vault_config_fields!(VaultConfig), table(VAULT_CONFIG_V1));
-    assert_eq!(caps_fields!(Caps), table(CAPS_V1));
+    // `max_cover_adjust_until` carved from the front of `_reserved`
+    // (ADR 0032 decision C).
+    assert_eq!(
+        vault_config_current_fields!(VaultConfig),
+        carved(VAULT_CONFIG_V1, "max_cover_adjust_until", 8)
+    );
+    // `max_cover_adjust_bps` carved from the front of `_reserved` (ADR 0032).
+    assert_eq!(
+        caps_current_fields!(Caps),
+        carved(CAPS_V1, "max_cover_adjust_bps", 2)
+    );
 }
 
 #[test]
@@ -270,19 +294,26 @@ fn padding_holds_every_planned_carve() {
     // (`shares − shares_filled`) and the claimable amount are derived.
     assert!(padding_of(REDEEM_REQUEST_V1) >= 8 + 2 + 8);
     // The current structs carry the same padding as the tables.
+    // Less `max_cover_adjust_until` (8, ADR 0032); exit and ADR 0012 still fit.
     assert_eq!(
         zeroed::<VaultConfig>()._reserved.len(),
-        padding_of(VAULT_CONFIG_V1)
+        padding_of(VAULT_CONFIG_V1) - 8
     );
+    assert!(padding_of(VAULT_CONFIG_V1) - 8 >= 275 + 8 + 8 + 1 + 8 + 32);
     assert_eq!(
         zeroed::<VaultState>()._reserved.len(),
         padding_of(VAULT_STATE_V1)
     );
-    assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1));
+    // Less the ADR 0032 carves: `max_cover_adjust_bps` (2), and
+    // `cover_adjusted_at`, `cover_anniversary_at` and the pending adjustment
+    // (8 + 8 + 56).
+    assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1) - 2);
     assert_eq!(
         zeroed::<Guarantee>()._reserved.len(),
-        padding_of(GUARANTEE_V1)
+        padding_of(GUARANTEE_V1) - 72
     );
+    assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
+    assert!(padding_of(GUARANTEE_V1) - 72 >= 32 + 32 + 8 + 8 + 8);
     // Less the `revision` carve (ADR 0021 decision 8).
     assert_eq!(
         zeroed::<ClaimFiling>()._reserved.len(),
@@ -336,6 +367,12 @@ fn committed_fixtures_decode() {
             let c = VaultConfig::try_deserialize(&mut bytes.as_slice()).expect("decode");
             assert!(c.is_supported(), "{name}");
             assert_eq!(c.feature_flags, 0, "{name}");
+            // The ADR 0032 carves decode to "adjustments off" (audit #3 L-R2-4).
+            assert_eq!(
+                (c.max_cover_adjust_until, c.caps.max_cover_adjust_bps),
+                (0, 0),
+                "{name}"
+            );
             assert_eq!(ser(&c), bytes[8..], "{name}: round trip");
             VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else if disc == VaultState::DISCRIMINATOR {

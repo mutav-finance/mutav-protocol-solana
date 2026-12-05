@@ -103,4 +103,20 @@ pub enum MutavError {
     NoSharesOutstanding,
     #[msg("The claim filing changed since the approval was proposed")]
     ClaimRevisionMismatch,
+    #[msg("Cover adjustments are off")]
+    CoverAdjustmentOff,
+    #[msg("Outside the guarantee's cover anniversary window, or already adjusted in it")]
+    CoverAdjustTooSoon,
+    #[msg("New cover is below the current cover or above the adjustment cap")]
+    CoverAdjustmentOutOfBounds,
+    #[msg("A cover adjustment is already pending on this guarantee")]
+    AdjustmentPending,
+    #[msg("No pending cover adjustment, or its delay has not passed")]
+    AdjustmentNotReady,
+    #[msg("The cover adjustment cap is undated or its date has passed")]
+    CoverAdjustmentCapExpired,
+    #[msg("The pending cover adjustment is older than its 30-day lifetime; cancel it")]
+    AdjustmentExpired,
+    #[msg("A claim filed soon after a cover adjustment needs the protocol admin's approval")]
+    ClaimNeedsApproval,
 }
