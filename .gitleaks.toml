@@ -1,0 +1,20 @@
+# gitleaks config for the pre-push secret scan in this repo.
+# A repo-level .gitleaks.toml replaces the shared ~/.config/git/gitleaks.toml, so this file repeats
+# that shared config (default rules + the self-describing fake-value allowlist) and adds one entry.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "self-describing fake values (fixtures, examples, placeholders); same as the shared config"
+regexTarget = "secret"
+regexes = ['''(?i)(fixture|example|dummy|fake|placeholder|changeme|not-a-real|xxxxxx)''']
+
+# Approved by Julia on 2026-12-03. The deterministic client test vectors hold public keys and
+# derived hashes under field names like "key" and "agencyDigest", which match generic-api-key.
+# Scope: that one file and that one rule only; every other rule still scans it, and every other
+# file is scanned with every rule.
+[[allowlists]]
+description = "client test vectors: public keys and derived hashes, not secrets (generic-api-key only)"
+targetRules = ["generic-api-key"]
+paths = ['''^tests/fixtures/client/vectors\.json$''']
