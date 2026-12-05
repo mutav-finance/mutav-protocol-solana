@@ -132,6 +132,28 @@ Inflows that raise NAV without minting shares are guarantee fees (`contribute_fe
 - **NAV-move guard, net of verified inflows.** Each inflow adds `ceil(net × 10^9 / shares_outstanding)` to `inflow_nav`. The guard compares the published NAV net of `inflow_nav` with its baseline `nav_per_share`. It runs in `refresh`, which latches `fulfil_halted` on a trip, and inline at the start of both fill instructions. An inline trip refuses the fill with `FulfilHalted` but does not latch the halt (a failed instruction writes nothing); the next `refresh`, which anyone can send, records it. A latched halt stops fills until the admin runs `clear_fulfil_halt(nav_bounds)`. The baseline is seeded by the `fulfil_deposits` batch that mints the first shares and cleared to 0 by the `fulfil_redeems` batch that burns the last ones. On devnet the bound is 100% (`max_nav_move_bps = 10_000`); see [Parameters](parameters.md).
 - **Price bounds on fills.** `fulfil_deposits` and `fulfil_redeems` take `nav_bounds: NavBounds { min, max }` composed when the admin proposal is built (`min > max` is `InvalidParameter`), and refuse with `NavOutOfBounds` if the live NAV is outside them.
 
+## How this compares
+
+> **The gate against other on-chain reserves** ([research, 2026-12-05](../research/coverage-gate-benchmarks.md))
+>
+> | | What gates new liabilities | Basis |
+> |---|---|---|
+> | **MUTAV** | `coverage_required` after the new cover ≤ `stable_assets` | One reserve-wide figure: `c` × remaining cover, or filed claims plus a stress buffer, whichever is larger |
+> | **Ensuro** (Ethereum, Polygon) | Each new cover locks its SCR in the capital providers' pools; `lockScr` reverts if the pools lack capacity | Per cover, probabilistic (collateral ratio calibrated to a 99.5% loss quantile); fixed at issue |
+> | **Nexus Mutual** (Ethereum) | Staking-pool capacity (staked NXM × 2.0, net of reductions) | Stake, a first-loss layer. MCR gates only redemptions, not new cover |
+>
+> **Where MUTAV is ahead.** `pay_claim` is never gated by coverage (Ensuro reverts a claim payment when its pools are short). Filed claims are held in full on top of the ratio (Ensuro's lock is fixed at issue). The stress-buffer floor is tied to liabilities, `min(stress_buffer, unprovisioned)`, so it can never exceed what is owed (Nexus's fixed MCR floor kept redemptions locked for almost three years).
+>
+> **Deliberately not adopted.**
+> - *Smoothing the requirement* (Nexus MCR moves at most 5% a day): on an issuance gate it would let new cover outrun the reserve.
+> - *Reducing cover in force* (Sherlock): a fiança's cover is contractual; the reserve halts new business and never cuts an issued guarantee.
+> - *Tranches, internal loans, rebasing share accounting* (Ensuro): they price outside capital seniority, which the pilot reserve does not have.
+> - *Refusing a claim payment when capital is short* (Ensuro): breaks the rule that the gate never blocks a claim payment.
+> - *Expiry buckets and stake tranches* (Nexus): a guarantee has no on-chain expiry; `close_guarantee` releases its cover.
+> - *A separate haircut on the single reserve asset*: with BRS alone, a haircut `h` is the same as a higher `c` (`c / (1 − h)`); per-asset haircuts come with a second asset (ADR 0027).
+>
+> **Scope.** This gate runs in the program on devnet. On mainnet, the first phase enforces capacity in MUTAV's operations app over a Squads vault, with no on-chain stop.
+
 ## Not in this release
 
 - An on-chain tail floor per lease (bad years paid from capital alone) is a planning signal in the simulator, not a program rule.
