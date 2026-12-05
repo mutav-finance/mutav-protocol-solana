@@ -5,7 +5,7 @@
  * a foreign instruction with its program id. Pure: the server reads the facts
  * (token accounts, NAV, the ALLOWLIST root) and passes them in.
  */
-import { getAddressDecoder } from "@solana/kit";
+import { getAddressDecoder, getBase64Encoder, getCompiledTransactionMessageDecoder, getTransactionDecoder } from "@solana/kit";
 import {
   getAdvanceQueueHeadInstructionDataDecoder,
   getApproveClaimInstructionDataDecoder,
@@ -27,6 +27,48 @@ import { fmtBrs, fmtDuration, fmtNav } from "./format";
 import { bytesToHex } from "./serde";
 
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
+
+/** Squads v4 (`multisig.PROGRAM_ID`). Pinned to `@sqds/multisig` by a test, so the browser bundle stays free of it. */
+export const SQUADS_V4_PROGRAM = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
+/** Anchor discriminators of the Squads instructions a proposal create may hold (pinned by the same test). */
+export const SQUADS_CREATE_DISCRIMINATORS = {
+  vault_transaction_create: [48, 250, 78, 168, 208, 226, 218, 211],
+  proposal_create: [220, 60, 73, 224, 30, 108, 79, 159],
+  proposal_approve: [144, 37, 164, 136, 188, 216, 42, 248],
+} as const;
+
+/**
+ * Why the unsigned transaction `txBase64` is not a Squads v4 proposal create
+ * on `multisig`, or null when it is. Allowed: `vault_transaction_create` and
+ * `proposal_create` (and the creator's `proposal_approve` only when
+ * `allowApprove`, the localnet in-app demo), each with `multisig` as its
+ * first account. The browser checks this before the wallet signs (#152), so
+ * a swapped server response cannot get a member to sign a vote, an execute
+ * or anything else.
+ */
+export function proposalCreateRefusal(txBase64: string, multisig: string, allowApprove: boolean): string | null {
+  let msg;
+  try {
+    msg = getCompiledTransactionMessageDecoder().decode(getTransactionDecoder().decode(getBase64Encoder().encode(txBase64)).messageBytes);
+  } catch {
+    return "the transaction to sign could not be decoded";
+  }
+  if (msg.version === 1) return "the transaction is not a legacy or v0 message";
+  if ("addressTableLookups" in msg && msg.addressTableLookups?.length) return "the transaction loads accounts from lookup tables";
+  if (msg.instructions.length === 0) return "the transaction has no instructions";
+  const keys = msg.staticAccounts as string[];
+  const allowed = Object.entries(SQUADS_CREATE_DISCRIMINATORS).filter(([name]) => allowApprove || name !== "proposal_approve");
+  for (const ix of msg.instructions) {
+    const program = keys[ix.programAddressIndex];
+    if (program !== SQUADS_V4_PROGRAM) return `it calls ${program ?? "an unknown program"}, not Squads v4`;
+    const data = ix.data ?? new Uint8Array();
+    const name = allowed.find(([, d]) => data.length >= 8 && d.every((b, i) => data[i] === b))?.[0];
+    if (!name) return "it holds a Squads instruction other than a proposal create";
+    const target = keys[ix.accountIndices?.[0] ?? -1];
+    if (target !== multisig) return `its ${name} targets ${target ?? "no account"}, not the multisig ${multisig}`;
+  }
+  return null;
+}
 
 /** One fact an approver reads; `warn` ones are shown as red flags. */
 export type ProposalDetail = { label: string; value: string; warn?: boolean };

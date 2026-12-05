@@ -1,7 +1,9 @@
 "use client";
 import { useCallback, useState } from "react";
 import { useWallet } from "@/components/WalletProvider";
-import type { TxRequest } from "../tx-kinds";
+import { ADMIN_KINDS, type TxRequest } from "../tx-kinds";
+import { IN_APP_APPROVAL } from "../flags";
+import { proposalCreateRefusal } from "../proposal-decode";
 import { decodeProgramError, errorText } from "../tx-error";
 import { ApiError, getJson, postJson } from "./api";
 import { CLUSTER } from "./env";
@@ -88,12 +90,23 @@ export function useTx(onConfirmed?: (signature: string) => void) {
   );
 
   const run = useCallback(
-    (request: TxRequest, via?: "squads" | "direct", predicted?: string | null) => {
+    (request: TxRequest, via?: "squads" | "direct", predicted?: string | null, multisig?: string) => {
       if (!address) {
         setState({ ...IDLE, phase: "failed", error: "Connect a wallet first." });
         return Promise.resolve(null);
       }
-      return runWith(() => postJson("/api/tx/build", { request, signer: address, via }), predicted);
+      // An admin action off direct signing is a Squads proposal create: check the bytes before the wallet signs (#152).
+      const proposal = ADMIN_KINDS.has(request.kind) && via !== "direct";
+      if (proposal && !multisig) {
+        setState({ ...IDLE, phase: "failed", error: "No Squads multisig to check the proposal against: refusing to sign." });
+        return Promise.resolve(null);
+      }
+      return runWith(async () => {
+        const built = await postJson<{ tx: string; instructions?: TxInstructionInfo[]; proposalIndex?: bigint }>("/api/tx/build", { request, signer: address, via });
+        const why = proposal ? proposalCreateRefusal(built.tx, multisig!, IN_APP_APPROVAL) : null;
+        if (why) throw new Error(`Refused to sign: ${why}. This is not the proposal create the app asked for.`);
+        return built;
+      }, predicted);
     },
     [address, runWith],
   );

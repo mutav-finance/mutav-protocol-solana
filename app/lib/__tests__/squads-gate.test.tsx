@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as multisig from "@sqds/multisig";
-import { PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { inAppApproval } from "../flags";
 import { composeProposalAction, plainConfigAction, ProposalRefusedError } from "../server/squads";
 import type { ServerEnv } from "../server/env";
 import { SquadsPanel, type ProposalView, type SquadsResp } from "@/components/admin/Squads";
-import { squadsConfigChange, unknownTransactionAccount } from "../proposal-decode";
+import { proposalCreateRefusal, SQUADS_CREATE_DISCRIMINATORS, SQUADS_V4_PROGRAM, squadsConfigChange, unknownTransactionAccount } from "../proposal-decode";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -206,5 +206,48 @@ describe("proposal create carries the creator's approval only on localnet (NEW-R
   });
   it("a devnet env on a localnet build: no approval", async () => {
     expect(await kinds("devnet", "localnet")).toEqual(["vaultTransactionCreate", "proposalCreate"]);
+  });
+});
+
+describe("the browser signs only a proposal create on the configured multisig (#152)", () => {
+  const creator = new PublicKey(MEMBER);
+  const msPda = new PublicKey(MS);
+  const args = { multisigPda: msPda, transactionIndex: 7n, creator, rentPayer: creator };
+  const vtc = (pda = msPda) =>
+    multisig.instructions.vaultTransactionCreate({
+      ...args,
+      multisigPda: pda,
+      vaultIndex: 0,
+      ephemeralSigners: 0,
+      transactionMessage: new TransactionMessage({ payerKey: creator, recentBlockhash: PublicKey.default.toBase58(), instructions: [] }),
+    });
+  const approve = multisig.instructions.proposalApprove({ multisigPda: msPda, transactionIndex: 7n, member: creator });
+  const wire = (ixs: TransactionInstruction[]) =>
+    Buffer.from(new VersionedTransaction(new TransactionMessage({ payerKey: creator, recentBlockhash: PublicKey.default.toBase58(), instructions: ixs }).compileToV0Message()).serialize()).toString("base64");
+
+  it("pins the Squads program id and discriminators to @sqds/multisig", () => {
+    expect(SQUADS_V4_PROGRAM).toBe(multisig.PROGRAM_ID.toBase58());
+    expect(SQUADS_CREATE_DISCRIMINATORS.vault_transaction_create).toEqual(multisig.generated.vaultTransactionCreateInstructionDiscriminator);
+    expect(SQUADS_CREATE_DISCRIMINATORS.proposal_create).toEqual(multisig.generated.proposalCreateInstructionDiscriminator);
+    expect(SQUADS_CREATE_DISCRIMINATORS.proposal_approve).toEqual(multisig.generated.proposalApproveInstructionDiscriminator);
+  });
+
+  it("allows vault_transaction_create + proposal_create on the multisig", () => {
+    expect(proposalCreateRefusal(wire([vtc(), multisig.instructions.proposalCreate(args)]), MS, false)).toBeNull();
+  });
+
+  it("refuses a proposal_approve, unless the localnet in-app build allows the creator's approval", () => {
+    expect(proposalCreateRefusal(wire([approve]), MS, false)).toMatch(/other than a proposal create/);
+    expect(proposalCreateRefusal(wire([vtc(), multisig.instructions.proposalCreate(args), approve]), MS, false)).toMatch(/other than a proposal create/);
+    expect(proposalCreateRefusal(wire([vtc(), multisig.instructions.proposalCreate(args), approve]), MS, true)).toBeNull();
+  });
+
+  it("refuses other Squads instructions, other programs, another multisig and garbage", () => {
+    expect(proposalCreateRefusal(wire([multisig.instructions.proposalReject({ multisigPda: msPda, transactionIndex: 7n, member: creator })]), MS, true)).toMatch(/other than a proposal create/);
+    expect(proposalCreateRefusal(wire([SystemProgram.transfer({ fromPubkey: creator, toPubkey: msPda, lamports: 1 })]), MS, false)).toMatch(/not Squads v4/);
+    expect(proposalCreateRefusal(wire([ComputeBudgetProgram.setComputeUnitLimit({ units: 1 }), vtc()]), MS, false)).toMatch(/not Squads v4/);
+    expect(proposalCreateRefusal(wire([vtc(PublicKey.unique())]), MS, false)).toMatch(/not the multisig/);
+    expect(proposalCreateRefusal(wire([]), MS, false)).toMatch(/no instructions/);
+    expect(proposalCreateRefusal("not a transaction", MS, false)).toMatch(/could not be decoded/);
   });
 });
