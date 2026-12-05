@@ -7,9 +7,7 @@ import { proposalCreateRefusal } from "../proposal-decode";
 import { decodeProgramError, errorText } from "../tx-error";
 import { ApiError, getJson, postJson } from "./api";
 import { CLUSTER } from "./env";
-import { NOT_SEEN_HINT_SECS, notSeenText, transportFor, walletSendError } from "./transport";
-
-const st90 = (cluster: string) => `not confirmed on ${cluster} after 90 s`;
+import { awaitConfirmation, transportFor, walletSendError, type SigStatus } from "./transport";
 
 export type TxPhase = "idle" | "building" | "signing" | "sending" | "confirming" | "confirmed" | "failed";
 
@@ -65,19 +63,14 @@ export function useTx(onConfirmed?: (signature: string) => void) {
           signature = (await postJson<{ signature: string }>("/api/tx/send", { tx: signed })).signature;
         }
         setState((s) => ({ ...s, phase: "confirming", signature }));
-        for (let i = 0; i < 90; i++) {
-          const st = await getJson<{ status: string; err?: unknown }>(`/api/tx/status?sig=${encodeURIComponent(signature)}`);
-          if (st.status === "failed") throw new Error(`transaction failed: ${JSON.stringify(st.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`);
-          if (st.status === "confirmed" || st.status === "finalized") {
-            setState((s) => ({ ...s, phase: "confirmed", error: null }));
-            onConfirmed?.(signature);
-            return signature;
-          }
-          // Still unseen: the wallet may have sent it to another cluster.
-          if (i === NOT_SEEN_HINT_SECS && st.status === "pending") setState((s) => ({ ...s, error: notSeenText(CLUSTER, NOT_SEEN_HINT_SECS) }));
-          await new Promise((r) => setTimeout(r, 1000));
-        }
-        throw new Error(st90(CLUSTER));
+        await awaitConfirmation(
+          () => getJson<SigStatus>(`/api/tx/status?sig=${encodeURIComponent(signature)}`),
+          CLUSTER,
+          (text) => setState((s) => ({ ...s, error: text })),
+        );
+        setState((s) => ({ ...s, phase: "confirmed", error: null }));
+        onConfirmed?.(signature);
+        return signature;
       } catch (e) {
         const logs = e instanceof ApiError ? e.logs : null;
         const message = (e as Error).message;
