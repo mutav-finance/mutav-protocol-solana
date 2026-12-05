@@ -502,7 +502,40 @@ describe('upgrades (S9, S14)', () => {
     (intent.transaction.instructions as unknown[]).push({ program: 'loader', name: 'SetAuthority', accounts: { account: PROGRAM, currentAuthority: '$vault' } });
     const r = await run(intent, chain, {}, ELF);
     expect(r.code).toBe(2);
-    expect(r.out).toContain('may not also change or close a loader account');
+    expect(r.out).toContain('may hold only the loader Upgrade and at most one ExtendProgram');
+  });
+
+  test('an upgrade intent is an allowlist: any other instruction, or a second Extend, is refused (#146)', async () => {
+    const extend = { program: 'loader', name: 'ExtendProgramChecked', args: { additionalBytes: 1 }, accounts: {} };
+    for (const extra of [
+      [{ program: 'system', name: 'Transfer', args: { lamports: 1 }, accounts: {} }],
+      [{ program: 'loader', name: 'Write', args: {}, accounts: {} }],
+      [extend, extend],
+    ]) {
+      const { intent, chain } = await setup();
+      (intent.transaction.instructions as unknown[]).unshift(...extra);
+      const r = await run(intent, chain, {}, ELF);
+      expect(r.code).toBe(2);
+      expect(r.out).toContain('may hold only the loader Upgrade and at most one ExtendProgram');
+    }
+    const { intent } = await setup();
+    (intent.transaction.instructions as unknown[]).unshift(extend);
+    expect(() => parseIntent(intent)).not.toThrow();
+  });
+
+  test('on chain, a loader Write or any other instruction beside an Upgrade fails (#146)', async () => {
+    const { intent, chain, vault } = await setup();
+    const ixs = await composeUpgrade({ programId: PROGRAM, buffer: BUFFER, vault, spill: vault, soLen: 100, programDataLen: 145 });
+    const write: Instruction = {
+      programAddress: BPF_LOADER_UPGRADEABLE,
+      accounts: [{ address: BUFFER, role: AccountRole.WRITABLE }, { address: vault, role: AccountRole.READONLY_SIGNER }],
+      data: new Uint8Array([...le(1, 4), ...le(0, 4), ...le(1, 8), 0xff]),
+    };
+    for (const [extra, name] of [[write, 'loader.Write'], [await transfer(), 'system.Transfer']] as const) {
+      const r = await run(intent, { ...chain, tx: await vaultTx([...ixs, extra]) }, {}, ELF);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`${name} beside an Upgrade is refused`);
+    }
   });
 
   test('containsBytes', () => {

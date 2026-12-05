@@ -229,7 +229,7 @@ export function parseIntent(raw: unknown, expectedProgramId?: Address): Intent {
     }
   }
 
-  // Upgrade consistency (audit S9): one Upgrade, described by `upgrade`, and no authority change beside it.
+  // Upgrade consistency (audit S9, #146): one Upgrade, described by `upgrade`, and beside it at most one ExtendProgram(Checked), nothing else.
   if (transaction.kind === 'vault') {
     const loader = transaction.instructions.filter((x): x is ExpectedDecoded => x.program === 'loader');
     const ups = loader.filter((x) => x.name === 'Upgrade');
@@ -241,7 +241,8 @@ export function parseIntent(raw: unknown, expectedProgramId?: Address): Intent {
       if (a.program !== upgrade.programId) err('the Upgrade accounts.program must equal upgrade.programId');
       if (a.buffer !== upgrade.buffer) err('the Upgrade accounts.buffer must equal upgrade.buffer');
       if (a.spill !== upgrade.spill && !(a.spill === VAULT)) err('the Upgrade accounts.spill must equal upgrade.spill');
-      if (loader.some((x) => ['SetAuthority', 'SetAuthorityChecked', 'Close'].includes(x.name))) err('an upgrade intent may not also change or close a loader account (audit S9)');
+      const extend = loader.filter((x) => x.name === 'ExtendProgram' || x.name === 'ExtendProgramChecked');
+      if (transaction.instructions.length !== 1 + extend.length || extend.length > 1) err('an upgrade intent may hold only the loader Upgrade and at most one ExtendProgram or ExtendProgramChecked (audit S9, #146)');
     }
   } else if (upgrade) err('"upgrade" applies to vault transactions only');
 
