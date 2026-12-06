@@ -1,6 +1,6 @@
 # 0036 — Lean generic guarantee registry: closable records and agency books
 
-- **Status:** Proposed (2026-11-30, rewritten the same day after the registry design comparison, and revised after round 1 of protocol testing: decisions 2, 4 and 10), draft for founder review. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, in the same layout pass as ADR 0033 and ADR 0035, because per-lease seeds and layouts cannot change after mainnet. Would amend ADR 0012 (its rental lifecycle fields become generic, its document hashes become leaves of one commitment), ADR 0019 (on-chain data minimization: history moves to events; decision 3's removal of `AgencyExposure` is partly reversed by the agency book), ADR 0020 (closing is followed by a permissionless account close after the reinstatement window), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its pending fields move to their own account), 0033 — Segmented reserves (Proposed, #126; its layout reset uses this ADR's sizes and seeds) and 0035 — Products: guarantee types on-chain (Proposed, #130).
+- **Status:** Proposed (2026-11-30, rewritten the same day after the registry design comparison, and revised after round 1 of protocol testing: decisions 2, 4 and 10), draft for founder review. Decision 14 (event sequence and checkable history) added 2026-12-06 after internal audit #4. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, in the same layout pass as ADR 0033 and ADR 0035, because per-lease seeds and layouts cannot change after mainnet. Would amend ADR 0012 (its rental lifecycle fields become generic, its document hashes become leaves of one commitment), ADR 0019 (on-chain data minimization: history moves to events; decision 3's removal of `AgencyExposure` is partly reversed by the agency book), ADR 0020 (closing is followed by a permissionless account close after the reinstatement window), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its pending fields move to their own account), 0033 — Segmented reserves (Proposed, #126; its layout reset uses this ADR's sizes and seeds) and 0035 — Products: guarantee types on-chain (Proposed, #130).
 - **Supersedes:** ADR 0035's **decision 4 sizes** (the `Leg` struct of 4a, the byte budget of 4b, rule R9 as written in 4c and the rent paragraph of 4e), and the **earlier draft of this ADR** (a 512-byte guarantee shrunk to a 48-byte tombstone). ADR 0035 keeps the product model, the claim vocabulary, the four-leg array, the `extensions` bitmask and the reserved `"extension"` seed (re-keyed here, decision 3). Builds on ADR 0031 (authority vocabulary) and 0034 — Role split hardening (Proposed, #127; destination delay, tighten-only set).
 - **Spec:** this ADR does not change [`spec.md`](../spec.md). When accepted, the implementing PR updates spec §3.1 (config fields), §3.2 (`VaultState`), §3.5 and §3.5.1 (`Guarantee`, its seeds, the lifecycle; "never closed, TBD" is resolved), §3.6 (`ClaimFiling`), a new section for `AgencyBook` and `PendingAdjustment`, §4 (invariants), §5.2 to §5.4 (instructions), §8 (bounds), §9 and §10 (events, errors) and §14.2 (sizes, rule R9, the rent rate) together with the code.
 
@@ -420,8 +420,39 @@ Listed in [Open questions](../meta/open-questions.md#lean-guarantee-registry-adr
 - Whether SIMD-0437's further steps (2,575 → 1,322 → 696) are live; mainnet still reported 5,080 on 2026-11-30 (implementation).
 - **Counsel:** D3, LGPD for amounts in public accounts, proofs and sibling sums; D6, the retention period and the salt custodian; whether salted hashes count as anonymised once the salt is deleted (LGPD art. 12, ANPD); the bridge's disclosure copy ("inclusion, not completeness") and landlord proofs.
 - **D8 (accountant).** Accounting for SOL deposits (CPC 04, impairment).
+- **D10 (founders, tech lead).** A per-book hash chain on top of decision 14: lets an agency check its own event list against its book, but costs 32 of the book's 202 reserved bytes and only covers the six book writers.
+- **D11 (founders).** R9 for write-once never-closed records (audit #4 L-1, #174): keep at most 32 bytes reserved on `IncomeReceipt` (367 → 143 bytes), or make fee receipts closable, or one receipt per reserve and period.
+- **D12 (tech lead).** Decision 14a: make `VaultState` writable in `settle_payout`, `approve_claim`, `claim_shares`, `adjust_cover` and `cancel_cover_adjustment` (recommended), or give their events a record-local sequence.
 
 Two verified pilot defects in mutav-app sit outside this ADR but block the first activation: the health and capacity gate leaves out provisions and the R$19k floor (P1), and the public reserve doc overstates what phase 1 puts on-chain (P2). They are tracked in the report.
+
+### 14. Event sequence and checkable history (amendment, 2026-12-06)
+
+*Added after [internal audit #4](../reviews/2026-12-internal-audit-4-scale.md) (scale, PR #175) and the transparency indexer study. Proposed with the rest of this ADR, for the same layout pass.*
+
+**Why.** At 200,000 contracts no reader can scan every account (audit #4 A-1, S-1), so lists and history come from an indexer (planned: Helius archival history into Convex). An indexer must not be trusted. Decisions 5 and 6 make the live book and the closed history provable, but two gaps remain. First, `mutation_seq` counts guarantee changes only, so a reader that misses a fee, income, capital, refresh, approval or config transaction sees no gap. Second, the closed history can be checked only by replaying every close since genesis (audit NEW-3). This decision gives every event a place in one numbered, hashed sequence per reserve, so any copy of the history is checkable against a few bytes on chain.
+
+**14a. A per-reserve event sequence.** `VaultState` gains `event_seq: u64`. Every event emitted for a reserve carries the value after `event_seq += 1`, in emission order. Instructions that emit a reserve event but do not write `VaultState` today (`settle_payout`, `approve_claim`, `claim_shares`, `adjust_cover`, `cancel_cover_adjustment`) take it as writable: they are rare, and every other reserve writer already holds its write lock, so this adds no new contention. Events of the protocol-wide accounts (ADR 0033 `ProtocolConfig`) carry a `config_seq: u64` kept on that account. `mutation_seq` stays, for guarantee events.
+
+**14b. A running event hash.** `VaultState` gains `event_hash: [u8; 32]`, updated with each event:
+
+```text
+event_hash = sha256("mutav:events:v1" ‖ event_hash ‖ event_seq_le ‖ sha256(event bytes as emitted))
+```
+
+"Event bytes as emitted" is the self-CPI instruction data: tag, discriminator and body. The body never contains the hash, so there is no cycle. A third party folds the events of an archive (any RPC with full history, or Old Faithful) from the deploy slot and compares the result with `VaultState` read at a known slot. Execution is serialized on `VaultState`, so order within a slot is not ambiguous: (slot, transaction index, outer instruction, inner instruction), with `event_seq` making it explicit. Cost: two `sol_sha256` calls, estimated at 0.4–1k compute units per instruction; measured with the rest of the writer set (decision 10).
+
+**14c. Post-state in events.** `GuaranteeState` also carries the book's totals after the change (`remaining_cover_sum`, `provisions_sum`, `guarantee_count`) and `event_seq`, so a reader checks each event against the previous one with no chain read. Post-state is folded into existing events, never a new self-CPI (each costs about 1k compute units). The 256-byte `Vec::with_capacity` in `events.rs` is a capacity hint, not a limit; `GuaranteeState` is already about 292 bytes.
+
+**14d. Checkpoints for the closed history** (audit NEW-3). `GuaranteeFinalized` carries `closed_history_count` and `closed_history_root` after the close, so a gap in an archive can be located rather than invalidating everything after it.
+
+**14e. Room for it.** `VaultState`'s 564 reserved bytes are fully spoken for: 436 are earmarked (its doc comment) and the remaining 128 are the R9 floor for a singleton. So `VaultState` grows by 64 bytes (`event_seq` 8, `event_hash` 32, 24 reserved), about 325,000 lamports (0.0003 SOL) per reserve. Growing now is cheaper than a realloc later.
+
+**14f. Book counters.** Inside the book's 202 reserved bytes: `closed_count` (already earmarked), `claims_filed_count: u32` and `claims_paid_sum: u64`. No `fees_sum`: it would make `contribute_fees` a seventh book writer. No `last_mutation_seq` is needed for consistent reads: a `VaultState.event_seq` that did not move across a set of reads proves no book moved either, because every book writer also writes `VaultState` (decision 4).
+
+**What it gives.** The indexer becomes replaceable: its tables are checked on ingest (contiguous `event_seq`, post-state that adds up), by reconciliation (`event_seq` and `event_hash` against chain, Σ books against `VaultState`) and by anyone holding an archive. The coverage figure still reads live from chain.
+
+**Acceptance.** Added to decision 10's criteria: a property test that every instruction emitting a reserve event advances `event_seq` by exactly the number of events; a replay test that folds the emitted events of a full test run and equals `VaultState.event_hash`; compute units of the hash updates measured with Mollusk.
 
 ## Alternatives considered
 
