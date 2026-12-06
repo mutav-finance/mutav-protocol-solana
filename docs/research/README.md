@@ -24,6 +24,7 @@ Nothing here is legal or investment advice. Business and legal research (pricing
 | [Solana vault swap paths](solana-vault-swap-paths.md) | 2026-11-29 | How Solana vaults swap without trusting the route (begin/end pairs, measured balance changes, pinned pools, isolated signer PDAs), the incident classes behind each check, and the BRS/TESOURO/BRZ market and mint facts that leave one thin routable pair | Current; input to the ADR 0027 amendment (proposed) |
 | [On-chain exposure and claims registries](onchain-exposure-and-claims-registries.md) | 2026-10-10 | Cover, credit, guarantee and lease registries on-chain and in Brazil: record models, capital requirements, losses, privacy, failures, and what MUTAV's guarantee registry should adopt or avoid | Current |
 | [Rent adjustment and guarantee cover](rent-adjustment-and-cover.md) | 2026-11-28 to 2026-11-29 | How the yearly rent adjustment works in Brazil and abroad, how fiadores, seguro-fiança, garantidoras and foreign guarantee products follow it, and the operator and admin split for `adjust_cover` | Current; input to ADR 0032 (proposed) |
+| [On-chain data cost: current vs lean generic layout](onchain-data-cost-model.md) | 2026-11-30 | The rent deposit the guarantee book ties up under the current layout and the lean generic layout (ADR 0036), with a runnable model to iterate on | Current; living, inputs to ADRs 0035 and 0036 (proposed) |
 
 ## Sources
 
