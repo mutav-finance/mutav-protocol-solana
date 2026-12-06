@@ -4,18 +4,18 @@
  * /admin — for Squads members, in three sections: General controls (the
  * cross-cutting settings and the stop switches), Money in & out (each flow
  * with its settings and the admin's queue fills), and Allocation (where the
- * reserve's assets sit). Every admin change is a Squads v4 vault-transaction
- * proposal signed from members' wallets; pause and revoke_operator are signed
- * directly by the pauser key. When the configured admin is not a Squads vault
- * (localnet only), actions can be signed directly, clearly labelled.
+ * reserve's assets sit). Read-only: it never asks a wallet to sign (#152;
+ * founder decision 2026-12-06). Every admin change is a Squads v4
+ * vault-transaction proposal: this page exports it, members import it into
+ * the Squads app and approve and execute it there; pause and revoke_operator
+ * are signed by the pauser key outside this app.
  */
 import { useEffect, useState } from "react";
 import { Page, ReadError } from "@/components/Section";
-import { StatusBadge } from "@/components/StatusBadge";
 import { MoneyProvider } from "@/components/MoneyProvider";
 import { ReserveStats } from "@/components/ReserveStats";
 import { RoleTag } from "@/components/RoleTag";
-import { LiveProvider, Note } from "@/components/demo/shared";
+import { LiveProvider } from "@/components/demo/shared";
 import { PendingSetConfig, type Mode } from "@/components/admin/shared";
 import { pendingSetConfig } from "@/lib/config-diff";
 import type { SquadsResp } from "@/components/admin/Squads";
@@ -28,9 +28,7 @@ import { usePoll } from "@/lib/client/use-poll";
 import type { Ledger, ReserveView } from "@/lib/view";
 
 function modeOf(sq: SquadsResp | null): Mode {
-  if (sq?.configured && sq.adminIsVault) return { via: "squads", label: "Squads proposal" };
-  if (CLUSTER === "localnet") return { via: "direct", label: "Direct signing · localnet only" };
-  return null;
+  return sq?.configured && sq.adminIsVault ? { via: "squads", label: "Squads proposal" } : null;
 }
 
 /**
@@ -83,7 +81,7 @@ export function AdminPage() {
     <Page
       kicker={`Admin · Solana ${CLUSTER}`}
       title="Admin console"
-      lede={<>For members of MUTAV&apos;s admin multisig: general controls, the money flows the admin acts on, and where the reserve&apos;s assets sit. Every change is a Squads proposal; wallets sign; this page holds no key.</>}
+      lede={<>For members of MUTAV&apos;s admin multisig: general controls, the money flows the admin acts on, and where the reserve&apos;s assets sit. Every change is a Squads proposal, exported here and created, approved and executed in the Squads app; this page never asks a wallet to sign.</>}
       aside={<RoleTag role="admin" bordered />}
     >
       {poll.error && !d && <ReadError error={poll.error} />}
@@ -92,13 +90,7 @@ export function AdminPage() {
           <PendingSetConfig.Provider value={sq.data?.configured ? pendingSetConfig(sq.data.multisig.proposals) : null}>
           <ReserveStats r={d.reserve} />
           <SectionNav />
-          {mode?.via === "direct" && (
-            <div role="note" style={{ border: "1px solid var(--color-border)", padding: "10px 14px", marginBottom: 8 }}>
-              <StatusBadge color="var(--color-text-3)" label="DIRECT SIGNING · LOCALNET ONLY" />
-              <Note>The configured admin is a plain local key, not a Squads vault. Actions are signed directly by that key. On devnet every admin action is a proposal.</Note>
-            </div>
-          )}
-          <General mode={mode} sq={sq.data} sqError={sq.error} onSquadsDone={() => void sq.refresh()} />
+          <General mode={mode} sq={sq.data} sqError={sq.error} />
           <Money mode={mode} />
           <Allocation mode={mode} />
           </PendingSetConfig.Provider>

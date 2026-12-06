@@ -815,14 +815,6 @@ export const COMPUTE_UNIT_LIMITS: Partial<Record<TxRequest["kind"], number>> = {
   pay_claim: 120_000,
 };
 
-/**
- * The transaction that sends Squads `vault_transaction_execute`, whatever
- * the proposal holds: the worst admin call measured through Squads is
- * 203,548 CU (refresh + set_config + refresh), `initialize` through the
- * upgrade multisig 210,469.
- */
-export const SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT = 320_000;
-
 /** Compute Budget `SetComputeUnitLimit` (instruction 2, `u32` units). */
 export function setComputeUnitLimitInstruction(units: number): Instruction {
   if (!Number.isInteger(units) || units < 1 || units > MAX_COMPUTE_UNIT_LIMIT) {

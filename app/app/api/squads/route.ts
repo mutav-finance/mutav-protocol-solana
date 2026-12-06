@@ -1,13 +1,13 @@
 import { address } from "@solana/kit";
-import { guardedEnv, readReserve, readReserveShared } from "@/lib/server/chain";
-import { ComposeError } from "@/lib/server/compose";
+import { guardedEnv, readDepositQueue, readReserve, readReserveShared } from "@/lib/server/chain";
+import { ComposeError, composeInstructions, describeInstructions, isAdminKind, refuseOverlappingSetConfig } from "@/lib/server/compose";
 import { errorResponse, readResponse } from "@/lib/server/respond";
 import { cachedRead, isFresh } from "@/lib/server/read-cache";
 import { boundedBody } from "@/lib/server/relay";
-import { composeProposalAction, readMultisig, vaultAddress, type ProposalAction } from "@/lib/server/squads";
+import { composeVaultExport, proposalIntent, readMultisig, vaultAddress } from "@/lib/server/squads";
 import { decode, jsonResponse } from "@/lib/serde";
 import { MockChainError, mockEnabled, mockSquads } from "@/lib/server/mock";
-import { IN_APP_APPROVAL } from "@/lib/flags";
+import type { TxRequest } from "@/lib/tx-kinds";
 
 /** The admin multisig and its recent proposals, or why there is none. */
 export async function GET(req: Request) {
@@ -28,27 +28,30 @@ export async function GET(req: Request) {
   }
 }
 
-const ACTIONS: readonly ProposalAction[] = ["approve", "reject", "cancel", "execute"];
-
 /**
- * Compose an unsigned approve, reject, cancel or execute transaction for a
- * member's wallet. Localnet builds only (`IN_APP_APPROVAL`, fixed at build
- * time): elsewhere members vote and execute in the Squads app (NEW-R3-1,
- * NEW-R3-2), and this route answers 404 before reading the body.
+ * Export an admin action for the Squads app: the vault transaction members
+ * import there (base58, unsigned, the vault as fee payer and only signer) and
+ * a draft intent for `bun run verify-proposal`. Nothing is signed and no
+ * wallet is asked to sign: /admin is read-only (#152; founder decision
+ * 2026-12-06). Members create, approve and execute in the Squads app.
  */
 export async function POST(req: Request) {
-  if (!IN_APP_APPROVAL) return jsonResponse({ error: "not found: approve, reject, cancel and execute proposals in the Squads app" }, { status: 404 });
   try {
     if (mockEnabled()) throw new MockChainError();
-    const body = decode<{ action: ProposalAction; index: bigint; member: string }>(await boundedBody(req));
-    if (!ACTIONS.includes(body.action)) throw new ComposeError(`unknown action ${String(body.action)}`);
-    if (typeof body.index !== "bigint" || body.index < 1n) throw new ComposeError("index must be a proposal index");
+    const body = decode<{ request: TxRequest }>(await boundedBody(req));
+    if (!isAdminKind(body.request)) throw new ComposeError("only admin actions are exported as Squads proposals");
     const env = await guardedEnv();
-    const member = address(body.member);
-    // Execute re-reads the config for the stale-carry check (A3).
-    const config = body.action === "execute" ? (await readReserve(env)).config : undefined;
-    const tx = await composeProposalAction(env, member, body.index, body.action, config);
-    return jsonResponse({ tx });
+    if (!env.squadsMultisig) throw new ComposeError("SQUADS_MULTISIG is not set: no Squads proposal can be exported");
+    const reserve = await readReserve(env);
+    const vault = address(vaultAddress(env.squadsMultisig));
+    if (reserve.config.admin !== vault) throw new ComposeError(`VaultConfig.admin ${reserve.config.admin} is not the Squads vault ${vault}`);
+    // set_config writes every field it names: a second live one could undo the first.
+    if (body.request.kind === "set_config") refuseOverlappingSetConfig((await readMultisig(env, reserve.now)).proposals);
+    const ledger = body.request.kind === "fulfil_deposits" ? { deposits: await readDepositQueue(env, reserve, body.request.count) } : undefined;
+    const inner = await composeInstructions(body.request, vault, { reserve, ledger, allowlist: env.allowlist, env });
+    const { tx, index } = await composeVaultExport(env, inner);
+    const intent = proposalIntent(env, index, `mutav ${body.request.kind}`, inner);
+    return jsonResponse({ vaultTransaction: tx, index, intent, instructions: describeInstructions(inner, reserve.config) });
   } catch (e) {
     return errorResponse(e);
   }

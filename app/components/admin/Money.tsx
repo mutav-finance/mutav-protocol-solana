@@ -12,11 +12,10 @@ import { Section } from "@/components/Section";
 import { Explorer } from "@/components/Explorer";
 import { Mono } from "@/components/Mono";
 import { RoleLine, RoleTag } from "@/components/RoleTag";
-import { Action, Grid, Note, TextField, useLive } from "@/components/demo/shared";
+import { Grid, Note, TextField, useLive } from "@/components/demo/shared";
 import { AdminAction, Cards, CrankAction, DataTable, ExternalTag, Facts, Sub, WhatThis, type Mode } from "@/components/admin/shared";
 import { ConfigCard, bpsField, brsField } from "@/components/admin/ConfigCard";
 import { capsError, MAX_FEE_TAKE_BPS } from "@/lib/admin";
-import { ixLabel } from "@/lib/tx-kinds";
 import { conversionNav, navBoundsAround } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtPct, fmtShares, fmtSharePrice, fmtTime, parseBrs } from "@/lib/format";
 import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
@@ -96,9 +95,8 @@ function ParkAndAdvance({ side, mode, head }: { side: "deposit" | "redeem"; mode
           does={`${collect} signed by the admin parks the request (ADR 0030): it leaves the queue, its ${escrow} stay in escrow, owed to the owner, who alone collects them with ${collect}. For a head that cannot fill (a price limit, a de-listed owner).`}
         />
       </AdminAction>
-      <CrankAction title="Advance the queue head" note={`advance_queue_head moves the ${side} head over parked, filled or closed requests, up to the first pending one. Anyone may send it; it moves no funds.`}>
+      <CrankAction title="Advance the queue head" note={`advance_queue_head moves the ${side} head over parked, filled or closed requests, up to the first pending one. Anyone may send it, outside this app (this page never asks a wallet to sign); it moves no funds.`}>
         {m(`${dead} dead seq${dead === 1n ? "" : "s"} at the head (seq ${side === "deposit" ? reserve.state.depositHead : reserve.state.redeemHead})`)}
-        <Action label={ixLabel("advance_queue_head")} ix="advance_queue_head" variant="outline" request={dead > 0n ? { kind: "advance_queue_head", queue: side } : null} />
       </CrankAction>
     </>
   );

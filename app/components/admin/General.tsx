@@ -16,24 +16,24 @@ import { Section } from "@/components/Section";
 import { Explorer } from "@/components/Explorer";
 import { Mono } from "@/components/Mono";
 import { RoleLine, RoleTag } from "@/components/RoleTag";
-import { Action, Grid, Note, TextField, useLive } from "@/components/demo/shared";
+import { Grid, Note, TextField, useLive } from "@/components/demo/shared";
 import { AdminAction, Cards, Facts, KV, Meaning, PauserAction, Sub, WhatThis, type Mode } from "@/components/admin/shared";
 import { ConfigCard, brsField, bpsField } from "@/components/admin/ConfigCard";
 import { StatusBadge } from "@/components/StatusBadge";
 import { UNSET_ADDRESS } from "@/lib/reserve-assets";
 import { SquadsPanel, type SquadsResp } from "@/components/admin/Squads";
-import { IN_APP_APPROVAL } from "@/lib/flags";
 import { VERIFY_COMMAND, VERIFY_PROPOSAL_DOC } from "@/lib/squads-link";
 import { rolesError } from "@/lib/admin";
 import { fmtBrs, fmtPct, fmtTime } from "@/lib/format";
-import { ixLabel } from "@/lib/tx-kinds";
-import { useWallet } from "@/components/WalletProvider";
 import { ACCOUNT_ROLES } from "@/lib/roles";
 import { operatorDay } from "@/lib/operator";
 import { paymentsAlerts } from "@/lib/view";
 import { bytesToHex } from "@/lib/serde";
 
 const m = (x: ReactNode) => <Mono style={{ fontSize: 12 }}>{x}</Mono>;
+
+/** /admin never asks a wallet to sign (#152): the pauser key signs these outside this app. */
+const OUTSIDE = "The pauser key (or a guardian for pause) signs it outside this app; this page never asks a wallet to sign.";
 
 function RoleKey({ label, a }: { label: string; a: (typeof ACCOUNT_ROLES)[keyof typeof ACCOUNT_ROLES] }) {
   return (
@@ -62,17 +62,13 @@ function Emergency({ mode }: { mode: Mode }) {
         {flag(revoked, "OPERATOR REVOKED", "OPERATOR ACTIVE")}
       </div>
       <p className="font-body" style={{ fontSize: 13, color: "var(--color-text-2)", margin: 0, lineHeight: 1.6 }}>
-        <RoleTag role="admin" prefix="pauser key or" /> can <Mono>pause</Mono> and <Mono>revoke_operator</Mono> at once, signing directly, without the multisig or its time lock.{" "}
+        <RoleTag role="admin" prefix="pauser key or" /> can <Mono>pause</Mono> and <Mono>revoke_operator</Mono> at once, signing directly outside this app, without the multisig or its time lock.{" "}
         <RoleTag role="admin" /> alone can <Mono>unpause</Mono> and <Mono>clear_fulfil_halt</Mono>, through a Squads proposal. Claim payments are never paused.
       </p>
       <Cards>
-        <PauserAction title="Pause" note="Stops capital flows and new guarantees. Fees, income sweeps and claim payments stay open.">
-          <Action label={ixLabel("pause")} ix="pause" request={{ kind: "pause" }} variant="destructive-outline" disabled={paused} />
-        </PauserAction>
+        <PauserAction title="Pause" note={<>Stops capital flows and new guarantees. Fees, income sweeps and claim payments stay open. {OUTSIDE}</>} />
         <AdminAction title="Unpause" label="unpause" mode={mode} request={paused ? { kind: "unpause" } : null} note={paused ? "Reopens what pause stopped." : "The reserve is not paused."} />
-        <PauserAction title="Revoke operator" note={revoked ? "The operator role is already revoked: propose a new key below; it accepts with accept_role." : "Clears the operator key if it is compromised: every operator instruction fails until a key the admin proposes accepts the role."}>
-          <Action label={ixLabel("revoke_operator")} ix="revoke_operator" request={{ kind: "revoke_operator" }} variant="destructive-outline" disabled={revoked} />
-        </PauserAction>
+        <PauserAction title="Revoke operator" note={<>{revoked ? "The operator role is already revoked: propose a new key below; it accepts with accept_role." : "Clears the operator key if it is compromised: every operator instruction fails until a key the admin proposes accepts the role."} {OUTSIDE}</>} />
         <VetoAdjustment />
         <AdminAction title="Reopen queue fills" label="clear_fulfil_halt" mode={mode} request={halted ? { kind: "clear_fulfil_halt" } : null} note={halted ? "The share-price guard halted both queues. Reopening resets the share-price baseline (ADR 0015)." : "Queue fills are open."} />
         <ConfigCard
@@ -91,19 +87,15 @@ function Emergency({ mode }: { mode: Mode }) {
 /**
  * The veto of a pending cover adjustment (ADR 0032; audit #3 NEW-R3-6,
  * A-R3-11): the pauser or a guardian signs `cancel_cover_adjustment`
- * directly. The admin multisig is not on the list (ADR 0020).
+ * directly, outside this app. The admin multisig is not on the list (ADR 0020).
  */
 function VetoAdjustment() {
-  const [id, setId] = useState("");
-  const ok = /^[0-9a-fA-F]{64}$/.test(id.trim());
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
       <h3 style={{ fontSize: 15, margin: 0 }}>Veto a cover adjustment</h3>
       <Note>
-        The pauser key or a guardian (the operator too) cancels a pending <Mono>adjust_cover</Mono> before its 48-hour delay ends. The governance watch lists each pending one with its id. Runbook: docs/security/incident-response.md, &quot;Veto a cover adjustment&quot;.
+        The pauser key or a guardian (the operator too) cancels a pending <Mono>adjust_cover</Mono> before its 48-hour delay ends, from its own machine with <Mono>bun run cancel-cover-adjustment</Mono>. The governance watch lists each pending one with its id. Runbook: docs/security/incident-response.md, &quot;Veto a cover adjustment&quot;.
       </Note>
-      <TextField id="adm-veto-id" label="Guarantee id (64 hex)" value={id} onChange={setId} />
-      <Action label={ixLabel("cancel_cover_adjustment")} ix="cancel_cover_adjustment" request={ok ? { kind: "cancel_cover_adjustment", id: id.trim() } : null} variant="destructive-outline" disabled={!ok} />
     </article>
   );
 }
@@ -242,12 +234,11 @@ function RolesControl({ mode }: { mode: Mode }) {
 
 /**
  * Two-step role handover (ADR 0020): the admin proposes a key; that key
- * signs accept_role itself, from its own wallet, within 72 hours. The admin
+ * signs accept_role itself, from its own wallet outside this app, within 72 hours. The admin
  * can cancel a pending handover through a proposal.
  */
 function Handovers({ mode }: { mode: Mode }) {
   const { reserve } = useLive();
-  const { address } = useWallet();
   const c = reserve.config;
   const rows = [
     { role: 1 as const, name: "operator", key: c.pendingOperator, expiresAt: c.pendingOperatorExpiresAt },
@@ -258,27 +249,20 @@ function Handovers({ mode }: { mode: Mode }) {
     <div id="general-handovers" style={{ display: "flex", flexDirection: "column", gap: 10, scrollMarginTop: 112 }}>
       <h3 style={{ fontSize: 15, margin: 0 }}>Pending handovers</h3>
       {rows.length === 0 ? (
-        <Note>No role handover is pending. The admin proposes one with the operator and pauser keys card; the proposed key then accepts it here, signing from its own wallet.</Note>
+        <Note>No role handover is pending. The admin proposes one with the operator and pauser keys card; the proposed key then accepts it, signing accept_role from its own wallet outside this app.</Note>
       ) : (
         <Cards>
           {rows.map((r) => {
             const expired = reserve.now > r.expiresAt;
-            const mine = address === r.key;
             return (
               <article key={r.role} style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
                 <h3 style={{ fontSize: 15, margin: 0 }}>New {r.name} key</h3>
                 <Facts
                   now={<Explorer value={r.key} />}
                   bound={m(expired ? `expired ${fmtTime(r.expiresAt)}` : `accept by ${fmtTime(r.expiresAt)}`)}
-                  does={r.role === 3 ? "The admin handover is accepted by the new admin itself (a Squads vault): outside this app." : `The proposed key signs accept_role(${r.role}) from its own wallet. ${r.role === 1 ? "The program checks the new operator owns neither money account." : ""}`}
+                  does={r.role === 3 ? "The admin handover is accepted by the new admin itself (a Squads vault): outside this app." : `The proposed key signs accept_role(${r.role}) from its own wallet, outside this app. ${r.role === 1 ? "The program checks the new operator owns neither money account." : ""}`}
                 />
-                {r.role !== 3 && (
-                  <>
-                    {!mine && <Note tone="dim">Connect the proposed key&apos;s wallet to accept.</Note>}
-                    {expired && <Note tone="warn">Expired: the admin cancels it and proposes again.</Note>}
-                    <Action label={`Accept the ${r.name} role`} ix="accept_role" request={mine && !expired ? { kind: "accept_role", role: r.role } : null} />
-                  </>
-                )}
+                {r.role !== 3 && expired && <Note tone="warn">Expired: the admin cancels it and proposes again.</Note>}
                 <AdminAction title={`Cancel the ${r.name} handover`} label="cancel_pending" mode={mode} request={{ kind: "cancel_pending", role: r.role }} />
               </article>
             );
@@ -346,7 +330,7 @@ function AllowlistControl({ mode }: { mode: Mode }) {
 
 // ── Section ─────────────────────────────────────────────────────────────────
 
-export function General({ mode, sq, sqError, onSquadsDone }: { mode: Mode; sq: SquadsResp | null; sqError: Error | null; onSquadsDone: () => void }) {
+export function General({ mode, sq, sqError }: { mode: Mode; sq: SquadsResp | null; sqError: Error | null }) {
   return (
     <Section id="general" kicker="Governance" title="General controls" roles={<RoleLine items={[{ role: "admin", prefix: "written only by the" }]}>The pauser key can also pause and revoke the operator.</RoleLine>}>
       <WhatThis>The settings that cut across every flow: the stop switches, who holds each role, how much cover the reserve backs, and who may hold shares. Per-flow settings sit with their flow; asset settings sit under Allocation.</WhatThis>
@@ -354,13 +338,11 @@ export function General({ mode, sq, sqError, onSquadsDone }: { mode: Mode; sq: S
       <Watch />
       <Sub id="general-roles" title="Roles & multisig">
         <Note>
-          Every admin change on this page is a Squads vault-transaction proposal: one member creates it here, members approve it (the creator too, outside localnet), and any member executes it once the threshold is met and the time lock has passed. Members reject a proposal while it is Active, or vote to cancel it once Approved; a live set_config blocks the next one until it runs or is rejected or cancelled.{" "}
-          {IN_APP_APPROVAL
-            ? "On localnet, approve, reject, cancel and execute below; execute refuses a set_config whose fields moved on-chain since it was proposed."
-            : `Every member, the creator included, approves, rejects, cancels and executes in the Squads client, after checking it on their own machine with ${VERIFY_COMMAND} (${VERIFY_PROPOSAL_DOC}); this page shows each proposal decoded, read-only, as a cross-check. When you create one here, your wallet must show only vault_transaction_create and proposal_create: refuse to sign anything else. The Squads app does not run this app's stale-carry check: confirm a set_config diff still holds before executing.`}{" "}
-          This page holds no key.
+          Every admin change on this page is a Squads vault-transaction proposal. This page exports it (the vault transaction and a draft intent); one member creates it by importing the export into the Squads app, members approve it there (the creator too), and any member executes it once the threshold is met and the time lock has passed. Members reject a proposal while it is Active, or vote to cancel it once Approved; a live set_config blocks the next export until it runs or is rejected or cancelled.{" "}
+          {`Every member checks it on their own machine with ${VERIFY_COMMAND} (${VERIFY_PROPOSAL_DOC}) before approving; this page shows each proposal decoded, read-only, as a cross-check. Confirm a set_config diff still holds before executing.`}{" "}
+          This page holds no key and never asks a wallet to sign.
         </Note>
-        <SquadsPanel sq={sq} error={sqError} onDone={onSquadsDone} />
+        <SquadsPanel sq={sq} error={sqError} />
         <div className="grid-2">
           <RolesTable />
           <RolesControl mode={mode} />

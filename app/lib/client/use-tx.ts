@@ -19,10 +19,9 @@ export type TxState = {
   errorName: string | null;
   logs: string[] | null;
   instructions: TxInstructionInfo[] | null;
-  proposalIndex: bigint | null;
 };
 
-const IDLE: TxState = { phase: "idle", signature: null, error: null, errorName: null, logs: null, instructions: null, proposalIndex: null };
+const IDLE: TxState = { phase: "idle", signature: null, error: null, errorName: null, logs: null, instructions: null };
 
 /**
  * Compose (server) → sign and send → confirm (server read). `build` returns
@@ -36,7 +35,7 @@ export function useTx(onConfirmed?: (signature: string) => void) {
 
   const runWith = useCallback(
     async (
-      build: () => Promise<{ tx: string; instructions?: TxInstructionInfo[]; proposalIndex?: bigint }>,
+      build: () => Promise<{ tx: string; instructions?: TxInstructionInfo[] }>,
       /** The refusal the preview predicts ("Send anyway"): named when the wallet's own simulation rejects without a decodable code. */
       predicted?: string | null,
     ) => {
@@ -44,7 +43,7 @@ export function useTx(onConfirmed?: (signature: string) => void) {
       try {
         setState({ ...IDLE, phase: "building" });
         const built = await build();
-        setState((s) => ({ ...s, phase: "signing", instructions: built.instructions ?? null, proposalIndex: built.proposalIndex ?? null }));
+        setState((s) => ({ ...s, phase: "signing", instructions: built.instructions ?? null }));
         let signature: string;
         if (transportFor(CLUSTER) === "wallet-send") {
           try {
@@ -81,15 +80,15 @@ export function useTx(onConfirmed?: (signature: string) => void) {
   );
 
   const run = useCallback(
-    (request: TxRequest, via?: "squads" | "direct", predicted?: string | null) => {
+    (request: TxRequest, predicted?: string | null) => {
       if (!address) {
         setState({ ...IDLE, phase: "failed", error: "Connect a wallet first." });
         return Promise.resolve(null);
       }
-      return runWith(() => postJson("/api/tx/build", { request, signer: address, via }), predicted);
+      return runWith(() => postJson("/api/tx/build", { request, signer: address }), predicted);
     },
     [address, runWith],
   );
 
-  return { state, run, runWith, reset: () => setState(IDLE) };
+  return { state, run, reset: () => setState(IDLE) };
 }

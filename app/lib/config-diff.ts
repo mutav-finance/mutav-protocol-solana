@@ -56,11 +56,6 @@ const FIELD: Record<ConfigParam["__kind"], string> = {
 export const configFieldValues = (config: VaultConfig): Record<string, string> =>
   Object.fromEntries(leaves(config as unknown as Record<string, unknown>).map(([k, v]) => [k, show(v)]));
 
-/** The program field names a sparse `set_config` writes, in order. */
-export function setConfigFields(data: Uint8Array): string[] {
-  return getSetConfigInstructionDataDecoder().decode(data).params.map((p) => FIELD[p.__kind]);
-}
-
 export function setConfigChanges(data: Uint8Array, config: VaultConfig): ConfigChange[] {
   return setConfigWrites(data, config)
     .filter((c) => !c.same)
@@ -168,61 +163,6 @@ export function pendingSetConfig(proposals: readonly ProposalLike[]): bigint | n
   const p = proposals.find((x) => isLiveProposal(x) && x.instructions.includes("SetConfig"));
   return p ? p.index : null;
 }
-
-// ── Stale-carry check (A3) ──────────────────────────────────────────────────
-//
-// A set_config proposal records, in its Squads memo, the on-chain value of
-// each field it writes at the time it was proposed. At execute, a field whose
-// on-chain value has moved since means another change landed in between:
-// executing would silently overwrite it, so the app refuses.
-//
-// APP-SIDE ONLY: the Squads program does not know about it. A member who
-// executes from the Squads UI (or any other client) bypasses the check, so
-// approvers still read the diff before approving.
-
-const MEMO_PREFIX = "mutav set_config|";
-/** Keep the memo small: the create transaction must stay under 1,232 bytes. */
-export const MAX_BASELINE_MEMO = 240;
-
-/**
- * `mutav set_config|caps.max_tvl=100;fee_take_bps=2000`, or null when the
- * baseline would not fit (the caller refuses to build such a proposal: its
- * execute could never pass the stale-carry check).
- */
-export function baselineMemo(fields: string[], config: VaultConfig): string | null {
-  const now = configFieldValues(config);
-  const memo = MEMO_PREFIX + fields.map((f) => `${f}=${now[f] ?? ""}`).join(";");
-  return memo.length <= MAX_BASELINE_MEMO ? memo : null;
-}
-
-/** The baseline must name exactly the fields the set_config writes; else it cannot vouch for the proposal. */
-export function baselineCovers(baseline: Record<string, string>, fields: string[]): boolean {
-  const keys = Object.keys(baseline);
-  const want = new Set(fields);
-  return fields.length > 0 && keys.length === want.size && keys.every((k) => want.has(k));
-}
-
-/** The baseline a memo records, or null when it records none. */
-export function parseBaselineMemo(memo: string | null | undefined): Record<string, string> | null {
-  if (!memo || !memo.startsWith(MEMO_PREFIX)) return null;
-  const out: Record<string, string> = {};
-  for (const pair of memo.slice(MEMO_PREFIX.length).split(";")) {
-    const i = pair.indexOf("=");
-    if (i > 0) out[pair.slice(0, i)] = pair.slice(i + 1);
-  }
-  return out;
-}
-
-/** Fields whose on-chain value moved since the baseline was recorded. */
-export function staleCarry(baseline: Record<string, string>, config: VaultConfig): ConfigChange[] {
-  const now = configFieldValues(config);
-  return Object.entries(baseline)
-    .filter(([f, v]) => (now[f] ?? "") !== v)
-    .map(([field, from]) => ({ field, from, to: now[field] ?? "—" }));
-}
-
-export const staleCarryText = (index: bigint, moved: ConfigChange[]) =>
-  `proposal #${index} was built against older values: ${moved.map((m) => `${m.field} was ${m.from}, is ${m.to} now`).join("; ")}. Executing it would overwrite that change: reject or cancel #${index} and propose again`;
 
 export const pendingSetConfigText = (index: bigint) =>
   `execute, reject or cancel proposal #${index} first: it also writes set_config, and a second proposal built now is diffed against the values before #${index} runs, so it could undo a field #${index} changes`;

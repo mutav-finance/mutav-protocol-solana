@@ -153,7 +153,6 @@ export function Action({
   confirmedTitle,
   request,
   disabled,
-  via,
   variant = "default",
   onDone,
   onConfirmed,
@@ -168,7 +167,6 @@ export function Action({
   confirmedTitle?: string;
   request: TxRequest | null | (() => Promise<TxRequest | null>);
   disabled?: boolean;
-  via?: "squads" | "direct";
   variant?: "default" | "outline" | "destructive-outline";
   onDone?: () => void;
   /** Called as soon as the transaction confirms, before the post-confirmation read, with the numbers read before the send. */
@@ -229,7 +227,7 @@ export function Action({
           beforeRef.current = snapshot(live.reserve);
           setBefore(beforeRef.current);
           setAfter(null);
-          await run(req, via, predicted);
+          await run(req, predicted);
         }}
         title={kind ? `Signer the program checks: ${expectedSigner(kind)}` : undefined}
       >

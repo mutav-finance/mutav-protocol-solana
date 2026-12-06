@@ -22,7 +22,7 @@ import { ReserveStats } from "@/components/ReserveStats";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWallet } from "@/components/WalletProvider";
-import { ActionGate, IxText, LiveProvider, Note, useLive } from "@/components/demo/shared";
+import { Action, ActionGate, IxText, LiveProvider, Note, useLive } from "@/components/demo/shared";
 import { CloseGuaranteeForm, FeeForm, FileClaimForm, IncomeForm, PayClaimList, RegisterForm, SettleList } from "@/components/demo/forms";
 import { usePoll } from "@/lib/client/use-poll";
 import { fmtBrs, fmtPct, fmtTime } from "@/lib/format";
@@ -339,9 +339,10 @@ export function OperatorPage() {
           <ReserveStats r={d.reserve} badges={<Who r={d.reserve} />} />
           <Section id="console" title="Console" kicker={locked ? "Read-only" : "Operator wallet connected"} action={<RoleLine items={[{ role: "operator", prefix: "every action signed by" }]}>The program checks the signer; the wallet signs; the app holds no key.</RoleLine>}>
             {d && address && address === d.reserve.config.pendingOperator && (
-              <Note tone="ok">
-                This wallet is the proposed operator key: take the role with accept_role on <Link href="/admin#general-handovers" className="ext-link">/admin → Pending handovers</Link> (ADR 0020).
-              </Note>
+              <>
+                <Note tone="ok">This wallet is the proposed operator key: take the role with accept_role (ADR 0020).</Note>
+                <Action label="Accept the operator role" ix="accept_role" request={d.reserve.now <= d.reserve.config.pendingOperatorExpiresAt ? { kind: "accept_role", role: 1 } : null} />
+              </>
             )}
             <Console locked={locked} />
           </Section>
