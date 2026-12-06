@@ -7,7 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [0.1.0]
 
-First published release. A TypeScript client for the MUTAV reserve program, for `@solana/kit` 8. It composes instructions and reads accounts; it holds no keys and never signs.
+First release, shipped as a GitHub Release asset (not on npm). A TypeScript client for the MUTAV reserve program, for `@solana/kit` 8. It composes instructions and reads accounts; it holds no keys and never signs.
 
 ### Added
 

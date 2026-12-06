@@ -1,12 +1,14 @@
-# SDK release: publish clients/js (@mutav-finance/mutav-protocol-solana) to npm.
+# SDK release: pack clients/js (@mutav-finance/mutav-protocol-solana) and attach
+# the tarball and its .sha256 to a GitHub Release for the tag. Not on npm yet; an
+# `npm publish` step can be added to this job later.
 #
 # Runs on a pushed `sdk-vX.Y.Z` tag. A manual re-run must be dispatched with a
 # `sdk-v*` tag selected as the ref; on any other ref the job is skipped. There
 # are no free-text inputs (#148): the only input is the tag ref itself, read
 # through env.
 #
-# The `npm` environment holds NPM_TOKEN and should have a required reviewer
-# and a deployment-tag rule of `sdk-v*`; publishing waits for that approval.
+# The `sdk-release` environment should have a required reviewer and a
+# deployment-tag rule of `sdk-v*`; the release waits for that approval.
 name: sdk-release
 
 on:
@@ -22,17 +24,17 @@ permissions:
   contents: read
 
 jobs:
-  publish:
+  release:
     if: startsWith(github.ref, 'refs/tags/sdk-v')
     runs-on: ubuntu-24.04
-    environment: npm
+    environment: sdk-release
     permissions:
-      contents: read
-      id-token: write # npm provenance
+      contents: write # create the release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.ref }}
+          persist-credentials: false
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -41,7 +43,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Tag matches package version
         env:
@@ -71,8 +72,13 @@ jobs:
         run: bash scripts/check-no-keys.sh --allowlist scripts/no-keys-allowlist.txt clients/js/src
 
       # prepack copies LICENSE and builds dist/.
-      - name: npm publish
+      - name: Pack and create GitHub Release
         working-directory: clients/js
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --access public --provenance
+          TAG: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tarball="$(npm pack --silent | tail -n1)"
+          sha256sum "${tarball}" > "${tarball}.sha256"
+          cat "${tarball}.sha256"
+          gh release create "${TAG}" "${tarball}" "${tarball}.sha256" --verify-tag --title "${TAG}" --notes "See clients/js/CHANGELOG.md."
