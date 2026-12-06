@@ -23,6 +23,7 @@ import { intentPath, parseExpectedState, type ExpectedState } from '../governanc
 import type { SignatureInfo, TxBalances, WatchSource } from '../governance/lib/source';
 import { exitCode, formatReport, runChecks } from '../governance/watch';
 import { A, B, C, multisigBytes } from './fixtures';
+import { proposalBytes } from './squads-tx-fixtures';
 
 const RAW = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'governance', 'expected-state.devnet.json'), 'utf8'));
 const ELF = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3, 4, 0, 0]);
@@ -124,6 +125,10 @@ function source(f: Fake): WatchSource {
     async account(a) {
       guard('account');
       return f.accounts.get(a) ?? null;
+    },
+    async accounts(addrs) {
+      guard('accounts');
+      return addrs.map((a) => f.accounts.get(a)?.data ?? null);
     },
     async exist(addrs) {
       guard('exist');
@@ -273,6 +278,39 @@ describe('checkProposals', () => {
     expect(out[0]!.message).toContain(intentPath('devnet', m.address, next));
     expect(out[0]!.message).toContain('bun run verify-proposal');
     expect(out[0]!.message).toContain('transaction account present, proposal account present');
+  });
+
+  test('an Approved proposal below the mark is HIGH; Executed, Cancelled and Rejected are not (#147)', async () => {
+    const e = expected();
+    const m = e.multisigs.admin;
+    const f = await matching(e);
+    const put = async (i: bigint, status: 'Approved' | 'Executed' | 'Cancelled' | 'Rejected' | 'Active') =>
+      f.accounts.set(await squadsProposalAddress(m.address, i), { owner: SQUADS_V4_PROGRAM, data: proposalBytes({ multisig: m.address, index: i, status, approved: [A] }) });
+    await put(1n, 'Executed');
+    await put(2n, 'Cancelled');
+    await put(3n, 'Rejected');
+    await put(4n, 'Approved');
+    const out = await checkProposals(source(f), 'devnet', 'admin', m, m.lastKnownTransactionIndex, noIntents);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ severity: 'HIGH' });
+    expect(out[0]!.message).toContain('admin multisig transaction 4 is Approved');
+    await put(4n, 'Executed');
+    expect(await checkProposals(source(f), 'devnet', 'admin', m, m.lastKnownTransactionIndex, noIntents)).toEqual([]);
+    await put(m.lastKnownTransactionIndex, 'Active');
+    expect((await checkProposals(source(f), 'devnet', 'admin', m, m.lastKnownTransactionIndex, noIntents))[0]!.message).toContain('is Active');
+  });
+
+  test('a new index reports its proposal status', async () => {
+    const e = expected();
+    const m = e.multisigs.admin;
+    const f = await matching(e);
+    const next = m.lastKnownTransactionIndex + 1n;
+    const p = await squadsProposalAddress(m.address, next);
+    f.existing.add(p);
+    f.accounts.set(p, { owner: SQUADS_V4_PROGRAM, data: proposalBytes({ multisig: m.address, index: next, status: 'Approved' }) });
+    const out = await checkProposals(source(f), 'devnet', 'admin', m, next, noIntents);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.message).toContain('proposal account present, Approved');
   });
 
   test('a new index with its intent committed is still HIGH, as a new proposal', async () => {
