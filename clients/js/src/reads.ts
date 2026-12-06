@@ -4,11 +4,15 @@
  * RPC calls; nothing here signs or sends.
  */
 import {
+  fetchEncodedAccounts,
   getAddressEncoder,
   getBase58Decoder,
   getBase64Encoder,
   type Account,
   type Address,
+  type FetchAccountsConfig,
+  type MaybeAccount,
+  type MaybeEncodedAccount,
   type GetAccountInfoApi,
   type GetMultipleAccountsApi,
   type GetProgramAccountsApi,
@@ -16,8 +20,8 @@ import {
   type Rpc,
 } from '@solana/kit';
 import {
-  fetchAllMaybeDepositRequest,
-  fetchAllMaybeRedeemRequest,
+  decodeDepositRequest,
+  decodeRedeemRequest,
   fetchVaultConfig,
   fetchVaultState,
   CLAIM_FILING_DISCRIMINATOR,
@@ -28,7 +32,9 @@ import {
   getClaimFilingDecoder,
   getGuaranteeDecoder,
   type ClaimFiling,
+  type DepositRequest,
   type Guarantee,
+  type RedeemRequest,
   type VaultConfig,
   type VaultState,
 } from './generated/accounts';
@@ -192,12 +198,38 @@ export const isQueued = (r: { status: number }) => r.status === 0;
 /** The admin parked the request (ADR 0030): its owner can collect the escrow with `cancel_deposit` / `cancel_redeem`. */
 export const isParked = (r: { status: number }) => r.status === 2;
 
+/**
+ * Request PDAs by address, `exists: false` for a closed one. A closed request
+ * is system-owned with no data (the program treats it so), and anyone can send
+ * it lamports, so the generated `fetchAllMaybe*Request` would try to decode it
+ * and throw (#150). Only accounts the program owns, with data, are decoded.
+ */
+async function fetchLiveRequests<T extends object>(
+  rpc: ReadRpc,
+  addresses: Address[],
+  decode: (a: MaybeEncodedAccount) => MaybeAccount<T>,
+  { programAddress = MUTAV_PROGRAM_ADDRESS, ...config }: FetchAccountsConfig & ProgramOpt = {},
+): Promise<MaybeAccount<T>[]> {
+  const accs = await fetchEncodedAccounts(rpc, addresses, config);
+  return accs.map((a) =>
+    a.exists && a.programAddress === programAddress && a.data.length > 0 ? decode(a) : { exists: false, address: a.address },
+  );
+}
+
+/** `DepositRequest`s by address; closed ones (even lamport-funded) are `exists: false`. */
+export const fetchLiveDepositRequests = (rpc: ReadRpc, addresses: Address[], c: FetchAccountsConfig & ProgramOpt = {}) =>
+  fetchLiveRequests<DepositRequest>(rpc, addresses, (a) => decodeDepositRequest(a), c);
+
+/** `RedeemRequest`s by address; closed ones (even lamport-funded) are `exists: false`. */
+export const fetchLiveRedeemRequests = (rpc: ReadRpc, addresses: Address[], c: FetchAccountsConfig & ProgramOpt = {}) =>
+  fetchLiveRequests<RedeemRequest>(rpc, addresses, (a) => decodeRedeemRequest(a), c);
+
 /** Where redeem request `seq` stands in the FIFO queue (dead seqs skipped). */
 export async function getRedeemQueuePosition(rpc: ReadRpc, config: Address, seq: bigint, o: ProgramOpt = {}) {
   const state = (await fetchVaultState(rpc, await stateOf(config, o))).data;
   return position(state.redeemHead, state.nextRedeemSeq, seq, async (seqs) => {
     const addrs = await Promise.all(seqs.map(async (s) => (await findRedeemRequestPda({ config, seq: s }, o))[0]));
-    return fetchAllMaybeRedeemRequest(rpc, addrs);
+    return fetchLiveRedeemRequests(rpc, addrs, o);
   }, (r) => (isQueued(r) ? r.shares : 0n));
 }
 
@@ -206,7 +238,7 @@ export async function getDepositQueuePosition(rpc: ReadRpc, config: Address, seq
   const state = (await fetchVaultState(rpc, await stateOf(config, o))).data;
   return position(state.depositHead, state.nextDepositSeq, seq, async (seqs) => {
     const addrs = await Promise.all(seqs.map(async (s) => (await findDepositRequestPda({ config, seq: s }, o))[0]));
-    return fetchAllMaybeDepositRequest(rpc, addrs);
+    return fetchLiveDepositRequests(rpc, addrs, o);
   }, (r) => (isQueued(r) ? r.assets : 0n));
 }
 
