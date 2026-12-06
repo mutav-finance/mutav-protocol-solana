@@ -44,17 +44,11 @@ const [fill] = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n
 - **Generated enums are renumbered by new names.** Codama orders `MutavEvent`, `MutavInstruction` and `MutavAccount` alphabetically, so a newly appended event or instruction is inserted in the middle and every later member's numeric value shifts. #53 inserted `ApproveClaim` into `MutavInstruction`; #54 inserted `DepositParked` and `RedeemParked` into `MutavEvent`. On-chain discriminators never change. Compare these enums by member name, never by number; anyone who persisted the numbers (a database, an indexer cursor) must remap them.
 - **Request statuses** (ADR 0030): `DEPOSIT_CANCELLED` / `REDEEM_CANCELLED` (`2`) mark a request the admin parked. Only `isQueued` requests wait in the queue; `isParked` ones are collected by their owner with `cancel_deposit` / `cancel_redeem`.
 
-## Publishing (not automated; needs approval)
+## Releasing
 
-The package is publish-ready: `bun run build` writes `dist/` (an ESM bundle with `@solana/kit` external, plus `.d.ts`), and `prepack` runs it.
+`.github/workflows/sdk-release.yml` publishes to npm with provenance. `bun run build` writes `dist/` (an ESM bundle with `@solana/kit` external, plus `.d.ts`); `prepack` runs it, so `npm pack --dry-run` shows the tarball.
 
-```sh
-cd clients/js
-npm pack --dry-run                                          # inspect the tarball
-# GitHub Packages (needs a token with write:packages for mutav-finance):
-npm publish --registry https://npm.pkg.github.com
-# or npm:
-npm publish --access public
-```
-
-Bump `version` first: a minor version for appended instructions, accounts, events or errors, or fields carved from `_reserved` (spec §14.4).
+1. In a PR: bump `version` in `package.json` (a minor version for appended instructions, accounts, events or errors, or fields carved from `_reserved`; spec §14.4) and move the `Unreleased` notes in [`CHANGELOG.md`](CHANGELOG.md) under the new version.
+2. Merge it to `main`.
+3. Tag the merge commit `sdk-vX.Y.Z` and push the tag. The workflow fails unless the tag is `sdk-v` + the package version.
+4. Approve the `npm` environment deployment in the workflow run. It typechecks, tests and runs the no-keys check, then publishes.
