@@ -51,12 +51,12 @@ export const isOperatorAccept = (data: Uint8Array) =>
 
 type JsonTx = {
   blockTime: bigint | null;
-  transaction: { message: { accountKeys: string[]; instructions: { programIdIndex: number; data: string }[] } };
+  transaction: { message: { header: { numRequiredSignatures: number }; accountKeys: string[]; instructions: { programIdIndex: number; data: string }[] } };
   meta: { err: unknown; loadedAddresses?: { writable: string[]; readonly: string[] }; innerInstructions?: { instructions: { programIdIndex: number; data: string }[] }[] } | null;
 };
 
 const b58 = getBase58Encoder();
-const decoded = new Map<string, { names: string[]; blockTime: bigint | null; ok: boolean; operatorAccepted: boolean }>();
+const decoded = new Map<string, { names: string[]; blockTime: bigint | null; ok: boolean; operatorAccepted: boolean; signers: string[] }>();
 
 /** MUTAV instructions (top-level and inner, so Squads-executed ones count) of one transaction. */
 async function namesOf(env: ServerEnv, signature: string) {
@@ -65,7 +65,7 @@ async function namesOf(env: ServerEnv, signature: string) {
   const tx = (await rpcFor(env)
     .getTransaction(signature as never, { ...READ, encoding: "json", maxSupportedTransactionVersion: 0 } as never)
     .send()) as unknown as JsonTx | null;
-  if (!tx) return { names: [], blockTime: null, ok: false, operatorAccepted: false };
+  if (!tx) return { names: [], blockTime: null, ok: false, operatorAccepted: false, signers: [] };
   const keys = [...tx.transaction.message.accountKeys, ...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])];
   const ixs = [...tx.transaction.message.instructions, ...(tx.meta?.innerInstructions ?? []).flatMap((g) => g.instructions)];
   const datas = ixs.filter((ix) => keys[ix.programIdIndex] === env.programId).map((ix) => b58.encode(ix.data) as Uint8Array);
@@ -74,7 +74,7 @@ async function namesOf(env: ServerEnv, signature: string) {
   // acceptance is not an operator change.
   const operatorAccepted = datas.some(isOperatorAccept);
   // Anchor's self-CPI event instructions decode as "unknown"; drop them.
-  const out = { names: names.filter((n) => n !== "unknown"), blockTime: tx.blockTime === null ? null : BigInt(tx.blockTime), ok: !tx.meta?.err, operatorAccepted };
+  const out = { names: names.filter((n) => n !== "unknown"), blockTime: tx.blockTime === null ? null : BigInt(tx.blockTime), ok: !tx.meta?.err, operatorAccepted, signers: tx.transaction.message.accountKeys.slice(0, tx.transaction.message.header.numRequiredSignatures) };
   decoded.set(signature, out);
   return out;
 }
@@ -95,7 +95,8 @@ export async function readOperatorHistory(env: ServerEnv, r: ReserveView): Promi
   const activity = await Promise.all(
     mine.map(async (s) => {
       const d = await namesOf(env, s.signature);
-      return { signature: s.signature, blockTime: s.blockTime === null ? d.blockTime : BigInt(s.blockTime), ok: s.err === null, instructions: d.names };
+      // Anyone can name the operator key in a transaction; only ones it signed are its activity (#154).
+      return d.signers.includes(r.config.operator) ? { signature: s.signature, blockTime: s.blockTime === null ? d.blockTime : BigInt(s.blockTime), ok: s.err === null, instructions: d.names } : null;
     }),
   );
   let rolesChanged: OperatorHistory["rolesChanged"] = null;
@@ -106,5 +107,5 @@ export async function readOperatorHistory(env: ServerEnv, r: ReserveView): Promi
       break;
     }
   }
-  return { activity: activity.filter((a) => a.instructions.length > 0), rolesChanged, rolesScanned: cfg.length };
+  return { activity: activity.filter((a) => a !== null && a.instructions.length > 0) as OperatorActivity[], rolesChanged, rolesScanned: cfg.length };
 }
