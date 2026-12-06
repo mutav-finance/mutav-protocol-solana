@@ -146,6 +146,9 @@ export type QueuePosition = {
 /** Most seqs a position read scans; a longer queue throws. */
 export const MAX_QUEUE_SCAN = 512;
 
+/** Most addresses one `getMultipleAccounts` call takes (the RPC limit). */
+export const MAX_MULTIPLE_ACCOUNTS = 100;
+
 async function position<T>(
   head: bigint,
   next: bigint,
@@ -159,7 +162,8 @@ async function position<T>(
   const span = Number(seq - head) + 1;
   if (span > MAX_QUEUE_SCAN) throw new RangeError(`queue position scan of ${span} seqs exceeds ${MAX_QUEUE_SCAN}`);
   const seqs = Array.from({ length: span }, (_, i) => head + BigInt(i));
-  const rows = await fetchAll(seqs);
+  const rows: Awaited<ReturnType<typeof fetchAll>> = [];
+  for (let i = 0; i < seqs.length; i += MAX_MULTIPLE_ACCOUNTS) rows.push(...(await fetchAll(seqs.slice(i, i + MAX_MULTIPLE_ACCOUNTS))));
   let requestsAhead = 0;
   let amountAhead = 0n;
   for (const row of rows.slice(0, -1)) {
