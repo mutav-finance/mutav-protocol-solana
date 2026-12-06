@@ -341,3 +341,21 @@ fn a_newer_vault_state_is_refused() {
     let (res, _) = f.contribute(1_000 * BRL);
     assert_mutav_err(res, MutavError::UnsupportedVersion);
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig { cases: 24, failure_persistence: None, ..Default::default() })]
+
+    /// The take is `floor(amount × fee_take_bps / 10_000)` against a `u128`
+    /// oracle, so the rounding remainder always goes to the reserve (spec §4;
+    /// registered in `rounding_sites.rs`).
+    #[test]
+    fn fee_take_is_the_floor(amount in 1u64..=1u64 << 50, bps in 0u16..=MAX_FEE_TAKE_BPS) {
+        let mut f = reserve();
+        set_take(&mut f, bps);
+        let (res, invoice) = f.contribute(amount);
+        res.unwrap();
+        let r = f.fee_receipt(&invoice);
+        let take = (amount as u128 * bps as u128 / 10_000) as u64;
+        proptest::prop_assert_eq!((r.take, r.net), (take, amount - take));
+    }
+}
