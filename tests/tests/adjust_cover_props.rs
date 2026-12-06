@@ -235,7 +235,8 @@ enum Op {
     RegisterRel(Rel, u8),
     File(Index, bool, Amount),
     Pay(Index, i8),
-    Close(Index),
+    /// Close, as `CLOSE_VOID` when `true` (refused once anything is paid).
+    Close(Index, bool),
     SetCap(u16),
     SetUntil(Until),
     SetPerGuaranteeCap(u64),
@@ -421,7 +422,12 @@ fn op(w: Weights) -> BoxedStrategy<Op> {
                 .prop_map(|(i, d)| Op::Pay(i, d))
                 .boxed(),
         ),
-        (w.close, ix().prop_map(Op::Close).boxed()),
+        (
+            w.close,
+            (ix(), any::<bool>())
+                .prop_map(|(i, void)| Op::Close(i, void))
+                .boxed(),
+        ),
         (
             w.disturb,
             (
@@ -589,6 +595,7 @@ struct MG {
     active: bool,
     registered_at: i64,
     closed_at: i64,
+    close_reason: u8,
     pending: Option<Pending>,
     adjusted_at: i64,
     anchor: i64,
@@ -661,7 +668,7 @@ impl MG {
             },
             registered_at: self.registered_at,
             closed_at: self.closed_at,
-            close_reason: if self.active { 0 } else { CLOSE_RELEASED },
+            close_reason: self.close_reason,
             adjusted_at: self.adjusted_at,
             anchor: self.anchor,
             pending: p.map_or((0, 0, [0; 32], 0), |p| (p.d, p.e, p.refs, p.at)),
@@ -1265,7 +1272,7 @@ impl<'a> H<'a> {
                 }
                 self.pay(open[i.index(open.len())], delta)?;
             }
-            Op::Close(ref i) => {
+            Op::Close(ref i, void) => {
                 if n == 0 {
                     return Ok(());
                 }
@@ -1277,7 +1284,7 @@ impl<'a> H<'a> {
                     i.index(n)
                 };
                 let pending = self.m.gs[gi].pending.is_some();
-                self.close(gi)?;
+                self.close(gi, void)?;
                 if pending && !self.m.gs[gi].active {
                     self.stats
                         .borrow_mut()
@@ -1447,6 +1454,7 @@ impl<'a> H<'a> {
                 active: true,
                 registered_at: now,
                 closed_at: 0,
+                close_reason: 0,
                 pending: None,
                 adjusted_at: 0,
                 anchor: 0,
@@ -1541,7 +1549,7 @@ impl<'a> H<'a> {
         for k in n..self.m.gs.len() {
             if self.m.gs[k].active && self.m.gs[k].open == 0 {
                 let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
-                self.close(k)?;
+                self.close(k, false)?;
                 self.invariants(&before, None)?;
             }
         }
@@ -1551,7 +1559,7 @@ impl<'a> H<'a> {
             match who {
                 Some(who) => self.cancel(gi, who)?,
                 None => {
-                    self.close(gi)?;
+                    self.close(gi, false)?;
                     if !self.m.gs[gi].active {
                         self.stats
                             .borrow_mut()
@@ -1696,19 +1704,27 @@ impl<'a> H<'a> {
         Ok(())
     }
 
-    fn close(&mut self, gi: usize) -> R {
+    /// `close_guarantee` as `CLOSE_VOID` (`void`) or `CLOSE_RELEASED`.
+    fn close(&mut self, gi: usize, void: bool) -> R {
         let g = &self.m.gs[gi];
         let pred = if !g.active {
             Err((MutavError::GuaranteeNotActive, ""))
         } else if g.open > 0 {
             Err((MutavError::OpenClaims, ""))
+        } else if void && (g.dp > 0 || g.ep > 0) {
+            Err((MutavError::GuaranteeHasPayments, ""))
         } else {
             Ok(())
         };
         let (id, pending) = (g.id, g.pending.is_some());
+        let (what, reason) = if void {
+            ("close_void", CLOSE_VOID)
+        } else {
+            ("close", CLOSE_RELEASED)
+        };
         let raws = self.raws();
-        let res = self.f.close_guarantee(id);
-        self.expect("close", pred, res, raws)?;
+        let res = self.f.close_guarantee_reason(id, reason);
+        self.expect(what, pred, res, raws)?;
         if pred.is_ok() && pending {
             self.stats.borrow_mut().hit("close_with_pending:ok".into());
         }
@@ -1718,6 +1734,7 @@ impl<'a> H<'a> {
             self.m.total -= g.remaining();
             g.active = false;
             g.closed_at = now;
+            g.close_reason = reason;
             g.pending = None;
             check!(self, self.f.guarantee(&id).pending_at == 0, "A9 close");
         }
@@ -1872,11 +1889,15 @@ impl<'a> H<'a> {
             self.pay(fi, 0)?;
             self.invariants(&before, None)?;
         }
+        // Every third guarantee tries VOID first: refused once paid, then
+        // released.
         for gi in 0..self.m.gs.len() {
-            if self.m.gs[gi].active {
-                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
-                self.close(gi)?;
-                self.invariants(&before, None)?;
+            for void in [gi % 3 == 0, false] {
+                if self.m.gs[gi].active {
+                    let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+                    self.close(gi, void)?;
+                    self.invariants(&before, None)?;
+                }
             }
         }
         let s = self.f.state();
@@ -2037,6 +2058,11 @@ const REVOKED_CANCELS: &[&str] = &[
 /// guarantees' proposals to the close.
 const CLOSE_PENDING: &[&str] = &["close_with_pending:free"];
 
+/// #161: closes as `CLOSE_VOID`, and its refusal once a leg is paid (the
+/// wind-down pays every filing, so the long run reaches it).
+const CLOSE_VOID_OK: &[&str] = &["close_void:ok"];
+const CLOSE_VOID_PAID: &[&str] = &["close_void:GuaranteeHasPayments"];
+
 /// NEW-R1-1: a filing inside the post-adjustment cooldown is refused without
 /// the protocol admin's approval, and paid with it.
 const COOLDOWN_APPROVAL: &[&str] = &["pay:ClaimNeedsApproval", "pay_after_adjust_approved"];
@@ -2111,6 +2137,7 @@ fn t1_model_short() {
             FINALIZE_RECHECKS,
             REVOKED_CANCELS,
             CLOSE_PENDING,
+            CLOSE_VOID_OK,
             COOLDOWN_APPROVAL,
             &["winddown:close_pending"],
             &[
@@ -2142,6 +2169,8 @@ fn t1_model_long() {
             FINALIZE_RECHECKS,
             REVOKED_CANCELS,
             CLOSE_PENDING,
+            CLOSE_VOID_OK,
+            CLOSE_VOID_PAID,
             COOLDOWN_APPROVAL,
         ],
     );

@@ -1,5 +1,5 @@
 //! Random sequences of `register_guarantee`, `file_claim`, `pay_claim` and
-//! `close_guarantee` with several open filings per leg (spec §4 invariants
+//! `close_guarantee` (RELEASED or VOID) with several open filings per leg (spec §4 invariants
 //! 2 and 3, §5.4; ADR 0014). After every step the on-chain book must match a
 //! model rebuilt from the accounts.
 
@@ -110,15 +110,31 @@ fn run(seed: u64, steps: usize) {
                     .unwrap_or_else(|e| panic!("{ctx} register: {:?}", e.err));
                 book.active.push((args.id, ag));
             }
-            // Close a guarantee with no open filing.
+            // Close a guarantee with no open filing, as RELEASED or VOID.
+            // VOID is refused once a leg is paid, and the guarantee stays.
             2 => {
                 let closable: Vec<usize> = (0..book.active.len())
                     .filter(|&i| book.open.iter().all(|(c, _)| c.id != book.active[i].0))
                     .collect();
                 if let Some(&i) = closable.get(rng.below(closable.len().max(1) as u64) as usize) {
-                    let (id, _) = book.active.swap_remove(i);
-                    f.close_guarantee(id)
-                        .unwrap_or_else(|e| panic!("{ctx} close: {:?}", e.err));
+                    let id = book.active[i].0;
+                    let g = f.guarantee(&id);
+                    let paid = g.default_paid > 0 || g.exit_paid > 0;
+                    if rng.below(2) == 0 {
+                        f.close_guarantee(id)
+                            .unwrap_or_else(|e| panic!("{ctx} close: {:?}", e.err));
+                        book.active.swap_remove(i);
+                    } else if paid {
+                        assert_mutav_err(
+                            f.close_guarantee_reason(id, CLOSE_VOID),
+                            MutavError::GuaranteeHasPayments,
+                        );
+                    } else {
+                        f.close_guarantee_reason(id, CLOSE_VOID)
+                            .unwrap_or_else(|e| panic!("{ctx} void: {:?}", e.err));
+                        assert_eq!(f.guarantee(&id).close_reason, CLOSE_VOID, "{ctx}");
+                        book.active.swap_remove(i);
+                    }
                 }
             }
             // File: any amount in the leg's unprovisioned cover.
