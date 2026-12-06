@@ -71,6 +71,7 @@ flowchart LR
 | Fix wave | Bounded pull requests, each with tests first, an ADR and spec update for every economic change, and a regenerated client for every IDL change. | In progress. |
 | Internal security audit #1 (2026-10-11) | A fresh review of the fixed code before deploy. | Done: the Wave 1 review (five finders plus verifiers). Every confirmed finding is fixed (#51, #52, #54, #58); the High finding is ADR 0030. |
 | Internal security audit #3 (2026-12-01) | A light review before merge of PR #129 (`feat/adjust-cover`, the yearly cover adjustment of ADR 0032) at `23d9ce4`, a PR branch and not the deployed bytes: new program logic, equivalence of touched code, app, scripts and CI. [Report](../reviews/2026-12-internal-audit-3.md). | Final; all 17 findings fixed in PR #129. |
+| Outside security review (2026-12-03) | An outside reviewer (ThallesP) at `d196e12`: program, SDK, pilot app, governance, release and CI tooling. Program findings reproduced with LiteSVM. Index: [#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156). | 17 findings (6 Medium, 8 Low, 3 Info after triage), no way to take or lock reserve funds. Triaged 2026-12-05; governance-tooling and demo fixes first, program fixes in the layout pass. |
 | Review report | Published in this repository after its fixes land. | Pending. |
 
 The report is held back until the fixes are merged, so these pages describe the decided design, not the findings.
