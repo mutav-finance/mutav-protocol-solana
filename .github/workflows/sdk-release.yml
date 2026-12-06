@@ -1,0 +1,78 @@
+# SDK release: publish clients/js (@mutav-finance/mutav-protocol-solana) to npm.
+#
+# Runs on a pushed `sdk-vX.Y.Z` tag. A manual re-run must be dispatched with a
+# `sdk-v*` tag selected as the ref; on any other ref the job is skipped. There
+# are no free-text inputs (#148): the only input is the tag ref itself, read
+# through env.
+#
+# The `npm` environment holds NPM_TOKEN and should have a required reviewer
+# and a deployment-tag rule of `sdk-v*`; publishing waits for that approval.
+name: sdk-release
+
+on:
+  push:
+    tags: ["sdk-v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: sdk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: startsWith(github.ref, 'refs/tags/sdk-v')
+    runs-on: ubuntu-24.04
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.ref }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.4"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Tag matches package version
+        env:
+          TAG: ${{ github.ref_name }}
+        working-directory: clients/js
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [ "${TAG}" != "sdk-v${version}" ]; then
+            echo "::error::tag ${TAG} does not match clients/js version ${version} (expected sdk-v${version})"
+            exit 1
+          fi
+
+      # The root is a Bun workspace holding clients/js; its bun.lock is the lockfile.
+      - name: Install JS deps
+        run: bun --no-env-file install --frozen-lockfile
+
+      - name: Typecheck client
+        run: bun --no-env-file run typecheck
+        working-directory: clients/js
+
+      - name: Client tests
+        run: bun --no-env-file test
+        working-directory: clients/js
+
+      # The client composes; the caller signs (CLAUDE.md).
+      - name: No secret-key or signing APIs (client)
+        run: bash scripts/check-no-keys.sh --allowlist scripts/no-keys-allowlist.txt clients/js/src
+
+      # prepack copies LICENSE and builds dist/.
+      - name: npm publish
+        working-directory: clients/js
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public --provenance
