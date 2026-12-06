@@ -157,7 +157,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     }
   });
 
-  test("/admin — General controls, Money in & out, Allocation; direct signing labelled localnet-only", async ({ page }) => {
+  test("/admin — General controls, Money in & out, Allocation; read-only, no wallet signing", async ({ page }) => {
     await page.goto("/admin");
     const nav = page.getByRole("navigation", { name: "Admin sections" });
     await expect(nav.getByRole("link")).toHaveText(["General controls", "Money in & out", "Allocation"]);
@@ -166,10 +166,11 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     }
     await expect(page.locator("#reserve-assets")).toHaveCount(1);
     await expect(page.getByRole("region", { name: "Emergency" })).toContainText("NOT PAUSED");
-    await expect(page.getByText("DIRECT SIGNING · LOCALNET ONLY").first()).toBeVisible();
     await expect(page.getByText("NO SQUADS MULTISIG CONFIGURED")).toBeVisible();
     await expect(page.locator("#general-coverage")).toContainText("10%");
-    await expect(page.locator("#money").getByRole("button", { name: "Sign directly: Fill deposits fulfil_deposits" })).toBeVisible();
+    // Read-only (#152): no Squads multisig on localnet, so nothing to export and nothing to sign.
+    await expect(page.locator("#money")).toContainText("No Squads multisig is configured as the admin, so no proposal can be exported.");
+    await expect(page.getByRole("button", { name: /Sign directly|Approve|Execute/ })).toHaveCount(0);
     await expect(page.locator("#allocation-composition")).toContainText("100% BRS (pilot)");
     await expect(page.locator("#allocation-composition")).toContainText("Min in BRS (settlement token): 100%");
     await expect(page.locator("#allocation-expand").getByRole("table", { name: "Planned reserve-allocation instructions" }).locator("tbody tr")).toHaveCount(4);
