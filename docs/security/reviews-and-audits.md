@@ -71,6 +71,7 @@ flowchart LR
 | Fix wave | Bounded pull requests, each with tests first, an ADR and spec update for every economic change, and a regenerated client for every IDL change. | In progress. |
 | Internal security audit #1 (2026-10-11) | A fresh review of the fixed code before deploy. | Done: the Wave 1 review (five finders plus verifiers). Every confirmed finding is fixed (#51, #52, #54, #58); the High finding is ADR 0030. |
 | Internal security audit #3 (2026-12-01) | A light review before merge of PR #129 (`feat/adjust-cover`, the yearly cover adjustment of ADR 0032) at `23d9ce4`, a PR branch and not the deployed bytes: new program logic, equivalence of touched code, app, scripts and CI. [Report](../reviews/2026-12-internal-audit-3.md). | Final; all 17 findings fixed in PR #129. |
+| Internal audit #4 (2026-12-06), scale | A scale review for 200,000 contracts signed in five years and about 100,000 active guarantees: `main` at `5ed7769` and the layout pass (ADRs 0033–0036) at `55ffbe9`, plus the pilot app, governance watch, client and the mutav-app operator path. Write contention, bounded cost, rent, fees, off-chain reads, CPI depth and operator throughput; not a logic review. [Report](../reviews/2026-12-internal-audit-4-scale.md). | Draft; 38 findings open (3 Medium, 24 Low, 11 Informational). |
 | Review report | Published in this repository after its fixes land. | Pending. |
 
 The report is held back until the fixes are merged, so these pages describe the decided design, not the findings.
