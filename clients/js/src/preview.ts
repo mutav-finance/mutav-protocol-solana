@@ -15,7 +15,7 @@ import { assetsFor, computeCoverage, conversionNav, isUnderwater, sharesFor, U64
  * `coverage_required` (ADR 0022); pass the decoded `VaultConfig` and it is
  * read from there.
  */
-type ConfigView = Pick<VaultConfig, 'coverageRatioBps'> & { caps?: Pick<VaultConfig['caps'], 'stressBuffer'> };
+type ConfigView = Pick<VaultConfig, 'coverageRatioBps'> & { caps: Pick<VaultConfig['caps'], 'stressBuffer'> };
 type StateView = Pick<
   VaultState,
   'brsBalance' | 'remainingCoverTotal' | 'provisions' | 'sharesOutstanding' | 'fulfilHalted' | 'mode'
@@ -32,7 +32,7 @@ export function coverageFromAccounts(
     remainingCoverTotal: state.remainingCoverTotal,
     coverageRatioBps: config.coverageRatioBps,
     provisions: state.provisions,
-    stressBuffer: config.caps?.stressBuffer ?? 0n,
+    stressBuffer: config.caps.stressBuffer,
   });
 }
 

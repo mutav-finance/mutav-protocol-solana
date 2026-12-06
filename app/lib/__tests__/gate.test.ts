@@ -25,7 +25,7 @@ describe("register_guarantee gate preview", () => {
 
   it("agrees with the math mirror's free capital (c = 100%)", () => {
     const sol = computeCoverage({
-      brsBalance: funded.brsBalance, remainingCoverTotal: funded.remainingCoverTotal, coverageRatioBps: 10_000, provisions: 0n,
+      brsBalance: funded.brsBalance, remainingCoverTotal: funded.remainingCoverTotal, coverageRatioBps: 10_000, provisions: 0n, stressBuffer: 0n,
     });
     expect(previewRegisterGuarantee(config(), funded, g(sol.freeCapital)).fits).toBe(true);
     expect(previewRegisterGuarantee(config(), funded, g(sol.freeCapital + 1n)).fits).toBe(false);
@@ -35,7 +35,7 @@ describe("register_guarantee gate preview", () => {
     const c = config({ coverageRatioBps: 12_000 });
     const s = state({ brsBalance: 12n, remainingCoverTotal: 0n });
     // ceil(1.2 × 10) = 12 fits; ceil(1.2 × 11) = 14 does not.
-    expect(coverageRequired(11n, 12_000, 0n)).toBe(14n);
+    expect(coverageRequired(11n, 12_000, 0n, 0n)).toBe(14n);
     expect(previewRegisterGuarantee(c, s, { defaultCover: 10n, exitCover: 0n }).fits).toBe(true);
     expect(previewRegisterGuarantee(c, s, { defaultCover: 11n, exitCover: 0n }).refusal).toBe("InsufficientFreeCapital");
   });

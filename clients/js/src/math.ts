@@ -122,14 +122,14 @@ export function stressTerm(remainingCoverTotal: bigint, provisions: bigint, stre
  * could be filed next (`stressBuffer`, `VaultConfig.caps.stressBuffer`), stay
  * covered when `c < 1`.
  *
- * `stressBuffer` defaults to `0n` (ADR 0016's formula) only so existing
- * callers keep compiling: pass the config's value to match the program.
+ * `stressBuffer` is required: pass the config's value to match the program
+ * (`0n` gives ADR 0016's formula, which the program no longer uses).
  */
 export function coverageRequired(
   remainingCoverTotal: bigint,
   coverageRatioBps: number | bigint,
   provisions: bigint,
-  stressBuffer = 0n,
+  stressBuffer: bigint,
 ): bigint {
   const byRatio = mulDiv(remainingCoverTotal, BigInt(coverageRatioBps), BPS_DENOMINATOR, 'up');
   const floor = stressTerm(remainingCoverTotal, provisions, stressBuffer);
@@ -168,8 +168,8 @@ export type CoverageInputs = {
   remainingCoverTotal: bigint;
   coverageRatioBps: number;
   provisions: bigint;
-  /** `VaultConfig.caps.stressBuffer` (ADR 0022). Omitted = `0n`. */
-  stressBuffer?: bigint;
+  /** `VaultConfig.caps.stressBuffer` (ADR 0022). */
+  stressBuffer: bigint;
 };
 
 export type Coverage = {
@@ -191,7 +191,7 @@ export type Coverage = {
 /** Every spec §4 quantity for one snapshot (the program's `Coverage::compute`). */
 export function computeCoverage(i: CoverageInputs): Coverage {
   const stable = u64(i.brsBalance);
-  const required = coverageRequired(i.remainingCoverTotal, i.coverageRatioBps, i.provisions, i.stressBuffer ?? 0n);
+  const required = coverageRequired(i.remainingCoverTotal, i.coverageRatioBps, i.provisions, i.stressBuffer);
   const sur = surplus(stable, required);
   const underCovered = stable < required;
   return {
