@@ -9,7 +9,7 @@ import { Action, Note } from "@/components/demo/shared";
 import { ixLabel, type AdminTx, type TxRequest } from "@/lib/tx-kinds";
 
 /** How admin actions are sent on this deployment. */
-export type Mode = { via: "squads" | "direct"; label: string; multisig?: string } | null;
+export type Mode = { via: "squads" | "direct"; label: string } | null;
 
 /** One admin action: a Squads proposal builder (or direct signing on localnet). */
 /**
@@ -30,7 +30,7 @@ export function AdminAction({ title, children, mode, request, label, note }: { t
       {children}
       {blocked && <Note tone="warn">{pendingSetConfigText(pending!)}.</Note>}
       {mode ? (
-        <Action label={mode.via === "squads" ? `Propose: ${ixLabel(label)}` : `Sign directly: ${ixLabel(label)}`} ix={label} request={blocked ? null : request} via={mode.via} multisig={mode.multisig} variant={mode.via === "direct" ? "outline" : "default"} />
+        <Action label={mode.via === "squads" ? `Propose: ${ixLabel(label)}` : `Sign directly: ${ixLabel(label)}`} ix={label} request={blocked ? null : request} via={mode.via} variant={mode.via === "direct" ? "outline" : "default"} />
       ) : (
         <Note tone="warn">No Squads multisig configured, and direct signing is localnet-only.</Note>
       )}

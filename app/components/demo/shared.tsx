@@ -154,7 +154,6 @@ export function Action({
   request,
   disabled,
   via,
-  multisig,
   variant = "default",
   onDone,
   onConfirmed,
@@ -170,8 +169,6 @@ export function Action({
   request: TxRequest | null | (() => Promise<TxRequest | null>);
   disabled?: boolean;
   via?: "squads" | "direct";
-  /** Squads proposals: the multisig the proposal create must target (checked before signing). */
-  multisig?: string;
   variant?: "default" | "outline" | "destructive-outline";
   onDone?: () => void;
   /** Called as soon as the transaction confirms, before the post-confirmation read, with the numbers read before the send. */
@@ -232,7 +229,7 @@ export function Action({
           beforeRef.current = snapshot(live.reserve);
           setBefore(beforeRef.current);
           setAfter(null);
-          await run(req, via, predicted, multisig);
+          await run(req, via, predicted);
         }}
         title={kind ? `Signer the program checks: ${expectedSigner(kind)}` : undefined}
       >

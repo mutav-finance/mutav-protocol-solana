@@ -28,7 +28,7 @@ import { usePoll } from "@/lib/client/use-poll";
 import type { Ledger, ReserveView } from "@/lib/view";
 
 function modeOf(sq: SquadsResp | null): Mode {
-  if (sq?.configured && sq.adminIsVault) return { via: "squads", label: "Squads proposal", multisig: sq.multisig.address };
+  if (sq?.configured && sq.adminIsVault) return { via: "squads", label: "Squads proposal" };
   if (CLUSTER === "localnet") return { via: "direct", label: "Direct signing · localnet only" };
   return null;
 }
