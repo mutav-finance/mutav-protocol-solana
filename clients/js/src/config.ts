@@ -1,7 +1,7 @@
 /**
  * Config helpers. Pure functions; nothing here signs.
  */
-import type { Address } from '@solana/kit';
+import { isAddress, type Address } from '@solana/kit';
 import type { Caps, CapsInput, ConfigParam, NavBounds } from './generated';
 
 /**
@@ -51,39 +51,66 @@ export type SettableConfig = {
 /** Most params one `set_config` call may carry. */
 export const MAX_CONFIG_PARAMS = 16;
 
+type FieldKind = 'u16' | 'u64' | 'i64' | 'address';
+const RANGE = { u16: [0n, 0xffffn], u64: [0n, 2n ** 64n - 1n], i64: [-(2n ** 63n), 2n ** 63n - 1n] } as const;
+
+/**
+ * Throws unless `v` is what the field's encoder takes: an integer `number`
+ * for a `u16`, a `bigint` in range for a `u64` / `i64`, an address. The
+ * encoders write `NaN` and `undefined` as 0 and truncate fractions (#151).
+ */
+function assertField(name: string, v: unknown, kind: FieldKind) {
+  if (kind === 'address') {
+    if (typeof v !== 'string' || !isAddress(v)) throw new TypeError(`configParamsDiff: ${name} must be an address, got ${String(v)}`);
+    return;
+  }
+  const ok = kind === 'u16' ? typeof v === 'number' && Number.isInteger(v) : typeof v === 'bigint';
+  const [lo, hi] = RANGE[kind];
+  if (!ok || BigInt(v as number | bigint) < lo || BigInt(v as number | bigint) > hi) {
+    const as = kind === 'u16' ? 'an integer number' : 'a bigint';
+    throw new RangeError(`configParamsDiff: ${name} must be ${as} in [${lo}, ${hi}] (${kind}), got ${typeof v === 'bigint' ? `${v}n` : String(v)}`);
+  }
+}
+
 /**
  * The sparse `set_config` params that turn `current` into `next`: one param
  * per field that differs, in the program's variant order, none for an
  * unchanged field. An empty list means there is nothing to propose (the
- * program refuses an empty `set_config`).
+ * program refuses an empty `set_config`). Every field of both configs must
+ * hold its on-chain type and range, or it throws naming the field.
  */
 export function configParamsDiff(current: SettableConfig, next: SettableConfig): ConfigParam[] {
   const out: ConfigParam[] = [];
   const top = <K extends 'coverageRatioBps' | 'feeTakeBps' | 'featureFlags' | 'mutavCapitalWallet' | 'maxCoverAdjustUntil'>(
     key: K,
     kind: ConfigParam['__kind'],
+    type: FieldKind,
   ) => {
+    assertField(`current.${key}`, current[key], type);
+    assertField(`next.${key}`, next[key], type);
     if (current[key] !== next[key]) out.push({ __kind: kind, fields: [next[key]] } as ConfigParam);
   };
-  const cap = <K extends keyof SettableConfig['caps']>(key: K, kind: ConfigParam['__kind']) => {
+  const cap = <K extends keyof SettableConfig['caps']>(key: K, kind: ConfigParam['__kind'], type: FieldKind) => {
+    assertField(`current.caps.${key}`, current.caps[key], type);
+    assertField(`next.caps.${key}`, next.caps[key], type);
     if (current.caps[key] !== next.caps[key]) out.push({ __kind: kind, fields: [next.caps[key]] } as ConfigParam);
   };
-  top('coverageRatioBps', 'CoverageRatioBps');
-  top('feeTakeBps', 'FeeTakeBps');
-  top('featureFlags', 'FeatureFlags');
-  top('mutavCapitalWallet', 'MutavCapitalWallet');
-  cap('maxTvl', 'MaxTvl');
-  cap('maxCoverPerGuarantee', 'MaxCoverPerGuarantee');
-  cap('maxClaimPerCall', 'MaxClaimPerCall');
-  cap('maxClaimPerPeriod', 'MaxClaimPerPeriod');
-  cap('minRequest', 'MinRequest');
-  cap('maxRequest', 'MaxRequest');
-  cap('maxNavMoveBps', 'MaxNavMoveBps');
-  cap('stressBuffer', 'StressBuffer');
-  cap('maxQueueWaitSecs', 'MaxQueueWaitSecs');
-  cap('maxReinstateAge', 'MaxReinstateAge');
-  cap('maxCoverAdjustBps', 'MaxCoverAdjustBps');
-  top('maxCoverAdjustUntil', 'MaxCoverAdjustUntil');
+  top('coverageRatioBps', 'CoverageRatioBps', 'u16');
+  top('feeTakeBps', 'FeeTakeBps', 'u16');
+  top('featureFlags', 'FeatureFlags', 'u64');
+  top('mutavCapitalWallet', 'MutavCapitalWallet', 'address');
+  cap('maxTvl', 'MaxTvl', 'u64');
+  cap('maxCoverPerGuarantee', 'MaxCoverPerGuarantee', 'u64');
+  cap('maxClaimPerCall', 'MaxClaimPerCall', 'u64');
+  cap('maxClaimPerPeriod', 'MaxClaimPerPeriod', 'u64');
+  cap('minRequest', 'MinRequest', 'u64');
+  cap('maxRequest', 'MaxRequest', 'u64');
+  cap('maxNavMoveBps', 'MaxNavMoveBps', 'u16');
+  cap('stressBuffer', 'StressBuffer', 'u64');
+  cap('maxQueueWaitSecs', 'MaxQueueWaitSecs', 'i64');
+  cap('maxReinstateAge', 'MaxReinstateAge', 'i64');
+  cap('maxCoverAdjustBps', 'MaxCoverAdjustBps', 'u16');
+  top('maxCoverAdjustUntil', 'MaxCoverAdjustUntil', 'i64');
   return out;
 }
 
