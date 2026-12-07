@@ -26,18 +26,17 @@ fn set_frozen(f: &mut Fixture, account: &anchor_lang::prelude::Pubkey, frozen: b
 fn frozen_reserve_fails_pay_claim_cleanly_and_retry_succeeds_after_thaw() {
     let mut f = Fixture::new();
     f.fund_reserve(10_000 * BRL);
-    let g = guarantee_args(unique_hash(), 10_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
     let c = Claim::on(&g, 3_000 * BRL);
     f.file_claim(c).unwrap();
 
     let reserve = f.pdas.reserve;
     set_frozen(&mut f, &reserve, true);
     let state = f.raw(&f.pdas.state);
-    let guarantee = f.raw(&guarantee_pda(&f.pdas.config, &g.id));
+    let guarantee = f.raw(&record_pda(&f.pdas.config, &g.k, g.seq()));
     assert_mutav_err(f.pay_claim(c), MutavError::ReserveFrozen);
     assert_eq!(f.raw(&f.pdas.state), state);
-    assert_eq!(f.raw(&guarantee_pda(&f.pdas.config, &g.id)), guarantee);
+    assert_eq!(f.raw(&record_pda(&f.pdas.config, &g.k, g.seq())), guarantee);
     assert_eq!(f.claim_filing(&c).status, mutav::constants::CLAIM_FILED);
     assert_eq!(f.record(&c.k, c.s).legs[0].paid, 0, "no payment recorded");
 

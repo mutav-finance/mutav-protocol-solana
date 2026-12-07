@@ -523,8 +523,7 @@ fn income_raises_free_capital_for_the_coverage_gate() {
 #[test]
 fn pay_claim_is_unaffected_and_never_spends_the_inbox() {
     let mut f = funded();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     let c = Claim::on(&g, 5_000 * BRL);
     f.file_claim(c).unwrap();
     f.pay_income(4_000 * BRL);

@@ -144,38 +144,6 @@ macro_rules! guarantee_fields {
     };
 }
 
-/// The current `Guarantee`: v1 with `cover_adjusted_at` and
-/// `cover_anniversary_at` carved from the front of `_reserved` (ADR 0032).
-macro_rules! guarantee_current_fields {
-    ($t:ty) => {
-        $crate::spans!($t;
-            "version" => version,
-            "bump" => bump,
-            "id" => id,
-            "agency_id" => agency_id,
-            "refs_hash" => refs_hash,
-            "default_cover" => default_cover,
-            "exit_cover" => exit_cover,
-            "default_paid" => default_paid,
-            "exit_paid" => exit_paid,
-            "provision_default" => provision_default,
-            "provision_exit" => provision_exit,
-            "open_claims" => open_claims,
-            "status" => status,
-            "registered_at" => registered_at,
-            "closed_at" => closed_at,
-            "close_reason" => close_reason,
-            "cover_adjusted_at" => cover_adjusted_at,
-            "cover_anniversary_at" => cover_anniversary_at,
-            "pending_default_cover" => pending_default_cover,
-            "pending_exit_cover" => pending_exit_cover,
-            "pending_refs_hash" => pending_refs_hash,
-            "pending_at" => pending_at,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
 macro_rules! income_receipt_fields {
     ($t:ty) => {
         $crate::spans!($t;

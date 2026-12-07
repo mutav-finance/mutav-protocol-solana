@@ -66,8 +66,7 @@ fn a_full_fulfil_redeems_batch_fits_the_default_budget() {
 
     let meta = f.refresh().unwrap();
     println!("refresh: {} CU", meta.compute_units_consumed);
-    let g = guarantee_args(unique_hash(), 10_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
     let c = Claim::on(&g, 1_000 * BRL);
     f.file_claim(c).unwrap();
     let meta = f.pay_claim(c).unwrap();

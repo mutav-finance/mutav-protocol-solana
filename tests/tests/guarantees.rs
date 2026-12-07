@@ -1,7 +1,6 @@
 //! `open_agency_book` and `register_guarantee` (ADR 0036, plan §3.3, step
-//! 2.4: book writer 1) on the layout record, and `close_guarantee` (spec
-//! §3.5, §5.2) on the bridge `LegacyGuarantee` until step 2.7 ports it:
-//! happy paths, every error, the role and pause rules, the version guard,
+//! 2.4: book writer 1) and `close_guarantee` (spec §3.5, §5.2; step 2.7:
+//! book writer 5) on the layout record: happy paths, every error, the role and pause rules, the version guard,
 //! padding, and the book and `remaining_cover_total` invariants.
 
 use anchor_lang::prelude::Pubkey;
@@ -610,17 +609,16 @@ fn compute_units_of_open_agency_book_and_register_guarantee() {
 
 #[test]
 fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
-    // Writers 1 (register), 2 (finalize_cover_adjustment), 3 (file_claim)
-    // and 4 (pay_claim), refusals included; writer 5 joins in step 2.7. The
-    // plan §4
-    // invariant holds after every step, through
-    // `Fixture::assert_book_invariant`.
+    // Writers 1 (register), 2 (finalize_cover_adjustment), 3 (file_claim),
+    // 4 (pay_claim) and 5 (close_guarantee, after a liability end when paid),
+    // refusals included. The plan §4 invariant holds after every step,
+    // through `Fixture::assert_book_invariant`.
     let mut f = Fixture::new();
     f.fund_reserve(500_000 * BRL);
     let mut keys: Vec<[u8; 16]> = Vec::new();
     let mut records: Vec<([u8; 16], u32)> = Vec::new();
     let mut open: Vec<Claim> = Vec::new();
-    let (mut filed, mut paid, mut adjusted) = (0, 0, 0);
+    let (mut filed, mut paid, mut adjusted, mut closed) = (0, 0, 0, 0);
     let mut now = 1_750_000_000i64;
     set_time(&mut f.svm, now);
     f.set_config(vec![ReserveParam::MaxCoverAdjustBps(450)])
@@ -685,6 +683,26 @@ fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
                     }
                 }
             }
+            9 if !records.is_empty() && x % 3 == 0 => {
+                let i = (x / 10) as usize % records.len();
+                let (k, s) = records[i];
+                let g = f.record(&k, s);
+                // An open claim refuses the close (nothing moves).
+                let res = if g.open_claims > 0 || g.total_paid().unwrap() == 0 {
+                    f.close_guarantee(k, s, CLOSE_VOID)
+                } else if g.status == GUARANTEE_EXHAUSTED {
+                    f.close_guarantee(k, s, CLOSE_RELEASED)
+                } else {
+                    let res = f.end_and_release(k, s);
+                    now = clock(&f.svm).unix_timestamp;
+                    res
+                };
+                assert_eq!(res.is_ok(), g.open_claims == 0, "step {step} close");
+                if res.is_ok() {
+                    records.swap_remove(i);
+                    closed += 1;
+                }
+            }
             _ if !open.is_empty() => {
                 let c = open.swap_remove((x / 10) as usize % open.len());
                 // A fresh window per payment keeps the period cap out of play;
@@ -708,6 +726,7 @@ fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
     assert!(f.state().guarantees_created > 10);
     assert!(filed > 5 && paid > 3, "filed {filed}, paid {paid}");
     assert!(adjusted > 0, "no finalize reached");
+    assert!(closed > 1, "closed {closed}");
 }
 
 #[test]
@@ -724,7 +743,7 @@ fn register_guarantee_records_no_retired_agency_account() {
 }
 
 // ---------------------------------------------------------------------------
-// close_guarantee (on the bridge `LegacyGuarantee`; step 2.7 ports it)
+// close_guarantee (book writer 5; the status matrix is in `lifecycle.rs`)
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -732,96 +751,172 @@ fn close_releases_the_remaining_cover() {
     let mut f = Fixture::new();
     f.fund_reserve(60_000 * BRL);
     let ag = agency();
-    let a1 = guarantee_args(ag, 20_000 * BRL, 10_000 * BRL);
-    let a2 = guarantee_args(ag, 5_000 * BRL, 0);
-    f.register(a1.clone()).unwrap();
-    f.register(a2.clone()).unwrap();
+    let a1 = f.registered(guarantee_args(ag, 20_000 * BRL, 10_000 * BRL));
+    let a2 = f.registered(guarantee_args(ag, 5_000 * BRL, 0));
+    let (k, s1) = (a1.k, a1.seq());
+    let seq_before = f.state().mutation_seq;
 
     set_time(&mut f.svm, 1_800_000_000);
-    let meta = f.close_guarantee(a1.id).expect("close");
-    let g = f.guarantee(&a1.id);
-    assert_eq!(g.status, GUARANTEE_CLOSED);
-    assert_eq!(g.closed_at, 1_800_000_000);
+    let meta = f.close_guarantee(k, s1, CLOSE_VOID).expect("close");
+    let g = f.record(&k, s1);
+    assert_eq!(
+        (g.status, g.prev_status, g.close_reason, g.closed_at),
+        (
+            GUARANTEE_CLOSED,
+            GUARANTEE_ACTIVE,
+            CLOSE_VOID,
+            1_800_000_000
+        )
+    );
     // The account stays, with its history.
-    assert_eq!(g.default_cover, 20_000 * BRL);
+    assert_eq!(g.legs[0].cover, 20_000 * BRL);
 
     let s = f.state();
     assert_eq!(s.remaining_cover_total, 5_000 * BRL);
     assert_eq!(s.coverage_required, 5_000 * BRL);
     assert_eq!(s.active_guarantees, 1);
+    assert_eq!(s.mutation_seq, seq_before + 1);
+    let b = f.book(&k);
+    assert_eq!((b.remaining_cover_sum, b.guarantee_count), (5_000 * BRL, 1));
+    assert_eq!(b.next_agency_seq, 2, "a close never touches the seq");
+    f.assert_book_invariant(&[k], 0);
+    let _ = a2;
 
     let ev = events::<GuaranteeClosed>(&meta);
     assert_eq!(ev.len(), 1);
-    assert_eq!((ev[0].id, ev[0].released_cover), (a1.id, 30_000 * BRL));
-    assert_eq!((ev[0].config, ev[0].ts), (f.pdas.config, 1_800_000_000));
+    assert_eq!(
+        (ev[0].agency_key, ev[0].agency_seq, ev[0].released_cover),
+        (k, s1, 30_000 * BRL)
+    );
+    assert_eq!(
+        (ev[0].reserve, ev[0].ts, ev[0].reason, ev[0].from_status),
+        (f.pdas.config, 1_800_000_000, CLOSE_VOID, GUARANTEE_ACTIVE)
+    );
+    assert_eq!(
+        (ev[0].remaining_cover_total, ev[0].active_guarantees),
+        (5_000 * BRL, 1)
+    );
+    let st = events::<GuaranteeState>(&meta);
+    assert_eq!(st.len(), 1);
+    assert_eq!(st[0].mutation_seq, s.mutation_seq);
+    assert_eq!(st[0].record[2], GUARANTEE_CLOSED, "status after the bump");
 }
 
 #[test]
 fn close_releases_only_what_is_left_after_payments() {
-    // `remaining_cover(g) = (default_cover − default_paid) + (exit_cover −
-    // exit_paid)`. Payments are injected here; Task 5 pays them for real.
+    // `remaining_cover(g) = Σ (cover − paid)`. Payments are injected here
+    // (`claims.rs` pays them for real), with the book and state moved too.
     let mut f = Fixture::new();
     f.fund_reserve(30_000 * BRL);
-    let ag = agency();
-    let args = guarantee_args(ag, 20_000 * BRL, 10_000 * BRL);
-    f.register(args.clone()).unwrap();
-    let mut g = f.guarantee(&args.id);
-    g.default_paid = 4_000 * BRL;
-    g.exit_paid = 1_000 * BRL;
-    f.write_guarantee(&g);
+    let args = f.registered(guarantee_args(agency(), 20_000 * BRL, 10_000 * BRL));
+    let (k, sq) = (args.k, args.seq());
+    let mut g = f.record(&k, sq);
+    g.legs[0].paid = 4_000 * BRL;
+    g.legs[1].paid = 1_000 * BRL;
+    f.write_record(&k, sq, &g);
     let mut s = f.state();
     s.remaining_cover_total -= 5_000 * BRL;
     f.write_state(&s);
+    let mut b = f.book(&k);
+    b.remaining_cover_sum -= 5_000 * BRL;
+    f.write_book(&b);
 
-    let meta = f.close_guarantee(args.id).unwrap();
+    // Paid: VOID is refused; the guarantee ends and is released after the
+    // claims tail.
+    assert_mutav_err(
+        f.close_guarantee(k, sq, CLOSE_VOID),
+        MutavError::GuaranteeHasPayments,
+    );
+    let meta = f.end_and_release(k, sq).unwrap();
+    let ev = events::<GuaranteeClosed>(&meta);
     assert_eq!(
-        events::<GuaranteeClosed>(&meta)[0].released_cover,
-        25_000 * BRL
+        (ev[0].released_cover, ev[0].from_status),
+        (25_000 * BRL, GUARANTEE_ENDED)
     );
     assert_eq!(f.state().remaining_cover_total, 0);
+    assert_eq!(f.book(&k).remaining_cover_sum, 0);
+    f.assert_book_invariant(&[k], 0);
 }
 
 #[test]
 fn close_twice_fails() {
     let mut f = Fixture::new();
-    let ag = agency();
-    let args = f.funded_guarantee(ag, 1_000 * BRL);
-    f.close_guarantee(args.id).unwrap();
-    assert_mutav_err(f.close_guarantee(args.id), MutavError::GuaranteeNotActive);
+    let args = f.funded_guarantee(agency(), 1_000 * BRL);
+    let (k, sq) = (args.k, args.seq());
+    f.close_guarantee(k, sq, CLOSE_VOID).unwrap();
+    let book = f.raw(&book_pda(&f.pdas.config, &k));
+    for reason in [CLOSE_VOID, CLOSE_RELEASED] {
+        assert_mutav_err(
+            f.close_guarantee(k, sq, reason),
+            MutavError::InvalidGuaranteeStatus,
+        );
+    }
+    assert_eq!(f.raw(&book_pda(&f.pdas.config, &k)), book);
 }
 
 #[test]
 fn close_fails_with_open_claims() {
-    // A filed claim is injected here; Task 5 files one for real.
+    // A filed claim is injected here; `lifecycle.rs` files one for real.
     let mut f = Fixture::new();
-    let ag = agency();
-    let args = f.funded_guarantee(ag, 1_000 * BRL);
-    let mut g = f.guarantee(&args.id);
+    let args = f.funded_guarantee(agency(), 1_000 * BRL);
+    let (k, sq) = (args.k, args.seq());
+    let mut g = f.record(&k, sq);
     g.open_claims = 1;
-    f.write_guarantee(&g);
-    assert_mutav_err(f.close_guarantee(args.id), MutavError::OpenClaims);
-    assert_eq!(f.guarantee(&args.id).status, GUARANTEE_ACTIVE);
+    f.write_record(&k, sq, &g);
+    assert_mutav_err(f.close_guarantee(k, sq, CLOSE_VOID), MutavError::OpenClaims);
+    assert_eq!(f.record(&k, sq).status, GUARANTEE_ACTIVE);
 }
 
 #[test]
 fn close_unknown_guarantee_fails() {
     let mut f = Fixture::new();
-    let res = f.close_guarantee(unique_hash());
+    let args = f.funded_guarantee(agency(), 1_000 * BRL);
+    // The book exists; seq 1 was never registered.
+    let res = f.close_guarantee(args.k, 1, CLOSE_VOID);
     assert_anchor_err(res, anchor_lang::error::ErrorCode::AccountNotInitialized);
+}
+
+#[test]
+fn close_refuses_a_foreign_book() {
+    // Book writer 5: the book and the guarantee derive from one agency key.
+    let mut f = Fixture::new();
+    let a = f.funded_guarantee(agency(), 1_000 * BRL);
+    let b = f.funded_guarantee(agency(), 1_000 * BRL);
+    let op = f.operator.insecure_clone();
+    let mut ix = f.close_guarantee_ix(&op.pubkey(), a.k, a.seq(), CLOSE_VOID);
+    let own = book_pda(&f.pdas.config, &a.k);
+    let i = ix.accounts.iter().position(|m| m.pubkey == own).unwrap();
+    ix.accounts[i].pubkey = book_pda(&f.pdas.config, &b.k);
+    let before = (
+        f.raw(&own),
+        f.raw(&book_pda(&f.pdas.config, &b.k)),
+        f.raw(&f.pdas.state),
+    );
+    assert_anchor_err(
+        f.send(ix, &op),
+        anchor_lang::error::ErrorCode::ConstraintSeeds,
+    );
+    assert_eq!(
+        (
+            f.raw(&own),
+            f.raw(&book_pda(&f.pdas.config, &b.k)),
+            f.raw(&f.pdas.state)
+        ),
+        before
+    );
 }
 
 #[test]
 fn close_rejects_a_non_operator() {
     let mut f = Fixture::new();
-    let ag = agency();
-    let args = f.funded_guarantee(ag, 1_000 * BRL);
-    for k in [
+    let args = f.funded_guarantee(agency(), 1_000 * BRL);
+    for key in [
         f.admin.insecure_clone(),
         f.pauser.insecure_clone(),
         Keypair::new(),
     ] {
-        let ix = f.close_guarantee_ix(&k.pubkey(), args.id);
-        assert_mutav_err(f.send(ix, &k), MutavError::Unauthorized);
+        let ix = f.close_guarantee_ix(&key.pubkey(), args.k, args.seq(), CLOSE_VOID);
+        assert_mutav_err(f.send(ix, &key), MutavError::Unauthorized);
     }
 }
 
@@ -835,13 +930,15 @@ fn close_works_while_paused_and_in_under_coverage() {
     let a2 = f.funded_guarantee(ag, 1_000 * BRL);
     let pauser = f.pauser.insecure_clone();
     f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
-    f.close_guarantee(a1.id).expect("paused");
+    f.close_guarantee(a1.k, a1.seq(), CLOSE_VOID)
+        .expect("paused");
 
     let mut s = f.state();
     s.mode = MODE_UNDER_COVERED;
     s.brs_balance = 0;
     f.write_state(&s);
-    f.close_guarantee(a2.id).expect("under-covered");
+    f.close_guarantee(a2.k, a2.seq(), CLOSE_VOID)
+        .expect("under-covered");
     assert_eq!(f.state().remaining_cover_total, 0);
 }
 
@@ -862,7 +959,7 @@ fn revoke_operator_blocks_operator_instructions_until_a_new_operator_accepts() {
 
     let reg = f.register_guarantee_ix(&old.pubkey(), guarantee_args(ag, BRL, 0));
     assert_mutav_err(f.send(reg, &old), MutavError::Unauthorized);
-    let close = f.close_guarantee_ix(&old.pubkey(), live.id);
+    let close = f.close_guarantee_ix(&old.pubkey(), live.k, live.seq(), CLOSE_VOID);
     assert_mutav_err(f.send(close.clone(), &old), MutavError::Unauthorized);
 
     // The admin appoints a new operator; the old key stays refused.
@@ -872,7 +969,7 @@ fn revoke_operator_blocks_operator_instructions_until_a_new_operator_accepts() {
     assert_mutav_err(f.send(close, &old), MutavError::Unauthorized);
     let reg = f.register_guarantee_ix(&new_op.pubkey(), guarantee_args(ag, BRL, 0));
     f.send(reg, &new_op).expect("new operator registers");
-    let close = f.close_guarantee_ix(&new_op.pubkey(), live.id);
+    let close = f.close_guarantee_ix(&new_op.pubkey(), live.k, live.seq(), CLOSE_VOID);
     f.send(close, &new_op).expect("new operator closes");
 }
 
@@ -901,7 +998,10 @@ fn a_newer_or_unknown_vault_state_is_refused() {
             f.register(guarantee_args(ag, BRL, 0)),
             MutavError::UnsupportedVersion,
         );
-        assert_mutav_err(f.close_guarantee(live.id), MutavError::UnsupportedVersion);
+        assert_mutav_err(
+            f.close_guarantee(live.k, live.seq(), CLOSE_VOID),
+            MutavError::UnsupportedVersion,
+        );
         assert_eq!(f.raw(&f.pdas.state), before);
     }
 }
@@ -910,17 +1010,24 @@ fn a_newer_or_unknown_vault_state_is_refused() {
 fn a_newer_or_unknown_guarantee_is_refused() {
     for (version, status) in [
         (PROGRAM_LAYOUT_VERSION + 1, GUARANTEE_ACTIVE),
-        (PROGRAM_LAYOUT_VERSION, GUARANTEE_CLOSED + 1),
+        (PROGRAM_LAYOUT_VERSION, GUARANTEE_EXHAUSTED + 1),
         (PROGRAM_LAYOUT_VERSION, u8::MAX),
     ] {
         let mut f = Fixture::new();
-        let ag = agency();
-        let args = f.funded_guarantee(ag, 1_000 * BRL);
-        let mut g = f.guarantee(&args.id);
+        let args = f.funded_guarantee(agency(), 1_000 * BRL);
+        let (k, sq) = (args.k, args.seq());
+        let mut g = f.record(&k, sq);
         g.version = version;
         g.status = status;
-        f.write_guarantee(&g);
-        assert_mutav_err(f.close_guarantee(args.id), MutavError::UnsupportedVersion);
+        f.write_record(&k, sq, &g);
+        assert_mutav_err(
+            f.close_guarantee(k, sq, CLOSE_VOID),
+            MutavError::UnsupportedVersion,
+        );
+        assert_mutav_err(
+            f.record_liability_end(k, sq, 1, 1),
+            MutavError::UnsupportedVersion,
+        );
     }
 }
 
@@ -933,17 +1040,21 @@ fn guarantee_padding_is_zero_at_init_and_preserved() {
     let mut f = Fixture::new();
     f.fund_reserve(10_000 * BRL);
     let ag = agency();
-    let args = guarantee_args(ag, 1_000 * BRL, 0);
-    f.register(args.clone()).unwrap();
-    assert_eq!(f.guarantee(&args.id)._reserved, [0; 131]);
+    let args = f.registered(guarantee_args(ag, 1_000 * BRL, 0));
+    let (k, sq) = (args.k, args.seq());
+    assert_eq!(f.record(&k, sq)._reserved, [0; 19]);
 
-    let mut g = f.guarantee(&args.id);
-    g._reserved = [0xa5; 131];
-    f.write_guarantee(&g);
+    let mut g = f.record(&k, sq);
+    g._reserved = [0xa5; 19];
+    f.write_record(&k, sq, &g);
 
-    // A close updates the account in place.
-    f.close_guarantee(args.id).unwrap();
-    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 131]);
+    // A liability end and a close update the account in place.
+    set_time(&mut f.svm, 1_700_000_000);
+    f.record_liability_end(k, sq, 1, 1_700_000_000).unwrap();
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
+    set_time(&mut f.svm, 1_700_000_000 + product_v1().claims_tail_secs);
+    f.close_guarantee(k, sq, CLOSE_RELEASED).unwrap();
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
 }
 
 #[test]
@@ -958,9 +1069,8 @@ fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
         ReserveParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
     ])
     .unwrap();
-    let args = guarantee_args(agency(), 1_000 * BRL, 0);
-    f.register(args.clone()).unwrap();
-    let (k, sq) = bridged(&args.id);
+    let args = f.registered(guarantee_args(agency(), 1_000 * BRL, 0));
+    let (k, sq) = (args.k, args.seq());
     let mut g = f.record(&k, sq);
     g._reserved = [0xa5; 19];
     f.write_record(&k, sq, &g);
@@ -998,7 +1108,11 @@ fn remaining_cover_total_matches_the_book_after_any_sequence() {
     let mut f = Fixture::new();
     f.fund_reserve(1_000_000 * BRL);
     let agencies: Vec<[u8; 32]> = (0..3).map(|_| agency()).collect();
-    let mut book: Vec<([u8; 32], [u8; 32])> = Vec::new(); // (id, agency)
+    let mut book: Vec<([u8; 16], u32)> = Vec::new();
+    let keys: Vec<[u8; 16]> = agencies.iter().map(agency_key).collect();
+    for k in &keys {
+        f.ready_to_register(*k);
+    }
     let mut x: u64 = 0x9e37_79b9;
     for step in 0..60 {
         x ^= x << 13;
@@ -1007,8 +1121,8 @@ fn remaining_cover_total_matches_the_book_after_any_sequence() {
         let close = !book.is_empty() && x % 3 == 0;
         if close {
             let i = (x / 3) as usize % book.len();
-            let (id, _) = book.swap_remove(i);
-            f.close_guarantee(id)
+            let (k, sq) = book.swap_remove(i);
+            f.close_guarantee(k, sq, CLOSE_VOID)
                 .unwrap_or_else(|e| panic!("step {step} close: {:?}", e.err));
         } else {
             let ag = agencies[(x / 7) as usize % agencies.len()];
@@ -1017,17 +1131,18 @@ fn remaining_cover_total_matches_the_book_after_any_sequence() {
             let args = guarantee_args(ag, d, e);
             // Refusals (caps, free capital) are fine; they must change nothing.
             if f.register(args.clone()).is_ok() {
-                book.push((args.id, ag));
+                book.push((args.k, f.book(&args.k).next_agency_seq - 1));
             }
         }
 
         let s = f.state();
         let total: u64 = book
             .iter()
-            .map(|(id, _)| remaining_cover(&f.guarantee(id)))
+            .map(|(k, sq)| f.record(k, *sq).remaining_cover().unwrap())
             .sum();
         assert_eq!(s.remaining_cover_total, total, "step {step}");
         assert_eq!(s.coverage_required, total, "step {step} (c = 1.0)");
         assert_eq!(s.active_guarantees as usize, book.len(), "step {step}");
+        f.assert_book_invariant(&keys, step);
     }
 }

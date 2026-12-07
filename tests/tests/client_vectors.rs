@@ -641,10 +641,31 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "closeGuarantee",
-            json!({ "id": hex(&reg.guarantee_id), "reason": CLOSE_VOID }),
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "reason": CLOSE_VOID,
+            }),
             mutav::instruction::CloseGuarantee {
-                id: reg.guarantee_id,
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
                 reason: CLOSE_VOID,
+            }
+            .data(),
+        ),
+        ix(
+            "recordLiabilityEnd",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "reason": 1,
+                "ts": 1_700_000_000u32,
+            }),
+            mutav::instruction::RecordLiabilityEnd {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+                reason: 1,
+                ts: 1_700_000_000,
             }
             .data(),
         ),

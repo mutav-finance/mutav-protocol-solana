@@ -33,8 +33,7 @@ fn mutav_capital_wallet_deposits_and_redeems_through_the_queue() {
     assert!(first < mine);
     // Free capital 54,000 − 40,000 of cover = 14,000: the earlier request
     // (≈10,800) fills, MUTAV's (≈21,600) does not; it is never jumped.
-    let g1 = guarantee_args(unique_hash(), 20_000 * BRL, 0);
-    f.register(g1.clone()).unwrap();
+    let g1 = f.registered(guarantee_args(unique_hash(), 20_000 * BRL, 0));
     f.register(guarantee_args(unique_hash(), 20_000 * BRL, 0))
         .unwrap();
     f.fulfil_redeems(2, u64::MAX, &[first, mine]).unwrap();
@@ -45,7 +44,7 @@ fn mutav_capital_wallet_deposits_and_redeems_through_the_queue() {
         MutavError::InsufficientFreeCapital,
     );
     // Run-off frees capital; then MUTAV is filled at the NAV of its fill.
-    f.close_guarantee(g1.id).unwrap();
+    f.end_and_release(g1.k, g1.seq()).unwrap();
     f.fulfil_redeems(1, u64::MAX, &[mine])
         .expect("filled after run-off");
     let r = f.redeem_request(mine).unwrap();
@@ -110,8 +109,7 @@ fn pause_blocks_capital_flows_and_new_guarantees_only() {
     let a = f.investor(40_000 * BRL);
     let list = f.allowlist(&[a.pubkey()]);
     f.deposit(&a, &list, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 10_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
     let c1 = Claim::on(&g, 1_000 * BRL);
     f.file_claim(c1).unwrap();
     f.pay_claim(c1).unwrap();
@@ -152,7 +150,7 @@ fn pause_blocks_capital_flows_and_new_guarantees_only() {
     f.pay_claim(c2).expect("pay_claim");
     f.settle_payout(c1, unique_hash()).expect("settle_payout");
     f.settle_payout(c2, unique_hash()).expect("settle_payout");
-    f.close_guarantee(g.id).expect("close_guarantee");
+    f.end_and_release(g.k, g.seq()).expect("close_guarantee");
     f.advance_queue_heads(4, &[r_cancel, r_fill, r_live], &[d_cancel, d_fill])
         .expect("advance_queue_heads");
     f.cancel_redeem(&a, r_live).expect("cancel_redeem");

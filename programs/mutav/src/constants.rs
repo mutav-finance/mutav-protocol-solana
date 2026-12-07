@@ -374,7 +374,6 @@ pub const REDEEM_CANCELLED: u8 = 2;
 
 // Legacy sizes of the pilot layout, removed as stage 2 of the layout pass
 // ports each instruction.
-pub const LEGACY_GUARANTEE_SIZE: usize = 377;
 pub const LEGACY_DEPOSIT_REQUEST_SIZE: usize = 155;
 pub const LEGACY_REDEEM_REQUEST_SIZE: usize = 155;
 pub const LEGACY_INCOME_RECEIPT_SIZE: usize = 143;

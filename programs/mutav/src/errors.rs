@@ -142,4 +142,6 @@ pub enum MutavError {
     AccruedAfterLiabilityEnd,
     #[msg("This claim category needs the asset returned first")]
     AssetNotReturned,
+    #[msg("The product has no claims tail, so an ended guarantee could never be released")]
+    ClaimsTailNotSet,
 }

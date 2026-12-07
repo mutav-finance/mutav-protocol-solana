@@ -49,7 +49,7 @@ fn demo_registration_over_capacity_is_refused() {
     assert_eq!((f.raw(&f.pdas.state), f.state().active_guarantees), before);
     assert!(f
         .svm
-        .get_account(&guarantee_pda(&f.pdas.config, &refused.id))
+        .get_account(&record_pda(&f.pdas.config, &refused.k, 0))
         .is_none());
 }
 
@@ -148,8 +148,8 @@ fn provisions_bind_coverage_below_one_and_block_registration() {
     f.fund_reserve(10_000 * BRL);
     let g1 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
     let g2 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g1.clone()).unwrap();
-    f.register(g2.clone()).unwrap();
+    let g1 = f.registered(g1);
+    let g2 = f.registered(g2);
     assert_eq!(f.state().coverage_required, 6_000 * BRL);
 
     // R$9k filed: the provisions term binds (9k > 0.10 × 60k).

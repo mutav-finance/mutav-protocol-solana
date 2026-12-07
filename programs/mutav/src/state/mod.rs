@@ -6,7 +6,6 @@ pub mod claim;
 pub mod config;
 pub mod guarantee;
 pub mod income;
-pub mod legacy_guarantee;
 /// The layout-pass accounts (ADR 0033 to 0036), wired in stage 2.
 pub mod next;
 pub mod product;
@@ -20,7 +19,6 @@ pub use claim::*;
 pub use config::*;
 pub use guarantee::*;
 pub use income::*;
-pub use legacy_guarantee::*;
 pub use product::*;
 pub use protocol::*;
 pub use request::*;

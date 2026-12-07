@@ -28,7 +28,7 @@ use std::path::PathBuf;
 
 use anchor_lang::{prelude::Pubkey, AnchorDeserialize, AnchorSerialize, Discriminator};
 use legacy_v1::*;
-use mutav::state::{Caps, Leg, LegRules, LegacyGuarantee as Guarantee, RedeemRequest, VaultState};
+use mutav::state::{Caps, Leg, LegRules, RedeemRequest, VaultState};
 
 // ---------------------------------------------------------------------------
 // Machinery
@@ -262,16 +262,10 @@ fn legacy_padding_holds_every_planned_carve() {
     assert!(padding_of(REDEEM_REQUEST_V1) >= 8 + 2 + 8);
     // The pilot structs still live carry the same padding as the tables
     // (the pilot config and state are checked in `v1.rs` now).
-    // Less the ADR 0032 carves: `max_cover_adjust_bps` (2), and
-    // `cover_adjusted_at`, `cover_anniversary_at` and the pending adjustment
-    // (8 + 8 + 56).
+    // Less the ADR 0032 carve `max_cover_adjust_bps` (2). The pilot
+    // guarantee struct is gone (layout pass 2.7).
     assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1) - 2);
-    assert_eq!(
-        zeroed::<Guarantee>()._reserved.len(),
-        padding_of(GUARANTEE_V1) - 72
-    );
     assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
-    assert!(padding_of(GUARANTEE_V1) - 72 >= 32 + 32 + 8 + 8 + 8);
     assert_eq!(
         zeroed::<RedeemRequest>()._reserved.len(),
         padding_of(REDEEM_REQUEST_V1)

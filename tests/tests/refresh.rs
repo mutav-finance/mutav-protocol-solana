@@ -12,18 +12,17 @@ use mutav_tests::helpers::*;
 const T0: i64 = 1_760_000_000;
 
 /// A 30,000 reserve (one depositor) with a 20,000 guarantee.
-fn reserve() -> (Fixture, LegacyGuaranteeArgs) {
+fn reserve() -> (Fixture, GuaranteeArgs) {
     let mut f = Fixture::new();
     set_time(&mut f.svm, T0);
     let a = f.investor(30_000 * BRL);
     let list = f.allowlist(&[a.pubkey()]);
     f.deposit(&a, &list, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 20_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 20_000 * BRL, 0));
     (f, g)
 }
 
-fn paid_claim(f: &mut Fixture, g: &LegacyGuaranteeArgs, amount: u64) -> Claim {
+fn paid_claim(f: &mut Fixture, g: &GuaranteeArgs, amount: u64) -> Claim {
     let c = Claim::on(g, amount);
     f.file_claim(c).unwrap();
     f.pay_claim(c).unwrap();

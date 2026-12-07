@@ -246,11 +246,33 @@ pub mod mutav {
         )
     }
 
-    /// Close an active guarantee with no open claims, releasing its remaining
-    /// cover. `reason`: `CLOSE_RELEASED`, or `CLOSE_VOID` when nothing was
-    /// paid (ADR 0020). Operator.
-    pub fn close_guarantee(ctx: Context<CloseGuarantee>, id: [u8; 32], reason: u8) -> Result<()> {
-        instructions::operator::close_guarantee::handle_close_guarantee(ctx, id, reason)
+    /// Record why and when a guarantee's liability ends (product end
+    /// reason); starts its claims tail. The end only moves earlier. Operator.
+    pub fn record_liability_end(
+        ctx: Context<RecordLiabilityEnd>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        reason: u8,
+        ts: u32,
+    ) -> Result<()> {
+        instructions::operator::record_liability_end::handle_record_liability_end(
+            ctx, agency_key, agency_seq, reason, ts,
+        )
+    }
+
+    /// Close a guarantee with no open claims, releasing its remaining cover
+    /// (ADR 0012): `CLOSE_VOID` from `ACTIVE` with nothing paid,
+    /// `CLOSE_RELEASED` from `EXHAUSTED` or after the claims tail. Drops a
+    /// pending adjustment. Operator. AgencyBook writer 5.
+    pub fn close_guarantee(
+        ctx: Context<CloseGuarantee>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        reason: u8,
+    ) -> Result<()> {
+        instructions::operator::close_guarantee::handle_close_guarantee(
+            ctx, agency_key, agency_seq, reason,
+        )
     }
 
     /// Record one invoice's guarantee fee: MUTAV's take to the treasury, the

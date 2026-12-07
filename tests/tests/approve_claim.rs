@@ -35,16 +35,15 @@ fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
 
 /// A reserve holding exactly `capital` with one guarantee of
 /// `default_cover` + `exit_cover` registered.
-fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, LegacyGuaranteeArgs) {
+fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, GuaranteeArgs) {
     let mut f = Fixture::new();
     f.fund_reserve(capital);
-    let args = guarantee_args(unique_hash(), default_cover, exit_cover);
-    f.register(args.clone()).expect("register");
+    let args = f.registered(guarantee_args(unique_hash(), default_cover, exit_cover));
     (f, args)
 }
 
 /// A filed claim of `amount` on a reserve and guarantee of R$30k.
-fn filed(amount: u64) -> (Fixture, LegacyGuaranteeArgs, Claim) {
+fn filed(amount: u64) -> (Fixture, GuaranteeArgs, Claim) {
     let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
     let c = Claim::on(&g, amount);
     f.file_claim(c).expect("file");
@@ -136,7 +135,7 @@ fn approve_claim_on_the_exit_leg() {
     let meta = f.approve_claim(c).unwrap();
     assert_eq!(events::<ClaimApproved>(&meta)[0].leg, LEG_EXIT);
     f.pay_claim(c).expect("approved exit-leg claim");
-    assert_eq!(f.guarantee(&g.id).exit_paid, 12_000 * BRL);
+    assert_eq!(f.record(&g.k, g.seq()).legs[1].paid, 12_000 * BRL);
 }
 
 #[test]
@@ -294,12 +293,12 @@ fn approve_claim_refuses_a_filing_of_another_guarantee() {
     let (mut f, _, c) = filed(OVER);
     let g2 = guarantee_args(unique_hash(), 1_000 * BRL, 0);
     f.fund_reserve(1_000 * BRL);
-    f.register(g2.clone()).unwrap();
+    let g2 = f.registered(g2);
     let admin = f.admin.insecure_clone();
     let mut ix = f.approve_claim_ix(&admin.pubkey(), c, OVER);
     let own = record_pda(&f.pdas.config, &c.k, c.s);
     let at = ix.accounts.iter().position(|m| m.pubkey == own).unwrap();
-    let (k2, s2) = bridged(&g2.id);
+    let (k2, s2) = (g2.k, g2.seq());
     ix.accounts[at].pubkey = record_pda(&f.pdas.config, &k2, s2);
     assert_anchor_err(
         f.send(ix, &admin),
@@ -437,8 +436,7 @@ fn an_approved_claim_still_counts_toward_the_period_cap() {
     // R$15k paid inside the window; an approved R$10k + 1 would take it to
     // R$25k + 1 > R$20k.
     let (mut f, g) = book(60_000 * BRL, 30_000 * BRL, 0);
-    let g2 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g2.clone()).unwrap();
+    let g2 = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     for k in [10_000 * BRL, 5_000 * BRL] {
         let c = Claim::on(&g2, k);
         f.file_claim(c).unwrap();
@@ -532,7 +530,7 @@ proptest! {
             f.write_state(&s);
         }
         f.approve_claim(c).unwrap();
-        let (k, sq) = bridged(&g.id);
+        let (k, sq) = (g.k, g.seq());
         f.stage_adjustment(k, sq, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         cfg.caps.stress_buffer = stress_buffer;

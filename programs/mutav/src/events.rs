@@ -436,13 +436,32 @@ pub struct CoverAdjustmentCancelled {
     pub refs_root: [u8; 32],
 }
 
-/// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020).
+/// `record_liability_end` (ADR 0036; plan §3.3): the guarantee's liability
+/// end after it (only ever moved earlier), the end of its claims tail, and
+/// whether the asset is back.
+#[event]
+pub struct LiabilityEnded {
+    pub reserve: Pubkey,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub reason: u8,
+    pub liability_end_ts: u32,
+    pub claims_tail_until: i64,
+    pub returned: bool,
+    pub status: u8,
+}
+
+/// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020); `from_status` the
+/// status it was closed from (ADR 0012).
 #[event]
 pub struct GuaranteeClosed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
-    pub id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub reason: u8,
+    pub from_status: u8,
     pub released_cover: u64,
     /// Running totals after the close.
     pub remaining_cover_total: u64,

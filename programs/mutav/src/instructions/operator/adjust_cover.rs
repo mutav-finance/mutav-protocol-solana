@@ -381,7 +381,7 @@ pub fn check_step(
     })
 }
 
-fn bump_mutation_seq(state: &mut VaultState) -> Result<()> {
+pub(crate) fn bump_mutation_seq(state: &mut VaultState) -> Result<()> {
     state.mutation_seq = state
         .mutation_seq
         .checked_add(1)

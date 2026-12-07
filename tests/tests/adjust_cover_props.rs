@@ -580,7 +580,9 @@ struct Pending {
 
 #[derive(Clone, Debug)]
 struct MG {
-    id: [u8; 32],
+    /// The record address `(agency_key, agency_seq)`.
+    k: [u8; 16],
+    s: u32,
     agency: [u8; 32],
     refs: [u8; 32],
     d: u64,
@@ -593,7 +595,10 @@ struct MG {
     active: bool,
     /// Every leg fully paid: `pay_claim` set `EXHAUSTED`.
     exhausted: bool,
+    /// `record_liability_end` ran (wind-down only): status `ENDED`.
+    ended: bool,
     closed_at: i64,
+    close_reason: u8,
     pending: Option<Pending>,
     adjusted_at: i64,
     anchor: i64,
@@ -653,20 +658,22 @@ impl MG {
                 GUARANTEE_CLOSED
             } else if self.exhausted {
                 GUARANTEE_EXHAUSTED
+            } else if self.ended {
+                GUARANTEE_ENDED
             } else {
                 GUARANTEE_ACTIVE
             },
             closed_at: self.closed_at,
-            close_reason: if self.active { 0 } else { CLOSE_RELEASED },
+            close_reason: self.close_reason,
             adjusted_at: self.adjusted_at,
             anchor: self.anchor,
             pending: p.map_or((0, 0, [0; 32], 0), |p| (p.d, p.e, p.refs, p.at)),
         }
     }
 
-    /// The layout record `(k, s)` of the bridge id.
+    /// The layout record `(k, s)`.
     fn ks(&self) -> ([u8; 16], u32) {
-        bridged(&self.id)
+        (self.k, self.s)
     }
 }
 
@@ -1265,12 +1272,8 @@ impl<'a> H<'a> {
                 } else {
                     Ok(())
                 };
-                let (k, s) = bridged(&g.id);
-                let c = Claim {
-                    id: g.id,
-                    leg,
-                    ..Claim::at(k, s, amount)
-                };
+                let (k, s) = g.ks();
+                let c = Claim::at(k, s, amount).leg(leg);
                 let raws = self.raws();
                 let res = self.f.file_claim(c);
                 self.expect("file", pred, res, raws)?;
@@ -1478,7 +1481,8 @@ impl<'a> H<'a> {
         if pred.is_ok() {
             self.m.total += d + e;
             self.m.gs.push(MG {
-                id: args.id,
+                k: args.k,
+                s: self.f.book(&args.k).next_agency_seq - 1,
                 agency: args.agency_id,
                 refs: args.refs_hash,
                 d,
@@ -1490,7 +1494,9 @@ impl<'a> H<'a> {
                 open: 0,
                 active: true,
                 exhausted: false,
+                ended: false,
                 closed_at: 0,
+                close_reason: 0,
                 pending: None,
                 adjusted_at: 0,
                 anchor: 0,
@@ -1680,9 +1686,8 @@ impl<'a> H<'a> {
         } else {
             Ok(())
         };
-        let (k, s) = bridged(&g.id);
+        let (k, s) = g.ks();
         let c = Claim {
-            id: g.id,
             leg: x.leg,
             notice: x.notice,
             ..Claim::at(k, s, expected)
@@ -1742,18 +1747,28 @@ impl<'a> H<'a> {
         Ok(())
     }
 
+    /// `close_guarantee` with the reason the operator would pick: `VOID`
+    /// with nothing paid, `RELEASED` otherwise. Only the wind-down records
+    /// liability ends (and runs the clock past the claims tail), so before it
+    /// a paid, unexhausted guarantee is refused (ADR 0012, plan D26).
     fn close(&mut self, gi: usize) -> R {
         let g = &self.m.gs[gi];
-        let pred = if !g.active {
-            Err((MutavError::GuaranteeNotActive, ""))
-        } else if g.open > 0 {
+        let unpaid = g.dp + g.ep == 0;
+        let reason = if unpaid && !g.exhausted {
+            CLOSE_VOID
+        } else {
+            CLOSE_RELEASED
+        };
+        let pred = if g.open > 0 {
             Err((MutavError::OpenClaims, ""))
+        } else if !g.active || !(g.exhausted || g.ended || unpaid) {
+            Err((MutavError::InvalidGuaranteeStatus, ""))
         } else {
             Ok(())
         };
-        let (id, pending) = (g.id, g.pending.is_some());
+        let ((k, s), pending) = (g.ks(), g.pending.is_some());
         let raws = self.raws();
-        let res = self.f.close_guarantee(id);
+        let res = self.f.close_guarantee(k, s, reason);
         self.expect("close", pred, res, raws)?;
         if pred.is_ok() && pending {
             self.stats.borrow_mut().hit("close_with_pending:ok".into());
@@ -1764,6 +1779,7 @@ impl<'a> H<'a> {
             self.m.total -= g.remaining();
             g.active = false;
             g.closed_at = now;
+            g.close_reason = reason;
             g.pending = None;
             check!(self, self.no_pending(gi), "A9 close");
         }
@@ -1796,7 +1812,7 @@ impl<'a> H<'a> {
         // A1.
         let sum: u64 = chain
             .iter()
-            .filter(|g| g.status == GUARANTEE_ACTIVE)
+            .filter(|g| g.status != GUARANTEE_CLOSED)
             .map(|g| g.remaining_cover().unwrap())
             .sum();
         check!(
@@ -1820,7 +1836,7 @@ impl<'a> H<'a> {
                     .filter(|(g, _)| agency_key(&g.agency) == *k)
             };
             let cover: u64 = mine()
-                .filter(|(_, r)| r.status == GUARANTEE_ACTIVE)
+                .filter(|(_, r)| r.status != GUARANTEE_CLOSED)
                 .map(|(_, r)| r.remaining_cover().unwrap())
                 .sum();
             let prov: u64 = mine()
@@ -1983,6 +1999,25 @@ impl<'a> H<'a> {
             let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
             self.pay(fi, 0)?;
             self.invariants(&before, None)?;
+        }
+        // A paid guarantee that is not exhausted closes only after a liability
+        // end and its claims tail (ADR 0012): end them all now, then let the
+        // tail run out.
+        let mut ended = false;
+        for gi in 0..self.m.gs.len() {
+            let g = &self.m.gs[gi];
+            if g.active && !g.exhausted && g.dp + g.ep > 0 {
+                let (k, s) = g.ks();
+                let raws = self.raws();
+                let res = self.f.record_liability_end(k, s, 1, self.m.now as u32);
+                self.expect("end", Ok(()), res, raws)?;
+                self.m.gs[gi].ended = true;
+                ended = true;
+            }
+        }
+        if ended {
+            self.m.now += product_v1().claims_tail_secs;
+            set_time(&mut self.f.svm, self.m.now);
         }
         for gi in 0..self.m.gs.len() {
             if self.m.gs[gi].active {

@@ -64,6 +64,7 @@ fn all_events() -> Vec<EventRow> {
         GuaranteeRegistered,
         GuaranteeState,
         GuaranteeClosed,
+        LiabilityEnded,
         CoverAdjusted,
         CoverAdjustmentProposed,
         CoverAdjustmentCancelled,
@@ -222,7 +223,6 @@ fn pilot_list_emits_the_golden_events_in_the_cpi_wire_format() {
 /// Audit #3 E-R1-2: `close_guarantee` reports a pending adjustment it drops,
 /// before `GuaranteeClosed`, in the same wire format.
 #[test]
-#[ignore = "layout pass 2.7: the bridge close no longer drops the PendingAdjustment; the ported close does"]
 fn close_guarantee_reports_a_dropped_adjustment_before_the_close() {
     use mutav::{constants::MAX_COVER_ADJUST_VALIDITY_SECS, AdjustCoverArgs, ReserveParam};
     use solana_signer::Signer;
@@ -235,9 +235,8 @@ fn close_guarantee_reports_a_dropped_adjustment_before_the_close() {
         ReserveParam::MaxCoverAdjustUntil(t0 + MAX_COVER_ADJUST_VALIDITY_SECS),
     ])
     .unwrap();
-    let g = guarantee_args(unique_hash(), 1_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
-    let (k, s) = bridged(&g.id);
+    let g = f.registered(guarantee_args(unique_hash(), 1_000 * BRL, 0));
+    let (k, s) = (g.k, g.seq());
     f.adjust_cover(AdjustCoverArgs {
         agency_key: k,
         agency_seq: s,
@@ -247,11 +246,15 @@ fn close_guarantee_reports_a_dropped_adjustment_before_the_close() {
     .unwrap();
     let ea = f.pdas.event_authority;
     let op = f.operator.insecure_clone();
-    let ix = f.close_guarantee_ix(&op.pubkey(), g.id);
+    let ix = f.close_guarantee_ix(&op.pubkey(), k, s, mutav::constants::CLOSE_VOID);
     let (res, keys) = f.send_traced(ix, &op);
     assert_eq!(
         event_names(&res.expect("close"), &keys, &ea),
-        vec!["CoverAdjustmentCancelled", "GuaranteeClosed"]
+        vec![
+            "CoverAdjustmentCancelled",
+            "GuaranteeClosed",
+            "GuaranteeState"
+        ]
     );
 }
 
@@ -273,7 +276,11 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         ("pay_claim", vec!["ClaimPaid", "GuaranteeState"]),
         ("settle_payout", vec!["PayoutSettled"]),
         ("record_late_settlement", vec!["LateSettlementRecorded"]),
-        ("close_guarantee", vec!["GuaranteeClosed"]),
+        ("close_guarantee", vec!["GuaranteeClosed", "GuaranteeState"]),
+        (
+            "record_liability_end",
+            vec!["LiabilityEnded", "GuaranteeState"],
+        ),
         ("sweep_income", vec!["IncomeSwept"]),
         ("request_deposit", vec!["DepositRequested"]),
         ("request_deposit", vec!["DepositRequested"]),

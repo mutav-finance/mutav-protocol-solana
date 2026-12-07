@@ -11,8 +11,8 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{
-        DepositFilled, DepositsFulfilled, FeesContributed, FulfilHaltRaised, GuaranteeClosed,
-        GuaranteeRegistered, IncomeSwept, RedeemsFulfilled, StateRefreshed,
+        DepositFilled, DepositsFulfilled, FeesContributed, FulfilHaltRaised, GuaranteeRegistered,
+        IncomeSwept, RedeemsFulfilled, StateRefreshed,
     },
     NavBounds, ReserveParam,
 };
@@ -201,83 +201,7 @@ fn only_the_installed_money_account_must_be_plain() {
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
 }
 
-// ===========================================================================
-// close_guarantee(id, reason)
-// ===========================================================================
-
-#[test]
-fn close_reasons() {
-    let mut f = Fixture::new();
-    f.fund_reserve(50_000 * BRL);
-    let op = f.operator.insecure_clone();
-
-    // Unknown reasons, zero included.
-    let g = guarantee_args(unique_hash(), 5_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
-    for reason in [0u8, 3, u8::MAX] {
-        let ix = f.close_guarantee_reason_ix(&op.pubkey(), g.id, reason);
-        assert_mutav_err(f.send(ix, &op), MutavError::InvalidParameter);
-    }
-
-    // VOID: nothing paid. Stored on the guarantee, with totals in the event.
-    let meta = f.close_guarantee_reason(g.id, CLOSE_VOID).expect("void");
-    let gg = f.guarantee(&g.id);
-    assert_eq!((gg.status, gg.close_reason), (GUARANTEE_CLOSED, CLOSE_VOID));
-    let s = f.state();
-    let ev = events::<GuaranteeClosed>(&meta);
-    assert_eq!(
-        (
-            ev[0].reason,
-            ev[0].released_cover,
-            ev[0].remaining_cover_total,
-            ev[0].coverage_required,
-            ev[0].active_guarantees
-        ),
-        (
-            CLOSE_VOID,
-            5_000 * BRL,
-            s.remaining_cover_total,
-            s.coverage_required,
-            s.active_guarantees
-        )
-    );
-    assert_mutav_err(
-        f.close_guarantee_reason(g.id, CLOSE_RELEASED),
-        MutavError::GuaranteeNotActive,
-    );
-
-    // A paid claim forbids VOID, not RELEASED.
-    let g = guarantee_args(unique_hash(), 5_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
-    let c = Claim::on(&g, 1_000 * BRL);
-    f.file_claim(c).unwrap();
-    // An open claim forbids both.
-    for reason in [CLOSE_VOID, CLOSE_RELEASED] {
-        assert_mutav_err(
-            f.close_guarantee_reason(g.id, reason),
-            MutavError::OpenClaims,
-        );
-    }
-    f.pay_claim(c).unwrap();
-    assert_mutav_err(
-        f.close_guarantee_reason(g.id, CLOSE_VOID),
-        MutavError::GuaranteeHasPayments,
-    );
-    f.close_guarantee_reason(g.id, CLOSE_RELEASED)
-        .expect("released");
-    assert_eq!(f.guarantee(&g.id).close_reason, CLOSE_RELEASED);
-
-    // A payment on the exit leg forbids VOID too.
-    let g = guarantee_args(unique_hash(), 1_000 * BRL, 1_000 * BRL);
-    f.register(g.clone()).unwrap();
-    let c = Claim::on(&g, 500 * BRL).leg(LEG_EXIT);
-    f.file_claim(c).unwrap();
-    f.pay_claim(c).unwrap();
-    assert_mutav_err(
-        f.close_guarantee_reason(g.id, CLOSE_VOID),
-        MutavError::GuaranteeHasPayments,
-    );
-}
+// close_guarantee's reasons and status matrix live in `lifecycle.rs`.
 
 #[test]
 fn registration_events_carry_the_totals() {

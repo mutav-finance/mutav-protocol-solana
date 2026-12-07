@@ -129,8 +129,7 @@ fn file_claim_and_close_keep_the_stress_term_in_the_cache() {
     f.fund_reserve(30_000 * BRL);
     f.set_config(vec![CoverageRatioBps(1_000), StressBuffer(19_000 * BRL)])
         .unwrap();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     assert_eq!(f.state().coverage_required, 19_000 * BRL);
     // 4,000 filed + min(19,000, 26,000 unprovisioned).
     let c = Claim::on(&g, 4_000 * BRL);
@@ -139,7 +138,7 @@ fn file_claim_and_close_keep_the_stress_term_in_the_cache() {
     // Paid: 26,000 of cover left, nothing filed: the buffer alone.
     f.pay_claim(c).unwrap();
     assert_eq!(f.state().coverage_required, 19_000 * BRL);
-    f.close_guarantee(g.id).unwrap();
+    f.end_and_release(g.k, g.seq()).unwrap();
     assert_eq!(
         f.state().coverage_required,
         0,
@@ -152,8 +151,7 @@ fn a_claim_is_paid_when_the_stress_buffer_leaves_the_reserve_under_covered() {
     let mut f = Fixture::new();
     f.fund_reserve(20_000 * BRL);
     f.set_config(vec![CoverageRatioBps(1_000)]).unwrap();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     let c = Claim::on(&g, 5_000 * BRL);
     f.file_claim(c).unwrap();
     f.set_config(vec![StressBuffer(25_000 * BRL)]).unwrap();
@@ -254,10 +252,9 @@ fn the_first_deposit_seeds_the_guard_and_the_last_redemption_clears_it() {
 }
 
 /// Holders of 90,000 at NAV 1.0, a 30,000 guarantee and the guard at 1%.
-fn guarded_book() -> (Fixture, Allowlist, Vec<Investor>, LegacyGuaranteeArgs) {
+fn guarded_book() -> (Fixture, Allowlist, Vec<Investor>, GuaranteeArgs) {
     let (mut f, list, inv) = holders(3, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     assert_eq!(f.config().caps.max_nav_move_bps, 100);
     (f, list, inv, g)
 }
@@ -427,8 +424,7 @@ fn a_head_worth_zero_is_not_filled_and_the_admin_cancels_it() {
     r.expect("1 unit at NAV 1.0");
     let (r, next) = f.request_redeem(b, &list, 1_000 * BRL);
     r.unwrap();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     f.file_claim(Claim::on(&g, 10_000 * BRL)).unwrap();
     let (so, na) = (f.state().shares_outstanding, coverage(&f).net_assets);
     assert_eq!(assets_for(1, so, na).unwrap(), 0, "worth 0 at fill time");
@@ -480,8 +476,7 @@ fn a_full_exit_worth_nothing_at_request_is_refused() {
     f.set_config(vec![MaxNavMoveBps(10_000)]).unwrap();
     let (a, b) = (&inv[0], &inv[1]);
     send_shares(&mut f, a, &b.shares, 30_000 * BRL - 1);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     f.file_claim(Claim::on(&g, 10_000 * BRL)).unwrap();
     assert_mutav_err(f.request_redeem(a, &list, 1).0, MutavError::RequestTooSmall);
 }

@@ -760,9 +760,8 @@ fn cover_adjustment_uses_the_protocol_ceiling_below_the_reserve_cap() {
     );
     assert_eq!(f.config().caps.max_cover_adjust_bps, 450);
 
-    let g = guarantee_args(unique_hash(), 1_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
-    let (k, sq) = bridged(&g.id);
+    let g = f.registered(guarantee_args(unique_hash(), 1_000 * BRL, 0));
+    let (k, sq) = (g.k, g.seq());
     let adjust = |f: &mut Fixture, default_cover| {
         f.adjust_cover(AdjustCoverArgs {
             agency_key: k,

@@ -4350,11 +4350,22 @@
     },
     {
       "args": {
-        "id": "c32ec64948451a9b5cf9ff735f99b4b5fdfe565a09a95494c54afff651d4bd1a",
+        "agencyKey": "86f8f855394daa60ba690feac96f9759",
+        "agencySeq": 7,
         "reason": 2
       },
-      "data": "d733368a2bf14fe7c32ec64948451a9b5cf9ff735f99b4b5fdfe565a09a95494c54afff651d4bd1a02",
+      "data": "d733368a2bf14fe786f8f855394daa60ba690feac96f97590700000002",
       "name": "closeGuarantee"
+    },
+    {
+      "args": {
+        "agencyKey": "86f8f855394daa60ba690feac96f9759",
+        "agencySeq": 7,
+        "reason": 1,
+        "ts": 1700000000
+      },
+      "data": "c9cfce4a486b5a0b86f8f855394daa60ba690feac96f9759070000000100f15365",
+      "name": "recordLiabilityEnd"
     },
     {
       "args": {

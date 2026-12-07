@@ -33,7 +33,7 @@ struct Book {
     list: Allowlist,
     a: Investor,
     b: Investor,
-    g: LegacyGuaranteeArgs,
+    g: GuaranteeArgs,
     redeem: u64,
 }
 
@@ -44,8 +44,7 @@ fn book() -> Book {
     let b = f.investor(40_000 * BRL);
     let list = f.allowlist(&[a.pubkey(), b.pubkey()]);
     f.deposit(&a, &list, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 20_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 20_000 * BRL, 0));
     let (r, redeem) = f.request_redeem(&a, &list, 2_000 * BRL);
     r.unwrap();
     Book {
@@ -132,8 +131,7 @@ fn below_one_a_claim_payment_tips_into_under_coverage_and_is_not_refused() {
     let mut f = Fixture::new();
     set_coverage_ratio(&mut f, MIN_COVERAGE_RATIO_BPS);
     f.fund_reserve(10_000 * BRL);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     for _ in 0..2 {
         f.register(guarantee_args(unique_hash(), 30_000 * BRL, 0))
             .unwrap();
@@ -258,7 +256,7 @@ fn refresh_publishes_the_math_modules_values() {
 /// The `book()` reserve (30,000 at NAV 1.0), refreshed once (the guard's
 /// baseline), with a 5,000 guarantee to file claims on and a pending deposit
 /// and redemption.
-fn guarded() -> (Fixture, LegacyGuaranteeArgs, u64, u64) {
+fn guarded() -> (Fixture, GuaranteeArgs, u64, u64) {
     let Book {
         mut f,
         list,
@@ -266,8 +264,7 @@ fn guarded() -> (Fixture, LegacyGuaranteeArgs, u64, u64) {
         redeem,
         ..
     } = book();
-    let g = guarantee_args(unique_hash(), 5_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 5_000 * BRL, 0));
     let (r, d) = f.request_deposit(&b, &list, 1_000 * BRL);
     r.unwrap();
     // Baseline: the first refresh has no earlier NAV to compare with.
@@ -371,7 +368,7 @@ fn with_no_shares_outstanding_the_guard_does_not_apply() {
 // ---------------------------------------------------------------------------
 
 /// `guarded()` with a provision beyond the bound filed and refreshed: halted.
-fn halted() -> (Fixture, LegacyGuaranteeArgs, u64, u64) {
+fn halted() -> (Fixture, GuaranteeArgs, u64, u64) {
     let (mut f, g, d, redeem) = guarded();
     f.file_claim(Claim::on(&g, 300 * BRL + 1)).unwrap();
     f.refresh().unwrap();

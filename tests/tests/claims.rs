@@ -284,8 +284,8 @@ fn file_claim_takes_only_the_categories_of_the_leg() {
 #[test]
 fn damage_and_recovery_need_the_asset_returned() {
     // `RULE_REQUIRES_RETURN` (categories 3 and 6): refused until the record
-    // carries `RETURNED` (written by `record_liability_end`, step 2.7;
-    // injected here).
+    // carries `RETURNED` (written by `record_liability_end`, see
+    // `lifecycle.rs`; injected here).
     let (mut f, k) = book(30_000 * BRL, 10_000 * BRL, 10_000 * BRL);
     for cat in [CAT_DAMAGE, CAT_RECOVERY_COSTS] {
         assert_mutav_err(
