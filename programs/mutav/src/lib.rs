@@ -182,12 +182,16 @@ pub mod mutav {
     /// revision. Moves no funds; never paused, never coverage-gated. Admin.
     pub fn approve_claim(
         ctx: Context<ApproveClaim>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
         notice_ref_hash: [u8; 32],
         amount: u64,
         expected_revision: u16,
     ) -> Result<()> {
         instructions::admin::approve_claim::handle_approve_claim(
             ctx,
+            agency_key,
+            agency_seq,
             notice_ref_hash,
             amount,
             expected_revision,
@@ -276,15 +280,10 @@ pub mod mutav {
         )
     }
 
-    /// File an approved claim: books the provision, so NAV reflects it at
-    /// once. Never paused, never coverage-gated. Operator.
-    pub fn file_claim(
-        ctx: Context<FileClaim>,
-        leg: u8,
-        amount: u64,
-        notice_ref_hash: [u8; 32],
-    ) -> Result<()> {
-        instructions::operator::file_claim::handle_file_claim(ctx, leg, amount, notice_ref_hash)
+    /// File a claim on one leg of a guarantee: books the provision, so NAV
+    /// reflects it at once. Never paused, never coverage-gated. Operator.
+    pub fn file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result<()> {
+        instructions::operator::file_claim::handle_file_claim(ctx, args)
     }
 
     /// Pay a filed claim's provision, exactly (`expected_amount`), to the
@@ -292,22 +291,52 @@ pub mod mutav {
     /// coverage-gated, no mode check. Operator.
     pub fn pay_claim(
         ctx: Context<PayClaim>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
         notice_ref_hash: [u8; 32],
         expected_amount: u64,
     ) -> Result<()> {
-        instructions::operator::pay_claim::handle_pay_claim(ctx, notice_ref_hash, expected_amount)
+        instructions::operator::pay_claim::handle_pay_claim(
+            ctx,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+            expected_amount,
+        )
     }
 
-    /// Record the PIX settlement of a paid claim on its filing. Operator.
+    /// Commit the settlement of a paid claim on its filing. Operator.
     pub fn settle_payout(
         ctx: Context<SettlePayout>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
         notice_ref_hash: [u8; 32],
-        pix_e2e_hash: [u8; 32],
+        settlement_hash: [u8; 32],
     ) -> Result<()> {
         instructions::operator::settle_payout::handle_settle_payout(
             ctx,
+            agency_key,
+            agency_seq,
             notice_ref_hash,
-            pix_e2e_hash,
+            settlement_hash,
+        )
+    }
+
+    /// Record a settlement made after its filing was closed. Event only.
+    /// Operator.
+    pub fn record_late_settlement(
+        ctx: Context<RecordLateSettlement>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        notice_ref_hash: [u8; 32],
+        settlement_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::operator::record_late_settlement::handle_record_late_settlement(
+            ctx,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+            settlement_hash,
         )
     }
 

@@ -28,9 +28,7 @@ use std::path::PathBuf;
 
 use anchor_lang::{prelude::Pubkey, AnchorDeserialize, AnchorSerialize, Discriminator};
 use legacy_v1::*;
-use mutav::state::{
-    Caps, ClaimFiling, Leg, LegRules, LegacyGuarantee as Guarantee, RedeemRequest, VaultState,
-};
+use mutav::state::{Caps, Leg, LegRules, LegacyGuarantee as Guarantee, RedeemRequest, VaultState};
 
 // ---------------------------------------------------------------------------
 // Machinery
@@ -274,11 +272,6 @@ fn legacy_padding_holds_every_planned_carve() {
     );
     assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
     assert!(padding_of(GUARANTEE_V1) - 72 >= 32 + 32 + 8 + 8 + 8);
-    // Less the `revision` carve (ADR 0021 decision 8).
-    assert_eq!(
-        zeroed::<ClaimFiling>()._reserved.len(),
-        padding_of(CLAIM_FILING_V1) - 2
-    );
     assert_eq!(
         zeroed::<RedeemRequest>()._reserved.len(),
         padding_of(REDEEM_REQUEST_V1)

@@ -39,7 +39,7 @@ fn frozen_reserve_fails_pay_claim_cleanly_and_retry_succeeds_after_thaw() {
     assert_eq!(f.raw(&f.pdas.state), state);
     assert_eq!(f.raw(&guarantee_pda(&f.pdas.config, &g.id)), guarantee);
     assert_eq!(f.claim_filing(&c).status, mutav::constants::CLAIM_FILED);
-    assert_eq!(f.claim_filing(&c).paid_at, 0, "no payment recorded");
+    assert_eq!(f.record(&c.k, c.s).legs[0].paid, 0, "no payment recorded");
 
     set_frozen(&mut f, &reserve, false);
     f.pay_claim(c).expect("retry after thaw");

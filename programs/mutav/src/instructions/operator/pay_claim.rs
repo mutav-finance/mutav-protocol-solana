@@ -9,6 +9,10 @@
 //! (ADR 0032). MUTAV may still pay such a claim bank-first while the
 //! approval waits for the admin time lock; the reserve then reimburses
 //! `payments_account` (ADR 0021).
+//!
+//! AgencyBook writer 4 (plan §4): the book's totals fall with `state`'s, but
+//! **saturating**, with an `AgencyBookDrift` event per clamped field (ADR 0036
+//! F-T2-3 option (a)), so the book never refuses a claim payment.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
@@ -18,13 +22,14 @@ use crate::{
     constants::*,
     coverage::coverage_required_saturating,
     errors::MutavError,
-    events::ClaimPaid,
-    state::{ClaimFiling, LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig, VaultState},
+    events::{AgencyBookDrift, ClaimPaid},
+    instructions::operator::guarantee_state,
+    state::{AgencyBook, ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
 #[derive(Accounts)]
-#[instruction(notice_ref_hash: [u8; 32])]
+#[instruction(agency_key: [u8; 16], agency_seq: u32, notice_ref_hash: [u8; 32])]
 pub struct PayClaim<'info> {
     pub operator: Signer<'info>,
 
@@ -52,20 +57,43 @@ pub struct PayClaim<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// Only constraints that hold by construction (seeds, key, version):
+    /// the book never refuses a claim payment (plan R3).
     #[account(
         mut,
-        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
+
+    #[account(
+        mut,
+        seeds = [
+            GUARANTEE_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+        ],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
 
-    /// CHECK: the `ClaimFiling` at `["claim", guarantee, notice_ref_hash]`.
-    /// Decoded in the handler, so a missing filing fails with
-    /// `ClaimNotFiled` (spec §5.4 rule 1) rather than a framework error.
+    /// CHECK: the `ClaimFiling` at `["filing", reserve_config, agency_key,
+    /// agency_seq, notice_ref_hash]`. Decoded in the handler, so a missing
+    /// filing fails with `ClaimNotFiled` (spec §5.4 rule 1) rather than a
+    /// framework error.
     #[account(
         mut,
-        seeds = [CLAIM_SEED, guarantee.key().as_ref(), notice_ref_hash.as_ref()],
+        seeds = [
+            FILING_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+            notice_ref_hash.as_ref(),
+        ],
         bump,
     )]
     pub claim_filing: UncheckedAccount<'info>,
@@ -94,6 +122,8 @@ pub struct PayClaim<'info> {
 
 pub fn handle_pay_claim(
     ctx: Context<PayClaim>,
+    agency_key: [u8; 16],
+    agency_seq: u32,
     notice_ref_hash: [u8; 32],
     expected_amount: u64,
 ) -> Result<()> {
@@ -124,9 +154,13 @@ pub fn handle_pay_claim(
     // meets it; checked throughout: an underflow means invariant 2 is already
     // broken, and must surface.
     let g = &ctx.accounts.guarantee;
-    let (cover, paid, leg_provision) = g.leg(leg)?;
-    let remaining = cover.checked_sub(paid).ok_or(MutavError::MathOverflow)?;
-    let others = leg_provision
+    let l = g.leg(leg)?;
+    let remaining = l
+        .cover
+        .checked_sub(l.paid)
+        .ok_or(MutavError::MathOverflow)?;
+    let others = l
+        .provision
         .checked_sub(filing.provision)
         .ok_or(MutavError::MathOverflow)?;
     let bound = remaining
@@ -148,11 +182,10 @@ pub fn handle_pay_claim(
     // any amount, so a raised cover is never claimed in the finalize's own
     // transaction without the protocol admin. An approval, not a coverage
     // check: rule 8 stands. `cover_adjusted_at` cannot move while a filing is
-    // open (finalize needs `open_claims == 0`).
+    // open (finalize needs `open_claims == 0`). In u64: no overflow.
     if g.cover_adjusted_at != 0
-        && filing.filed_at
-            < g.cover_adjusted_at
-                .saturating_add(COVER_ADJUST_CLAIM_COOLDOWN_SECS)
+        && u64::from(filing.filed_at)
+            < u64::from(g.cover_adjusted_at) + COVER_ADJUST_CLAIM_COOLDOWN_SECS as u64
     {
         require!(
             filing.approved_amount == amount,
@@ -197,23 +230,27 @@ pub fn handle_pay_claim(
     // Effects, in place.
     let released = filing.provision;
     let g = &mut ctx.accounts.guarantee;
-    let (leg_paid, leg_prov) = g.leg_mut(leg)?;
-    *leg_paid = leg_paid
-        .checked_add(amount)
-        .ok_or(MutavError::MathOverflow)?;
-    *leg_prov = leg_prov
+    let l = g.leg_mut(leg)?;
+    l.paid = l.paid.checked_add(amount).ok_or(MutavError::MathOverflow)?;
+    l.provision = l
+        .provision
         .checked_sub(released)
         .ok_or(MutavError::MathOverflow)?;
     g.open_claims = g
         .open_claims
         .checked_sub(1)
         .ok_or(MutavError::MathOverflow)?;
+    // Every leg paid in full: nothing is left to claim (ADR 0012). No sum,
+    // so no error path: `paid ≤ cover` per leg (invariant 2).
+    if g.legs.iter().all(|l| l.paid >= l.cover) {
+        g.status = GUARANTEE_EXHAUSTED;
+    }
     // The payment, recorded on the filing in place (R6): the padding is
     // re-written from the decoded value. A paid filing is never paid again.
     filing.status = CLAIM_PAID;
-    filing.paid_amount = amount;
-    filing.paid_at = now;
-    filing.payments_account = ctx.accounts.payments_account.key();
+    if filing.approved_amount == amount {
+        filing.flags |= PAYOUT_ADMIN_PATH;
+    }
     filing.try_serialize(&mut &mut filing_info.try_borrow_mut_data()?[..])?;
 
     state.provisions = state
@@ -239,6 +276,19 @@ pub fn handle_pay_claim(
         .claims_paid_total
         .checked_add(amount)
         .ok_or(MutavError::MathOverflow)?;
+    state.mutation_seq = state
+        .mutation_seq
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
+
+    // The book: saturating, never an error (ADR 0036 F-T2-3 option (a)). A
+    // clamp means the book had drifted below `state`; it is reported, not
+    // enforced.
+    let book = &mut ctx.accounts.book;
+    let cover_before = book.remaining_cover_sum;
+    let provisions_before = book.provisions_sum;
+    book.remaining_cover_sum = cover_before.saturating_sub(amount);
+    book.provisions_sum = provisions_before.saturating_sub(released);
 
     let window_paid = u64::try_from(state.claim_window_paid()).unwrap_or(u64::MAX);
     let (provisions_after, coverage_required_after, brs_balance_after, claims_paid_total) = (
@@ -247,13 +297,15 @@ pub fn handle_pay_claim(
         state.brs_balance,
         state.claims_paid_total,
     );
+    let mutation_seq = state.mutation_seq;
     let payments_account = ctx.accounts.payments_account.key();
     emit_event!(
         ctx,
         ClaimPaid {
-            config: config_key,
+            reserve: config_key,
             ts: now,
-            guarantee_id: ctx.accounts.guarantee.id,
+            agency_key,
+            agency_seq,
             leg,
             amount,
             notice_ref_hash,
@@ -264,6 +316,35 @@ pub fn handle_pay_claim(
             brs_balance_after,
             claims_paid_total,
         }
+    );
+    for (field, book_before, delta) in [
+        (BOOK_DRIFT_COVER, cover_before, amount),
+        (BOOK_DRIFT_PROVISIONS, provisions_before, released),
+    ] {
+        if book_before < delta {
+            emit_event!(
+                ctx,
+                AgencyBookDrift {
+                    reserve: config_key,
+                    agency_key,
+                    agency_seq,
+                    field,
+                    book_before,
+                    delta,
+                    mutation_seq,
+                }
+            );
+        }
+    }
+    emit_event!(
+        ctx,
+        guarantee_state(
+            config_key,
+            agency_key,
+            agency_seq,
+            &ctx.accounts.guarantee,
+            mutation_seq,
+        )?
     );
     Ok(())
 }

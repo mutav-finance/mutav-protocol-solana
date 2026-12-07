@@ -5,18 +5,17 @@
 //! to `state::` as it ports the instructions that read it, and deletes the
 //! pilot struct it replaces (`ProtocolConfig`, `ReserveConfig` and
 //! `VaultState` moved in step 2.1, `Product` in step 2.3, `AgencyBook`,
-//! `Guarantee` and `PendingAdjustment` in step 2.4). Until then
+//! `Guarantee` and `PendingAdjustment` in step 2.4, `ClaimFiling` in step
+//! 2.5). Until then
 //! nothing creates or reads the ones still here.
 //!
 //! Every account starts with `version`, `bump`, ends with `_reserved` (except
 //! the transient `PendingAdjustment`, R9), uses fixed-size types only (R2) and
 //! has its size pinned against `constants` (R7).
 
-pub mod claim;
 pub mod income;
 pub mod request;
 
-pub use claim::*;
 pub use income::*;
 pub use request::*;
 
@@ -50,8 +49,8 @@ mod tests {
     use super::*;
     use crate::constants::*;
     use crate::state::{
-        AgencyBook, Guarantee, PendingAdjustment, Product, ProtocolConfig, ReserveConfig,
-        VaultState,
+        AgencyBook, ClaimFiling, Guarantee, PendingAdjustment, Product, ProtocolConfig,
+        ReserveConfig, VaultState,
     };
 
     account_basics!(

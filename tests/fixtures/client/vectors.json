@@ -4394,27 +4394,39 @@
     },
     {
       "args": {
-        "amount": "3500000000",
-        "leg": 1,
-        "noticeRefHash": "a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae"
+        "args": {
+          "accruedUntilTs": 1767225600,
+          "agencyKey": "86f8f855394daa60ba690feac96f9759",
+          "agencySeq": 7,
+          "amount": "3500000000",
+          "category": 1,
+          "debtCalcHash": "4099832a23658d5aa7243b4b7b2e461f2dd2d5d3cf2486fe0445d53d0687795b",
+          "leg": 1,
+          "noticeRefHash": "a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae",
+          "requestCompleteTs": 1768435200
+        }
       },
-      "data": "bbfe280d92dfe6610100c39dd000000000a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae",
+      "data": "bbfe280d92dfe66186f8f855394daa60ba690feac96f975907000000010100c39dd000000000a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae00b95569002e68694099832a23658d5aa7243b4b7b2e461f2dd2d5d3cf2486fe0445d53d0687795b",
       "name": "fileClaim"
     },
     {
       "args": {
         "expectedAmount": "18446744073709551615",
-        "noticeRefHash": "a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae"
+        "noticeRefHash": "a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae",
+        "agencyKey": "86f8f855394daa60ba690feac96f9759",
+        "agencySeq": 7
       },
-      "data": "497fb06e4308ddaaa95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55daeffffffffffffffff",
+      "data": "497fb06e4308ddaa86f8f855394daa60ba690feac96f975907000000a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55daeffffffffffffffff",
       "name": "payClaim"
     },
     {
       "args": {
         "noticeRefHash": "a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae",
-        "pixE2eHash": "4099832a23658d5aa7243b4b7b2e461f2dd2d5d3cf2486fe0445d53d0687795b"
+        "agencyKey": "86f8f855394daa60ba690feac96f9759",
+        "agencySeq": 7,
+        "settlementHash": "4099832a23658d5aa7243b4b7b2e461f2dd2d5d3cf2486fe0445d53d0687795b"
       },
-      "data": "f58d1d51d149b49ba95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae4099832a23658d5aa7243b4b7b2e461f2dd2d5d3cf2486fe0445d53d0687795b",
+      "data": "f58d1d51d149b49b86f8f855394daa60ba690feac96f975907000000a95b0c47f0524784efb870fe7070d9965b309f63a57cdb79270e0171c1d55dae4099832a23658d5aa7243b4b7b2e461f2dd2d5d3cf2486fe0445d53d0687795b",
       "name": "settlePayout"
     },
     {
@@ -5972,7 +5984,7 @@
   ],
   "pdas": {
     "expected": {
-      "claimFiling": "Fg8ASEGwJxbaG3DoKiccD5wm16FSPurd4KpiUtAZv5LN",
+      "claimFiling": "4pE7rGvrdf4dWkKwNNAowHdzBPfycwiskDncHch7vrCn",
       "claims": "3twJJNCRnCrsb1YQHs4XrNeAz53mxpwGBUixoyf28X4k",
       "config": "6GKyBERSo5DnybkxkpJeQQvGANmzFDL9T4tzgPmqLfPv",
       "depositRequest": "DQk6eLQe6Wrvp8rvARAaoGB5YxRXXDCoHd8yx4sHdb7Q",
@@ -5999,7 +6011,9 @@
       "owner": "HQhHVyHkdMbimPeP7FsMoZJT2bXHYvc6v8nQmHWA23Cm",
       "reserveIndex": 0,
       "reserveMint": "6L7bzNnvTXvoLcnVQUWs6kb4FuXfGxNmMjti3Kv2DrXF",
-      "seq": "42"
+      "seq": "42",
+      "agencyKey": "9da639b996b888d02f697cf7eabd205b",
+      "agencySeq": 7
     },
     "programAddress": "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9"
   },

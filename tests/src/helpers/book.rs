@@ -29,8 +29,8 @@ fn pda(seeds: &[&[u8]]) -> Pubkey {
 }
 
 /// `LegacyGuarantee`: `["guarantee", config, id]`. The bridge record the
-/// claim, adjustment and close instructions still read until steps 2.5 to
-/// 2.7 port them.
+/// adjustment and close instructions still read until steps 2.6 and 2.7
+/// port them.
 pub fn guarantee_pda(config: &Pubkey, id: &[u8; 32]) -> Pubkey {
     pda(&[GUARANTEE_SEED, config.as_ref(), id])
 }
@@ -55,30 +55,73 @@ pub fn fee_receipt_pda(config: &Pubkey, invoice_ref_hash: &[u8; 32]) -> Pubkey {
     pda(&[FEE_SEED, config.as_ref(), invoice_ref_hash])
 }
 
-/// `ClaimFiling`: `["claim", guarantee, notice_ref_hash]`.
-pub fn claim_pda(guarantee: &Pubkey, notice_ref_hash: &[u8; 32]) -> Pubkey {
-    pda(&[CLAIM_SEED, guarantee.as_ref(), notice_ref_hash])
+/// `ClaimFiling`: `["filing", reserve_config, agency_key, agency_seq LE,
+/// notice_ref_hash]`.
+pub fn filing_pda(config: &Pubkey, k: &[u8; 16], s: u32, notice_ref_hash: &[u8; 32]) -> Pubkey {
+    pda(&[
+        FILING_SEED,
+        config.as_ref(),
+        k,
+        &s.to_le_bytes(),
+        notice_ref_hash,
+    ])
 }
 
-/// One claim: the guarantee (id and agency), leg, amount and notice.
+/// The bridge: a pilot-shaped guarantee's id → its layout record `(k, s)`,
+/// written by `Fixture::register`. Ids are unique per process
+/// (`unique_hash`), so one map serves every test thread. Deleted with
+/// `LegacyGuarantee` (steps 2.6, 2.7).
+static BRIDGE: std::sync::Mutex<std::collections::BTreeMap<[u8; 32], ([u8; 16], u32)>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// The layout record `(k, s)` a pilot-shaped guarantee was registered as.
+pub fn bridged(id: &[u8; 32]) -> ([u8; 16], u32) {
+    *BRIDGE
+        .lock()
+        .unwrap()
+        .get(id)
+        .expect("guarantee registered through Fixture::register")
+}
+
+/// One claim: the guarantee record `(k, s)`, leg, category, amount, notice
+/// and the event-only fields. `id` is the bridge guarantee's id (zero for a
+/// claim made on a layout record directly).
 #[derive(Clone, Copy, Debug)]
 pub struct Claim {
     pub id: [u8; 32],
-    pub agency_id: [u8; 32],
+    pub k: [u8; 16],
+    pub s: u32,
     pub leg: u8,
+    pub category: u8,
     pub amount: u64,
     pub notice: [u8; 32],
+    pub accrued_until_ts: u32,
+    pub debt_calc_hash: [u8; 32],
 }
 
 impl Claim {
-    /// A default-leg claim on `g` with a fresh notice.
-    pub fn on(g: &LegacyGuaranteeArgs, amount: u64) -> Self {
+    /// A default-leg, unpaid-obligation claim on the record `(k, s)` with a
+    /// fresh notice.
+    pub fn at(k: [u8; 16], s: u32, amount: u64) -> Self {
         Self {
-            id: g.id,
-            agency_id: g.agency_id,
+            id: [0; 32],
+            k,
+            s,
             leg: LEG_DEFAULT,
+            category: CAT_UNPAID_OBLIGATION,
             amount,
             notice: unique_hash(),
+            accrued_until_ts: 1,
+            debt_calc_hash: [0x5d; 32],
+        }
+    }
+
+    /// A default-leg claim on the bridge guarantee `g`.
+    pub fn on(g: &LegacyGuaranteeArgs, amount: u64) -> Self {
+        let (k, s) = bridged(&g.id);
+        Self {
+            id: g.id,
+            ..Self::at(k, s, amount)
         }
     }
 
@@ -87,9 +130,33 @@ impl Claim {
         self
     }
 
+    pub fn category(mut self, category: u8) -> Self {
+        self.category = category;
+        self
+    }
+
     pub fn amount(mut self, amount: u64) -> Self {
         self.amount = amount;
         self
+    }
+
+    pub fn accrued_until(mut self, ts: u32) -> Self {
+        self.accrued_until_ts = ts;
+        self
+    }
+
+    pub fn args(&self) -> mutav::FileClaimArgs {
+        mutav::FileClaimArgs {
+            agency_key: self.k,
+            agency_seq: self.s,
+            leg: self.leg,
+            category: self.category,
+            amount: self.amount,
+            notice_ref_hash: self.notice,
+            accrued_until_ts: self.accrued_until_ts,
+            request_complete_ts: self.accrued_until_ts,
+            debt_calc_hash: self.debt_calc_hash,
+        }
     }
 }
 
@@ -108,8 +175,9 @@ pub struct FeeAccounts {
 /// agency), for the test files not yet ported to the layout record.
 /// `Fixture::register` registers it for real (layout `register_guarantee`,
 /// product 1 v1, `agency_key(agency_id)`) and mirrors it into a
-/// `LegacyGuarantee` for the instructions steps 2.5 to 2.7 port. Deleted
-/// with `LegacyGuarantee`.
+/// `LegacyGuarantee` for the instructions steps 2.6 and 2.7 port; claims on
+/// it (`Claim::on`) run on the layout record and `sync_legacy` /
+/// `sync_record` keep the two in step. Deleted with `LegacyGuarantee`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyGuaranteeArgs {
     pub id: [u8; 32],
@@ -384,6 +452,40 @@ impl Fixture {
         Guarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
     }
 
+    /// Serializes `g` over the layout record `(k, s)` (discriminator
+    /// included).
+    pub fn write_record(&mut self, k: &[u8; 16], s: u32, g: &Guarantee) {
+        use anchor_lang::Discriminator;
+        let mut data = Guarantee::DISCRIMINATOR.to_vec();
+        anchor_lang::AnchorSerialize::serialize(g, &mut data).unwrap();
+        self.write_raw(&record_pda(&self.pdas.config, k, s), &data);
+    }
+
+    /// Asserts the plan §4 invariant over `keys`, every book of the reserve:
+    /// the books sum to `state`.
+    pub fn assert_book_invariant(&self, keys: &[[u8; 16]], step: usize) {
+        let books: Vec<_> = keys.iter().map(|k| self.book(k)).collect();
+        let s = self.state();
+        let sum = |g: fn(&AgencyBook) -> u64| books.iter().map(g).sum::<u64>();
+        assert_eq!(
+            sum(|b| b.remaining_cover_sum),
+            s.remaining_cover_total,
+            "step {step}"
+        );
+        assert_eq!(sum(|b| b.provisions_sum), s.provisions, "step {step}");
+        assert_eq!(
+            sum(|b| b.next_agency_seq.into()),
+            s.guarantees_created,
+            "step {step}"
+        );
+        assert_eq!(
+            sum(|b| b.guarantee_count.into()),
+            u64::from(s.active_guarantees),
+            "step {step}"
+        );
+        assert_eq!(books.len() as u32, s.books_opened, "step {step}");
+    }
+
     /// Serializes `b` over its book (discriminator included).
     pub fn write_book(&mut self, b: &AgencyBook) {
         use anchor_lang::Discriminator;
@@ -540,7 +642,11 @@ impl Fixture {
     pub fn finalize_cover_adjustment(&mut self, id: [u8; 32]) -> TransactionResult {
         let payer = self.payer.insecure_clone();
         let ix = self.finalize_cover_adjustment_ix(id);
-        self.send(ix, &payer)
+        let res = self.send(ix, &payer);
+        if res.is_ok() {
+            self.sync_record(&id);
+        }
+        res
     }
 
     pub fn cancel_cover_adjustment_ix(&self, signer: &Pubkey, id: [u8; 32]) -> Instruction {
@@ -567,15 +673,24 @@ impl Fixture {
     }
 
     /// `register_guarantee` signed by the operator, plus the legacy mirror
-    /// on success.
+    /// and the bridge entry on success.
     pub fn register(&mut self, args: LegacyGuaranteeArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
         let ix = self.register_guarantee_ix(&op.pubkey(), args.clone());
         let res = self.send(ix, &op);
         if res.is_ok() {
-            self.mirror_legacy(&args);
+            self.bridge(&args);
         }
         res
+    }
+
+    /// Records the bridge entry of `args`, registered at its book's last
+    /// seq, and writes its legacy mirror.
+    pub fn bridge(&mut self, args: &LegacyGuaranteeArgs) {
+        let k = agency_key(&args.agency_id);
+        let s = self.book(&k).next_agency_seq - 1;
+        BRIDGE.lock().unwrap().insert(args.id, (k, s));
+        self.mirror_legacy(args);
     }
 
     /// `close_guarantee(id, CLOSE_RELEASED)` signed by the operator.
@@ -587,7 +702,11 @@ impl Fixture {
     pub fn close_guarantee_reason(&mut self, id: [u8; 32], reason: u8) -> TransactionResult {
         let op = self.operator.insecure_clone();
         let ix = self.close_guarantee_reason_ix(&op.pubkey(), id, reason);
-        self.send(ix, &op)
+        let res = self.send(ix, &op);
+        if res.is_ok() {
+            self.sync_record(&id);
+        }
+        res
     }
 
     /// Funds the reserve with exactly the cover and registers a guarantee
@@ -642,6 +761,7 @@ impl Fixture {
             g.pending_at = now;
         }
         self.write_guarantee(&g);
+        self.sync_record(id);
         let mut s = self.state();
         s.remaining_cover_total += delta;
         self.write_state(&s);
@@ -664,23 +784,23 @@ impl Fixture {
 
     pub fn file_claim_ix(&self, signer: &Pubkey, c: Claim) -> Instruction {
         let config = self.pdas.config;
-        let guarantee = guarantee_pda(&config, &c.id);
+        let g = self.record_or_none(&c);
         Instruction::new_with_bytes(
             mutav::ID,
-            &mutav::instruction::FileClaim {
-                leg: c.leg,
-                amount: c.amount,
-                notice_ref_hash: c.notice,
-            }
-            .data(),
+            &mutav::instruction::FileClaim { args: c.args() }.data(),
             mutav::accounts::FileClaim {
                 operator: *signer,
+                payer: self.payer.pubkey(),
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
-                guarantee,
-                claim_filing: claim_pda(&guarantee, &c.notice),
-                payer: self.payer.pubkey(),
+                book: book_pda(&config, &c.k),
+                guarantee: record_pda(&config, &c.k, c.s),
+                product: super::product_pda(
+                    g.as_ref().map_or(1, |g| g.product_id),
+                    g.as_ref().map_or(1, |g| g.product_version),
+                ),
+                claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
                 system_program: anchor_lang::solana_program::system_program::ID,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
@@ -689,14 +809,22 @@ impl Fixture {
         )
     }
 
+    fn record_or_none(&self, c: &Claim) -> Option<Guarantee> {
+        let acc = self
+            .svm
+            .get_account(&record_pda(&self.pdas.config, &c.k, c.s))?;
+        Guarantee::try_deserialize(&mut acc.data.as_slice()).ok()
+    }
+
     /// `pay_claim` of `c.notice` with `expected_amount = c.amount`, to
     /// `payments` (normally `config.payments_account`).
     pub fn pay_claim_ix(&self, signer: &Pubkey, c: Claim, payments: &Pubkey) -> Instruction {
         let config = self.pdas.config;
-        let guarantee = guarantee_pda(&config, &c.id);
         Instruction::new_with_bytes(
             mutav::ID,
             &mutav::instruction::PayClaim {
+                agency_key: c.k,
+                agency_seq: c.s,
                 notice_ref_hash: c.notice,
                 expected_amount: c.amount,
             }
@@ -706,8 +834,9 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
-                guarantee,
-                claim_filing: claim_pda(&guarantee, &c.notice),
+                book: book_pda(&config, &c.k),
+                guarantee: record_pda(&config, &c.k, c.s),
+                claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
                 reserve: self.pdas.reserve,
                 payments_account: *payments,
                 vault_authority: self.pdas.authority,
@@ -724,22 +853,48 @@ impl Fixture {
         &self,
         signer: &Pubkey,
         c: Claim,
-        pix_e2e_hash: [u8; 32],
+        settlement_hash: [u8; 32],
     ) -> Instruction {
         let config = self.pdas.config;
-        let guarantee = guarantee_pda(&config, &c.id);
         Instruction::new_with_bytes(
             mutav::ID,
             &mutav::instruction::SettlePayout {
+                agency_key: c.k,
+                agency_seq: c.s,
                 notice_ref_hash: c.notice,
-                pix_e2e_hash,
+                settlement_hash,
             }
             .data(),
             mutav::accounts::SettlePayout {
                 operator: *signer,
                 reserve_config: config,
-                guarantee,
-                claim_filing: claim_pda(&guarantee, &c.notice),
+                guarantee: record_pda(&config, &c.k, c.s),
+                claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn record_late_settlement_ix(
+        &self,
+        signer: &Pubkey,
+        c: Claim,
+        settlement_hash: [u8; 32],
+    ) -> Instruction {
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::RecordLateSettlement {
+                agency_key: c.k,
+                agency_seq: c.s,
+                notice_ref_hash: c.notice,
+                settlement_hash,
+            }
+            .data(),
+            mutav::accounts::RecordLateSettlement {
+                operator: *signer,
+                reserve_config: self.pdas.config,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -761,10 +916,11 @@ impl Fixture {
         expected_revision: u16,
     ) -> Instruction {
         let config = self.pdas.config;
-        let guarantee = guarantee_pda(&config, &c.id);
         Instruction::new_with_bytes(
             mutav::ID,
             &mutav::instruction::ApproveClaim {
+                agency_key: c.k,
+                agency_seq: c.s,
                 notice_ref_hash: c.notice,
                 amount,
                 expected_revision,
@@ -774,8 +930,8 @@ impl Fixture {
                 admin: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: config,
-                guarantee,
-                claim_filing: claim_pda(&guarantee, &c.notice),
+                guarantee: record_pda(&config, &c.k, c.s),
+                claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -790,41 +946,43 @@ impl Fixture {
         self.send(ix, &admin)
     }
 
-    /// `file_claim` signed by the operator.
+    /// `file_claim` signed by the operator (bridge mirror kept in step).
     pub fn file_claim(&mut self, c: Claim) -> TransactionResult {
         let op = self.operator.insecure_clone();
         let ix = self.file_claim_ix(&op.pubkey(), c);
-        self.send(ix, &op)
+        let res = self.send(ix, &op);
+        if res.is_ok() {
+            self.sync_legacy(&c);
+        }
+        res
     }
 
-    /// `pay_claim` to the configured payments account, signed by the operator.
+    /// `pay_claim` to the configured payments account, signed by the operator
+    /// (bridge mirror kept in step).
     pub fn pay_claim(&mut self, c: Claim) -> TransactionResult {
         let op = self.operator.insecure_clone();
         let payments = self.config().payments_account;
         let ix = self.pay_claim_ix(&op.pubkey(), c, &payments);
-        self.send(ix, &op)
+        let res = self.send(ix, &op);
+        if res.is_ok() {
+            self.sync_legacy(&c);
+        }
+        res
     }
 
     /// `settle_payout` signed by the operator.
-    pub fn settle_payout(&mut self, c: Claim, pix_e2e_hash: [u8; 32]) -> TransactionResult {
+    pub fn settle_payout(&mut self, c: Claim, settlement_hash: [u8; 32]) -> TransactionResult {
         let op = self.operator.insecure_clone();
-        let ix = self.settle_payout_ix(&op.pubkey(), c, pix_e2e_hash);
+        let ix = self.settle_payout_ix(&op.pubkey(), c, settlement_hash);
         self.send(ix, &op)
     }
 
     pub fn claim_filing(&self, c: &Claim) -> ClaimFiling {
-        let g = guarantee_pda(&self.pdas.config, &c.id);
         let acc = self
             .svm
-            .get_account(&claim_pda(&g, &c.notice))
+            .get_account(&filing_pda(&self.pdas.config, &c.k, c.s, &c.notice))
             .expect("claim filing");
         ClaimFiling::try_deserialize(&mut acc.data.as_slice()).expect("decode claim filing")
-    }
-
-    /// The claim filing of `c`, which records the payment and its
-    /// settlement (the former `Payout`, ADR 0019).
-    pub fn payout(&self, c: &Claim) -> ClaimFiling {
-        self.claim_filing(c)
     }
 
     /// Serializes `x` over the claim filing of `c`.
@@ -832,14 +990,63 @@ impl Fixture {
         use anchor_lang::Discriminator;
         let mut data = ClaimFiling::DISCRIMINATOR.to_vec();
         anchor_lang::AnchorSerialize::serialize(x, &mut data).unwrap();
-        let g = guarantee_pda(&self.pdas.config, &c.id);
-        self.write_raw(&claim_pda(&g, &c.notice), &data);
+        self.write_raw(&filing_pda(&self.pdas.config, &c.k, c.s, &c.notice), &data);
+    }
+
+    /// Bridge: copies a claim's effects on the layout record (paid,
+    /// provisions, open claims) into the `LegacyGuarantee` mirror, which
+    /// `adjust_cover` and `close_guarantee` still read. No-op for a claim on
+    /// a layout record directly.
+    pub fn sync_legacy(&mut self, c: &Claim) {
+        if c.id == [0; 32] {
+            return;
+        }
+        let r = self.record(&c.k, c.s);
+        let mut g = self.guarantee(&c.id);
+        (g.default_paid, g.exit_paid) = (r.legs[0].paid, r.legs[1].paid);
+        (g.provision_default, g.provision_exit) = (r.legs[0].provision, r.legs[1].provision);
+        g.open_claims = r.open_claims;
+        self.write_guarantee(&g);
+    }
+
+    /// Bridge: copies what the legacy `adjust_cover` / `close_guarantee`
+    /// changed (covers, adjustment times, close) onto the layout record and
+    /// moves its book by the same deltas, as their ported versions (steps
+    /// 2.6, 2.7) will.
+    pub fn sync_record(&mut self, id: &[u8; 32]) {
+        let (k, s) = bridged(id);
+        let g = self.guarantee(id);
+        let mut r = self.record(&k, s);
+        let before = r.remaining_cover().unwrap();
+        (r.legs[0].cover, r.legs[1].cover) = (g.default_cover, g.exit_cover);
+        (r.legs[0].paid, r.legs[1].paid) = (g.default_paid, g.exit_paid);
+        r.cover_adjusted_at = g.cover_adjusted_at as u32;
+        r.cover_anniversary_at = g.cover_anniversary_at as u32;
+        let mut b = self.book(&k);
+        if g.status == GUARANTEE_CLOSED && r.status != GUARANTEE_CLOSED {
+            r.prev_status = r.status;
+            r.status = GUARANTEE_CLOSED;
+            r.close_reason = g.close_reason;
+            r.closed_at = g.closed_at as u32;
+            b.guarantee_count -= 1;
+            b.remaining_cover_sum -= before;
+        } else if r.status != GUARANTEE_CLOSED {
+            // shortcut: saturates where the ported finalize (step 2.6) refuses
+            // `MathOverflow`; the bridge goes with it.
+            let sum = u128::from(b.remaining_cover_sum) + u128::from(r.remaining_cover().unwrap())
+                - u128::from(before);
+            b.remaining_cover_sum = u64::try_from(sum).unwrap_or(u64::MAX);
+        }
+        self.write_record(&k, s, &r);
+        self.write_book(&b);
     }
 
     /// Operator instructions for the pilot list, each valid in this order on
     /// a fresh fixture: contribute a fee, register a guarantee (on a reserve
     /// funded while building the list), file a claim on it, pay it, settle
-    /// the payout, close the guarantee. Fresh ids on every call, so the list can be built
+    /// the payout, record a late settlement, close a guarantee (another one,
+    /// registered while building the list: the close is still the bridge's,
+    /// steps 2.6 and 2.7). Fresh ids on every call, so the list can be built
     /// many times.
     pub fn book_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
         let op = self.operator.insecure_clone();
@@ -849,14 +1056,18 @@ impl Fixture {
         // reserve with holders.
         self.inject_shares(cover);
         let args = guarantee_args(unique_hash(), cover, 0);
-        let id = args.id;
+        let k = agency_key(&args.agency_id);
+        // Best effort: the list is also built mid-sequence (paused, under
+        // covered), where this registration fails and so does its close.
+        self.fund_reserve(BRL);
+        let other = guarantee_args(args.agency_id, BRL, 0);
+        let _ = self.register(other.clone());
+        let seq = self.book(&k).next_agency_seq;
         let source = self.operator_brs(1_000 * BRL);
         let fee = self.contribute_fees_ix(self.fee_accounts(source), unique_hash(), 1_000 * BRL);
-        let claim = Claim::on(&args, 1_000 * BRL);
+        let claim = Claim::at(k, seq, 1_000 * BRL);
         let payments = self.config().payments_account;
         let register = self.register_guarantee_ix(&op.pubkey(), args.clone());
-        // Nothing reads the mirror before `register_guarantee` has run.
-        self.mirror_legacy(&args);
         vec![
             ("contribute_fees", fee, op.insecure_clone()),
             ("register_guarantee", register, op.insecure_clone()),
@@ -881,8 +1092,13 @@ impl Fixture {
                 op.insecure_clone(),
             ),
             (
+                "record_late_settlement",
+                self.record_late_settlement_ix(&op.pubkey(), claim, unique_hash()),
+                op.insecure_clone(),
+            ),
+            (
                 "close_guarantee",
-                self.close_guarantee_ix(&op.pubkey(), id),
+                self.close_guarantee_ix(&op.pubkey(), other.id),
                 op.insecure_clone(),
             ),
         ]

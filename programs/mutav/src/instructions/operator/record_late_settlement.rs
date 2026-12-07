@@ -1,0 +1,41 @@
+//! `record_late_settlement` (plan §3.4): records a settlement made after its
+//! filing was closed for rent. Event only: it reads no record and writes
+//! nothing.
+
+use anchor_lang::prelude::*;
+
+use crate::{errors::MutavError, events::LateSettlementRecorded, state::ReserveConfig};
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct RecordLateSettlement<'info> {
+    pub operator: Signer<'info>,
+
+    #[account(
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+}
+
+pub fn handle_record_late_settlement(
+    ctx: Context<RecordLateSettlement>,
+    agency_key: [u8; 16],
+    agency_seq: u32,
+    notice_ref_hash: [u8; 32],
+    settlement_hash: [u8; 32],
+) -> Result<()> {
+    require!(settlement_hash != [0; 32], MutavError::InvalidParameter);
+    emit_event!(
+        ctx,
+        LateSettlementRecorded {
+            reserve: ctx.accounts.reserve_config.key(),
+            ts: Clock::get()?.unix_timestamp,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+            settlement_hash,
+        }
+    );
+    Ok(())
+}

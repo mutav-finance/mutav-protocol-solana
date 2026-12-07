@@ -12,7 +12,7 @@ use anchor_lang::{Discriminator, Space};
 use mutav::{
     constants::*,
     state::next::*,
-    state::{AgencyBook, Guarantee, Leg, PendingAdjustment},
+    state::{AgencyBook, ClaimFiling, Guarantee, Leg, PendingAdjustment},
     state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -615,7 +615,7 @@ fn account_discriminators_are_frozen() {
     );
     assert_eq!(
         ClaimFiling::DISCRIMINATOR,
-        mutav::state::ClaimFiling::DISCRIMINATOR
+        &[177, 42, 215, 113, 249, 140, 198, 201]
     );
     assert_eq!(
         VaultState::DISCRIMINATOR,

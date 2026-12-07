@@ -1,5 +1,5 @@
-//! `settle_payout` (spec §5.4): records the PIX settlement of a paid claim on
-//! its `ClaimFiling`. The program sets no settlement deadline: the payout SLA
+//! `settle_payout` (spec §5.4; plan §3.4): commits the settlement of a paid
+//! claim (`settlement_hash`) on its `ClaimFiling`. The program sets no settlement deadline: the payout SLA
 //! belongs to the operator platform (ADR 0019).
 
 use anchor_lang::prelude::*;
@@ -8,12 +8,12 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::PayoutSettled,
-    state::{ClaimFiling, LegacyGuarantee as Guarantee, ReserveConfig},
+    state::{ClaimFiling, Guarantee, ReserveConfig},
 };
 
 #[event_cpi]
 #[derive(Accounts)]
-#[instruction(notice_ref_hash: [u8; 32])]
+#[instruction(agency_key: [u8; 16], agency_seq: u32, notice_ref_hash: [u8; 32])]
 pub struct SettlePayout<'info> {
     pub operator: Signer<'info>,
 
@@ -24,7 +24,12 @@ pub struct SettlePayout<'info> {
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
-        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [
+            GUARANTEE_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+        ],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -32,7 +37,13 @@ pub struct SettlePayout<'info> {
 
     #[account(
         mut,
-        seeds = [CLAIM_SEED, guarantee.key().as_ref(), notice_ref_hash.as_ref()],
+        seeds = [
+            FILING_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+            notice_ref_hash.as_ref(),
+        ],
         bump = claim_filing.bump,
         constraint = claim_filing.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -41,27 +52,28 @@ pub struct SettlePayout<'info> {
 
 pub fn handle_settle_payout(
     ctx: Context<SettlePayout>,
+    agency_key: [u8; 16],
+    agency_seq: u32,
     notice_ref_hash: [u8; 32],
-    pix_e2e_hash: [u8; 32],
+    settlement_hash: [u8; 32],
 ) -> Result<()> {
     let x = &mut ctx.accounts.claim_filing;
     require!(x.status != CLAIM_SETTLED, MutavError::PayoutAlreadySettled);
     require!(x.status == CLAIM_PAID, MutavError::ClaimNotPaid);
-    require!(pix_e2e_hash != [0; 32], MutavError::InvalidParameter);
+    require!(settlement_hash != [0; 32], MutavError::InvalidParameter);
 
-    let now = Clock::get()?.unix_timestamp;
     x.status = CLAIM_SETTLED;
-    x.pix_e2e_hash = pix_e2e_hash;
-    x.settled_at = now;
+    x.settlement_hash = settlement_hash;
 
     emit_event!(
         ctx,
         PayoutSettled {
-            config: ctx.accounts.reserve_config.key(),
-            ts: now,
-            guarantee_id: ctx.accounts.guarantee.id,
+            reserve: ctx.accounts.reserve_config.key(),
+            ts: Clock::get()?.unix_timestamp,
+            agency_key,
+            agency_seq,
             notice_ref_hash,
-            pix_e2e_hash,
+            settlement_hash,
         }
     );
     Ok(())

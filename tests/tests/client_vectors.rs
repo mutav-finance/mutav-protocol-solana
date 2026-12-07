@@ -368,6 +368,10 @@ fn pda_vectors(rng: &mut Rng) -> Value {
     let config = pda(&[SEGMENT_SEED, &reserve_index.to_le_bytes()]);
     let c = config.as_ref();
     let guarantee = pda(&[GUARANTEE_SEED, c, &id]);
+    // The layout record's address inputs (ADR 0036), derived, so no vector
+    // after them moves.
+    let agency_key = mutav::hashing::agency_key(&id);
+    let agency_seq: u32 = 7;
     json!({
         "programAddress": program.to_string(),
         "inputs": {
@@ -377,6 +381,8 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "guaranteeId": hex(&id),
             "invoiceRefHash": hex(&invoice),
             "noticeRefHash": hex(&notice),
+            "agencyKey": hex(&agency_key),
+            "agencySeq": agency_seq,
             "seq": s(seq),
             "incomeRefHash": hex(&INCOME_REF_HASH),
         },
@@ -394,7 +400,7 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "eventAuthority": pda(&[b"__event_authority"]).to_string(),
             "guarantee": guarantee.to_string(),
             "feeReceipt": pda(&[FEE_SEED, c, &invoice]).to_string(),
-            "claimFiling": pda(&[CLAIM_SEED, guarantee.as_ref(), &notice]).to_string(),
+            "claimFiling": pda(&[FILING_SEED, c, &agency_key, &agency_seq.to_le_bytes(), &notice]).to_string(),
             "depositRequest": pda(&[DEPOSIT_SEED, c, &seq.to_le_bytes()]).to_string(),
             "redeemRequest": pda(&[REDEEM_SEED, c, &seq.to_le_bytes()]).to_string(),
             "incomeReceipt": pda(&[INCOME_SEED, c, &INCOME_REF_HASH]).to_string(),
@@ -659,7 +665,7 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
                 "refsRoot": hex(&reg.refs_root),
                 "covers": reg.covers.iter().map(|c| s(*c)).collect::<Vec<_>>(),
             }}),
-            mutav::instruction::RegisterGuarantee { args: reg }.data(),
+            mutav::instruction::RegisterGuarantee { args: reg.clone() }.data(),
         ),
         ix(
             "contributeFees",
@@ -672,18 +678,43 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "fileClaim",
-            json!({ "leg": LEG_DEFAULT, "amount": s(3_500_000_000), "noticeRefHash": hex(&notice) }),
+            json!({ "args": {
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "leg": LEG_DEFAULT,
+                "category": CAT_UNPAID_OBLIGATION,
+                "amount": s(3_500_000_000),
+                "noticeRefHash": hex(&notice),
+                "accruedUntilTs": 1_767_225_600u32,
+                "requestCompleteTs": 1_768_435_200u32,
+                "debtCalcHash": hex(&pix),
+            }}),
             mutav::instruction::FileClaim {
-                leg: LEG_DEFAULT,
-                amount: 3_500_000_000,
-                notice_ref_hash: notice,
+                args: mutav::FileClaimArgs {
+                    agency_key: reg.agency_key,
+                    agency_seq: reg.agency_seq,
+                    leg: LEG_DEFAULT,
+                    category: CAT_UNPAID_OBLIGATION,
+                    amount: 3_500_000_000,
+                    notice_ref_hash: notice,
+                    accrued_until_ts: 1_767_225_600,
+                    request_complete_ts: 1_768_435_200,
+                    debt_calc_hash: pix,
+                },
             }
             .data(),
         ),
         ix(
             "payClaim",
-            json!({ "noticeRefHash": hex(&notice), "expectedAmount": s(MAX) }),
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "noticeRefHash": hex(&notice),
+                "expectedAmount": s(MAX),
+            }),
             mutav::instruction::PayClaim {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
                 notice_ref_hash: notice,
                 expected_amount: MAX,
             }
@@ -691,10 +722,17 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "settlePayout",
-            json!({ "noticeRefHash": hex(&notice), "pixE2eHash": hex(&pix) }),
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "noticeRefHash": hex(&notice),
+                "settlementHash": hex(&pix),
+            }),
             mutav::instruction::SettlePayout {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
                 notice_ref_hash: notice,
-                pix_e2e_hash: pix,
+                settlement_hash: pix,
             }
             .data(),
         ),

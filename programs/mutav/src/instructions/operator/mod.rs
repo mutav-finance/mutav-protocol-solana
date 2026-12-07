@@ -11,6 +11,7 @@ pub mod contribute_fees;
 pub mod file_claim;
 pub mod open_agency_book;
 pub mod pay_claim;
+pub mod record_late_settlement;
 pub mod register_guarantee;
 pub mod settle_payout;
 pub mod sweep_income;
@@ -21,6 +22,7 @@ pub use contribute_fees::*;
 pub use file_claim::*;
 pub use open_agency_book::*;
 pub use pay_claim::*;
+pub use record_late_settlement::*;
 pub use register_guarantee::*;
 pub use settle_payout::*;
 pub use sweep_income::*;
@@ -29,8 +31,31 @@ use anchor_lang::prelude::*;
 
 use crate::{
     coverage::{Coverage, CoverageInputs},
-    state::{ProtocolConfig, ReserveConfig, VaultState},
+    events::GuaranteeState,
+    hashing::{state_hash, GUARANTEE_RECORD_LEN},
+    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
+
+/// The `GuaranteeState` event of `g` after a mutation (plan §3): the record
+/// after the discriminator and its `state_hash`.
+pub(crate) fn guarantee_state(
+    reserve: Pubkey,
+    agency_key: [u8; 16],
+    agency_seq: u32,
+    g: &Guarantee,
+    mutation_seq: u64,
+) -> Result<GuaranteeState> {
+    let mut record = [0u8; GUARANTEE_RECORD_LEN];
+    g.serialize(&mut record.as_mut_slice())?;
+    Ok(GuaranteeState {
+        reserve,
+        agency_key,
+        agency_seq,
+        record,
+        state_hash: state_hash(&reserve, &agency_key, agency_seq, &record),
+        mutation_seq,
+    })
+}
 
 /// The spec §4 quantities for the current state.
 pub(crate) fn coverage_snapshot(

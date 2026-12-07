@@ -1226,12 +1226,11 @@ impl<'a> H<'a> {
                 } else {
                     Ok(())
                 };
+                let (k, s) = bridged(&g.id);
                 let c = Claim {
                     id: g.id,
-                    agency_id: g.agency,
                     leg,
-                    amount,
-                    notice: unique_hash(),
+                    ..Claim::at(k, s, amount)
                 };
                 let raws = self.raws();
                 let res = self.f.file_claim(c);
@@ -1642,12 +1641,12 @@ impl<'a> H<'a> {
         } else {
             Ok(())
         };
+        let (k, s) = bridged(&g.id);
         let c = Claim {
             id: g.id,
-            agency_id: g.agency,
             leg: x.leg,
-            amount: expected,
             notice: x.notice,
+            ..Claim::at(k, s, expected)
         };
         // T3a, read from the chain before the payment (A2 keeps the stored
         // `coverage_required` current, so the snapshot is the live one).

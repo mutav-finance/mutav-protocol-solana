@@ -608,57 +608,70 @@ fn compute_units_of_open_agency_book_and_register_guarantee() {
     assert!(open < 60_000 && first.max(next) < 100_000);
 }
 
-/// The book invariant of plan §4 over the reserve's books.
-fn assert_book_invariant(f: &Fixture, keys: &[[u8; 16]], step: usize) {
-    let books: Vec<_> = keys.iter().map(|k| f.book(k)).collect();
-    let s = f.state();
-    let sum = |g: fn(&mutav::state::AgencyBook) -> u64| books.iter().map(g).sum::<u64>();
-    assert_eq!(
-        sum(|b| b.remaining_cover_sum),
-        s.remaining_cover_total,
-        "step {step}"
-    );
-    assert_eq!(sum(|b| b.provisions_sum), s.provisions, "step {step}");
-    assert_eq!(
-        sum(|b| b.next_agency_seq.into()),
-        s.guarantees_created,
-        "step {step}"
-    );
-    assert_eq!(
-        sum(|b| b.guarantee_count.into()),
-        u64::from(s.active_guarantees),
-        "step {step}"
-    );
-    assert_eq!(books.len() as u32, s.books_opened, "step {step}");
-}
-
 #[test]
-fn the_books_sum_to_the_reserve_after_any_registration_sequence() {
-    // Writer 1 only; steps 2.5 to 2.7 add the other writers to this model.
+fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
+    // Writers 1 (register), 3 (file_claim) and 4 (pay_claim), refusals
+    // included; writers 2 and 5 join in steps 2.6 and 2.7. The plan §4
+    // invariant holds after every step, through
+    // `Fixture::assert_book_invariant`.
     let mut f = Fixture::new();
     f.fund_reserve(500_000 * BRL);
     let mut keys: Vec<[u8; 16]> = Vec::new();
+    let mut records: Vec<([u8; 16], u32)> = Vec::new();
+    let mut open: Vec<Claim> = Vec::new();
+    let (mut filed, mut paid) = (0, 0);
+    let mut now = 1_750_000_000i64;
     let mut x: u64 = 0x2545_f491;
-    for step in 0..60 {
+    for step in 0..120 {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
-        if keys.is_empty() || x % 5 == 0 {
-            let k = unique_agency_key();
-            f.ready_to_register(k);
-            keys.push(k);
-        } else {
-            let k = keys[(x / 5) as usize % keys.len()];
-            let seq = f.book(&k).next_agency_seq;
-            // A wrong seq now and then; refusals (cap, free capital) must
-            // change nothing.
-            let seq = if x % 7 == 0 { seq + 1 } else { seq };
-            let covers = [(x >> 8) % 20_000 * BRL, (x >> 24) % 10_000 * BRL, 0, 0];
-            let _ = f.register_layout(layout_args(k, seq, covers));
+        match x % 10 {
+            _ if keys.is_empty() || x % 10 == 0 => {
+                let k = unique_agency_key();
+                f.ready_to_register(k);
+                keys.push(k);
+            }
+            1..=4 => {
+                let k = keys[(x / 10) as usize % keys.len()];
+                let seq = f.book(&k).next_agency_seq;
+                // A wrong seq now and then; refusals (cap, free capital) must
+                // change nothing.
+                let seq = if x % 7 == 0 { seq + 1 } else { seq };
+                let covers = [(x >> 8) % 20_000 * BRL, (x >> 24) % 10_000 * BRL, 0, 0];
+                if f.register_layout(layout_args(k, seq, covers)).is_ok() {
+                    records.push((k, seq));
+                }
+            }
+            5..=7 if !records.is_empty() => {
+                let (k, s) = records[(x / 10) as usize % records.len()];
+                let leg = 1 + (x >> 4) as u8 % 2;
+                // Sometimes over the leg's cover: refused, nothing moves.
+                let c = Claim::at(k, s, 1 + (x >> 12) % 12_000 * BRL).leg(leg);
+                if f.file_claim(c).is_ok() {
+                    open.push(c);
+                    filed += 1;
+                }
+            }
+            _ if !open.is_empty() => {
+                let c = open.swap_remove((x / 10) as usize % open.len());
+                // A fresh window per payment keeps the period cap out of play;
+                // above the per-call cap, the admin approves first.
+                now += 31 * 86_400;
+                set_time(&mut f.svm, now);
+                if c.amount > test_caps().max_claim_per_call {
+                    f.approve_claim(c).unwrap();
+                }
+                f.pay_claim(c)
+                    .unwrap_or_else(|e| panic!("step {step} pay: {:?}", e.err));
+                paid += 1;
+            }
+            _ => {}
         }
-        assert_book_invariant(&f, &keys, step);
+        f.assert_book_invariant(&keys, step);
     }
     assert!(f.state().guarantees_created > 10);
+    assert!(filed > 5 && paid > 3, "filed {filed}, paid {paid}");
 }
 
 #[test]

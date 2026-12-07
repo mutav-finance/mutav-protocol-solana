@@ -182,16 +182,20 @@ fn every_field_changed(f: &Fixture) -> Vec<ReserveParam> {
     ]
 }
 
-/// A claim above `max_claim_per_call`, filed: it needs `approve_claim`
-/// before `pay_claim` (ADR 0021).
-fn filed_over_the_call_cap() -> (Fixture, Claim) {
+/// A claim above `max_claim_per_call`, filed for the whole cover: it needs
+/// `approve_claim` before `pay_claim` (ADR 0021), and its payment exhausts
+/// the guarantee. Returns the filing's CU too.
+fn filed_over_the_call_cap() -> (Fixture, Claim, u64) {
     let mut f = Fixture::new();
+    let over = 10_000 * BRL + 1;
     f.fund_reserve(30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).expect("register");
-    let c = Claim::on(&g, 10_000 * BRL + 1);
-    f.file_claim(c).expect("file");
-    (f, c)
+    let k = unique_agency_key();
+    f.ready_to_register(k);
+    f.register_layout(layout_args(k, 0, [over, 0, 0, 0]))
+        .expect("register");
+    let c = Claim::at(k, 0, over);
+    let file = cu(&f.file_claim(c).expect("file"));
+    (f, c, file)
 }
 
 // One worst-case call each, on a fresh fixture; each returns its CU.
@@ -255,10 +259,16 @@ fn open_agency_book() -> u64 {
     cu(&f.open_book(unique_agency_key()).unwrap())
 }
 
-fn approve_then_pay() -> (u64, u64) {
-    let (mut f, c) = filed_over_the_call_cap();
+/// `pay_claim`'s worst case: approved above the call cap, exhausting the
+/// guarantee, with both book totals clamped (two `AgencyBookDrift`).
+/// Returns `(file_claim, approve_claim, pay_claim)` CU.
+fn file_approve_pay() -> (u64, u64, u64) {
+    let (mut f, c, file) = filed_over_the_call_cap();
     let approve = cu(&f.approve_claim(c).expect("approve_claim"));
-    (approve, cu(&f.pay_claim(c).expect("pay_claim")))
+    let mut b = f.book(&c.k);
+    (b.remaining_cover_sum, b.provisions_sum) = (0, 0);
+    f.write_book(&b);
+    (file, approve, cu(&f.pay_claim(c).expect("pay_claim")))
 }
 
 #[test]
@@ -307,16 +317,20 @@ fn compute_unit_table() {
         SAMPLES,
         set_config_bundle,
     );
-    let claims: Vec<_> = (0..SAMPLES).map(|_| approve_then_pay()).collect();
+    let claims: Vec<_> = (0..SAMPLES).map(|_| file_approve_pay()).collect();
     let mut it = claims.iter();
-    t.sample("approve_claim, above max_claim_per_call", SAMPLES, || {
+    t.sample("file_claim (creates the filing)", SAMPLES, || {
         it.next().unwrap().0
     });
     let mut it = claims.iter();
+    t.sample("approve_claim, above max_claim_per_call", SAMPLES, || {
+        it.next().unwrap().1
+    });
+    let mut it = claims.iter();
     t.sample(
-        "pay_claim, approved above max_claim_per_call",
+        "pay_claim, approved, exhausting, both book totals clamped",
         SAMPLES,
-        || it.next().unwrap().1,
+        || it.next().unwrap().2,
     );
 
     every.print("Every instruction (pilot list, max per name)");
@@ -622,7 +636,7 @@ mod via {
     }
 
     pub fn approve_claim() -> u64 {
-        let (mut f, c) = filed_over_the_call_cap();
+        let (mut f, c, _) = filed_over_the_call_cap();
         let mut ms = admin_multisig(&mut f);
         let ix = f.approve_claim_ix(&ms.vault, c, c.amount);
         cu(&ms.run(&mut f, &[ix], MAX_LIMIT as u32))

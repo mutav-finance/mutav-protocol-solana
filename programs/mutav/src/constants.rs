@@ -62,12 +62,6 @@ pub const INCOME_SEED: &[u8] = b"income";
 /// instructions that move money in and out of it come in a later upgrade.
 pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 
-/// `ClaimFiling`: `["claim", guarantee, notice_ref_hash]` (spec §3.6).
-/// Legacy: replaced by `FILING_SEED` in stage 2 of the layout pass. Never
-/// retired: it prefixes the live `"claims"`, and it was never used on the
-/// new program ID.
-pub const CLAIM_SEED: &[u8] = b"claim";
-
 /// `DepositRequest`: `["deposit", config, seq]`, `seq` as `u64` LE (spec §3.8).
 pub const DEPOSIT_SEED: &[u8] = b"deposit";
 /// `RedeemRequest`: `["redeem", config, seq]`, `seq` as `u64` LE (spec §3.8).
@@ -296,6 +290,11 @@ pub const PAYOUT_ADMIN_PATH: u8 = 1 << 0;
 /// Reserved: a payout that reimburses the backstop. Not written yet.
 pub const PAYOUT_BACKSTOP_REIMBURSEMENT: u8 = 1 << 1;
 
+/// `AgencyBookDrift.field` (ADR 0036 F-T2-3): which book total `pay_claim`
+/// clamped at zero.
+pub const BOOK_DRIFT_COVER: u8 = 1;
+pub const BOOK_DRIFT_PROVISIONS: u8 = 2;
+
 /// `Product.status` (ADR 0035).
 pub const PRODUCT_DRAFT: u8 = 0;
 pub const PRODUCT_ACTIVE: u8 = 1;
@@ -398,7 +397,6 @@ pub const REDEEM_CANCELLED: u8 = 2;
 // Legacy sizes of the pilot layout, removed as stage 2 of the layout pass
 // ports each instruction.
 pub const LEGACY_GUARANTEE_SIZE: usize = 377;
-pub const LEGACY_CLAIM_FILING_SIZE: usize = 380;
 pub const LEGACY_DEPOSIT_REQUEST_SIZE: usize = 155;
 pub const LEGACY_REDEEM_REQUEST_SIZE: usize = 155;
 pub const LEGACY_INCOME_RECEIPT_SIZE: usize = 143;
@@ -614,8 +612,8 @@ mod tests {
     }
 
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
-    /// deploy. `CLAIM_SEED` is legacy and not listed:
-    /// `"claim"` prefixes `"claims"`, which is why `FILING_SEED` replaces it.
+    /// deploy. The pilot's `"claim"` is not listed: it prefixes `"claims"`,
+    /// which is why `FILING_SEED` replaced it.
     const LIVE_SEEDS: [&[u8]; 19] = [
         PROTOCOL_SEED,
         SEGMENT_SEED,
@@ -714,7 +712,7 @@ mod tests {
     /// would collide with `"claims"` (the reason for `FILING_SEED`).
     #[test]
     fn the_legacy_claim_seed_would_collide() {
-        assert!(CLAIMS_SEED.starts_with(CLAIM_SEED));
+        assert!(CLAIMS_SEED.starts_with(b"claim"));
         assert!(PENDING_DEPOSITS_SEED.starts_with(b"pending"));
     }
 

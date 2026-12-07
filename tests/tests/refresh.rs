@@ -38,15 +38,15 @@ fn paid_claim(f: &mut Fixture, g: &LegacyGuaranteeArgs, amount: u64) -> Claim {
 fn refresh_leaves_a_long_pending_payout_untouched() {
     let (mut f, g) = reserve();
     let c = paid_claim(&mut f, &g, 1_000 * BRL);
-    let before = f.raw(&claim_pda(&guarantee_pda(&f.pdas.config, &g.id), &c.notice));
+    let before = f.raw(&filing_pda(&f.pdas.config, &c.k, c.s, &c.notice));
     set_time(&mut f.svm, T0 + 365 * 86_400);
     f.refresh().unwrap();
-    let after = f.raw(&claim_pda(&guarantee_pda(&f.pdas.config, &g.id), &c.notice));
+    let after = f.raw(&filing_pda(&f.pdas.config, &c.k, c.s, &c.notice));
     assert_eq!(before, after, "refresh writes no payout");
-    assert_eq!(f.payout(&c).status, CLAIM_PAID);
+    assert_eq!(f.claim_filing(&c).status, CLAIM_PAID);
     // Settlement is still recorded, however late.
     f.settle_payout(c, unique_hash()).unwrap();
-    assert_eq!(f.payout(&c).status, CLAIM_SETTLED);
+    assert_eq!(f.claim_filing(&c).status, CLAIM_SETTLED);
 }
 
 // ---------------------------------------------------------------------------

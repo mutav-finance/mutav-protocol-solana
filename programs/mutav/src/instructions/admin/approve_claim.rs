@@ -1,4 +1,5 @@
-//! `approve_claim(notice_ref_hash, amount, expected_revision)` (spec §5.4; ADR 0021 decisions 2
+//! `approve_claim(agency_key, agency_seq, notice_ref_hash, amount,
+//! expected_revision)` (spec §5.4; ADR 0021 decisions 2
 //! and 8): the reserve admin approves the exact amount a filed claim takes
 //! out of the reserve, so `pay_claim` can pay it above `max_claim_per_call`.
 //!
@@ -13,12 +14,12 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::ClaimApproved,
-    state::{ClaimFiling, LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig},
+    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig},
 };
 
 #[event_cpi]
 #[derive(Accounts)]
-#[instruction(notice_ref_hash: [u8; 32])]
+#[instruction(agency_key: [u8; 16], agency_seq: u32, notice_ref_hash: [u8; 32])]
 pub struct ApproveClaim<'info> {
     /// The admin (the Squads vault, through the admin time lock).
     pub admin: Signer<'info>,
@@ -40,7 +41,12 @@ pub struct ApproveClaim<'info> {
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
-        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [
+            GUARANTEE_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+        ],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -50,7 +56,13 @@ pub struct ApproveClaim<'info> {
     /// an approval never attaches to a withdrawn filing.
     #[account(
         mut,
-        seeds = [CLAIM_SEED, guarantee.key().as_ref(), notice_ref_hash.as_ref()],
+        seeds = [
+            FILING_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+            notice_ref_hash.as_ref(),
+        ],
         bump = claim_filing.bump,
         constraint = claim_filing.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -59,6 +71,8 @@ pub struct ApproveClaim<'info> {
 
 pub fn handle_approve_claim(
     ctx: Context<ApproveClaim>,
+    agency_key: [u8; 16],
+    agency_seq: u32,
     notice_ref_hash: [u8; 32],
     amount: u64,
     expected_revision: u16,
@@ -86,9 +100,10 @@ pub fn handle_approve_claim(
     emit_event!(
         ctx,
         ClaimApproved {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: Clock::get()?.unix_timestamp,
-            guarantee_id: ctx.accounts.guarantee.id,
+            agency_key,
+            agency_seq,
             leg: x.leg,
             notice_ref_hash,
             amount,

@@ -480,14 +480,21 @@ pub struct IncomeSwept {
     pub brs_balance: u64,
 }
 
+/// `file_claim` (plan §3.4). `request_complete_ts` and `debt_calc_hash` are
+/// event only.
 #[event]
 pub struct ClaimFiled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub leg: u8,
+    pub category: u8,
     pub amount: u64,
     pub notice_ref_hash: [u8; 32],
+    pub accrued_until_ts: u32,
+    pub request_complete_ts: u32,
+    pub debt_calc_hash: [u8; 32],
     /// `VaultState.provisions` and the cached `coverage_required` after the
     /// filing.
     pub provisions_after: u64,
@@ -496,9 +503,10 @@ pub struct ClaimFiled {
 
 #[event]
 pub struct ClaimPaid {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub leg: u8,
     pub amount: u64,
     pub notice_ref_hash: [u8; 32],
@@ -513,13 +521,43 @@ pub struct ClaimPaid {
     pub claims_paid_total: u64,
 }
 
+/// `pay_claim` clamped a book total at zero instead of failing (ADR 0036
+/// F-T2-3 option (a)): the book had drifted below `state`. `field`:
+/// `BOOK_DRIFT_COVER` (`remaining_cover_sum`) or `BOOK_DRIFT_PROVISIONS`
+/// (`provisions_sum`); `book_before` is the value before, `delta` the
+/// amount the payment subtracted. The governance watch alerts on it.
+#[event]
+pub struct AgencyBookDrift {
+    pub reserve: Pubkey,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub field: u8,
+    pub book_before: u64,
+    pub delta: u64,
+    pub mutation_seq: u64,
+}
+
+/// `settle_payout`: the off-chain settlement of a paid claim, committed.
 #[event]
 pub struct PayoutSettled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub notice_ref_hash: [u8; 32],
-    pub pix_e2e_hash: [u8; 32],
+    pub settlement_hash: [u8; 32],
+}
+
+/// `record_late_settlement`: a settlement recorded after its filing was
+/// closed (plan §3.4). Event only.
+#[event]
+pub struct LateSettlementRecorded {
+    pub reserve: Pubkey,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub notice_ref_hash: [u8; 32],
+    pub settlement_hash: [u8; 32],
 }
 
 // ---------------------------------------------------------------------------
@@ -748,9 +786,10 @@ pub struct RedeemParked {
 /// `max_claim_per_call` is the cap at approval time.
 #[event]
 pub struct ClaimApproved {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub leg: u8,
     pub notice_ref_hash: [u8; 32],
     pub amount: u64,

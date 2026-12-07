@@ -244,25 +244,8 @@ pub const GUARANTEE_V1: OffsetTable = &[
 /// Serialized size of `GuaranteeV1` (the account adds 8).
 pub const GUARANTEE_V1_LEN: usize = 369;
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ClaimFilingV1 {
-    pub version: u8,
-    pub bump: u8,
-    pub guarantee: Pubkey,
-    pub leg: u8,
-    pub notice_ref_hash: [u8; 32],
-    pub provision: u64,
-    pub filed_at: i64,
-    pub status: u8,
-    pub paid_amount: u64,
-    pub paid_at: i64,
-    pub payments_account: Pubkey,
-    pub pix_e2e_hash: [u8; 32],
-    pub settled_at: i64,
-    pub approved_amount: u64,
-    pub _reserved: [u8; 192],
-}
-
+/// The pilot `ClaimFiling` (its struct was deleted with the layout pass's
+/// filing, step 2.5; the table still sizes the ADR 0012 budget).
 pub const CLAIM_FILING_V1: OffsetTable = &[
     ("version", 0, 1),
     ("bump", 1, 1),
@@ -280,9 +263,6 @@ pub const CLAIM_FILING_V1: OffsetTable = &[
     ("approved_amount", 172, 8),
     ("_reserved", 180, 192),
 ];
-
-/// Serialized size of `ClaimFilingV1` (the account adds 8).
-pub const CLAIM_FILING_V1_LEN: usize = 372;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct IncomeReceiptV1 {

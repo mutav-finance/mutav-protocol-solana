@@ -136,4 +136,10 @@ pub enum MutavError {
     ReserveSandboxed,
     #[msg("agency_seq is not the agency book's next sequence")]
     AgencySeqMismatch,
+    #[msg("The claim category is not allowed on this leg of the product")]
+    CategoryNotAllowed,
+    #[msg("The claim accrues past the guarantee's liability end")]
+    AccruedAfterLiabilityEnd,
+    #[msg("This claim category needs the asset returned first")]
+    AssetNotReturned,
 }
