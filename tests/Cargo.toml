@@ -26,6 +26,7 @@ solana-transaction-error = "3"
 solana-instruction = "3"
 
 [dev-dependencies]
+mutav-adapter-mock = { path = "../programs/mutav-adapter-mock", features = ["no-entrypoint"] }
 solana-account = "4"
 proptest = { version = "1", default-features = false, features = ["std"] }
 serde_json = "1"

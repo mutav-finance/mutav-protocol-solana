@@ -40,6 +40,28 @@ use crate::{
     state::{ProtocolConfig, ReserveConfig},
 };
 
+/// Refuses a transaction that advances a durable nonce (ADR 0034 §3), so an
+/// admin signature cannot be collected now and replayed at any later time.
+/// The instructions sysvar lists the transaction's top-level instructions,
+/// so an admin call made by CPI (a Squads vault transaction) is covered.
+/// Checks every one, not only index 0, where the runtime looks for it.
+pub(crate) fn refuse_advance_nonce(ix_sysvar: &AccountInfo) -> Result<()> {
+    let n = {
+        let data = ix_sysvar.try_borrow_data()?;
+        let b = data.get(..2).ok_or(ProgramError::InvalidAccountData)?;
+        u16::from_le_bytes([b[0], b[1]])
+    };
+    for i in 0..n {
+        let ix = solana_instructions_sysvar::load_instruction_at_checked(i.into(), ix_sysvar)?;
+        // `SystemInstruction::AdvanceNonceAccount` is variant 4 (u32 LE).
+        require!(
+            ix.program_id != anchor_lang::system_program::ID || !ix.data.starts_with(&[4, 0, 0, 0]),
+            MutavError::DurableNonceRefused
+        );
+    }
+    Ok(())
+}
+
 /// `key` may take `role` (ADR 0020, ADR 0033 §6): it is not the default key,
 /// it differs from the keys of the other roles it is compared with, and it
 /// is not a guardian. `ROLE_ADMIN` and `ROLE_PAUSER` live on

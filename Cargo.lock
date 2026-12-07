@@ -1815,6 +1815,7 @@ dependencies = [
  "anchor-lang",
  "anchor-spl",
  "proptest",
+ "solana-instructions-sysvar 3.0.1",
  "solana-sha256-hasher",
 ]
 
@@ -1838,6 +1839,7 @@ dependencies = [
  "litesvm",
  "litesvm-token",
  "mutav",
+ "mutav-adapter-mock",
  "proptest",
  "serde_json",
  "solana-account",

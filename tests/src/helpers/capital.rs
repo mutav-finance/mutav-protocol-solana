@@ -233,6 +233,7 @@ impl Fixture {
                 token_program: self.token_program,
                 associated_token_program: ATA_PROGRAM,
                 system_program: SYSTEM_PROGRAM,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -274,6 +275,7 @@ impl Fixture {
             vault_authority: self.pdas.authority,
             reserve_mint: self.reserve_mint,
             token_program: self.token_program,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -382,6 +384,7 @@ impl Fixture {
                 share_token_program: TOKEN_PROGRAM,
                 associated_token_program: ATA_PROGRAM,
                 system_program: SYSTEM_PROGRAM,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -423,6 +426,7 @@ impl Fixture {
             reserve_mint: self.reserve_mint,
             token_program: self.token_program,
             share_token_program: TOKEN_PROGRAM,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -868,6 +872,7 @@ impl Fixture {
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
                 reserve: self.pdas.reserve,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }

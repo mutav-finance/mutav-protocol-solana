@@ -3,6 +3,7 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED};
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::field,
     errors::MutavError,
@@ -40,11 +41,17 @@ pub struct SetAllowlistRoot<'info> {
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// Sets the Merkle root of allowlisted investor wallets. A zero root
 /// allowlists nobody.
 pub fn handle_set_allowlist_root(ctx: Context<SetAllowlistRoot>, root: [u8; 32]) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let reserve_config = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
     ch.set(

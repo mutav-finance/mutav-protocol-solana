@@ -3,6 +3,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED},
     errors::MutavError,
@@ -53,9 +54,15 @@ pub struct SetPaymentsAccount<'info> {
     /// CHECK: address-bound to `reserve_config.treasury_account`; decoded in the handler.
     #[account(address = reserve_config.treasury_account @ MutavError::InvalidTreasuryAccount)]
     pub treasury_account: UncheckedAccount<'info>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_set_payments_account(ctx: Context<SetPaymentsAccount>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let a = &mut *ctx.accounts;
     let (old, new, ts) = install_money_account(
         &mut a.reserve_config,

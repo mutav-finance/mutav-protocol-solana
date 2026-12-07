@@ -10,6 +10,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::*,
     errors::MutavError,
@@ -76,6 +77,11 @@ pub struct ApproveClaim<'info> {
         constraint = claim_filing.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub claim_filing: Box<Account<'info, ClaimFiling>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_approve_claim(
@@ -86,6 +92,7 @@ pub fn handle_approve_claim(
     amount: u64,
     expected_revision: u16,
 ) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let x = &mut ctx.accounts.claim_filing;
     // Rule 1: a filed claim. A paid or settled filing takes no approval.
     require!(x.status == CLAIM_FILED, MutavError::ClaimNotFiled);

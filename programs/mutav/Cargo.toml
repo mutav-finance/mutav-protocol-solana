@@ -27,6 +27,9 @@ anchor-spl = { workspace = true, features = ["token_2022_extensions", "associate
 # SHA-256 for the investor allowlist Merkle proof (syscall on-chain; `sha2`
 # only affects host builds, e.g. the LiteSVM tests).
 solana-sha256-hasher = { version = "3.1.0", features = ["sha2"] }
+# The instructions sysvar reader for the advance-nonce refusal (ADR 0034
+# §3); the version anchor-lang already depends on.
+solana-instructions-sysvar = "3.0.1"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

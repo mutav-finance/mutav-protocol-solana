@@ -1005,6 +1005,7 @@ impl Fixture {
                 state: self.pdas.state,
                 guarantee: record_pda(&config, &c.k, c.s),
                 claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }

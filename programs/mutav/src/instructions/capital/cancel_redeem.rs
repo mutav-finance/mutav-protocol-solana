@@ -21,6 +21,7 @@ use anchor_spl::{
     token_interface::{Mint, TokenAccount},
 };
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -104,9 +105,17 @@ pub struct CancelRedeem<'info> {
     pub share_token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
+    if ctx.accounts.signer.key() == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    }
     // Never paused. Only this request changes; `redeem_head` is not moved
     // here.
     let r = &ctx.accounts.redeem_request;

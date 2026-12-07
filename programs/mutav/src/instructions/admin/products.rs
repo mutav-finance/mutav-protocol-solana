@@ -4,11 +4,11 @@
 //! pauser or a guardian. `RETIRED → ACTIVE` does not exist; create a new
 //! version instead.
 //!
-//! TODO(layout pass stage 3): the advance-nonce refusal (0034 decision 3)
-//! on `create_product` and `activate_product`.
+//! The admin's calls refuse a durable-nonce transaction (ADR 0034 §3).
 
 use anchor_lang::prelude::*;
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::*,
     errors::MutavError,
@@ -82,6 +82,11 @@ pub struct CreateProduct<'info> {
     pub previous: Option<Box<Account<'info, Product>>>,
 
     pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// The product named by `(product_id, version)`, for a status change.
@@ -108,6 +113,11 @@ pub struct SetProductStatus<'info> {
         constraint = product.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub product: Box<Account<'info, Product>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// Every product rule of plan §3.1 `create_product` rules 4 to 8, on the
@@ -207,6 +217,7 @@ pub fn validate_product_args(a: &CreateProductArgs) -> Result<()> {
 }
 
 pub fn handle_create_product(ctx: Context<CreateProduct>, args: CreateProductArgs) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let p = &mut ctx.accounts.protocol;
     // 3: version 1 takes the next id (audit #4 L-5: never past
     // MAX_PRODUCTS); a later version chains onto the one before it.
@@ -277,6 +288,7 @@ pub fn handle_activate_product(ctx: Context<SetProductStatus>) -> Result<()> {
         ctx.accounts.protocol.admin,
         MutavError::Unauthorized
     );
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     require!(
         ctx.accounts.product.status == PRODUCT_DRAFT,
         MutavError::ProductNotActive
@@ -287,6 +299,9 @@ pub fn handle_activate_product(ctx: Context<SetProductStatus>) -> Result<()> {
 }
 
 pub fn handle_retire_product(ctx: Context<SetProductStatus>) -> Result<()> {
+    if ctx.accounts.authority.key() == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    }
     // The pause set: admin, pauser or a guardian (plan D14).
     require!(
         ctx.accounts

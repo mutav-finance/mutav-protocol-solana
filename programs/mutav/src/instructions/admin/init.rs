@@ -28,6 +28,7 @@ use anchor_spl::{
     token_interface::{Mint, TokenAccount, TokenInterface},
 };
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::*,
     errors::MutavError,
@@ -272,9 +273,15 @@ pub struct InitReserve<'info> {
     pub share_token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
     pub associated_token_program: Program<'info, AssociatedToken>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     token_guard::check_reserve_mint(&ctx.accounts.reserve_mint.to_account_info())?;
     require!(
         args.jurisdiction.iter().all(u8::is_ascii_uppercase),
@@ -402,10 +409,16 @@ pub struct PromoteReserve<'info> {
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// Clears the sandbox (ADR 0033 §7). The admin is a time-locked Squads vault.
 pub fn handle_promote_reserve(ctx: Context<PromoteReserve>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let r = &mut ctx.accounts.reserve_config;
     require!(r.is_sandboxed(), MutavError::InvalidParameter);
     require_keys_neq!(r.operator, Pubkey::default(), MutavError::InvalidParameter);

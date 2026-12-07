@@ -7,6 +7,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{field, PROTOCOL_SEED},
     errors::MutavError,
@@ -43,6 +44,11 @@ pub struct Unpause<'info> {
         constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
     pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_pause(ctx: Context<Pause>) -> Result<()> {
@@ -62,6 +68,7 @@ pub fn handle_pause(ctx: Context<Pause>) -> Result<()> {
 }
 
 pub fn handle_unpause(ctx: Context<Unpause>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let by = ctx.accounts.admin.key();
     set_paused(&mut ctx.accounts.protocol, 0, &ctx.accounts.event_authority)?;
     let config = ctx.accounts.protocol.key();

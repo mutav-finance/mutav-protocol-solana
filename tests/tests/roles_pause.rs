@@ -52,6 +52,7 @@ fn raw_role_ixs(f: &Fixture, admin: &Pubkey, new_key: &Pubkey, role: u8) -> Vec<
     let admin_metas = mutav::accounts::AdminRoleUpdate {
         admin: *admin,
         protocol: f.pdas.protocol,
+        instructions_sysvar: mutav_tests::helpers::IX_SYSVAR,
         event_authority: f.pdas.event_authority,
         program: mutav::ID,
     }

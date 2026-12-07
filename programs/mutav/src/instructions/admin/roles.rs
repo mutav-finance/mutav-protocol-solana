@@ -19,6 +19,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{
         field, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER,
@@ -113,14 +114,21 @@ pub struct AdminRoleUpdate<'info> {
         constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
     pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_propose_role(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     require!(role == ROLE_PAUSER, MutavError::InvalidParameter);
     emit_proposal(ctx, role, key)
 }
 
 pub fn handle_propose_admin(ctx: Context<AdminRoleUpdate>, key: Pubkey) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     emit_proposal(ctx, ROLE_ADMIN, key)
 }
 
@@ -152,6 +160,7 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
 }
 
 pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let protocol = &mut ctx.accounts.protocol;
     let pending = pending_of(protocol, role)?;
     require_keys_neq!(
@@ -186,6 +195,7 @@ pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<
 /// (ADR 0020). An operator is per reserve and is not compared here;
 /// `validate_role_key` refuses a guardian as a new operator.
 pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3]) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let protocol = &mut ctx.accounts.protocol;
     for (i, g) in guardians.iter().enumerate() {
         if *g == Pubkey::default() {
@@ -279,12 +289,18 @@ pub struct AcceptAdmin<'info> {
         constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// The new admin takes over; the old admin's pending pauser proposal is
 /// dropped. A reserve's pending operator stays until it expires or the new
 /// admin cancels it (`cancel_pending_operator`).
 pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let signer = ctx.accounts.new_admin.key();
     let ts = Clock::get()?.unix_timestamp;
     let protocol = &mut ctx.accounts.protocol;
@@ -350,9 +366,15 @@ pub struct OperatorRoleUpdate<'info> {
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     validate_role_key(&ctx.accounts.protocol, ROLE_OPERATOR, &key)?;
     let ts = Clock::get()?.unix_timestamp;
     let r = &mut ctx.accounts.reserve_config;
@@ -380,6 +402,7 @@ pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) ->
 }
 
 pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let r = &mut ctx.accounts.reserve_config;
     let pending = operator_pending(r);
     require_keys_neq!(

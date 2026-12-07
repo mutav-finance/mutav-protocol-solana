@@ -4,6 +4,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
 
 use crate::constants::{PROTOCOL_SEED, SEGMENT_SEED};
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{RESERVE_SEED, STATE_SEED},
     errors::MutavError,
@@ -46,6 +47,11 @@ pub struct ClearFulfilHalt<'info> {
     /// while the reserve's BRS cannot move.
     #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// Clears `fulfil_halted` after the admin has reviewed the NAV move, and
@@ -62,6 +68,7 @@ pub fn handle_clear_fulfil_halt(
     ctx: Context<ClearFulfilHalt>,
     nav_bounds: NavBounds,
 ) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     nav_bounds.validate()?;
     require!(
         ctx.accounts.state.fulfil_halted,

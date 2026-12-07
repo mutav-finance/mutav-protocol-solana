@@ -84,6 +84,7 @@ impl Fixture {
                 product: product_pda(args.product_id, args.version),
                 previous,
                 system_program: anchor_lang::system_program::ID,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -108,6 +109,7 @@ impl Fixture {
             authority: *authority,
             protocol: self.pdas.protocol,
             product: product_pda(id, version),
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }

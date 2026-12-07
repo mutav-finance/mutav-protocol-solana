@@ -8,6 +8,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -69,6 +70,11 @@ pub struct FulfilDeposits<'info> {
 
     #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_fulfil_deposits(
@@ -76,6 +82,7 @@ pub fn handle_fulfil_deposits(
     count: u8,
     nav_bounds: NavBounds,
 ) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;

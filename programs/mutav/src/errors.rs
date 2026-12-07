@@ -158,4 +158,6 @@ pub enum MutavError {
     LiveFilings,
     #[msg("The claim filing is not settled, or its settle grace has not passed")]
     FilingNotClosable,
+    #[msg("An admin instruction may not run in a durable-nonce transaction")]
+    DurableNonceRefused,
 }

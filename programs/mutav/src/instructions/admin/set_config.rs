@@ -22,6 +22,7 @@
 
 use anchor_lang::prelude::*;
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{field, MAX_CONFIG_PARAMS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED},
     coverage::coverage_required,
@@ -173,12 +174,18 @@ pub struct SetProtocolConfig<'info> {
         constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
     pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_set_protocol_config(
     ctx: Context<SetProtocolConfig>,
     params: Vec<ProtocolParam>,
 ) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let fields: Vec<u16> = params.iter().map(ProtocolParam::field).collect();
     check_params(&fields, 3)?;
     let protocol = &mut ctx.accounts.protocol;
@@ -236,6 +243,11 @@ pub struct SetReserveConfig<'info> {
     /// CHECK: address-bound to `reserve_config.payments_account`; decoded in the handler.
     #[account(address = reserve_config.payments_account @ MutavError::InvalidPaymentsAccount)]
     pub payments_account: UncheckedAccount<'info>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// Fields whose change moves the coverage figures or the NAV-move guard: a
@@ -250,6 +262,7 @@ pub fn handle_set_reserve_config(
     ctx: Context<SetReserveConfig>,
     params: Vec<ReserveParam>,
 ) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let fields: Vec<u16> = params.iter().map(ReserveParam::field).collect();
     check_params(&fields, MAX_CONFIG_PARAMS)?;
 

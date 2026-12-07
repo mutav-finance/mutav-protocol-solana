@@ -20,6 +20,7 @@ use anchor_spl::{
     token_interface::{Mint, TokenAccount, TokenInterface},
 };
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -106,9 +107,17 @@ pub struct CancelDeposit<'info> {
 
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_cancel_deposit(ctx: Context<CancelDeposit>) -> Result<()> {
+    if ctx.accounts.signer.key() == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    }
     // Never paused. Only this request changes; `deposit_head` moves later
     // (`fulfil_deposits` or `advance_queue_head`).
     let r = &ctx.accounts.deposit_request;

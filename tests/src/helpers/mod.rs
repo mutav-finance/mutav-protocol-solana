@@ -44,6 +44,10 @@ pub const BRS_DECIMALS: u8 = 6;
 /// R$1.00 in BRS base units.
 pub const BRL: u64 = 1_000_000;
 
+/// The instructions sysvar, passed to every admin instruction (ADR 0034 §3).
+pub const IX_SYSVAR: Pubkey =
+    anchor_lang::prelude::pubkey!("Sysvar1nstructions1111111111111111111111111");
+
 /// Classic SPL Token program id.
 pub const TOKEN_PROGRAM: Pubkey = anchor_spl::token::ID;
 /// Token-2022 program id.
@@ -453,6 +457,7 @@ pub fn init_reserve_ix(a: &InitAccounts, admin: &Pubkey, args: InitReserveArgs) 
             share_token_program: TOKEN_PROGRAM,
             system_program: anchor_lang::solana_program::system_program::ID,
             associated_token_program: anchor_spl::associated_token::ID,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: p.event_authority,
             program: mutav::ID,
         }
@@ -470,6 +475,7 @@ pub fn promote_reserve_ix(admin: &Pubkey, reserve_index: u32) -> Instruction {
             protocol: p.protocol,
             reserve_config: p.config,
             state: p.state,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: p.event_authority,
             program: mutav::ID,
         }
@@ -725,6 +731,7 @@ impl Fixture {
             mutav::accounts::SetProtocolConfig {
                 admin: *signer,
                 protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -750,6 +757,7 @@ impl Fixture {
                 state: self.pdas.state,
                 treasury_account: c.treasury_account,
                 payments_account: c.payments_account,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -761,6 +769,7 @@ impl Fixture {
         mutav::accounts::AdminRoleUpdate {
             admin: *signer,
             protocol: self.pdas.protocol,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -850,6 +859,7 @@ impl Fixture {
             protocol: self.pdas.protocol,
             reserve_config: self.pdas.config,
             state: self.pdas.state,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -876,6 +886,7 @@ impl Fixture {
             mutav::accounts::AcceptAdmin {
                 new_admin: *new_admin,
                 protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -898,6 +909,7 @@ impl Fixture {
             mutav::accounts::RevokePauser {
                 admin: *signer,
                 protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -915,6 +927,7 @@ impl Fixture {
                 state: self.pdas.state,
                 treasury_account: *treasury,
                 payments_account: self.config().payments_account,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -937,6 +950,7 @@ impl Fixture {
                 state: self.pdas.state,
                 payments_account: *payments,
                 treasury_account: *treasury,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -952,6 +966,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -978,6 +993,7 @@ impl Fixture {
             mutav::accounts::Unpause {
                 admin: *signer,
                 protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
