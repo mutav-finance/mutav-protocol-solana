@@ -122,35 +122,13 @@ pub const RESERVE_DECIMALS: u8 = 6;
 /// 2021 IGP-M peak (about 37%).
 pub const MAX_COVER_ADJUST_BPS: u16 = 5_000;
 
-/// Legacy (removed in stage 2.6 of the layout pass: the product carries the
-/// interval, window and delay, ADR 0035). The period of a guarantee's cover
-/// anniversaries, counted from its first adjustment: a lease index clause runs at most yearly (Lei 10.192/2001
-/// art. 2 §1; ADR 0032).
-pub const COVER_ADJUST_INTERVAL_SECS: i64 = 365 * 86_400;
-
-/// How long after each anniversary an adjustment may be made (ADR 0032). It
-/// also absorbs the leap-day drift of a 365-day period (one day in four years).
-pub const COVER_ADJUST_WINDOW_SECS: i64 = 30 * 86_400;
-
-/// How long a proposed cover adjustment waits before anyone may finalize it
-/// (ADR 0032 decision A): the time for the pauser or a guardian to veto it.
-pub const COVER_ADJUST_DELAY_SECS: i64 = 48 * 3_600;
-
-// A finalize after the delay still lands inside the proposal's window, and
-// windows never overlap.
-const _: () = assert!(
-    COVER_ADJUST_DELAY_SECS < COVER_ADJUST_WINDOW_SECS
-        && COVER_ADJUST_WINDOW_SECS <= COVER_ADJUST_INTERVAL_SECS
-);
-
 /// How long after a cover adjustment's proposal (`cover_adjusted_at`) a claim
 /// filing needs the protocol admin's exact approval before `pay_claim` pays
 /// it, whatever its amount (ADR 0032, audit #3 NEW-R1-1). A finalize lands
-/// at most `COVER_ADJUST_WINDOW_SECS` after the proposal, so this runs at
-/// least 30 days past any finalize.
+/// before the product's `adjust_proposal_lifetime_secs`, which
+/// `create_product` keeps at most this minus 30 days, so this runs at least
+/// 30 days past any finalize (plan D15).
 pub const COVER_ADJUST_CLAIM_COOLDOWN_SECS: i64 = 60 * 86_400;
-
-const _: () = assert!(COVER_ADJUST_CLAIM_COOLDOWN_SECS >= COVER_ADJUST_WINDOW_SECS + 30 * 86_400);
 
 /// The furthest ahead the protocol admin may date the cover adjustment cap
 /// (`max_cover_adjust_until`, ADR 0032 decision C): an index older than this
@@ -409,7 +387,7 @@ pub const PRODUCT_SIZE: usize = 353;
 pub const AGENCY_BOOK_SIZE: usize = 256;
 pub const GUARANTEE_SIZE: usize = 192;
 pub const CLAIM_FILING_SIZE: usize = 160;
-pub const PENDING_ADJUSTMENT_SIZE: usize = 110;
+pub const PENDING_ADJUSTMENT_SIZE: usize = 142;
 pub const DEPOSIT_REQUEST_SIZE: usize = 187;
 pub const REDEEM_REQUEST_SIZE: usize = 187;
 pub const INCOME_RECEIPT_SIZE: usize = 367;

@@ -11,7 +11,9 @@ use litesvm_token::MintTo;
 use mutav::{
     constants::*,
     hashing::agency_key,
-    state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, LegacyGuarantee},
+    state::{
+        AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, LegacyGuarantee, PendingAdjustment,
+    },
     AdjustCoverArgs, RegisterGuaranteeArgs,
 };
 use solana_keypair::Keypair;
@@ -38,6 +40,11 @@ pub fn guarantee_pda(config: &Pubkey, id: &[u8; 32]) -> Pubkey {
 /// `AgencyBook`: `["book", reserve_config, agency_key]`.
 pub fn book_pda(config: &Pubkey, k: &[u8; 16]) -> Pubkey {
     pda(&[BOOK_SEED, config.as_ref(), k])
+}
+
+/// `PendingAdjustment`: `["adjustment", guarantee]` of the record `(k, s)`.
+pub fn adjustment_pda(config: &Pubkey, k: &[u8; 16], s: u32) -> Pubkey {
+    pda(&[ADJUSTMENT_SEED, record_pda(config, k, s).as_ref()])
 }
 
 /// `Guarantee`: `["guarantee", reserve_config, agency_key, agency_seq LE]`.
@@ -175,9 +182,10 @@ pub struct FeeAccounts {
 /// agency), for the test files not yet ported to the layout record.
 /// `Fixture::register` registers it for real (layout `register_guarantee`,
 /// product 1 v1, `agency_key(agency_id)`) and mirrors it into a
-/// `LegacyGuarantee` for the instructions steps 2.6 and 2.7 port; claims on
-/// it (`Claim::on`) run on the layout record and `sync_legacy` /
-/// `sync_record` keep the two in step. Deleted with `LegacyGuarantee`.
+/// `LegacyGuarantee` for `close_guarantee`, which step 2.7 ports; claims and
+/// adjustments on it run on the layout record, and `sync_legacy`,
+/// `sync_legacy_from_record` and `sync_record` keep the two in step. Deleted
+/// with `LegacyGuarantee`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegacyGuaranteeArgs {
     pub id: [u8; 32],
@@ -587,23 +595,34 @@ impl Fixture {
         )
     }
 
+    /// `adjust_cover(args)`; `payer` pays the `PendingAdjustment` rent.
     pub fn adjust_cover_ix(
         &self,
         signer: &Pubkey,
-        id: [u8; 32],
+        payer: &Pubkey,
         args: AdjustCoverArgs,
     ) -> Instruction {
         let config = self.pdas.config;
+        let guarantee = record_pda(&config, &args.agency_key, args.agency_seq);
+        let product = self
+            .svm
+            .get_account(&guarantee)
+            .and_then(|a| Guarantee::try_deserialize(&mut a.data.as_slice()).ok())
+            .map_or((1, 1), |g| (g.product_id, g.product_version));
         Instruction::new_with_bytes(
             mutav::ID,
-            &mutav::instruction::AdjustCover { id, args }.data(),
+            &mutav::instruction::AdjustCover { args }.data(),
             mutav::accounts::AdjustCover {
                 operator: *signer,
+                payer: *payer,
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
-                guarantee: guarantee_pda(&config, &id),
+                guarantee,
+                product: super::product_pda(product.0, product.1),
+                pending: pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]),
                 reserve: self.pdas.reserve,
+                system_program: anchor_lang::solana_program::system_program::ID,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -611,24 +630,54 @@ impl Fixture {
         )
     }
 
-    /// `adjust_cover` (the proposal) signed by the operator.
-    pub fn adjust_cover(&mut self, id: [u8; 32], args: AdjustCoverArgs) -> TransactionResult {
+    /// `adjust_cover` (the proposal) signed by the operator; the fixture's
+    /// payer pays the rent.
+    pub fn adjust_cover(&mut self, args: AdjustCoverArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
-        let ix = self.adjust_cover_ix(&op.pubkey(), id, args);
+        let ix = self.adjust_cover_ix(&op.pubkey(), &self.payer.pubkey(), args);
         self.send(ix, &op)
     }
 
-    /// `finalize_cover_adjustment`: permissionless, no signer account.
-    pub fn finalize_cover_adjustment_ix(&self, id: [u8; 32]) -> Instruction {
+    /// The `PendingAdjustment` of the record `(k, s)`, if any.
+    pub fn pending_adjustment(&self, k: &[u8; 16], s: u32) -> Option<PendingAdjustment> {
+        let acc = self
+            .svm
+            .get_account(&adjustment_pda(&self.pdas.config, k, s))?;
+        PendingAdjustment::try_deserialize(&mut acc.data.as_slice()).ok()
+    }
+
+    /// The rent payer the pending adjustment of `(k, s)` stored (the
+    /// fixture's payer when there is none).
+    fn pending_payer(&self, k: &[u8; 16], s: u32) -> Pubkey {
+        self.pending_adjustment(k, s)
+            .map_or(self.payer.pubkey(), |p| p.payer)
+    }
+
+    /// `finalize_cover_adjustment(k, s)`: permissionless, no signer account.
+    pub fn finalize_cover_adjustment_ix(&self, k: [u8; 16], s: u32) -> Instruction {
         let config = self.pdas.config;
+        let guarantee = record_pda(&config, &k, s);
+        let product = self
+            .svm
+            .get_account(&guarantee)
+            .and_then(|a| Guarantee::try_deserialize(&mut a.data.as_slice()).ok())
+            .map_or((1, 1), |g| (g.product_id, g.product_version));
         Instruction::new_with_bytes(
             mutav::ID,
-            &mutav::instruction::FinalizeCoverAdjustment { id }.data(),
+            &mutav::instruction::FinalizeCoverAdjustment {
+                agency_key: k,
+                agency_seq: s,
+            }
+            .data(),
             mutav::accounts::FinalizeCoverAdjustment {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
-                guarantee: guarantee_pda(&config, &id),
+                book: book_pda(&config, &k),
+                guarantee,
+                product: super::product_pda(product.0, product.1),
+                pending: pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]),
+                payer: self.pending_payer(&k, s),
                 reserve: self.pdas.reserve,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
@@ -639,26 +688,30 @@ impl Fixture {
 
     /// `finalize_cover_adjustment`, signed only by the fixture's fee payer
     /// (no role key).
-    pub fn finalize_cover_adjustment(&mut self, id: [u8; 32]) -> TransactionResult {
+    pub fn finalize_cover_adjustment(&mut self, k: [u8; 16], s: u32) -> TransactionResult {
         let payer = self.payer.insecure_clone();
-        let ix = self.finalize_cover_adjustment_ix(id);
-        let res = self.send(ix, &payer);
-        if res.is_ok() {
-            self.sync_record(&id);
-        }
-        res
+        let ix = self.finalize_cover_adjustment_ix(k, s);
+        self.send(ix, &payer)
     }
 
-    pub fn cancel_cover_adjustment_ix(&self, signer: &Pubkey, id: [u8; 32]) -> Instruction {
+    pub fn cancel_cover_adjustment_ix(&self, signer: &Pubkey, k: [u8; 16], s: u32) -> Instruction {
         let config = self.pdas.config;
+        let guarantee = record_pda(&config, &k, s);
         Instruction::new_with_bytes(
             mutav::ID,
-            &mutav::instruction::CancelCoverAdjustment { id }.data(),
+            &mutav::instruction::CancelCoverAdjustment {
+                agency_key: k,
+                agency_seq: s,
+            }
+            .data(),
             mutav::accounts::CancelCoverAdjustment {
                 authority: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: config,
-                guarantee: guarantee_pda(&config, &id),
+                state: self.pdas.state,
+                guarantee,
+                pending: pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]),
+                payer: self.pending_payer(&k, s),
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -666,10 +719,15 @@ impl Fixture {
         )
     }
 
-    /// `cancel_cover_adjustment` signed by `k`.
-    pub fn cancel_cover_adjustment(&mut self, k: &Keypair, id: [u8; 32]) -> TransactionResult {
-        let ix = self.cancel_cover_adjustment_ix(&k.pubkey(), id);
-        self.send(ix, k)
+    /// `cancel_cover_adjustment(k, s)` signed by `key`.
+    pub fn cancel_cover_adjustment(
+        &mut self,
+        key: &Keypair,
+        k: [u8; 16],
+        s: u32,
+    ) -> TransactionResult {
+        let ix = self.cancel_cover_adjustment_ix(&key.pubkey(), k, s);
+        self.send(ix, key)
     }
 
     /// `register_guarantee` signed by the operator, plus the legacy mirror
@@ -698,13 +756,26 @@ impl Fixture {
         self.close_guarantee_reason(id, CLOSE_RELEASED)
     }
 
-    /// `close_guarantee(id, reason)` signed by the operator.
+    /// `close_guarantee(id, reason)` signed by the operator. Bridge: the
+    /// legacy mirror takes the record's covers and claims first, and a
+    /// pending adjustment is cancelled by the operator in the same
+    /// transaction (the ported close, step 2.7, drops it itself).
     pub fn close_guarantee_reason(&mut self, id: [u8; 32], reason: u8) -> TransactionResult {
         let op = self.operator.insecure_clone();
-        let ix = self.close_guarantee_reason_ix(&op.pubkey(), id, reason);
-        let res = self.send(ix, &op);
-        if res.is_ok() {
-            self.sync_record(&id);
+        let mut ixs = vec![];
+        // An id never registered: the legacy close alone (it fails).
+        let known = BRIDGE.lock().unwrap().get(&id).copied();
+        if let Some((k, s)) = known {
+            self.sync_legacy_from_record(id);
+            if self.record(&k, s).flags & G_FLAG_PENDING_ADJ != 0 {
+                ixs.push(self.cancel_cover_adjustment_ix(&op.pubkey(), k, s));
+            }
+        }
+        ixs.push(self.close_guarantee_reason_ix(&op.pubkey(), id, reason));
+        let payer = self.payer.insecure_clone();
+        let res = super::send_ixs(&mut self.svm, &ixs, &[&payer, &op]);
+        if res.is_ok() && known.is_some() {
+            self.sync_record(id);
         }
         res
     }
@@ -730,41 +801,69 @@ impl Fixture {
         LegacyGuarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
     }
 
-    /// Puts `id` mid-adjustment (ADR 0032), for the "a claim payment is never
-    /// gated" properties: `adjusted_bps` raises both covers (and the book's
-    /// `remaining_cover_total`) as a finalized adjustment would,
-    /// `pending` leaves a proposal waiting, and `stale_cap` posts a cap whose
-    /// date has passed.
+    /// Puts the record `(k, s)` mid-adjustment (ADR 0032), for the "a claim
+    /// payment is never gated" properties: `adjusted_bps` raises every cover
+    /// (and the book's and the state's remaining cover) as a finalized
+    /// adjustment would, `pending` leaves a real proposal waiting, and
+    /// `stale_cap` posts a cap whose date has passed.
     pub fn stage_adjustment(
         &mut self,
-        id: &[u8; 32],
+        k: [u8; 16],
+        s: u32,
         adjusted_bps: u64,
         pending: bool,
         stale_cap: bool,
     ) {
         let now = super::clock(&self.svm).unix_timestamp;
-        let mut g = self.guarantee(id);
-        let (d, e) = (
-            g.default_cover + g.default_cover * adjusted_bps / 10_000,
-            g.exit_cover + g.exit_cover * adjusted_bps / 10_000,
-        );
-        let delta = (d + e) - (g.default_cover + g.exit_cover);
+        let mut g = self.record(&k, s);
+        let old = g.total_cover().unwrap();
+        for l in g.legs.iter_mut() {
+            l.cover += l.cover * adjusted_bps / 10_000;
+        }
+        let delta = g.total_cover().unwrap() - old;
         if delta > 0 {
-            (g.default_cover, g.exit_cover) = (d, e);
-            g.cover_adjusted_at = now;
-            g.cover_anniversary_at = now;
+            g.cover_adjusted_at = now as u32;
+            g.cover_anniversary_at = now as u32;
         }
+        self.write_record(&k, s, &g);
+        let mut b = self.book(&k);
+        b.remaining_cover_sum += delta;
+        self.write_book(&b);
+        let mut st = self.state();
+        st.remaining_cover_total += delta;
+        self.write_state(&st);
         if pending {
-            g.pending_default_cover = g.default_cover + 1;
-            g.pending_exit_cover = g.exit_cover;
-            g.pending_refs_hash = unique_hash();
-            g.pending_at = now;
+            let guarantee = record_pda(&self.pdas.config, &k, s);
+            let mut covers = g.legs.map(|l| l.cover);
+            covers[0] += 1;
+            let p = PendingAdjustment {
+                version: PROGRAM_LAYOUT_VERSION,
+                bump: Pubkey::find_program_address(
+                    &[ADJUSTMENT_SEED, guarantee.as_ref()],
+                    &mutav::ID,
+                )
+                .1,
+                guarantee,
+                covers,
+                refs_root: unique_hash(),
+                pending_at: now as u32,
+                payer: self.payer.pubkey(),
+            };
+            use anchor_lang::Discriminator;
+            let mut data = PendingAdjustment::DISCRIMINATOR.to_vec();
+            anchor_lang::AnchorSerialize::serialize(&p, &mut data).unwrap();
+            let mut acc = self.svm.get_account(&self.pdas.state).expect("state");
+            acc.lamports = self
+                .svm
+                .minimum_balance_for_rent_exemption(PENDING_ADJUSTMENT_SIZE);
+            acc.data = data;
+            self.svm
+                .set_account(adjustment_pda(&self.pdas.config, &k, s), acc)
+                .expect("set pending adjustment");
+            let mut g = self.record(&k, s);
+            g.flags |= G_FLAG_PENDING_ADJ;
+            self.write_record(&k, s, &g);
         }
-        self.write_guarantee(&g);
-        self.sync_record(id);
-        let mut s = self.state();
-        s.remaining_cover_total += delta;
-        self.write_state(&s);
         if stale_cap {
             let mut c = self.config();
             c.caps.max_cover_adjust_bps = 450;
@@ -995,7 +1094,7 @@ impl Fixture {
 
     /// Bridge: copies a claim's effects on the layout record (paid,
     /// provisions, open claims) into the `LegacyGuarantee` mirror, which
-    /// `adjust_cover` and `close_guarantee` still read. No-op for a claim on
+    /// `close_guarantee` still reads. No-op for a claim on
     /// a layout record directly.
     pub fn sync_legacy(&mut self, c: &Claim) {
         if c.id == [0; 32] {
@@ -1009,36 +1108,38 @@ impl Fixture {
         self.write_guarantee(&g);
     }
 
-    /// Bridge: copies what the legacy `adjust_cover` / `close_guarantee`
-    /// changed (covers, adjustment times, close) onto the layout record and
-    /// moves its book by the same deltas, as their ported versions (steps
-    /// 2.6, 2.7) will.
-    pub fn sync_record(&mut self, id: &[u8; 32]) {
-        let (k, s) = bridged(id);
-        let g = self.guarantee(id);
+    /// Bridge: copies what the adjustment instructions changed on the record
+    /// (covers, `refs_root`, adjustment times) into the `LegacyGuarantee`
+    /// mirror, which `close_guarantee` still reads. Claims are copied by
+    /// `sync_legacy` as they land, so a test's injected claim state stays.
+    pub fn sync_legacy_from_record(&mut self, id: [u8; 32]) {
+        let (k, s) = bridged(&id);
+        let r = self.record(&k, s);
+        let mut g = self.guarantee(&id);
+        (g.default_cover, g.exit_cover) = (r.legs[0].cover, r.legs[1].cover);
+        g.refs_hash = r.refs_root;
+        g.cover_adjusted_at = r.cover_adjusted_at.into();
+        g.cover_anniversary_at = r.cover_anniversary_at.into();
+        self.write_guarantee(&g);
+    }
+
+    /// Bridge: copies what the legacy `close_guarantee` changed onto the
+    /// layout record and moves its book as the ported close (step 2.7) will.
+    pub fn sync_record(&mut self, id: [u8; 32]) {
+        let (k, s) = bridged(&id);
+        let g = self.guarantee(&id);
         let mut r = self.record(&k, s);
-        let before = r.remaining_cover().unwrap();
-        (r.legs[0].cover, r.legs[1].cover) = (g.default_cover, g.exit_cover);
-        (r.legs[0].paid, r.legs[1].paid) = (g.default_paid, g.exit_paid);
-        r.cover_adjusted_at = g.cover_adjusted_at as u32;
-        r.cover_anniversary_at = g.cover_anniversary_at as u32;
-        let mut b = self.book(&k);
         if g.status == GUARANTEE_CLOSED && r.status != GUARANTEE_CLOSED {
+            let mut b = self.book(&k);
+            b.guarantee_count -= 1;
+            b.remaining_cover_sum -= r.remaining_cover().unwrap();
             r.prev_status = r.status;
             r.status = GUARANTEE_CLOSED;
             r.close_reason = g.close_reason;
             r.closed_at = g.closed_at as u32;
-            b.guarantee_count -= 1;
-            b.remaining_cover_sum -= before;
-        } else if r.status != GUARANTEE_CLOSED {
-            // shortcut: saturates where the ported finalize (step 2.6) refuses
-            // `MathOverflow`; the bridge goes with it.
-            let sum = u128::from(b.remaining_cover_sum) + u128::from(r.remaining_cover().unwrap())
-                - u128::from(before);
-            b.remaining_cover_sum = u64::try_from(sum).unwrap_or(u64::MAX);
+            self.write_record(&k, s, &r);
+            self.write_book(&b);
         }
-        self.write_record(&k, s, &r);
-        self.write_book(&b);
     }
 
     /// Operator instructions for the pilot list, each valid in this order on

@@ -8,7 +8,7 @@ use crate::{
     constants::*,
     coverage::coverage_required_saturating,
     errors::MutavError,
-    events::{CoverAdjustmentCancelled, GuaranteeClosed},
+    events::GuaranteeClosed,
     state::{LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -97,23 +97,9 @@ pub fn handle_close_guarantee(
     g.status = GUARANTEE_CLOSED;
     g.closed_at = now;
     g.close_reason = reason;
-    // A pending cover adjustment dies with the guarantee (ADR 0032), and
-    // says so (audit #3 E-R1-2).
-    let dropped = (g.pending_at != 0).then_some(g.pending_refs_hash);
-    crate::instructions::operator::adjust_cover::clear_pending(g);
-    if let Some(refs_hash) = dropped {
-        emit_event!(
-            ctx,
-            CoverAdjustmentCancelled {
-                config: ctx.accounts.reserve_config.key(),
-                ts: now,
-                id,
-                by: ctx.accounts.operator.key(),
-                refs_hash,
-            }
-        );
-    }
-
+    // shortcut: the bridge record carries no pending adjustment since step
+    // 2.6 (it lives in `PendingAdjustment` on the layout record); the ported
+    // close (step 2.7) closes it to its payer.
     emit_event!(
         ctx,
         GuaranteeClosed {

@@ -247,10 +247,11 @@ pub const CLAIM_FILING: OffsetTable = &[
 pub const PENDING_ADJUSTMENT: OffsetTable = &[
     ("version", 8, 1),
     ("bump", 9, 1),
-    ("covers", 10, 32),
-    ("refs_root", 42, 32),
-    ("pending_at", 74, 4),
-    ("payer", 78, 32),
+    ("guarantee", 10, 32),
+    ("covers", 42, 32),
+    ("refs_root", 74, 32),
+    ("pending_at", 106, 4),
+    ("payer", 110, 32),
 ];
 
 pub const DEPOSIT_REQUEST: OffsetTable = &[
@@ -342,7 +343,7 @@ fn sizes_are_pinned() {
     pin!(AgencyBook, AGENCY_BOOK_SIZE, 256);
     pin!(Guarantee, GUARANTEE_SIZE, 192);
     pin!(ClaimFiling, CLAIM_FILING_SIZE, 160);
-    pin!(PendingAdjustment, PENDING_ADJUSTMENT_SIZE, 110);
+    pin!(PendingAdjustment, PENDING_ADJUSTMENT_SIZE, 142);
     pin!(DepositRequest, DEPOSIT_REQUEST_SIZE, 187);
     pin!(RedeemRequest, REDEEM_REQUEST_SIZE, 187);
     pin!(IncomeReceipt, INCOME_RECEIPT_SIZE, 367);
@@ -551,8 +552,8 @@ fn offsets_match_plan_section_2() {
     assert_eq!(account(filing), CLAIM_FILING.to_vec());
 
     let pending = spans!(PendingAdjustment;
-        "version" => version, "bump" => bump, "covers" => covers,
-        "refs_root" => refs_root, "pending_at" => pending_at, "payer" => payer,
+        "version" => version, "bump" => bump, "guarantee" => guarantee,
+        "covers" => covers, "refs_root" => refs_root, "pending_at" => pending_at, "payer" => payer,
     );
     assert_eq!(account(pending), PENDING_ADJUSTMENT.to_vec());
 

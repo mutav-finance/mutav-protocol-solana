@@ -610,8 +610,9 @@ fn compute_units_of_open_agency_book_and_register_guarantee() {
 
 #[test]
 fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
-    // Writers 1 (register), 3 (file_claim) and 4 (pay_claim), refusals
-    // included; writers 2 and 5 join in steps 2.6 and 2.7. The plan §4
+    // Writers 1 (register), 2 (finalize_cover_adjustment), 3 (file_claim)
+    // and 4 (pay_claim), refusals included; writer 5 joins in step 2.7. The
+    // plan §4
     // invariant holds after every step, through
     // `Fixture::assert_book_invariant`.
     let mut f = Fixture::new();
@@ -619,8 +620,12 @@ fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
     let mut keys: Vec<[u8; 16]> = Vec::new();
     let mut records: Vec<([u8; 16], u32)> = Vec::new();
     let mut open: Vec<Claim> = Vec::new();
-    let (mut filed, mut paid) = (0, 0);
+    let (mut filed, mut paid, mut adjusted) = (0, 0, 0);
     let mut now = 1_750_000_000i64;
+    set_time(&mut f.svm, now);
+    f.set_config(vec![ReserveParam::MaxCoverAdjustBps(450)])
+        .unwrap();
+    let delay = product_v1().adjust_delay_secs;
     let mut x: u64 = 0x2545_f491;
     for step in 0..120 {
         x ^= x << 13;
@@ -653,13 +658,43 @@ fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
                     filed += 1;
                 }
             }
+            8 if !records.is_empty() && x % 3 == 0 => {
+                // Propose +1% on both legs, then finalize after the delay
+                // (refused when a claim or a window is in the way: cancel).
+                let (k, s) = records[(x / 10) as usize % records.len()];
+                f.set_config(vec![ReserveParam::MaxCoverAdjustUntil(
+                    now + MAX_COVER_ADJUST_VALIDITY_SECS,
+                )])
+                .unwrap();
+                let covers = f.record(&k, s).legs.map(|l| l.cover * 101 / 100);
+                let args = AdjustCoverArgs {
+                    agency_key: k,
+                    agency_seq: s,
+                    covers,
+                    refs_root: unique_hash(),
+                };
+                if f.adjust_cover(args).is_ok() {
+                    f.assert_book_invariant(&keys, step);
+                    now += delay;
+                    set_time(&mut f.svm, now);
+                    if f.finalize_cover_adjustment(k, s).is_ok() {
+                        adjusted += 1;
+                    } else {
+                        let op = f.operator.insecure_clone();
+                        f.cancel_cover_adjustment(&op, k, s).unwrap();
+                    }
+                }
+            }
             _ if !open.is_empty() => {
                 let c = open.swap_remove((x / 10) as usize % open.len());
                 // A fresh window per payment keeps the period cap out of play;
                 // above the per-call cap, the admin approves first.
                 now += 31 * 86_400;
                 set_time(&mut f.svm, now);
-                if c.amount > test_caps().max_claim_per_call {
+                // So does a filing inside an adjustment's cooldown.
+                if c.amount > test_caps().max_claim_per_call
+                    || f.record(&c.k, c.s).cover_adjusted_at != 0
+                {
                     f.approve_claim(c).unwrap();
                 }
                 f.pay_claim(c)
@@ -672,6 +707,7 @@ fn the_books_sum_to_the_reserve_after_any_writer_sequence() {
     }
     assert!(f.state().guarantees_created > 10);
     assert!(filed > 5 && paid > 3, "filed {filed}, paid {paid}");
+    assert!(adjusted > 0, "no finalize reached");
 }
 
 #[test]
@@ -924,30 +960,32 @@ fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
     .unwrap();
     let args = guarantee_args(agency(), 1_000 * BRL, 0);
     f.register(args.clone()).unwrap();
-    let mut g = f.guarantee(&args.id);
-    g._reserved = [0xa5; 131];
-    f.write_guarantee(&g);
+    let (k, sq) = bridged(&args.id);
+    let mut g = f.record(&k, sq);
+    g._reserved = [0xa5; 19];
+    f.write_record(&k, sq, &g);
     let up = |n: u64| AdjustCoverArgs {
-        default_cover: 1_000 * BRL + n,
-        exit_cover: 0,
-        refs_hash: unique_hash(),
+        agency_key: k,
+        agency_seq: sq,
+        covers: [1_000 * BRL + n, 0, 0, 0],
+        refs_root: unique_hash(),
     };
 
     // Propose → cancel.
-    f.adjust_cover(args.id, up(1)).unwrap();
-    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 131]);
+    f.adjust_cover(up(1)).unwrap();
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
     let op = f.operator.insecure_clone();
-    f.cancel_cover_adjustment(&op, args.id).unwrap();
-    assert_eq!(f.guarantee(&args.id)._reserved, [0xa5; 131]);
+    f.cancel_cover_adjustment(&op, k, sq).unwrap();
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
 
     // Propose → finalize.
-    f.adjust_cover(args.id, up(2)).unwrap();
-    set_time(&mut f.svm, t0 + COVER_ADJUST_DELAY_SECS);
-    f.finalize_cover_adjustment(args.id).unwrap();
-    let x = f.guarantee(&args.id);
+    f.adjust_cover(up(2)).unwrap();
+    set_time(&mut f.svm, t0 + product_v1().adjust_delay_secs);
+    f.finalize_cover_adjustment(k, sq).unwrap();
+    let x = f.record(&k, sq);
     assert_eq!(
-        (x.default_cover, x._reserved),
-        (1_000 * BRL + 2, [0xa5; 131])
+        (x.legs[0].cover, x._reserved),
+        (1_000 * BRL + 2, [0xa5; 19])
     );
 }
 

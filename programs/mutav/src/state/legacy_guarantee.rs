@@ -1,7 +1,7 @@
 //! `LegacyGuarantee`: the pilot guarantee (spec §3.5), one per lease id.
-//! Still read by the adjustment and close instructions until steps 2.6
-//! and 2.7 port them to the layout `Guarantee` (the claim instructions moved
-//! in step 2.5); deleted then. Nothing
+//! Still read by `close_guarantee` until step 2.7 ports it to the layout
+//! `Guarantee` (the claim instructions moved in step 2.5, the adjustment
+//! instructions in step 2.6); deleted then. Nothing
 //! creates it any more (`register_guarantee` writes the layout record).
 
 use anchor_lang::prelude::*;

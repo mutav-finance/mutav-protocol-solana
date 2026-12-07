@@ -180,6 +180,9 @@ impl Guarantee {
 pub struct PendingAdjustment {
     pub version: u8,
     pub bump: u8,
+    /// The guarantee it adjusts (audit #4 NEW-4): ties a pending adjustment
+    /// to its guarantee without re-deriving the seeds.
+    pub guarantee: Pubkey,
     /// The proposed covers, by leg.
     pub covers: [u64; MAX_LEGS],
     /// The proposed `refs_root`.

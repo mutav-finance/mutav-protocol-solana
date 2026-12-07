@@ -532,7 +532,8 @@ proptest! {
             f.write_state(&s);
         }
         f.approve_claim(c).unwrap();
-        f.stage_adjustment(&g.id, adjusted_bps, pending_proposal, stale_cap);
+        let (k, sq) = bridged(&g.id);
+        f.stage_adjustment(k, sq, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         cfg.caps.stress_buffer = stress_buffer;
         f.write_config(&cfg);

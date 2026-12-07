@@ -762,15 +762,14 @@ fn cover_adjustment_uses_the_protocol_ceiling_below_the_reserve_cap() {
 
     let g = guarantee_args(unique_hash(), 1_000 * BRL, 0);
     f.register(g.clone()).unwrap();
+    let (k, sq) = bridged(&g.id);
     let adjust = |f: &mut Fixture, default_cover| {
-        f.adjust_cover(
-            g.id,
-            AdjustCoverArgs {
-                default_cover,
-                exit_cover: 0,
-                refs_hash: unique_hash(),
-            },
-        )
+        f.adjust_cover(AdjustCoverArgs {
+            agency_key: k,
+            agency_seq: sq,
+            covers: [default_cover, 0, 0, 0],
+            refs_root: unique_hash(),
+        })
     };
     // R's 4.5% is cut to the ceiling's 1%.
     assert_mutav_err(

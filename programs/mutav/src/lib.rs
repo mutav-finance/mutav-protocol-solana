@@ -214,32 +214,36 @@ pub mod mutav {
     }
 
     /// Propose raising an active guarantee's covers after the lease's yearly
-    /// rent adjustment, within the dated `caps.max_cover_adjust_bps`, once per
-    /// anniversary window (ADR 0032). Coverage-gated. Operator.
-    pub fn adjust_cover(
-        ctx: Context<AdjustCover>,
-        id: [u8; 32],
-        args: AdjustCoverArgs,
-    ) -> Result<()> {
-        instructions::operator::adjust_cover::handle_adjust_cover(ctx, id, args)
+    /// rent adjustment, within the dated `cap_eff`, once per anniversary
+    /// window of the product (ADR 0032). Coverage-gated. Operator; a
+    /// separate payer pays the `PendingAdjustment` rent and gets it back.
+    pub fn adjust_cover(ctx: Context<AdjustCover>, args: AdjustCoverArgs) -> Result<()> {
+        instructions::operator::adjust_cover::handle_adjust_cover(ctx, args)
     }
 
-    /// Apply a pending cover adjustment once `COVER_ADJUST_DELAY_SECS` have
-    /// passed, re-checking every rule (ADR 0032). Permissionless.
+    /// Apply a pending cover adjustment once the product's
+    /// `adjust_delay_secs` have passed, re-checking every rule (ADR 0032).
+    /// Permissionless.
     pub fn finalize_cover_adjustment(
         ctx: Context<FinalizeCoverAdjustment>,
-        id: [u8; 32],
+        agency_key: [u8; 16],
+        agency_seq: u32,
     ) -> Result<()> {
-        instructions::operator::adjust_cover::handle_finalize_cover_adjustment(ctx, id)
+        instructions::operator::adjust_cover::handle_finalize_cover_adjustment(
+            ctx, agency_key, agency_seq,
+        )
     }
 
     /// Drop a pending cover adjustment (ADR 0032). Operator, pauser or a
     /// guardian; never paused.
     pub fn cancel_cover_adjustment(
         ctx: Context<CancelCoverAdjustment>,
-        id: [u8; 32],
+        agency_key: [u8; 16],
+        agency_seq: u32,
     ) -> Result<()> {
-        instructions::operator::adjust_cover::handle_cancel_cover_adjustment(ctx, id)
+        instructions::operator::adjust_cover::handle_cancel_cover_adjustment(
+            ctx, agency_key, agency_seq,
+        )
     }
 
     /// Close an active guarantee with no open claims, releasing its remaining
