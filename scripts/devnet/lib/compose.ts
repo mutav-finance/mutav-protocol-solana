@@ -20,7 +20,7 @@ import {
   findReserveAddresses,
   getAcceptRoleInstruction,
   getCancelPendingInstruction,
-  getInitializeInstruction,
+  getInitializeInstructionForProgramAsync,
   getProposeRoleInstruction,
   getRefreshInstruction,
   getSetAllowlistRootInstruction,
@@ -63,11 +63,11 @@ export async function composeInitialize(
   s: { upgradeAuthority: TransactionSigner; payer: TransactionSigner },
 ): Promise<Instruction> {
   const a = await findReserveAddresses(cfg.reserveMint, opts(cfg));
-  return getInitializeInstruction(
+  // The SDK wrapper derives programData from cfg.programId and refuses a mismatch (#151).
+  return getInitializeInstructionForProgramAsync(
     {
       payer: s.payer,
       upgradeAuthority: s.upgradeAuthority,
-      programData: await programDataAddress(cfg.programId),
       reserveMint: cfg.reserveMint,
       config: a.config,
       state: a.state,
