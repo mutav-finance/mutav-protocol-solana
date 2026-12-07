@@ -32,6 +32,8 @@ const chain = (o: Partial<VaultConfig> = {}): VaultConfig =>
     pendingPauserExpiresAt: 0n,
     treasuryAccount: testAddress(202),
     paymentsAccount: testAddress(203),
+    // adjust_cover (#129): every chain config carries the cap's date.
+    maxCoverAdjustUntil: 0n,
     ...o,
   }) as VaultConfig;
 
@@ -183,7 +185,7 @@ describe('composeSetCaps', () => {
       feeTakeBps: f.feeTakeBps,
       featureFlags: 0n,
       mutavCapitalWallet: f.mutavCapitalWallet,
-      caps: { ...f.caps, stressBuffer: 7n, maxQueueWaitSecs: 8n, maxReinstateAge: 9n },
+      caps: { ...f.caps, stressBuffer: 7n, maxQueueWaitSecs: 8n, maxReinstateAge: 9n, maxCoverAdjustBps: 0 },
     } as unknown as VaultConfig;
     expect(await composeSetCaps(f, onChain, admin)).toEqual([]);
   });
@@ -195,7 +197,7 @@ describe('composeSetCaps', () => {
       feeTakeBps: f.feeTakeBps,
       featureFlags: 0n,
       mutavCapitalWallet: f.mutavCapitalWallet,
-      caps: { ...f.caps, stressBuffer: f.caps.stressBuffer ?? 0n, maxQueueWaitSecs: f.caps.maxQueueWaitSecs ?? 0n, maxReinstateAge: f.caps.maxReinstateAge ?? 0n },
+      caps: { ...f.caps, stressBuffer: f.caps.stressBuffer ?? 0n, maxQueueWaitSecs: f.caps.maxQueueWaitSecs ?? 0n, maxReinstateAge: f.caps.maxReinstateAge ?? 0n, maxCoverAdjustBps: 0 },
     }) as unknown as VaultConfig;
   const names = (ixs: readonly Instruction[]) =>
     ixs.map((ix) => {
