@@ -46,6 +46,8 @@ fn all_events() -> Vec<EventRow> {
         ProtocolInitialized,
         ReserveInitialized,
         ReservePromoted,
+        ProductCreated,
+        ProductStatusChanged,
         ConfigUpdated,
         RoleProposed,
         RoleAccepted,

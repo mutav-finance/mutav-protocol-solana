@@ -126,4 +126,8 @@ pub enum MutavError {
     ClaimsTailOpen,
     #[msg("The guarantee's status does not allow this")]
     InvalidGuaranteeStatus,
+    #[msg("The product is not in the status this needs")]
+    ProductNotActive,
+    #[msg("Every product id is taken")]
+    ProductLimitReached,
 }

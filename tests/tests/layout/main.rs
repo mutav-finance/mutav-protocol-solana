@@ -28,10 +28,7 @@ use std::path::PathBuf;
 
 use anchor_lang::{prelude::Pubkey, AnchorDeserialize, AnchorSerialize, Discriminator};
 use legacy_v1::*;
-use mutav::state::{
-    next::{Leg, LegRules},
-    Caps, ClaimFiling, Guarantee, RedeemRequest, VaultState,
-};
+use mutav::state::{next::Leg, Caps, ClaimFiling, Guarantee, LegRules, RedeemRequest, VaultState};
 
 // ---------------------------------------------------------------------------
 // Machinery

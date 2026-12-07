@@ -12,7 +12,7 @@ use anchor_lang::{Discriminator, Space};
 use mutav::{
     constants::*,
     state::next::*,
-    state::{Caps, ProtocolConfig, ReserveConfig, VaultState},
+    state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 use crate::{padding_of, ser, spans, zeroed, OffsetTable};

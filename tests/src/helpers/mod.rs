@@ -6,10 +6,12 @@ pub mod book;
 pub mod capital;
 pub mod income;
 pub mod mints;
+pub mod products;
 
 pub use book::*;
 pub use capital::*;
 pub use income::*;
+pub use products::*;
 
 use std::path::PathBuf;
 

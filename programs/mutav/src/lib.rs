@@ -49,6 +49,30 @@ pub mod mutav {
         instructions::admin::init::handle_promote_reserve(ctx)
     }
 
+    /// Create a product version in `DRAFT` (ADR 0035). Admin.
+    pub fn create_product(ctx: Context<CreateProduct>, args: CreateProductArgs) -> Result<()> {
+        instructions::admin::products::handle_create_product(ctx, args)
+    }
+
+    /// Move a `DRAFT` product to `ACTIVE`. Admin.
+    pub fn activate_product(
+        ctx: Context<SetProductStatus>,
+        _product_id: u16,
+        _version: u16,
+    ) -> Result<()> {
+        instructions::admin::products::handle_activate_product(ctx)
+    }
+
+    /// Retire a product: no new guarantee may use it. Admin, pauser or a
+    /// guardian.
+    pub fn retire_product(
+        ctx: Context<SetProductStatus>,
+        _product_id: u16,
+        _version: u16,
+    ) -> Result<()> {
+        instructions::admin::products::handle_retire_product(ctx)
+    }
+
     pub fn set_protocol_config(
         ctx: Context<SetProtocolConfig>,
         params: Vec<ProtocolParam>,

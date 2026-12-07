@@ -212,6 +212,26 @@ pub struct ReservePromoted {
     pub ts: i64,
 }
 
+/// `create_product`: every rule of the new product, in `DRAFT`.
+#[event]
+pub struct ProductCreated {
+    pub product: Pubkey,
+    pub ts: i64,
+    pub rules: crate::instructions::admin::CreateProductArgs,
+}
+
+/// `activate_product` (`status` = `PRODUCT_ACTIVE`) or `retire_product`
+/// (`PRODUCT_RETIRED`).
+#[event]
+pub struct ProductStatusChanged {
+    pub product: Pubkey,
+    pub ts: i64,
+    pub product_id: u16,
+    pub product_version: u16,
+    pub status: u8,
+    pub by: Pubkey,
+}
+
 /// One per changed `ProtocolConfig` or `ReserveConfig` field; `config` is the
 /// account written. `field` ids: `constants::field`.
 #[event]

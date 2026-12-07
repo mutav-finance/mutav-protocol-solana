@@ -4,8 +4,8 @@
 //! Stage 1 defined them beside the pilot structs. Stage 2 moves each one up
 //! to `state::` as it ports the instructions that read it, and deletes the
 //! pilot struct it replaces (`ProtocolConfig`, `ReserveConfig` and
-//! `VaultState` moved in step 2.1). Until then nothing creates or reads the
-//! ones still here.
+//! `VaultState` moved in step 2.1, `Product` in step 2.3). Until then
+//! nothing creates or reads the ones still here.
 //!
 //! Every account starts with `version`, `bump`, ends with `_reserved` (except
 //! the transient `PendingAdjustment`, R9), uses fixed-size types only (R2) and
@@ -15,14 +15,12 @@ pub mod book;
 pub mod claim;
 pub mod guarantee;
 pub mod income;
-pub mod product;
 pub mod request;
 
 pub use book::*;
 pub use claim::*;
 pub use guarantee::*;
 pub use income::*;
-pub use product::*;
 pub use request::*;
 
 /// Asserts, for each listed account, that a zeroed account decodes, that it
@@ -54,7 +52,7 @@ macro_rules! account_basics {
 mod tests {
     use super::*;
     use crate::constants::*;
-    use crate::state::{ProtocolConfig, ReserveConfig, VaultState};
+    use crate::state::{Product, ProtocolConfig, ReserveConfig, VaultState};
 
     account_basics!(
         ProtocolConfig => PROTOCOL_CONFIG_SIZE,

@@ -8,7 +8,7 @@
 
 use anchor_lang::prelude::*;
 
-use super::Product;
+use crate::state::Product;
 use crate::{
     constants::{
         CLOSE_RELEASED, CLOSE_VOID, GUARANTEE_ACTIVE, GUARANTEE_ENDED, GUARANTEE_ENDING,
