@@ -1119,3 +1119,90 @@ impl Fixture {
         ]
     }
 }
+
+// ---------------------------------------------------------------------------
+// Record reclaim (ADR 0036 §6; plan §3.5): permissionless, no signer account
+// ---------------------------------------------------------------------------
+
+impl Fixture {
+    /// Turns reclaim on: `rent_collector` (a funded system account) written
+    /// on the protocol (the destination delay ships in stage 3) and
+    /// `close_delay_secs` at its floor. Returns the collector.
+    pub fn enable_reclaim(&mut self) -> Pubkey {
+        let collector = Pubkey::new_unique();
+        self.svm
+            .airdrop(&collector, 1_000_000_000)
+            .expect("airdrop");
+        let mut p = self.protocol();
+        p.rent_collector = collector;
+        self.write_protocol(&p);
+        let delay = MIN_CLOSE_DELAY_SECS.max(self.config().caps.max_reinstate_age);
+        self.set_config(vec![mutav::ReserveParam::CloseDelaySecs(delay)])
+            .expect("set close_delay_secs");
+        collector
+    }
+
+    /// `close_claim_filing(k, s)` of the filing `notice`, to the protocol's
+    /// `rent_collector`.
+    pub fn close_claim_filing_ix(&self, k: [u8; 16], s: u32, notice: &[u8; 32]) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::CloseClaimFiling {
+                agency_key: k,
+                agency_seq: s,
+            }
+            .data(),
+            mutav::accounts::CloseClaimFiling {
+                protocol: self.pdas.protocol,
+                reserve_config: config,
+                state: self.pdas.state,
+                guarantee: record_pda(&config, &k, s),
+                claim_filing: filing_pda(&config, &k, s, notice),
+                rent_collector: self.protocol().rent_collector,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `close_guarantee_account(k, s)` to the protocol's `rent_collector`.
+    pub fn close_guarantee_account_ix(&self, k: [u8; 16], s: u32) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::CloseGuaranteeAccount {
+                agency_key: k,
+                agency_seq: s,
+            }
+            .data(),
+            mutav::accounts::CloseGuaranteeAccount {
+                protocol: self.pdas.protocol,
+                reserve_config: config,
+                state: self.pdas.state,
+                guarantee: record_pda(&config, &k, s),
+                rent_collector: self.protocol().rent_collector,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `withdraw_excess_rent` of `target` to the protocol's `rent_collector`.
+    pub fn withdraw_excess_rent_ix(&self, target: &Pubkey) -> Instruction {
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::WithdrawExcessRent {}.data(),
+            mutav::accounts::WithdrawExcessRent {
+                protocol: self.pdas.protocol,
+                rent_collector: self.protocol().rent_collector,
+                target: *target,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+}

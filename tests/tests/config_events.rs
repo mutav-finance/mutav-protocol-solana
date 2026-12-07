@@ -307,7 +307,7 @@ fn every_mutable_config_field_emits_config_updated() {
         } else {
             f.pdas.config
         };
-        assert_eq!(e.config, account, "{} account", row.name);
+        assert_eq!(e.reserve, account, "{} account", row.name);
         let old = value_bytes(&before.0, &before.1, row.id);
         assert_eq!(e.old, old, "{} old", row.name);
         let new = value_bytes(&after.0, &after.1, row.id);

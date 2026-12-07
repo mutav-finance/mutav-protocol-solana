@@ -65,7 +65,7 @@ pub fn handle_revoke_operator(ctx: Context<RevokeOperator>) -> Result<()> {
     emit_event!(
         ctx,
         OperatorRevoked {
-            config: config_key,
+            reserve: config_key,
             ts,
             by,
         }
@@ -106,7 +106,7 @@ pub fn handle_revoke_pauser(ctx: Context<RevokePauser>) -> Result<()> {
     emit_event!(
         ctx,
         PauserRevoked {
-            config: config_key,
+            reserve: config_key,
             ts,
             by,
         }

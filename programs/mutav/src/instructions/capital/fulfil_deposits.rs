@@ -157,7 +157,7 @@ pub fn handle_fulfil_deposits(
                     .checked_add(shares)
                     .ok_or(MutavError::MathOverflow)?;
                 filled.push(DepositFilled {
-                    config: config_key,
+                    reserve: config_key,
                     ts: now,
                     owner: r.owner,
                     seq,
@@ -246,7 +246,7 @@ pub fn handle_fulfil_deposits(
         emit_event!(
             ctx,
             DepositsFulfilled {
-                config: config_key,
+                reserve: config_key,
                 ts: now,
                 from_seq,
                 to_seq,

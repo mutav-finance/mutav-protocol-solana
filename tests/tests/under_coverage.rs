@@ -245,7 +245,7 @@ fn refresh_publishes_the_math_modules_values() {
         (ev.provisions, ev.nav_per_share, ev.mode),
         (1_500 * BRL, nav, MODE_NORMAL)
     );
-    assert_eq!((ev.config, ev.ts), (f.pdas.config, 1_760_000_500));
+    assert_eq!((ev.reserve, ev.ts), (f.pdas.config, 1_760_000_500));
     assert!(events::<ModeChanged>(&meta).is_empty());
 }
 
@@ -402,7 +402,7 @@ fn admin_clears_the_halt_and_resets_the_baseline() {
     assert_eq!(s.nav_per_share, nav, "baseline reset to the current NAV");
     let ev = events::<FulfilHaltCleared>(&meta);
     assert_eq!(ev.len(), 1);
-    assert_eq!((ev[0].config, ev[0].nav_per_share), (f.pdas.config, nav));
+    assert_eq!((ev[0].reserve, ev[0].nav_per_share), (f.pdas.config, nav));
 
     // No move since the reset: a refresh keeps fulfilment open.
     f.refresh().unwrap();

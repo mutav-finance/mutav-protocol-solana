@@ -163,7 +163,7 @@ fn sweep_moves_the_statement_into_the_reserve_and_raises_nav() {
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
     assert_eq!(
-        (e.config, e.ts, e.income_ref_hash, e.period),
+        (e.reserve, e.ts, e.income_ref_hash, e.period),
         (f.pdas.config, 1_760_000_000, r, 202_610)
     );
     assert_eq!((e.amount, e.inbox_after), (1_000 * BRL, 0));

@@ -687,7 +687,7 @@ fn set_protocol_config_bounds_and_authority() {
             field::MAX_COVER_ADJUST_BPS_CEILING
         ]
     );
-    assert!(ev.iter().all(|e| e.config == f.pdas.protocol));
+    assert!(ev.iter().all(|e| e.reserve == f.pdas.protocol));
     let p = f.protocol();
     assert_eq!(
         (

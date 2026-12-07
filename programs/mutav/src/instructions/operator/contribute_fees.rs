@@ -150,7 +150,7 @@ pub fn handle_contribute_fees(
     emit_event!(
         ctx,
         FeesContributed {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: clock.unix_timestamp,
             invoice_ref_hash,
             gross: amount,

@@ -344,7 +344,7 @@ fn promote_reserve_clears_the_sandbox_once() {
     let up = events::<mutav::events::ConfigUpdated>(&meta);
     assert_eq!(up.len(), 1);
     assert_eq!(
-        (up[0].config, up[0].field),
+        (up[0].reserve, up[0].field),
         (f.pdas.config, field::STATUS_FLAGS)
     );
 

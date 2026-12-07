@@ -59,7 +59,7 @@ pub fn handle_set_treasury_account(ctx: Context<SetTreasuryAccount>) -> Result<(
     emit_event!(
         ctx,
         TreasuryAccountUpdated {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts,
             old,
             new,

@@ -124,7 +124,7 @@ pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
         emit_event!(
             ctx,
             RedeemParked {
-                config: config_key,
+                reserve: config_key,
                 ts,
                 owner,
                 seq,
@@ -172,7 +172,7 @@ pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
     emit_event!(
         ctx,
         RedeemCancelled {
-            config: config_key,
+            reserve: config_key,
             ts,
             owner,
             seq,

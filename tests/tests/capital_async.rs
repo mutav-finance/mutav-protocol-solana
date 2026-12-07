@@ -109,7 +109,7 @@ fn request_deposit_escrows_and_queues() {
     assert_eq!(ev.len(), 1);
     assert_eq!(
         (
-            ev[0].config,
+            ev[0].reserve,
             ev[0].owner,
             ev[0].seq,
             ev[0].assets,

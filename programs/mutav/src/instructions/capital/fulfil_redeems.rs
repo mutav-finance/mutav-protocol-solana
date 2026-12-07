@@ -307,7 +307,7 @@ pub fn handle_fulfil_redeems(
         emit_event!(
             ctx,
             RedeemFilled {
-                config: config_key,
+                reserve: config_key,
                 ts: now,
                 owner: x.owner,
                 seq: x.seq,
@@ -321,7 +321,7 @@ pub fn handle_fulfil_redeems(
     emit_event!(
         ctx,
         RedeemsFulfilled {
-            config: config_key,
+            reserve: config_key,
             ts: now,
             from_seq: first.seq,
             to_seq: last.seq,

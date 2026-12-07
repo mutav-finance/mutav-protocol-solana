@@ -114,7 +114,7 @@ pub fn handle_claim_assets(ctx: Context<ClaimAssets>) -> Result<()> {
     emit_event!(
         ctx,
         AssetsClaimed {
-            config: config_key,
+            reserve: config_key,
             ts: Clock::get()?.unix_timestamp,
             owner,
             seq,

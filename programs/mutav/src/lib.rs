@@ -458,4 +458,31 @@ pub mod mutav {
     pub fn refresh(ctx: Context<Refresh>) -> Result<()> {
         instructions::public::refresh::handle_refresh(ctx)
     }
+
+    /// Close a settled (or long-paid) claim filing of a closed guarantee to
+    /// the rent collector and fold it into the closed history (ADR 0036 §6).
+    /// Anyone; the caller earns nothing.
+    pub fn close_claim_filing(
+        ctx: Context<CloseClaimFiling>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+    ) -> Result<()> {
+        instructions::public::reclaim::handle_close_claim_filing(ctx, agency_key, agency_seq)
+    }
+
+    /// Close a closed guarantee with no filing left to the rent collector and
+    /// fold it into the closed history (ADR 0036 §6). Anyone.
+    pub fn close_guarantee_account(
+        ctx: Context<CloseGuaranteeAccount>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+    ) -> Result<()> {
+        instructions::public::reclaim::handle_close_guarantee_account(ctx, agency_key, agency_seq)
+    }
+
+    /// Move lamports above the rent-exempt minimum of a protocol-owned
+    /// account to the rent collector (ADR 0036 §6). Anyone.
+    pub fn withdraw_excess_rent(ctx: Context<WithdrawExcessRent>) -> Result<()> {
+        instructions::public::reclaim::handle_withdraw_excess_rent(ctx)
+    }
 }

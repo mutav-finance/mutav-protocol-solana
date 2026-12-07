@@ -86,7 +86,7 @@ pub fn handle_clear_fulfil_halt(
     emit_event!(
         ctx,
         FulfilHaltCleared {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: Clock::get()?.unix_timestamp,
             nav_per_share: nav,
         }

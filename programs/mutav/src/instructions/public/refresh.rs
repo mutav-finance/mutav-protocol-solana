@@ -73,7 +73,7 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
             emit_event!(
                 ctx,
                 ReserveFrozenDetected {
-                    config: config_key,
+                    reserve: config_key,
                     ts: now,
                     token_account: account.key(),
                 }
@@ -130,7 +130,7 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
         emit_event!(
             ctx,
             FulfilHaltRaised {
-                config: config_key,
+                reserve: config_key,
                 ts: now,
                 prev_nav_per_share: prev_nav,
                 guard_nav: moved_nav,
@@ -145,7 +145,7 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
         emit_event!(
             ctx,
             ModeChanged {
-                config: config_key,
+                reserve: config_key,
                 ts: now,
                 from,
                 to,
@@ -156,7 +156,7 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
     emit_event!(
         ctx,
         StateRefreshed {
-            config: config_key,
+            reserve: config_key,
             ts: now,
             stable_assets: sol.stable_assets,
             coverage_required: sol.coverage_required,

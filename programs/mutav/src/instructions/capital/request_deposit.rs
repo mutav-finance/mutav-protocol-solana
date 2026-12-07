@@ -122,7 +122,7 @@ pub fn handle_request_deposit(
     emit_event!(
         ctx,
         DepositRequested {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: now,
             owner,
             seq,

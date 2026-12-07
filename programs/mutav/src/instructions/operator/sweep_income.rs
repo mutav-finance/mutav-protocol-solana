@@ -180,7 +180,7 @@ pub fn handle_sweep_income(
     emit_event!(
         ctx,
         IncomeSwept {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: clock.unix_timestamp,
             income_ref_hash,
             period,

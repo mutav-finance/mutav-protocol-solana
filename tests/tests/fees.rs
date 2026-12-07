@@ -58,7 +58,7 @@ fn contribute_splits_take_to_treasury_and_net_to_reserve() {
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
     assert_eq!(
-        (e.config, e.ts, e.invoice_ref_hash),
+        (e.reserve, e.ts, e.invoice_ref_hash),
         (f.pdas.config, 1_750_000_000, invoice)
     );
     assert_eq!(

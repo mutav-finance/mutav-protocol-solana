@@ -1,5 +1,5 @@
 //! Events (spec §9), emitted as `emit_cpi!`-format self-CPIs (`emit_event!`)
-//! for the mutav-app indexer and the public transparency page. Every event carries `config` and `ts`.
+//! for the mutav-app indexer and the public transparency page. Most events carry `reserve` and `ts`.
 //!
 //! The event set is frozen for the pilot (spec §14.2): existing events never
 //! change fields; new information goes in a new event.
@@ -15,7 +15,7 @@ use anchor_lang::{
 };
 
 use crate::constants::MAX_LEGS;
-use crate::hashing::GUARANTEE_RECORD_LEN;
+use crate::hashing::{FILING_RECORD_LEN, GUARANTEE_RECORD_LEN};
 use crate::state::Caps;
 
 // ---------------------------------------------------------------------------
@@ -155,7 +155,7 @@ pub fn emit_config_changes(
         ix.data.extend_from_slice(EVENT_IX_TAG_LE);
         ix.data.extend_from_slice(ConfigUpdated::DISCRIMINATOR);
         ConfigUpdated {
-            config,
+            reserve: config,
             ts,
             field,
             old,
@@ -238,7 +238,7 @@ pub struct ProductStatusChanged {
 /// account written. `field` ids: `constants::field`.
 #[event]
 pub struct ConfigUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub field: u16,
     pub old: [u8; 32],
@@ -250,7 +250,7 @@ pub struct ConfigUpdated {
 /// `expires_at`.
 #[event]
 pub struct RoleProposed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub role: u8,
     pub key: Pubkey,
@@ -260,7 +260,7 @@ pub struct RoleProposed {
 /// The proposed key accepted its role: `old` is replaced by `new`.
 #[event]
 pub struct RoleAccepted {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub role: u8,
     pub old: Pubkey,
@@ -270,7 +270,7 @@ pub struct RoleAccepted {
 /// The admin cleared a pending handover (`cancel_pending`).
 #[event]
 pub struct HandoverCancelled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub role: u8,
     pub key: Pubkey,
@@ -280,14 +280,14 @@ pub struct HandoverCancelled {
 /// slot.
 #[event]
 pub struct GuardiansUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub guardians: [Pubkey; 3],
 }
 
 #[event]
 pub struct OperatorRevoked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub by: Pubkey,
 }
@@ -295,14 +295,14 @@ pub struct OperatorRevoked {
 /// The admin removed the pauser in one step (ADR 0020).
 #[event]
 pub struct PauserRevoked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub by: Pubkey,
 }
 
 #[event]
 pub struct PaymentsAccountUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub old: Pubkey,
     pub new: Pubkey,
@@ -310,7 +310,7 @@ pub struct PaymentsAccountUpdated {
 
 #[event]
 pub struct TreasuryAccountUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub old: Pubkey,
     pub new: Pubkey,
@@ -318,21 +318,21 @@ pub struct TreasuryAccountUpdated {
 
 #[event]
 pub struct AllowlistRootUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub root: [u8; 32],
 }
 
 #[event]
 pub struct Paused {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub by: Pubkey,
 }
 
 #[event]
 pub struct Unpaused {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub by: Pubkey,
 }
@@ -471,7 +471,7 @@ pub struct GuaranteeClosed {
 
 #[event]
 pub struct FeesContributed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub invoice_ref_hash: [u8; 32],
     pub gross: u64,
@@ -487,7 +487,7 @@ pub struct FeesContributed {
 /// `inbox_after` is what stays in the inbox, untracked and outside NAV.
 #[event]
 pub struct IncomeSwept {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub income_ref_hash: [u8; 32],
     pub period: u32,
@@ -578,13 +578,50 @@ pub struct LateSettlementRecorded {
     pub settlement_hash: [u8; 32],
 }
 
+/// `close_claim_filing` (ADR 0036 §6): the filing's final record (its data
+/// after the discriminator), its `hashing::filing_hash`, and the reserve's
+/// closed-history root and count after folding it in.
+#[event]
+pub struct ClaimFilingFinalized {
+    pub reserve: Pubkey,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub notice_ref_hash: [u8; 32],
+    pub record: [u8; FILING_RECORD_LEN],
+    pub final_state_hash: [u8; 32],
+    pub closed_history_root: [u8; 32],
+    pub closed_history_count: u64,
+}
+
+/// `close_guarantee_account` (ADR 0036 §6, decision 14d): the guarantee's
+/// final record, its `hashing::state_hash`, and the reserve's
+/// closed-history root and count after folding it in.
+#[event]
+pub struct GuaranteeFinalized {
+    pub reserve: Pubkey,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub record: [u8; GUARANTEE_RECORD_LEN],
+    pub final_state_hash: [u8; 32],
+    pub closed_history_root: [u8; 32],
+    pub closed_history_count: u64,
+}
+
+/// `withdraw_excess_rent`: `amount` lamports above the rent-exempt minimum
+/// of `account` moved to the rent collector.
+#[event]
+pub struct RentWithdrawn {
+    pub account: Pubkey,
+    pub amount: u64,
+}
+
 // ---------------------------------------------------------------------------
 // Capital (async deposits and redemptions)
 // ---------------------------------------------------------------------------
 
 #[event]
 pub struct DepositRequested {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -596,7 +633,7 @@ pub struct DepositRequested {
 /// `by` is the signer: the owner, or the admin (ADR 0023).
 #[event]
 pub struct DepositCancelled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -606,7 +643,7 @@ pub struct DepositCancelled {
 
 #[event]
 pub struct SharesClaimed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -615,7 +652,7 @@ pub struct SharesClaimed {
 
 #[event]
 pub struct DepositsFulfilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub from_seq: u64,
     pub to_seq: u64,
@@ -630,7 +667,7 @@ pub struct DepositsFulfilled {
 /// One per deposit fill, with the totals after it.
 #[event]
 pub struct DepositFilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -643,7 +680,7 @@ pub struct DepositFilled {
 
 #[event]
 pub struct RedeemRequested {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -655,7 +692,7 @@ pub struct RedeemRequested {
 /// One per fill.
 #[event]
 pub struct RedeemFilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -667,7 +704,7 @@ pub struct RedeemFilled {
 /// One per `fulfil_redeems` batch.
 #[event]
 pub struct RedeemsFulfilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub from_seq: u64,
     pub to_seq: u64,
@@ -682,7 +719,7 @@ pub struct RedeemsFulfilled {
 
 #[event]
 pub struct RedeemCancelled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -693,7 +730,7 @@ pub struct RedeemCancelled {
 
 #[event]
 pub struct AssetsClaimed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -702,7 +739,7 @@ pub struct AssetsClaimed {
 
 #[event]
 pub struct QueueHeadsAdvanced {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub redeem_head: u64,
     pub deposit_head: u64,
@@ -714,7 +751,7 @@ pub struct QueueHeadsAdvanced {
 
 #[event]
 pub struct StateRefreshed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub stable_assets: u64,
     pub coverage_required: u64,
@@ -738,7 +775,7 @@ pub struct StateRefreshed {
 /// measured it (`HALT_SOURCE_*`).
 #[event]
 pub struct FulfilHaltRaised {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub prev_nav_per_share: u64,
     pub guard_nav: u64,
@@ -749,7 +786,7 @@ pub struct FulfilHaltRaised {
 
 #[event]
 pub struct ModeChanged {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub from: u8,
     pub to: u8,
@@ -758,7 +795,7 @@ pub struct ModeChanged {
 
 #[event]
 pub struct ReserveFrozenDetected {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub token_account: Pubkey,
 }
@@ -767,7 +804,7 @@ pub struct ReserveFrozenDetected {
 /// the NAV-move guard (ADR 0015).
 #[event]
 pub struct FulfilHaltCleared {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub nav_per_share: u64,
 }
@@ -777,7 +814,7 @@ pub struct FulfilHaltCleared {
 /// collects it with `cancel_deposit` (`DepositCancelled`).
 #[event]
 pub struct DepositParked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -790,7 +827,7 @@ pub struct DepositParked {
 /// owner, who collects them with `cancel_redeem` (`RedeemCancelled`).
 #[event]
 pub struct RedeemParked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,

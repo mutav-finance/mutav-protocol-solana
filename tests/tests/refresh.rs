@@ -62,7 +62,7 @@ fn a_frozen_reserve_is_detected_and_excluded() {
     let ev = events::<ReserveFrozenDetected>(&meta);
     assert_eq!(ev.len(), 1);
     assert_eq!(
-        (ev[0].config, ev[0].token_account),
+        (ev[0].reserve, ev[0].token_account),
         (f.pdas.config, reserve)
     );
     // The frozen balance does not count: fail closed into under-coverage.

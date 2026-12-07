@@ -670,6 +670,35 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
             .data(),
         ),
         ix(
+            "closeClaimFiling",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+            }),
+            mutav::instruction::CloseClaimFiling {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+            }
+            .data(),
+        ),
+        ix(
+            "closeGuaranteeAccount",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+            }),
+            mutav::instruction::CloseGuaranteeAccount {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+            }
+            .data(),
+        ),
+        ix(
+            "withdrawExcessRent",
+            json!({}),
+            mutav::instruction::WithdrawExcessRent {}.data(),
+        ),
+        ix(
             "setAllowlistRoot",
             json!({ "root": hex(&root) }),
             mutav::instruction::SetAllowlistRoot { root }.data(),

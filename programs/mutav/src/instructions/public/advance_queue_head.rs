@@ -93,7 +93,7 @@ pub fn handle_advance_queue_head(ctx: Context<AdvanceQueueHead>, queue: u8, max:
     emit_event!(
         ctx,
         QueueHeadsAdvanced {
-            config: config_key,
+            reserve: config_key,
             ts: Clock::get()?.unix_timestamp,
             redeem_head: state.redeem_head,
             deposit_head: state.deposit_head,

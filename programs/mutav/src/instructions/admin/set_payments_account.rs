@@ -58,7 +58,7 @@ pub fn handle_set_payments_account(ctx: Context<SetPaymentsAccount>) -> Result<(
     emit_event!(
         ctx,
         PaymentsAccountUpdated {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts,
             old,
             new,

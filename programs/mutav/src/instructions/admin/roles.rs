@@ -134,7 +134,7 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
     emit_event!(
         ctx,
         RoleProposed {
-            config,
+            reserve: config,
             ts,
             role,
             key,
@@ -160,7 +160,7 @@ pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<
     emit_event!(
         ctx,
         HandoverCancelled {
-            config,
+            reserve: config,
             ts,
             role,
             key,
@@ -194,7 +194,7 @@ pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3
     emit_event!(
         ctx,
         GuardiansUpdated {
-            config,
+            reserve: config,
             ts,
             guardians,
         }
@@ -232,7 +232,7 @@ pub fn handle_accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
     emit_event!(
         ctx,
         RoleAccepted {
-            config,
+            reserve: config,
             ts,
             role,
             old,
@@ -275,7 +275,7 @@ pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
     emit_event!(
         ctx,
         RoleAccepted {
-            config,
+            reserve: config,
             ts,
             role: ROLE_ADMIN,
             old,
@@ -323,7 +323,7 @@ pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) ->
     emit_event!(
         ctx,
         RoleProposed {
-            config,
+            reserve: config,
             ts,
             role: ROLE_OPERATOR,
             key,
@@ -349,7 +349,7 @@ pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Resul
     emit_event!(
         ctx,
         HandoverCancelled {
-            config,
+            reserve: config,
             ts,
             role: ROLE_OPERATOR,
             key,
@@ -417,7 +417,7 @@ pub fn handle_accept_operator(ctx: Context<AcceptOperator>) -> Result<()> {
     emit_event!(
         ctx,
         RoleAccepted {
-            config,
+            reserve: config,
             ts,
             role: ROLE_OPERATOR,
             old,

@@ -157,11 +157,11 @@ fn pause_by_pauser_admin_or_guardian() {
     assert_eq!(ev.len(), 1);
     assert_eq!(ev[0].by, pauser.pubkey());
     // The pause is protocol-wide (ADR 0033 §6).
-    assert_eq!(ev[0].config, f.pdas.protocol);
+    assert_eq!(ev[0].reserve, f.pdas.protocol);
     let cu = events::<ConfigUpdated>(&meta);
     assert_eq!(cu.len(), 1);
     assert_eq!(
-        (cu[0].field, cu[0].config),
+        (cu[0].field, cu[0].reserve),
         (field::PAUSED, f.pdas.protocol)
     );
     assert_eq!((cu[0].old[0], cu[0].new[0]), (0, 1));
@@ -598,7 +598,7 @@ fn cancel_pending_clears_a_handover() {
     assert_eq!(fields(&meta), vec![field::PENDING_OPERATOR]);
     assert!(events::<ConfigUpdated>(&meta)
         .iter()
-        .all(|e| e.config == f.pdas.config));
+        .all(|e| e.reserve == f.pdas.config));
     let ev = events::<HandoverCancelled>(&meta);
     assert_eq!((ev[0].role, ev[0].key), (ROLE_OPERATOR, x.pubkey()));
     assert_mutav_err(

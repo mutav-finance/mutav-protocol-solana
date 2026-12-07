@@ -108,7 +108,7 @@ pub fn handle_claim_shares(ctx: Context<ClaimShares>) -> Result<()> {
     emit_event!(
         ctx,
         SharesClaimed {
-            config: config_key,
+            reserve: config_key,
             ts: now,
             owner,
             seq,

@@ -169,7 +169,7 @@ pub fn handle_request_redeem(
     emit_event!(
         ctx,
         RedeemRequested {
-            config: ctx.accounts.reserve_config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: now,
             owner,
             seq,

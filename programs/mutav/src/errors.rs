@@ -3,7 +3,9 @@
 //! Codes are numbered by enum order, so this list is **append-only** from the
 //! first devnet deploy: new errors go at the end; none is reordered or removed.
 //! Errors no instruction could raise were removed before the freeze
-//! (ADR 0019); later features append their own.
+//! (ADR 0019). The layout pass renumbered once (plan §5, step 2.8: every
+//! variant was still raised, so only the appended block was reordered);
+//! the list is append-only again from the `v2.0.0-devnet` tag.
 
 use anchor_lang::prelude::*;
 
@@ -119,13 +121,7 @@ pub enum MutavError {
     AdjustmentExpired,
     #[msg("A claim filed soon after a cover adjustment needs the protocol admin's approval")]
     ClaimNeedsApproval,
-    // -- Layout pass (ADR 0036). Appended; step 2.8 renumbers once. --
-    #[msg("The claims tail of this guarantee has ended")]
-    ClaimsTailEnded,
-    #[msg("The claims tail of this guarantee is still open")]
-    ClaimsTailOpen,
-    #[msg("The guarantee's status does not allow this")]
-    InvalidGuaranteeStatus,
+    // -- Layout pass (ADR 0036, 0035, 0033), in plan §5 order. --
     #[msg("The product is not in the status this needs")]
     ProductNotActive,
     #[msg("Every product id is taken")]
@@ -134,8 +130,6 @@ pub enum MutavError {
     NotEligible,
     #[msg("The reserve is in its sandbox: no new cover")]
     ReserveSandboxed,
-    #[msg("agency_seq is not the agency book's next sequence")]
-    AgencySeqMismatch,
     #[msg("The claim category is not allowed on this leg of the product")]
     CategoryNotAllowed,
     #[msg("The claim accrues past the guarantee's liability end")]
@@ -144,4 +138,24 @@ pub enum MutavError {
     AssetNotReturned,
     #[msg("The product has no claims tail, so an ended guarantee could never be released")]
     ClaimsTailNotSet,
+    #[msg("The claims tail of this guarantee has ended")]
+    ClaimsTailEnded,
+    #[msg("The claims tail of this guarantee is still open")]
+    ClaimsTailOpen,
+    #[msg("The guarantee's status does not allow this")]
+    InvalidGuaranteeStatus,
+    #[msg("agency_seq is not the agency book's next sequence")]
+    AgencySeqMismatch,
+    #[msg("The guarantee is not closed")]
+    GuaranteeNotClosed,
+    #[msg("Record reclaim is off on this reserve")]
+    ReclaimDisabled,
+    #[msg("The rent collector is not set")]
+    RentCollectorNotSet,
+    #[msg("The reserve's close delay has not passed since the guarantee closed")]
+    CloseDelayNotElapsed,
+    #[msg("The guarantee still has claim filings")]
+    LiveFilings,
+    #[msg("The claim filing is not settled, or its settle grace has not passed")]
+    FilingNotClosable,
 }

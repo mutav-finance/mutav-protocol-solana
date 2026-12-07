@@ -50,7 +50,7 @@ pub fn handle_set_allowlist_root(ctx: Context<SetAllowlistRoot>, root: [u8; 32])
     emit_event!(
         ctx,
         AllowlistRootUpdated {
-            config: config_key,
+            reserve: config_key,
             ts,
             root,
         }

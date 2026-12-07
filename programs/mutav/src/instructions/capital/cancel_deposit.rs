@@ -126,7 +126,7 @@ pub fn handle_cancel_deposit(ctx: Context<CancelDeposit>) -> Result<()> {
         emit_event!(
             ctx,
             DepositParked {
-                config: config_key,
+                reserve: config_key,
                 ts,
                 owner,
                 seq,
@@ -174,7 +174,7 @@ pub fn handle_cancel_deposit(ctx: Context<CancelDeposit>) -> Result<()> {
     emit_event!(
         ctx,
         DepositCancelled {
-            config: config_key,
+            reserve: config_key,
             ts,
             owner,
             seq,
