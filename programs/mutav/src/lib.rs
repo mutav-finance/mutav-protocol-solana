@@ -194,6 +194,12 @@ pub mod mutav {
         )
     }
 
+    /// Open an agency's `AgencyBook` on a reserve (ADR 0036). Operator; a
+    /// separate payer pays the rent.
+    pub fn open_agency_book(ctx: Context<OpenAgencyBook>, agency_key: [u8; 16]) -> Result<()> {
+        instructions::operator::open_agency_book::handle_open_agency_book(ctx, agency_key)
+    }
+
     /// Register a guarantee: coverage-gated and capped per guarantee.
     /// Operator.
     pub fn register_guarantee(

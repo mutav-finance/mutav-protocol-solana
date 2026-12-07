@@ -33,7 +33,7 @@ struct Book {
     list: Allowlist,
     a: Investor,
     b: Investor,
-    g: mutav::RegisterGuaranteeArgs,
+    g: LegacyGuaranteeArgs,
     redeem: u64,
 }
 
@@ -258,7 +258,7 @@ fn refresh_publishes_the_math_modules_values() {
 /// The `book()` reserve (30,000 at NAV 1.0), refreshed once (the guard's
 /// baseline), with a 5,000 guarantee to file claims on and a pending deposit
 /// and redemption.
-fn guarded() -> (Fixture, mutav::RegisterGuaranteeArgs, u64, u64) {
+fn guarded() -> (Fixture, LegacyGuaranteeArgs, u64, u64) {
     let Book {
         mut f,
         list,
@@ -371,7 +371,7 @@ fn with_no_shares_outstanding_the_guard_does_not_apply() {
 // ---------------------------------------------------------------------------
 
 /// `guarded()` with a provision beyond the bound filed and refreshed: halted.
-fn halted() -> (Fixture, mutav::RegisterGuaranteeArgs, u64, u64) {
+fn halted() -> (Fixture, LegacyGuaranteeArgs, u64, u64) {
     let (mut f, g, d, redeem) = guarded();
     f.file_claim(Claim::on(&g, 300 * BRL + 1)).unwrap();
     f.refresh().unwrap();

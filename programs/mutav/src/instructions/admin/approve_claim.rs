@@ -13,7 +13,7 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::ClaimApproved,
-    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig},
+    state::{ClaimFiling, LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig},
 };
 
 #[event_cpi]

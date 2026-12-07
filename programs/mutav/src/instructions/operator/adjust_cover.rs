@@ -21,7 +21,7 @@ use crate::{
     errors::MutavError,
     events::{CoverAdjusted, CoverAdjustmentCancelled, CoverAdjustmentProposed},
     instructions::operator::coverage_snapshot,
-    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
+    state::{LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// The new absolute covers and the new salted commitment to the lease, the

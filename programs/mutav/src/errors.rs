@@ -130,4 +130,10 @@ pub enum MutavError {
     ProductNotActive,
     #[msg("Every product id is taken")]
     ProductLimitReached,
+    #[msg("The product or risk band is not eligible on this reserve")]
+    NotEligible,
+    #[msg("The reserve is in its sandbox: no new cover")]
+    ReserveSandboxed,
+    #[msg("agency_seq is not the agency book's next sequence")]
+    AgencySeqMismatch,
 }

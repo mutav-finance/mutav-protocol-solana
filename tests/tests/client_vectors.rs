@@ -435,11 +435,14 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
     let pix = rng.bytes32();
     let proof = vec![rng.bytes32(), rng.bytes32()];
     let reg = RegisterGuaranteeArgs {
-        id: rng.bytes32(),
-        agency_id: rng.bytes32(),
-        refs_hash: rng.bytes32(),
-        default_cover: 10_500_000_000,
-        exit_cover: 3_500_000_000,
+        guarantee_id: rng.bytes32(),
+        agency_key: mutav::hashing::agency_key(&rng.bytes32()),
+        agency_seq: 7,
+        product_id: 1,
+        product_version: 1,
+        risk_band: 3,
+        refs_root: rng.bytes32(),
+        covers: [10_500_000_000, 3_500_000_000, 0, 0],
     };
     let caps = CapsInput {
         max_tvl: 100_000_000_000,
@@ -632,9 +635,9 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "closeGuarantee",
-            json!({ "id": hex(&reg.id), "reason": CLOSE_VOID }),
+            json!({ "id": hex(&reg.guarantee_id), "reason": CLOSE_VOID }),
             mutav::instruction::CloseGuarantee {
-                id: reg.id,
+                id: reg.guarantee_id,
                 reason: CLOSE_VOID,
             }
             .data(),
@@ -647,11 +650,14 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ix(
             "registerGuarantee",
             json!({ "args": {
-                "id": hex(&reg.id),
-                "agencyId": hex(&reg.agency_id),
-                "refsHash": hex(&reg.refs_hash),
-                "defaultCover": s(reg.default_cover),
-                "exitCover": s(reg.exit_cover),
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "guaranteeId": hex(&reg.guarantee_id),
+                "productId": reg.product_id,
+                "productVersion": reg.product_version,
+                "riskBand": reg.risk_band,
+                "refsRoot": hex(&reg.refs_root),
+                "covers": reg.covers.iter().map(|c| s(*c)).collect::<Vec<_>>(),
             }}),
             mutav::instruction::RegisterGuarantee { args: reg }.data(),
         ),

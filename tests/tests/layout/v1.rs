@@ -12,6 +12,7 @@ use anchor_lang::{Discriminator, Space};
 use mutav::{
     constants::*,
     state::next::*,
+    state::{AgencyBook, Guarantee, Leg, PendingAdjustment},
     state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -193,10 +194,10 @@ pub const AGENCY_BOOK: OffsetTable = &[
     ("bump", 9, 1),
     ("agency_key", 10, 16),
     ("guarantee_count", 26, 4),
-    ("next_agency_seq", 30, 8),
-    ("remaining_cover_sum", 38, 8),
-    ("provisions_sum", 46, 8),
-    ("_reserved", 54, 202),
+    ("next_agency_seq", 30, 4),
+    ("remaining_cover_sum", 34, 8),
+    ("provisions_sum", 42, 8),
+    ("_reserved", 50, 206),
 ];
 
 pub const GUARANTEE: OffsetTable = &[
@@ -610,7 +611,7 @@ fn account_discriminators_are_frozen() {
     // Names kept from the pilot keep their discriminators.
     assert_eq!(
         Guarantee::DISCRIMINATOR,
-        mutav::state::Guarantee::DISCRIMINATOR
+        &[198, 16, 124, 172, 230, 249, 200, 37]
     );
     assert_eq!(
         ClaimFiling::DISCRIMINATOR,
@@ -702,7 +703,7 @@ fn padding_holds_every_planned_carve() {
     assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 512);
     assert_eq!(zeroed::<VaultState>()._reserved.len(), 564);
     assert_eq!(zeroed::<Product>()._reserved.len(), 128);
-    assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 202);
+    assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 206);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 19);
     assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 24);
     assert_eq!(zeroed::<IncomeReceipt>()._reserved.len(), 256);

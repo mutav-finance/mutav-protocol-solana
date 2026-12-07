@@ -19,7 +19,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::ClaimPaid,
-    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
+    state::{ClaimFiling, LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]

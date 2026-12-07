@@ -13,7 +13,6 @@ use mutav::{
     events::FulfilHaltRaised,
     math::assets_for,
     pricing::published_nav,
-    RegisterGuaranteeArgs,
     ReserveParam::*,
 };
 use mutav_tests::helpers::*;
@@ -255,7 +254,7 @@ fn the_first_deposit_seeds_the_guard_and_the_last_redemption_clears_it() {
 }
 
 /// Holders of 90,000 at NAV 1.0, a 30,000 guarantee and the guard at 1%.
-fn guarded_book() -> (Fixture, Allowlist, Vec<Investor>, RegisterGuaranteeArgs) {
+fn guarded_book() -> (Fixture, Allowlist, Vec<Investor>, LegacyGuaranteeArgs) {
     let (mut f, list, inv) = holders(3, 30_000 * BRL);
     let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
     f.register(g.clone()).unwrap();

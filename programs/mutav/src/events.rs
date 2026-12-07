@@ -14,6 +14,8 @@ use anchor_lang::{
     Discriminator,
 };
 
+use crate::constants::MAX_LEGS;
+use crate::hashing::GUARANTEE_RECORD_LEN;
 use crate::state::Caps;
 
 // ---------------------------------------------------------------------------
@@ -339,19 +341,49 @@ pub struct Unpaused {
 // Guarantees, fees, claims and payouts
 // ---------------------------------------------------------------------------
 
+/// `open_agency_book` (ADR 0036): `books_opened` is the count after it.
+#[event]
+pub struct AgencyBookOpened {
+    pub reserve: Pubkey,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub books_opened: u32,
+}
+
+/// `register_guarantee` (ADR 0036): maps the opaque `guarantee_id` to the
+/// record's `(agency_key, agency_seq)`. `creation_index` is the reserve's
+/// `guarantees_created` before this one (plan D24). `risk_band` is
+/// event-only.
 #[event]
 pub struct GuaranteeRegistered {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
     pub ts: i64,
-    pub id: [u8; 32],
-    pub agency_id: [u8; 32],
-    pub refs_hash: [u8; 32],
-    pub default_cover: u64,
-    pub exit_cover: u64,
+    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub creation_index: u64,
+    pub product_id: u16,
+    pub product_version: u16,
+    pub risk_band: u8,
+    pub refs_root: [u8; 32],
+    pub covers: [u64; MAX_LEGS],
     /// Running totals after the registration.
     pub remaining_cover_total: u64,
     pub coverage_required: u64,
     pub active_guarantees: u32,
+}
+
+/// The full record after every guarantee mutation (ADR 0036): `record` is
+/// the account data after the discriminator, `state_hash` its
+/// `hashing::state_hash`, `mutation_seq` the reserve's counter after it.
+#[event]
+pub struct GuaranteeState {
+    pub reserve: Pubkey,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub record: [u8; GUARANTEE_RECORD_LEN],
+    pub state_hash: [u8; 32],
+    pub mutation_seq: u64,
 }
 
 /// `finalize_cover_adjustment` raised a guarantee's covers after the lease's

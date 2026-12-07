@@ -1,4 +1,6 @@
-//! `register_guarantee` (spec §5.2): coverage-gated and capped.
+//! `register_guarantee` (spec §5.2; ADR 0036, plan §3.3): coverage-gated,
+//! capped per guarantee and eligible on the reserve. AgencyBook writer 1
+//! (plan §4).
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
@@ -7,20 +9,28 @@ use crate::{
     constants::*,
     coverage::coverage_required,
     errors::MutavError,
-    events::GuaranteeRegistered,
+    events::{GuaranteeRegistered, GuaranteeState},
+    hashing::{state_hash, GUARANTEE_RECORD_LEN},
     instructions::operator::coverage_snapshot,
-    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
+    state::{AgencyBook, Guarantee, Leg, Product, ProtocolConfig, ReserveConfig, VaultState},
 };
 
-/// Arguments of `register_guarantee`, in the spec's order (the wire format is
-/// the same as positional arguments).
+/// Arguments of `register_guarantee` (plan §3.3).
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug, PartialEq, Eq)]
 pub struct RegisterGuaranteeArgs {
-    pub id: [u8; 32],
-    pub agency_id: [u8; 32],
-    pub refs_hash: [u8; 32],
-    pub default_cover: u64,
-    pub exit_cover: u64,
+    /// `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]`, computed off-chain.
+    pub agency_key: [u8; 16],
+    /// Must equal the book's `next_agency_seq`.
+    pub agency_seq: u32,
+    /// The platform's opaque id; event only (not unique on-chain, plan D1).
+    pub guarantee_id: [u8; 32],
+    pub product_id: u16,
+    pub product_version: u16,
+    /// Event only.
+    pub risk_band: u8,
+    pub refs_root: [u8; 32],
+    /// Cover per leg; leg id `n` is `covers[n − 1]`.
+    pub covers: [u64; MAX_LEGS],
 }
 
 #[event_cpi]
@@ -28,6 +38,13 @@ pub struct RegisterGuaranteeArgs {
 #[instruction(args: RegisterGuaranteeArgs)]
 pub struct RegisterGuarantee<'info> {
     pub operator: Signer<'info>,
+
+    /// Pays the record's rent; never the operator key (plan D28).
+    #[account(
+        mut,
+        constraint = payer.key() != operator.key() @ MutavError::InvalidParameter,
+    )]
+    pub payer: Signer<'info>,
 
     #[account(
         seeds = [PROTOCOL_SEED],
@@ -51,11 +68,40 @@ pub struct RegisterGuarantee<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// The seq check is the first constraint checked (audit #4 NEW-1). Anchor
+    /// creates `guarantee` (`init`) while deserializing, before any
+    /// constraint, so a replayed seq fails "already in use" there.
+    #[account(
+        mut,
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), args.agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == args.agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = args.agency_seq == book.next_agency_seq @ MutavError::AgencySeqMismatch,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
+
+    #[account(
+        seeds = [
+            PRODUCT_SEED,
+            &args.product_id.to_le_bytes(),
+            &args.product_version.to_le_bytes(),
+        ],
+        bump = product.bump,
+        constraint = product.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub product: Box<Account<'info, Product>>,
+
     #[account(
         init,
         payer = payer,
-        space = LEGACY_GUARANTEE_SIZE,
-        seeds = [GUARANTEE_SEED, reserve_config.key().as_ref(), args.id.as_ref()],
+        space = GUARANTEE_SIZE,
+        seeds = [
+            GUARANTEE_SEED,
+            reserve_config.key().as_ref(),
+            args.agency_key.as_ref(),
+            &args.agency_seq.to_le_bytes(),
+        ],
         bump,
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
@@ -65,9 +111,6 @@ pub struct RegisterGuarantee<'info> {
     #[account(seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut)]
-    pub payer: Signer<'info>,
-
     pub system_program: Program<'info, System>,
 }
 
@@ -76,30 +119,57 @@ pub fn handle_register_guarantee(
     args: RegisterGuaranteeArgs,
 ) -> Result<()> {
     let reserve_config = &ctx.accounts.reserve_config;
+    let product = &ctx.accounts.product;
     let state = &mut ctx.accounts.state;
 
-    // Rule 1: not paused, normal mode (stored, and checked inline, spec §6).
+    // Rules 3–5: not paused, not sandboxed, normal mode (stored, and checked
+    // inline, spec §6), not frozen.
     require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
+    require!(!reserve_config.is_sandboxed(), MutavError::ReserveSandboxed);
     require!(state.mode == MODE_NORMAL, MutavError::UnderCovered);
     // A frozen reserve counts as 0 BRS: refused before any coverage figure.
     require!(!ctx.accounts.reserve.is_frozen(), MutavError::ReserveFrozen);
     let before = coverage_snapshot(reserve_config, &ctx.accounts.protocol, state)?;
     require!(!before.under_covered(), MutavError::UnderCovered);
 
-    // Rule 2: parameters.
-    let new_cover = args
-        .default_cover
-        .checked_add(args.exit_cover)
-        .ok_or(MutavError::MathOverflow)?;
+    // Rule 6: eligibility (ADR 0033 §4, plan D18). Product ids are 1..=64.
+    require!(
+        product.status == PRODUCT_ACTIVE,
+        MutavError::ProductNotActive
+    );
+    let bit = u32::from(args.product_id)
+        .checked_sub(1)
+        .and_then(|n| 1u64.checked_shl(n))
+        .ok_or(MutavError::NotEligible)?;
+    require!(
+        reserve_config.product_mask & bit != 0,
+        MutavError::NotEligible
+    );
+    require!(
+        (reserve_config.risk_band_min..=reserve_config.risk_band_max).contains(&args.risk_band),
+        MutavError::NotEligible
+    );
+
+    // Rule 7: an unused leg carries no cover; the total is positive.
+    let mut new_cover: u64 = 0;
+    for (rules, &cover) in product.legs.iter().zip(args.covers.iter()) {
+        require!(
+            rules.meaning != 0 || cover == 0,
+            MutavError::InvalidParameter
+        );
+        new_cover = new_cover
+            .checked_add(cover)
+            .ok_or(MutavError::MathOverflow)?;
+    }
     require!(new_cover > 0, MutavError::InvalidParameter);
 
-    // Rule 3: the per-guarantee cap. There is no per-agency cap (ADR 0019).
+    // Rule 8: the per-guarantee cap. There is no per-agency cap (ADR 0019).
     require!(
         new_cover <= reserve_config.caps.max_cover_per_guarantee,
         MutavError::GuaranteeCapExceeded
     );
 
-    // Rule 4: coverage post-condition.
+    // Rule 9: coverage post-condition.
     let cover_total_after = state
         .remaining_cover_total
         .checked_add(new_cover)
@@ -115,39 +185,84 @@ pub fn handle_register_guarantee(
         MutavError::InsufficientFreeCapital
     );
 
-    // Effects, in place (spec §14.2 R6).
-    let now = Clock::get()?.unix_timestamp;
-    let g = &mut ctx.accounts.guarantee;
-    g.version = PROGRAM_LAYOUT_VERSION;
-    g.bump = ctx.bumps.guarantee;
-    g.id = args.id;
-    g.agency_id = args.agency_id;
-    g.refs_hash = args.refs_hash;
-    g.default_cover = args.default_cover;
-    g.exit_cover = args.exit_cover;
-    g.status = GUARANTEE_ACTIVE;
-    g.registered_at = now;
+    // Effects, in place (spec §14.2 R6). The book moves with `state` by the
+    // same amounts (plan §4), checked.
+    let book = &mut ctx.accounts.book;
+    book.next_agency_seq = book
+        .next_agency_seq
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
+    book.guarantee_count = book
+        .guarantee_count
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
+    book.remaining_cover_sum = book
+        .remaining_cover_sum
+        .checked_add(new_cover)
+        .ok_or(MutavError::MathOverflow)?;
 
+    let creation_index = state.guarantees_created;
     state.remaining_cover_total = cover_total_after;
     state.coverage_required = coverage_after;
     state.active_guarantees = state
         .active_guarantees
         .checked_add(1)
         .ok_or(MutavError::MathOverflow)?;
+    state.guarantees_created = creation_index
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
+    state.mutation_seq = state
+        .mutation_seq
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
+
+    let g = &mut ctx.accounts.guarantee;
+    g.version = PROGRAM_LAYOUT_VERSION;
+    g.bump = ctx.bumps.guarantee;
+    g.status = GUARANTEE_ACTIVE;
+    g.product_id = args.product_id;
+    g.product_version = args.product_version;
+    g.agency_seq = args.agency_seq;
+    for (leg, &cover) in g.legs.iter_mut().zip(args.covers.iter()) {
+        *leg = Leg {
+            cover,
+            ..Leg::default()
+        };
+    }
+    g.refs_root = args.refs_root;
+
+    let mut record = [0u8; GUARANTEE_RECORD_LEN];
+    g.serialize(&mut record.as_mut_slice())?;
+    let reserve = reserve_config.key();
 
     emit_event!(
         ctx,
         GuaranteeRegistered {
-            config: reserve_config.key(),
-            ts: now,
-            id: args.id,
-            agency_id: args.agency_id,
-            refs_hash: args.refs_hash,
-            default_cover: args.default_cover,
-            exit_cover: args.exit_cover,
+            reserve,
+            ts: Clock::get()?.unix_timestamp,
+            guarantee_id: args.guarantee_id,
+            agency_key: args.agency_key,
+            agency_seq: args.agency_seq,
+            creation_index,
+            product_id: args.product_id,
+            product_version: args.product_version,
+            risk_band: args.risk_band,
+            refs_root: args.refs_root,
+            covers: args.covers,
             remaining_cover_total: state.remaining_cover_total,
             coverage_required: state.coverage_required,
             active_guarantees: state.active_guarantees,
+        }
+    );
+    emit_event!(
+        ctx,
+        GuaranteeState {
+            reserve,
+            agency_key: args.agency_key,
+            agency_seq: args.agency_seq,
+            record,
+            state_hash: state_hash(&reserve, &args.agency_key, args.agency_seq, &record),
+            mutation_seq: state.mutation_seq,
         }
     );
     Ok(())

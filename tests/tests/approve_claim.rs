@@ -13,7 +13,7 @@ use mutav::{
     errors::MutavError,
     events::{ClaimApproved, ClaimPaid},
     state::{ReserveConfig, VaultState},
-    RegisterGuaranteeArgs, ReserveParam,
+    ReserveParam,
 };
 use mutav_tests::helpers::*;
 use proptest::{prelude::*, test_runner::FileFailurePersistence};
@@ -35,7 +35,7 @@ fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
 
 /// A reserve holding exactly `capital` with one guarantee of
 /// `default_cover` + `exit_cover` registered.
-fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, RegisterGuaranteeArgs) {
+fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, LegacyGuaranteeArgs) {
     let mut f = Fixture::new();
     f.fund_reserve(capital);
     let args = guarantee_args(unique_hash(), default_cover, exit_cover);
@@ -44,7 +44,7 @@ fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, Register
 }
 
 /// A filed claim of `amount` on a reserve and guarantee of R$30k.
-fn filed(amount: u64) -> (Fixture, RegisterGuaranteeArgs, Claim) {
+fn filed(amount: u64) -> (Fixture, LegacyGuaranteeArgs, Claim) {
     let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
     let c = Claim::on(&g, amount);
     f.file_claim(c).expect("file");

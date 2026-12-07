@@ -22,8 +22,8 @@ use std::{cell::RefCell, collections::BTreeMap};
 
 use litesvm::types::TransactionResult;
 use mutav::{
-    constants::*, coverage::coverage_required_saturating, errors::MutavError, state::Guarantee,
-    AdjustCoverArgs, ReserveParam,
+    constants::*, coverage::coverage_required_saturating, errors::MutavError,
+    state::LegacyGuarantee as Guarantee, AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use proptest::{
@@ -1432,6 +1432,9 @@ impl<'a> H<'a> {
             Ok(())
         });
         let args = guarantee_args(unique_hash(), d, e);
+        // Product and book first: the snapshot covers the registration only.
+        self.f
+            .ready_to_register(mutav::hashing::agency_key(&args.agency_id));
         let raws = self.raws();
         let res = self.f.register(args.clone());
         self.expect("register", pred, res, raws)?;

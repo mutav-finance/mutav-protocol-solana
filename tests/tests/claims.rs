@@ -7,7 +7,6 @@ use mutav::{
     errors::MutavError,
     events::{ClaimFiled, ClaimPaid, PayoutSettled},
     state::{ReserveConfig, VaultState},
-    RegisterGuaranteeArgs,
 };
 use mutav_tests::helpers::*;
 use proptest::{prelude::*, test_runner::FileFailurePersistence};
@@ -16,7 +15,7 @@ use solana_signer::Signer;
 
 /// A reserve holding exactly `capital` with one guarantee of
 /// `default_cover` + `exit_cover` registered.
-fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, RegisterGuaranteeArgs) {
+fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, LegacyGuaranteeArgs) {
     let mut f = Fixture::new();
     f.fund_reserve(capital);
     let args = guarantee_args(unique_hash(), default_cover, exit_cover);

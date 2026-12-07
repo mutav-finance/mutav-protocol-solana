@@ -5,7 +5,7 @@
 use anchor_lang::{AccountDeserialize, AnchorDeserialize, Discriminator, Space};
 use mutav::{
     constants::*,
-    state::{ClaimFiling, Guarantee, IncomeReceipt},
+    state::{ClaimFiling, IncomeReceipt, LegacyGuarantee as Guarantee},
 };
 
 use crate::{carved, legacy_v1::*, pattern, ser, zeroed};
@@ -65,9 +65,11 @@ fn guarantee_layout_is_frozen() {
         ),
         (0, 0, 0, 0, [0; 32], 0)
     );
-    // sha256("account:Guarantee")[..8], computed independently and committed.
+    // sha256("account:Guarantee")[..8], computed independently and committed:
+    // the layout `Guarantee` keeps the pilot name and so its discriminator
+    // (the bridge `LegacyGuarantee` has its own until step 2.7 deletes it).
     assert_eq!(
-        Guarantee::DISCRIMINATOR,
+        mutav::state::Guarantee::DISCRIMINATOR,
         &[198, 16, 124, 172, 230, 249, 200, 37]
     );
 }

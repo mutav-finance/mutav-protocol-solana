@@ -1,11 +1,15 @@
-//! `register_guarantee` and `close_guarantee` (spec §3.4, §3.5, §5.2; plan
-//! Task 3): happy paths, every error, the role and pause rules, the version
-//! guard, padding, and the `remaining_cover_total` invariant.
+//! `open_agency_book` and `register_guarantee` (ADR 0036, plan §3.3, step
+//! 2.4: book writer 1) on the layout record, and `close_guarantee` (spec
+//! §3.5, §5.2) on the bridge `LegacyGuarantee` until step 2.7 ports it:
+//! happy paths, every error, the role and pause rules, the version guard,
+//! padding, and the book and `remaining_cover_total` invariants.
 
+use anchor_lang::prelude::Pubkey;
 use mutav::{
     constants::*,
     errors::MutavError,
-    events::{GuaranteeClosed, GuaranteeRegistered},
+    events::{AgencyBookOpened, GuaranteeClosed, GuaranteeRegistered, GuaranteeState},
+    hashing::{agency_key, state_hash},
     AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
@@ -17,186 +21,662 @@ fn agency() -> [u8; 32] {
 }
 
 // ---------------------------------------------------------------------------
-// register_guarantee
+// open_agency_book
 // ---------------------------------------------------------------------------
 
-fn retired_agency_pda(
-    config: &anchor_lang::prelude::Pubkey,
-    agency_id: &[u8; 32],
-) -> anchor_lang::prelude::Pubkey {
-    anchor_lang::prelude::Pubkey::find_program_address(
-        &[RETIRED_SEEDS[0], config.as_ref(), agency_id],
-        &mutav::ID,
-    )
-    .0
+#[test]
+fn open_agency_book_creates_an_empty_book() {
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, 1_700_000_000);
+    let k = unique_agency_key();
+    let meta = f.open_book(k).expect("open");
+    let b = f.book(&k);
+    assert_eq!((b.version, b.agency_key), (PROGRAM_LAYOUT_VERSION, k));
+    assert_ne!(b.bump, 0);
+    assert_eq!(
+        (
+            b.guarantee_count,
+            b.next_agency_seq,
+            b.remaining_cover_sum,
+            b.provisions_sum
+        ),
+        (0, 0, 0, 0)
+    );
+    assert_eq!(b._reserved, [0; 206]);
+    assert_eq!(f.state().books_opened, 1);
+    let ev = events::<AgencyBookOpened>(&meta);
+    assert_eq!(ev.len(), 1);
+    assert_eq!(
+        (
+            ev[0].reserve,
+            ev[0].ts,
+            ev[0].agency_key,
+            ev[0].books_opened
+        ),
+        (f.pdas.config, 1_700_000_000, k, 1)
+    );
+    // The rent comes from the payer, not the operator.
+    let op = f.operator.pubkey();
+    let before = f.svm.get_account(&op).unwrap().lamports;
+    f.open_book(unique_agency_key()).unwrap();
+    assert_eq!(f.svm.get_account(&op).unwrap().lamports, before);
+    assert_eq!(f.state().books_opened, 2);
 }
 
 #[test]
-fn register_creates_the_guarantee_and_books_the_cover() {
+fn a_second_open_of_the_same_book_is_refused() {
     let mut f = Fixture::new();
-    f.fund_reserve(50_000 * BRL);
-    set_time(&mut f.svm, 1_700_000_000);
-    let ag = agency();
-    let args = guarantee_args(ag, 20_000 * BRL, 10_000 * BRL);
-    let meta = f.register(args.clone()).expect("register");
+    let k = unique_agency_key();
+    f.open_book(k).unwrap();
+    assert_already_in_use(f.open_book(k));
+    assert_eq!(f.state().books_opened, 1);
+}
 
-    let g = f.guarantee(&args.id);
+#[test]
+fn open_agency_book_refusals() {
+    let mut f = Fixture::new();
+    // The zero key.
+    assert_mutav_err(f.open_book([0; 16]), MutavError::InvalidParameter);
+    // Not the operator.
+    let payer = f.payer.pubkey();
+    for k in [
+        f.admin.insecure_clone(),
+        f.pauser.insecure_clone(),
+        Keypair::new(),
+    ] {
+        let ix = f.open_agency_book_ix(&k.pubkey(), &payer, unique_agency_key());
+        assert_mutav_err(f.send(ix, &k), MutavError::Unauthorized);
+    }
+    // The operator paying its own rent (plan D28).
+    let op = f.operator.insecure_clone();
+    let ix = f.open_agency_book_ix(&op.pubkey(), &op.pubkey(), unique_agency_key());
+    assert_mutav_err(
+        send_ix(&mut f.svm, ix, &[&op]),
+        MutavError::InvalidParameter,
+    );
+    assert_eq!(f.state().books_opened, 0);
+}
+
+// ---------------------------------------------------------------------------
+// register_guarantee (book writer 1)
+// ---------------------------------------------------------------------------
+
+/// A funded fixture with product 1 v1 eligible and the book of `k` open.
+fn ready(capital: u64) -> (Fixture, [u8; 16]) {
+    let mut f = Fixture::new();
+    f.fund_reserve(capital);
+    let k = unique_agency_key();
+    f.ready_to_register(k);
+    (f, k)
+}
+
+/// The accounts a refused registration must leave untouched.
+fn snapshot(f: &Fixture, k: &[u8; 16], s: u32) -> (Vec<u8>, Vec<u8>, bool) {
+    (
+        f.raw(&f.pdas.state),
+        f.raw(&book_pda(&f.pdas.config, k)),
+        f.svm
+            .get_account(&record_pda(&f.pdas.config, k, s))
+            .is_some(),
+    )
+}
+
+#[test]
+fn register_creates_the_record_and_moves_book_and_state() {
+    let (mut f, k) = ready(50_000 * BRL);
+    set_time(&mut f.svm, 1_700_000_000);
+    let before = f.state();
+    let mut args = layout_args(k, 0, [20_000 * BRL, 10_000 * BRL, 0, 0]);
+    args.risk_band = 7;
+    let meta = f.register_layout(args.clone()).expect("register");
+
+    let g = f.record(&k, 0);
     assert_eq!(
-        (g.version, g.status),
-        (PROGRAM_LAYOUT_VERSION, GUARANTEE_ACTIVE)
+        (
+            g.version,
+            g.status,
+            g.prev_status,
+            g.close_reason,
+            g.end_reason
+        ),
+        (PROGRAM_LAYOUT_VERSION, GUARANTEE_ACTIVE, 0, 0, 0)
     );
     assert_ne!(g.bump, 0);
+    assert_eq!((g.product_id, g.product_version, g.agency_seq), (1, 1, 0));
     assert_eq!(
-        (g.id, g.agency_id, g.refs_hash),
-        (args.id, ag, args.refs_hash)
+        g.legs.map(|l| (l.cover, l.paid, l.provision)),
+        [
+            (20_000 * BRL, 0, 0),
+            (10_000 * BRL, 0, 0),
+            (0, 0, 0),
+            (0, 0, 0)
+        ]
+    );
+    assert_eq!(g.refs_root, args.refs_root);
+    assert_eq!(
+        (g.flags, g.open_claims, g.live_filings, g.extensions),
+        (0, 0, 0, 0)
     );
     assert_eq!(
-        (g.default_cover, g.exit_cover),
-        (20_000 * BRL, 10_000 * BRL)
+        (
+            g.liability_end_ts,
+            g.closed_at,
+            g.cover_anniversary_at,
+            g.cover_adjusted_at
+        ),
+        (0, 0, 0, 0)
     );
-    assert_eq!((g.default_paid, g.exit_paid), (0, 0));
-    assert_eq!(
-        (g.provision_default, g.provision_exit, g.open_claims),
-        (0, 0, 0)
-    );
-    assert_eq!((g.registered_at, g.closed_at), (1_700_000_000, 0));
+    assert_eq!(g._reserved, [0; 19]);
 
-    // No per-agency account (ADR 0019): the retired seed stays empty.
-    assert!(f
-        .svm
-        .get_account(&retired_agency_pda(&f.pdas.config, &ag))
-        .is_none());
-
+    let b = f.book(&k);
+    assert_eq!(
+        (
+            b.next_agency_seq,
+            b.guarantee_count,
+            b.remaining_cover_sum,
+            b.provisions_sum
+        ),
+        (1, 1, 30_000 * BRL, 0)
+    );
     let s = f.state();
     assert_eq!(s.remaining_cover_total, 30_000 * BRL);
     assert_eq!(s.coverage_required, 30_000 * BRL);
-    assert_eq!(s.brs_balance, 50_000 * BRL);
     assert_eq!(s.active_guarantees, 1);
+    assert_eq!(s.guarantees_created, before.guarantees_created + 1);
+    assert_eq!(s.mutation_seq, before.mutation_seq + 1);
+    assert_eq!(s.brs_balance, 50_000 * BRL);
 
     let ev = events::<GuaranteeRegistered>(&meta);
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
-    assert_eq!((e.config, e.ts), (f.pdas.config, 1_700_000_000));
+    assert_eq!((e.reserve, e.ts), (f.pdas.config, 1_700_000_000));
     assert_eq!(
-        (e.id, e.agency_id, e.refs_hash),
-        (args.id, ag, args.refs_hash)
+        (e.guarantee_id, e.agency_key, e.agency_seq, e.creation_index),
+        (args.guarantee_id, k, 0, before.guarantees_created)
     );
     assert_eq!(
-        (e.default_cover, e.exit_cover),
-        (20_000 * BRL, 10_000 * BRL)
+        (e.product_id, e.product_version, e.risk_band, e.refs_root),
+        (1, 1, 7, args.refs_root)
+    );
+    assert_eq!(e.covers, args.covers);
+    assert_eq!(
+        (
+            e.remaining_cover_total,
+            e.coverage_required,
+            e.active_guarantees
+        ),
+        (30_000 * BRL, 30_000 * BRL, 1)
+    );
+
+    // The full-state event: the account bytes, their hash, the counter.
+    let st = events::<GuaranteeState>(&meta);
+    assert_eq!(st.len(), 1);
+    let data = f.raw(&record_pda(&f.pdas.config, &k, 0));
+    let record: [u8; 184] = data[8..].try_into().unwrap();
+    assert_eq!(
+        (st[0].reserve, st[0].agency_key, st[0].agency_seq),
+        (f.pdas.config, k, 0)
+    );
+    assert_eq!(st[0].record, record);
+    assert_eq!(st[0].state_hash, state_hash(&f.pdas.config, &k, 0, &record));
+    assert_eq!(st[0].mutation_seq, s.mutation_seq);
+
+    // The next one takes seq 1 and creation index 1.
+    let meta = f
+        .register_layout(layout_args(k, 1, [BRL, 0, 0, 0]))
+        .unwrap();
+    assert_eq!(
+        events::<GuaranteeRegistered>(&meta)[0].creation_index,
+        before.guarantees_created + 1
+    );
+    assert_eq!(f.book(&k).next_agency_seq, 2);
+}
+
+#[test]
+fn registration_needs_an_open_book() {
+    let mut f = Fixture::new();
+    f.fund_reserve(10_000 * BRL);
+    let k = unique_agency_key();
+    f.ready_to_register(k);
+    let other = unique_agency_key();
+    assert_anchor_err(
+        f.register_layout(layout_args(other, 0, [BRL, 0, 0, 0])),
+        anchor_lang::error::ErrorCode::AccountNotInitialized,
     );
 }
 
 #[test]
-fn guarantees_of_one_agency_are_not_capped_together() {
-    // ADR 0019: only the per-guarantee cap applies. Three guarantees of one
-    // agency at the per-guarantee cap all register.
-    let mut f = Fixture::new();
-    f.fund_reserve(90_000 * BRL);
-    let ag = agency();
-    for _ in 0..3 {
-        f.register(guarantee_args(ag, 20_000 * BRL, 10_000 * BRL))
-            .unwrap();
+fn a_wrong_agency_seq_is_refused() {
+    let (mut f, k) = ready(10_000 * BRL);
+    f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0]))
+        .unwrap();
+    // Replay: seq 0's record exists, and Anchor's `init` runs before any
+    // constraint, so the refusal is "already in use".
+    let before = snapshot(&f, &k, 0);
+    assert_already_in_use(f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0])));
+    assert_eq!(snapshot(&f, &k, 0), before);
+    // Skip, and the top of the range.
+    for s in [2, u32::MAX] {
+        let before = snapshot(&f, &k, s);
+        assert_mutav_err(
+            f.register_layout(layout_args(k, s, [BRL, 0, 0, 0])),
+            MutavError::AgencySeqMismatch,
+        );
+        assert_eq!(snapshot(&f, &k, s), before, "seq {s}");
     }
-    assert_eq!(f.state().active_guarantees, 3);
-    assert_eq!(f.state().remaining_cover_total, 90_000 * BRL);
+    f.register_layout(layout_args(k, 1, [BRL, 0, 0, 0]))
+        .expect("the next seq");
 }
 
 #[test]
-fn duplicate_id_fails() {
-    let mut f = Fixture::new();
-    f.fund_reserve(60_000 * BRL);
-    let args = guarantee_args(agency(), 10_000 * BRL, 0);
-    f.register(args.clone()).unwrap();
-    let before = f.state();
-    // Same id, different agency and covers: still one guarantee per id.
-    let mut again = guarantee_args(agency(), 5_000 * BRL, 0);
-    again.id = args.id;
-    assert_already_in_use(f.register(again));
-    assert_eq!(
-        f.state().remaining_cover_total,
-        before.remaining_cover_total
+fn the_last_seq_of_an_agency_cannot_be_registered() {
+    // `next_agency_seq` is u32 (audit #4 L-4): at u32::MAX it cannot advance.
+    let (mut f, k) = ready(10_000 * BRL);
+    let mut b = f.book(&k);
+    b.next_agency_seq = u32::MAX - 1;
+    f.write_book(&b);
+    f.register_layout(layout_args(k, u32::MAX - 1, [BRL, 0, 0, 0]))
+        .expect("u32::MAX − 1");
+    let before = snapshot(&f, &k, u32::MAX);
+    assert_mutav_err(
+        f.register_layout(layout_args(k, u32::MAX, [BRL, 0, 0, 0])),
+        MutavError::MathOverflow,
     );
-    assert_eq!(f.guarantee(&args.id).default_cover, 10_000 * BRL);
+    assert_eq!(snapshot(&f, &k, u32::MAX), before);
+}
+
+#[test]
+fn a_wrong_book_fails_the_seeds_and_changes_nothing() {
+    // One `agency_key` argument feeds both seeds (plan §4): another agency's
+    // book is refused.
+    let (mut f, k) = ready(10_000 * BRL);
+    let other = unique_agency_key();
+    f.open_book(other).unwrap();
+    let args = layout_args(k, 0, [BRL, 0, 0, 0]);
+    let mut ix = f.register_layout_ix(&f.operator.pubkey(), args);
+    let at = ix
+        .accounts
+        .iter()
+        .position(|m| m.pubkey == book_pda(&f.pdas.config, &k))
+        .unwrap();
+    ix.accounts[at].pubkey = book_pda(&f.pdas.config, &other);
+    let before = (
+        f.raw(&f.pdas.state),
+        f.raw(&book_pda(&f.pdas.config, &k)),
+        f.raw(&book_pda(&f.pdas.config, &other)),
+    );
+    let op = f.operator.insecure_clone();
+    assert_anchor_err(
+        f.send(ix, &op),
+        anchor_lang::error::ErrorCode::ConstraintSeeds,
+    );
+    assert_eq!(
+        (
+            f.raw(&f.pdas.state),
+            f.raw(&book_pda(&f.pdas.config, &k)),
+            f.raw(&book_pda(&f.pdas.config, &other)),
+        ),
+        before
+    );
+    for key in [k, other] {
+        assert!(f
+            .svm
+            .get_account(&record_pda(&f.pdas.config, &key, 0))
+            .is_none());
+    }
+}
+
+#[test]
+fn two_agency_ids_sharing_16_bytes_get_two_books() {
+    // F-T2-2: the key is a hash of the whole id, not its prefix.
+    let mut f = Fixture::new();
+    f.fund_reserve(10_000 * BRL);
+    let a = unique_hash();
+    let mut b = a;
+    b[31] ^= 1;
+    assert_eq!(a[..16], b[..16]);
+    let (ka, kb) = (agency_key(&a), agency_key(&b));
+    assert_ne!(ka, kb);
+    f.register(guarantee_args(a, BRL, 0)).unwrap();
+    f.register(guarantee_args(b, 2 * BRL, 0)).unwrap();
+    assert_eq!(
+        (
+            f.book(&ka).remaining_cover_sum,
+            f.book(&kb).remaining_cover_sum
+        ),
+        (BRL, 2 * BRL)
+    );
+    assert_eq!(f.state().books_opened, 2);
+    assert_eq!(
+        (f.record(&ka, 0).agency_seq, f.record(&kb, 0).agency_seq),
+        (0, 0)
+    );
+}
+
+#[test]
+fn the_same_guarantee_id_registers_twice() {
+    // Plan D1: on-chain uniqueness of the opaque id is dropped; the platform
+    // keeps the id → (agency_key, agency_seq) map unique.
+    let (mut f, k) = ready(10_000 * BRL);
+    let a = layout_args(k, 0, [BRL, 0, 0, 0]);
+    let mut b = layout_args(k, 1, [2 * BRL, 0, 0, 0]);
+    b.guarantee_id = a.guarantee_id;
+    f.register_layout(a).unwrap();
+    f.register_layout(b).unwrap();
+    assert_eq!(f.state().active_guarantees, 2);
+}
+
+#[test]
+fn eligibility_is_enforced() {
+    // Product 2 exists in `DRAFT`, eligible on the reserve.
+    let (mut f, k) = ready(10_000 * BRL);
+    let mut p2 = product_v1();
+    p2.product_id = 2;
+    f.create_product(p2).unwrap();
+    let mut c = f.config();
+    c.product_mask |= 0b10;
+    f.write_config(&c);
+    let at = |covers| layout_args(k, 0, covers);
+    let mut draft = at([BRL, 0, 0, 0]);
+    draft.product_id = 2;
+    assert_mutav_err(f.register_layout(draft), MutavError::ProductNotActive);
+
+    // Product 1 out of the mask.
+    let mut c = f.config();
+    c.product_mask = 0b10;
+    f.write_config(&c);
+    assert_mutav_err(
+        f.register_layout(at([BRL, 0, 0, 0])),
+        MutavError::NotEligible,
+    );
+    c.product_mask = 0b11;
+    f.write_config(&c);
+
+    // The risk band, below and above the reserve's range.
+    c.risk_band_min = 2;
+    c.risk_band_max = 5;
+    f.write_config(&c);
+    for band in [1, 6] {
+        let mut a = at([BRL, 0, 0, 0]);
+        a.risk_band = band;
+        assert_mutav_err(f.register_layout(a), MutavError::NotEligible);
+    }
+
+    // Cover on a leg the product does not use (legs 3 and 4).
+    for leg in [2, 3] {
+        let mut covers = [BRL, 0, 0, 0];
+        covers[leg] = 1;
+        let mut a = at(covers);
+        a.risk_band = 2;
+        assert_mutav_err(f.register_layout(a), MutavError::InvalidParameter);
+    }
+
+    // A retired product.
+    let pauser = f.pauser.insecure_clone();
+    let mut ok = at([BRL, 0, 0, 0]);
+    ok.risk_band = 5;
+    let before = snapshot(&f, &k, 0);
+    f.send(f.retire_product_ix(&pauser.pubkey(), 1, 1), &pauser)
+        .unwrap();
+    assert_mutav_err(f.register_layout(ok.clone()), MutavError::ProductNotActive);
+    assert_eq!(snapshot(&f, &k, 0), before);
+}
+
+#[test]
+fn a_sandboxed_reserve_takes_no_new_cover() {
+    let (mut f, k) = ready(10_000 * BRL);
+    let mut c = f.config();
+    c.status_flags |= RESERVE_SANDBOX;
+    f.write_config(&c);
+    let before = snapshot(&f, &k, 0);
+    assert_mutav_err(
+        f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0])),
+        MutavError::ReserveSandboxed,
+    );
+    assert_eq!(snapshot(&f, &k, 0), before);
+}
+
+#[test]
+fn the_operator_cannot_pay_the_rent() {
+    let (mut f, k) = ready(10_000 * BRL);
+    let op = f.operator.insecure_clone();
+    let mut ix = f.register_layout_ix(&op.pubkey(), layout_args(k, 0, [BRL, 0, 0, 0]));
+    let payer = f.payer.pubkey();
+    for m in ix.accounts.iter_mut().filter(|m| m.pubkey == payer) {
+        m.pubkey = op.pubkey();
+    }
+    assert_mutav_err(
+        send_ix(&mut f.svm, ix, &[&op]),
+        MutavError::InvalidParameter,
+    );
+    assert_eq!(f.state().active_guarantees, 0);
 }
 
 #[test]
 fn zero_cover_is_invalid() {
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    let (mut f, k) = ready(10_000 * BRL);
     assert_mutav_err(
-        f.register(guarantee_args(agency(), 0, 0)),
+        f.register_layout(layout_args(k, 0, [0; 4])),
         MutavError::InvalidParameter,
     );
     // The smallest valid guarantee: one base unit of cover.
-    f.register(guarantee_args(agency(), 0, 1))
+    f.register_layout(layout_args(k, 0, [0, 1, 0, 0]))
         .expect("one base unit");
 }
 
 #[test]
 fn cover_sum_overflow_errors() {
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    let (mut f, k) = ready(10_000 * BRL);
     assert_mutav_err(
-        f.register(guarantee_args(agency(), u64::MAX, 1)),
+        f.register_layout(layout_args(k, 0, [u64::MAX, 1, 0, 0])),
         MutavError::MathOverflow,
     );
 }
 
 #[test]
+fn the_cap_and_free_capital_bound_a_registration() {
+    let (mut f, k) = ready(100_000 * BRL);
+    let cap = f.config().caps.max_cover_per_guarantee;
+    assert_mutav_err(
+        f.register_layout(layout_args(k, 0, [cap, 1, 0, 0])),
+        MutavError::GuaranteeCapExceeded,
+    );
+    let (mut f, k) = ready(BRL);
+    assert_mutav_err(
+        f.register_layout(layout_args(k, 0, [BRL + 1, 0, 0, 0])),
+        MutavError::InsufficientFreeCapital,
+    );
+    f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0]))
+        .expect("exactly the free capital");
+}
+
+#[test]
+fn guarantees_of_one_agency_are_not_capped_together() {
+    // ADR 0019: only the per-guarantee cap applies.
+    let (mut f, k) = ready(90_000 * BRL);
+    for s in 0..3 {
+        f.register_layout(layout_args(k, s, [20_000 * BRL, 10_000 * BRL, 0, 0]))
+            .unwrap();
+    }
+    assert_eq!(f.state().active_guarantees, 3);
+    assert_eq!(f.book(&k).remaining_cover_sum, 90_000 * BRL);
+}
+
+#[test]
 fn register_rejects_a_non_operator() {
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
-    let others = [
+    let (mut f, k) = ready(10_000 * BRL);
+    for s in [
         f.admin.insecure_clone(),
         f.pauser.insecure_clone(),
         Keypair::new(),
-    ];
-    for k in &others {
-        let ix = f.register_guarantee_ix(&k.pubkey(), guarantee_args(agency(), BRL, 0));
-        assert_mutav_err(f.send(ix, k), MutavError::Unauthorized);
+    ] {
+        let ix = f.register_layout_ix(&s.pubkey(), layout_args(k, 0, [BRL, 0, 0, 0]));
+        assert_mutav_err(f.send(ix, &s), MutavError::Unauthorized);
     }
     assert_eq!(f.state().active_guarantees, 0);
 }
 
 #[test]
 fn register_is_refused_while_paused() {
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    let (mut f, k) = ready(10_000 * BRL);
     let pauser = f.pauser.insecure_clone();
     f.send(f.pause_ix(&pauser.pubkey()), &pauser).unwrap();
-    let args = guarantee_args(agency(), 1_000 * BRL, 0);
-    assert_mutav_err(f.register(args.clone()), MutavError::Paused);
+    let args = layout_args(k, 0, [1_000 * BRL, 0, 0, 0]);
+    assert_mutav_err(f.register_layout(args.clone()), MutavError::Paused);
     let admin = f.admin.insecure_clone();
     f.send(f.unpause_ix(&admin.pubkey()), &admin).unwrap();
-    f.register(args).expect("after unpause");
+    f.register_layout(args).expect("after unpause");
 }
 
 #[test]
-fn register_is_refused_in_under_coverage() {
+fn register_is_refused_in_under_coverage_or_on_a_frozen_reserve() {
     // Stored mode.
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    let (mut f, k) = ready(10_000 * BRL);
     let mut s = f.state();
     s.mode = MODE_UNDER_COVERED;
     f.write_state(&s);
     assert_mutav_err(
-        f.register(guarantee_args(agency(), BRL, 0)),
+        f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0])),
         MutavError::UnderCovered,
     );
 
     // Checked inline (spec §6): `stable_assets < coverage_required` with the
     // stored mode still `Normal`.
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    let (mut f, k) = ready(10_000 * BRL);
     let mut s = f.state();
     s.remaining_cover_total = 10_000 * BRL + 1;
     f.write_state(&s);
     assert_mutav_err(
-        f.register(guarantee_args(agency(), BRL, 0)),
+        f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0])),
         MutavError::UnderCovered,
     );
+
+    // A frozen reserve token account counts as 0 BRS.
+    let (mut f, k) = ready(10_000 * BRL);
+    let reserve = f.pdas.reserve;
+    f.set_frozen(&reserve, true);
+    assert_mutav_err(
+        f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0])),
+        MutavError::ReserveFrozen,
+    );
 }
+
+#[test]
+fn a_newer_or_unknown_book_is_refused() {
+    let (mut f, k) = ready(10_000 * BRL);
+    for version in [PROGRAM_LAYOUT_VERSION + 1, u8::MAX] {
+        let mut b = f.book(&k);
+        b.version = version;
+        f.write_book(&b);
+        assert_mutav_err(
+            f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0])),
+            MutavError::UnsupportedVersion,
+        );
+    }
+}
+
+#[test]
+fn book_padding_is_preserved_by_a_registration() {
+    let (mut f, k) = ready(10_000 * BRL);
+    let mut b = f.book(&k);
+    b._reserved = [0xa5; 206];
+    f.write_book(&b);
+    f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0]))
+        .unwrap();
+    assert_eq!(f.book(&k)._reserved, [0xa5; 206]);
+}
+
+#[test]
+fn compute_units_of_open_agency_book_and_register_guarantee() {
+    let mut f = Fixture::new();
+    f.fund_reserve(10_000 * BRL);
+    let k = unique_agency_key();
+    f.ready_to_register(unique_agency_key()); // product only
+    let open = f.open_book(k).unwrap().compute_units_consumed;
+    let first = f
+        .register_layout(layout_args(k, 0, [BRL, BRL, 0, 0]))
+        .unwrap()
+        .compute_units_consumed;
+    let next = f
+        .register_layout(layout_args(k, 1, [BRL, 0, 0, 0]))
+        .unwrap()
+        .compute_units_consumed;
+    println!(
+        "open_agency_book {open} CU; register_guarantee {first} CU (seq 0), {next} CU (seq 1)"
+    );
+    // A guard, not a budget: both fit the 200k default with headroom.
+    assert!(open < 60_000 && first.max(next) < 100_000);
+}
+
+/// The book invariant of plan §4 over the reserve's books.
+fn assert_book_invariant(f: &Fixture, keys: &[[u8; 16]], step: usize) {
+    let books: Vec<_> = keys.iter().map(|k| f.book(k)).collect();
+    let s = f.state();
+    let sum = |g: fn(&mutav::state::AgencyBook) -> u64| books.iter().map(g).sum::<u64>();
+    assert_eq!(
+        sum(|b| b.remaining_cover_sum),
+        s.remaining_cover_total,
+        "step {step}"
+    );
+    assert_eq!(sum(|b| b.provisions_sum), s.provisions, "step {step}");
+    assert_eq!(
+        sum(|b| b.next_agency_seq.into()),
+        s.guarantees_created,
+        "step {step}"
+    );
+    assert_eq!(
+        sum(|b| b.guarantee_count.into()),
+        u64::from(s.active_guarantees),
+        "step {step}"
+    );
+    assert_eq!(books.len() as u32, s.books_opened, "step {step}");
+}
+
+#[test]
+fn the_books_sum_to_the_reserve_after_any_registration_sequence() {
+    // Writer 1 only; steps 2.5 to 2.7 add the other writers to this model.
+    let mut f = Fixture::new();
+    f.fund_reserve(500_000 * BRL);
+    let mut keys: Vec<[u8; 16]> = Vec::new();
+    let mut x: u64 = 0x2545_f491;
+    for step in 0..60 {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        if keys.is_empty() || x % 5 == 0 {
+            let k = unique_agency_key();
+            f.ready_to_register(k);
+            keys.push(k);
+        } else {
+            let k = keys[(x / 5) as usize % keys.len()];
+            let seq = f.book(&k).next_agency_seq;
+            // A wrong seq now and then; refusals (cap, free capital) must
+            // change nothing.
+            let seq = if x % 7 == 0 { seq + 1 } else { seq };
+            let covers = [(x >> 8) % 20_000 * BRL, (x >> 24) % 10_000 * BRL, 0, 0];
+            let _ = f.register_layout(layout_args(k, seq, covers));
+        }
+        assert_book_invariant(&f, &keys, step);
+    }
+    assert!(f.state().guarantees_created > 10);
+}
+
+#[test]
+fn register_guarantee_records_no_retired_agency_account() {
+    // No per-agency cap account (ADR 0019): the retired seed stays empty.
+    let mut f = Fixture::new();
+    f.fund_reserve(10_000 * BRL);
+    let ag = agency();
+    f.register(guarantee_args(ag, BRL, 0)).unwrap();
+    let retired =
+        Pubkey::find_program_address(&[RETIRED_SEEDS[0], f.pdas.config.as_ref(), &ag], &mutav::ID)
+            .0;
+    assert!(f.svm.get_account(&retired).is_none());
+}
+
+// ---------------------------------------------------------------------------
+// close_guarantee (on the bridge `LegacyGuarantee`; step 2.7 ports it)
+// ---------------------------------------------------------------------------
 
 #[test]
 fn close_releases_the_remaining_cover() {

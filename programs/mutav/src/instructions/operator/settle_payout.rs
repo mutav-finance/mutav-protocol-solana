@@ -8,7 +8,7 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::PayoutSettled,
-    state::{ClaimFiling, Guarantee, ReserveConfig},
+    state::{ClaimFiling, LegacyGuarantee as Guarantee, ReserveConfig},
 };
 
 #[event_cpi]

@@ -10,7 +10,8 @@ use litesvm::types::TransactionResult;
 use litesvm_token::MintTo;
 use mutav::{
     constants::*,
-    state::{ClaimFiling, Guarantee, IncomeReceipt},
+    hashing::agency_key,
+    state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, LegacyGuarantee},
     AdjustCoverArgs, RegisterGuaranteeArgs,
 };
 use solana_keypair::Keypair;
@@ -27,9 +28,26 @@ fn pda(seeds: &[&[u8]]) -> Pubkey {
     Pubkey::find_program_address(seeds, &mutav::ID).0
 }
 
-/// `Guarantee`: `["guarantee", config, id]`.
+/// `LegacyGuarantee`: `["guarantee", config, id]`. The bridge record the
+/// claim, adjustment and close instructions still read until steps 2.5 to
+/// 2.7 port them.
 pub fn guarantee_pda(config: &Pubkey, id: &[u8; 32]) -> Pubkey {
     pda(&[GUARANTEE_SEED, config.as_ref(), id])
+}
+
+/// `AgencyBook`: `["book", reserve_config, agency_key]`.
+pub fn book_pda(config: &Pubkey, k: &[u8; 16]) -> Pubkey {
+    pda(&[BOOK_SEED, config.as_ref(), k])
+}
+
+/// `Guarantee`: `["guarantee", reserve_config, agency_key, agency_seq LE]`.
+pub fn record_pda(config: &Pubkey, k: &[u8; 16], s: u32) -> Pubkey {
+    pda(&[GUARANTEE_SEED, config.as_ref(), k, &s.to_le_bytes()])
+}
+
+/// A fresh, non-zero 16-byte agency key.
+pub fn unique_agency_key() -> [u8; 16] {
+    agency_key(&unique_hash())
 }
 
 /// The fee's `IncomeReceipt`: `["fee", config, invoice_ref_hash]`.
@@ -54,7 +72,7 @@ pub struct Claim {
 
 impl Claim {
     /// A default-leg claim on `g` with a fresh notice.
-    pub fn on(g: &RegisterGuaranteeArgs, amount: u64) -> Self {
+    pub fn on(g: &LegacyGuaranteeArgs, amount: u64) -> Self {
         Self {
             id: g.id,
             agency_id: g.agency_id,
@@ -86,14 +104,58 @@ pub struct FeeAccounts {
     pub token_program: Pubkey,
 }
 
-/// Registration args with fresh `id` and `refs_hash`, rent R$2,000 and the
-/// display multipliers of a 3× default / 6× exit guarantee.
+/// A guarantee in the pilot's shape (two legs, a 32-byte id per lease and
+/// agency), for the test files not yet ported to the layout record.
+/// `Fixture::register` registers it for real (layout `register_guarantee`,
+/// product 1 v1, `agency_key(agency_id)`) and mirrors it into a
+/// `LegacyGuarantee` for the instructions steps 2.5 to 2.7 port. Deleted
+/// with `LegacyGuarantee`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LegacyGuaranteeArgs {
+    pub id: [u8; 32],
+    pub agency_id: [u8; 32],
+    pub refs_hash: [u8; 32],
+    pub default_cover: u64,
+    pub exit_cover: u64,
+}
+
+impl LegacyGuaranteeArgs {
+    /// The layout `register_guarantee` args for this guarantee at `seq`.
+    pub fn layout(&self, seq: u32) -> RegisterGuaranteeArgs {
+        RegisterGuaranteeArgs {
+            agency_key: agency_key(&self.agency_id),
+            agency_seq: seq,
+            guarantee_id: self.id,
+            product_id: 1,
+            product_version: 1,
+            risk_band: 0,
+            refs_root: self.refs_hash,
+            covers: [self.default_cover, self.exit_cover, 0, 0],
+        }
+    }
+}
+
+/// Layout registration args: product 1 v1, band 0, fresh id and refs root.
+pub fn layout_args(k: [u8; 16], seq: u32, covers: [u64; MAX_LEGS]) -> RegisterGuaranteeArgs {
+    RegisterGuaranteeArgs {
+        agency_key: k,
+        agency_seq: seq,
+        guarantee_id: unique_hash(),
+        product_id: 1,
+        product_version: 1,
+        risk_band: 0,
+        refs_root: unique_hash(),
+        covers,
+    }
+}
+
+/// Pilot-shaped args with fresh `id` and `refs_hash`.
 pub fn guarantee_args(
     agency_id: [u8; 32],
     default_cover: u64,
     exit_cover: u64,
-) -> RegisterGuaranteeArgs {
-    RegisterGuaranteeArgs {
+) -> LegacyGuaranteeArgs {
+    LegacyGuaranteeArgs {
         id: unique_hash(),
         agency_id,
         refs_hash: unique_hash(),
@@ -103,7 +165,7 @@ pub fn guarantee_args(
 }
 
 /// `remaining_cover(g)` (spec §4).
-pub fn remaining_cover(g: &Guarantee) -> u64 {
+pub fn remaining_cover(g: &LegacyGuarantee) -> u64 {
     (g.default_cover - g.default_paid) + (g.exit_cover - g.exit_paid)
 }
 
@@ -248,29 +310,151 @@ impl Fixture {
         u64::from_le_bytes(acc.data[64..72].try_into().unwrap())
     }
 
-    pub fn register_guarantee_ix(
-        &self,
-        signer: &Pubkey,
-        args: RegisterGuaranteeArgs,
-    ) -> Instruction {
+    /// The layout `register_guarantee`, paid by the fixture's payer.
+    pub fn register_layout_ix(&self, signer: &Pubkey, args: RegisterGuaranteeArgs) -> Instruction {
         let config = self.pdas.config;
         Instruction::new_with_bytes(
             mutav::ID,
             &mutav::instruction::RegisterGuarantee { args: args.clone() }.data(),
             mutav::accounts::RegisterGuarantee {
                 operator: *signer,
+                payer: self.payer.pubkey(),
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
-                guarantee: guarantee_pda(&config, &args.id),
+                book: book_pda(&config, &args.agency_key),
+                product: super::product_pda(args.product_id, args.product_version),
+                guarantee: record_pda(&config, &args.agency_key, args.agency_seq),
                 reserve: self.pdas.reserve,
-                payer: self.payer.pubkey(),
                 system_program: anchor_lang::solana_program::system_program::ID,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
             .to_account_metas(None),
         )
+    }
+
+    /// The layout `register_guarantee` signed by the operator.
+    pub fn register_layout(&mut self, args: RegisterGuaranteeArgs) -> TransactionResult {
+        let op = self.operator.insecure_clone();
+        let ix = self.register_layout_ix(&op.pubkey(), args);
+        self.send(ix, &op)
+    }
+
+    pub fn open_agency_book_ix(&self, signer: &Pubkey, payer: &Pubkey, k: [u8; 16]) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::OpenAgencyBook { agency_key: k }.data(),
+            mutav::accounts::OpenAgencyBook {
+                operator: *signer,
+                payer: *payer,
+                reserve_config: config,
+                state: self.pdas.state,
+                book: book_pda(&config, &k),
+                system_program: anchor_lang::solana_program::system_program::ID,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `open_agency_book(k)` signed by the operator, paid by the payer.
+    pub fn open_book(&mut self, k: [u8; 16]) -> TransactionResult {
+        let op = self.operator.insecure_clone();
+        let ix = self.open_agency_book_ix(&op.pubkey(), &self.payer.pubkey(), k);
+        self.send(ix, &op)
+    }
+
+    pub fn book(&self, k: &[u8; 16]) -> AgencyBook {
+        let acc = self
+            .svm
+            .get_account(&book_pda(&self.pdas.config, k))
+            .expect("book");
+        AgencyBook::try_deserialize(&mut acc.data.as_slice()).expect("decode book")
+    }
+
+    /// The layout record `(k, s)`.
+    pub fn record(&self, k: &[u8; 16], s: u32) -> Guarantee {
+        let acc = self
+            .svm
+            .get_account(&record_pda(&self.pdas.config, k, s))
+            .expect("guarantee record");
+        Guarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
+    }
+
+    /// Serializes `b` over its book (discriminator included).
+    pub fn write_book(&mut self, b: &AgencyBook) {
+        use anchor_lang::Discriminator;
+        let mut data = AgencyBook::DISCRIMINATOR.to_vec();
+        anchor_lang::AnchorSerialize::serialize(b, &mut data).unwrap();
+        self.write_raw(&book_pda(&self.pdas.config, &b.agency_key), &data);
+    }
+
+    /// Product 1 v1 created, active and in the reserve's mask; the book of
+    /// `k` open. What a registration needs, done once.
+    pub fn ready_to_register(&mut self, k: [u8; 16]) {
+        if self.svm.get_account(&super::product_pda(1, 1)).is_none() {
+            self.create_product(super::product_v1())
+                .expect("create_product");
+            self.activate_product(1, 1).expect("activate_product");
+            let mut c = self.config();
+            c.product_mask |= 1;
+            self.write_config(&c);
+        }
+        if self
+            .svm
+            .get_account(&book_pda(&self.pdas.config, &k))
+            .is_none()
+        {
+            self.open_book(k).expect("open_agency_book");
+        }
+    }
+
+    /// The layout `register_guarantee` for pilot-shaped `args`, at the
+    /// book's next seq (product and book made ready first).
+    pub fn register_guarantee_ix(
+        &mut self,
+        signer: &Pubkey,
+        args: LegacyGuaranteeArgs,
+    ) -> Instruction {
+        let k = agency_key(&args.agency_id);
+        self.ready_to_register(k);
+        let seq = self.book(&k).next_agency_seq;
+        self.register_layout_ix(signer, args.layout(seq))
+    }
+
+    /// Writes the `LegacyGuarantee` mirror of `args` (status `ACTIVE`); the
+    /// layout registration has already moved `state`.
+    pub fn mirror_legacy(&mut self, args: &LegacyGuaranteeArgs) {
+        use anchor_lang::AnchorDeserialize;
+        let zero = vec![0u8; LEGACY_GUARANTEE_SIZE - 8];
+        let mut g = LegacyGuarantee::deserialize(&mut zero.as_slice()).unwrap();
+        g.version = PROGRAM_LAYOUT_VERSION;
+        g.bump = Pubkey::find_program_address(
+            &[GUARANTEE_SEED, self.pdas.config.as_ref(), &args.id],
+            &mutav::ID,
+        )
+        .1;
+        g.id = args.id;
+        g.agency_id = args.agency_id;
+        g.refs_hash = args.refs_hash;
+        g.default_cover = args.default_cover;
+        g.exit_cover = args.exit_cover;
+        g.status = GUARANTEE_ACTIVE;
+        g.registered_at = super::clock(&self.svm).unix_timestamp;
+        let addr = guarantee_pda(&self.pdas.config, &args.id);
+        // A program-owned account shaped like the state account, resized.
+        let mut acc = self.svm.get_account(&self.pdas.state).expect("state");
+        acc.lamports = self
+            .svm
+            .minimum_balance_for_rent_exemption(LEGACY_GUARANTEE_SIZE);
+        acc.data = vec![0; LEGACY_GUARANTEE_SIZE];
+        self.svm
+            .set_account(addr, acc)
+            .expect("set legacy guarantee");
+        self.write_guarantee(&g);
     }
 
     /// `close_guarantee(id, CLOSE_RELEASED)`.
@@ -382,11 +566,16 @@ impl Fixture {
         self.send(ix, k)
     }
 
-    /// `register_guarantee` signed by the operator.
-    pub fn register(&mut self, args: RegisterGuaranteeArgs) -> TransactionResult {
+    /// `register_guarantee` signed by the operator, plus the legacy mirror
+    /// on success.
+    pub fn register(&mut self, args: LegacyGuaranteeArgs) -> TransactionResult {
         let op = self.operator.insecure_clone();
-        let ix = self.register_guarantee_ix(&op.pubkey(), args);
-        self.send(ix, &op)
+        let ix = self.register_guarantee_ix(&op.pubkey(), args.clone());
+        let res = self.send(ix, &op);
+        if res.is_ok() {
+            self.mirror_legacy(&args);
+        }
+        res
     }
 
     /// `close_guarantee(id, CLOSE_RELEASED)` signed by the operator.
@@ -407,19 +596,19 @@ impl Fixture {
         &mut self,
         agency_id: [u8; 32],
         default_cover: u64,
-    ) -> RegisterGuaranteeArgs {
+    ) -> LegacyGuaranteeArgs {
         self.fund_reserve(default_cover);
         let args = guarantee_args(agency_id, default_cover, 0);
         self.register(args.clone()).expect("register_guarantee");
         args
     }
 
-    pub fn guarantee(&self, id: &[u8; 32]) -> Guarantee {
+    pub fn guarantee(&self, id: &[u8; 32]) -> LegacyGuarantee {
         let acc = self
             .svm
             .get_account(&guarantee_pda(&self.pdas.config, id))
             .expect("guarantee");
-        Guarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
+        LegacyGuarantee::try_deserialize(&mut acc.data.as_slice()).expect("decode guarantee")
     }
 
     /// Puts `id` mid-adjustment (ADR 0032), for the "a claim payment is never
@@ -465,9 +654,9 @@ impl Fixture {
     }
 
     /// Serializes `g` over its account (discriminator included).
-    pub fn write_guarantee(&mut self, g: &Guarantee) {
+    pub fn write_guarantee(&mut self, g: &LegacyGuarantee) {
         use anchor_lang::Discriminator;
-        let mut data = Guarantee::DISCRIMINATOR.to_vec();
+        let mut data = LegacyGuarantee::DISCRIMINATOR.to_vec();
         anchor_lang::AnchorSerialize::serialize(g, &mut data).unwrap();
         let addr = guarantee_pda(&self.pdas.config, &g.id);
         self.write_raw(&addr, &data);
@@ -665,13 +854,12 @@ impl Fixture {
         let fee = self.contribute_fees_ix(self.fee_accounts(source), unique_hash(), 1_000 * BRL);
         let claim = Claim::on(&args, 1_000 * BRL);
         let payments = self.config().payments_account;
+        let register = self.register_guarantee_ix(&op.pubkey(), args.clone());
+        // Nothing reads the mirror before `register_guarantee` has run.
+        self.mirror_legacy(&args);
         vec![
             ("contribute_fees", fee, op.insecure_clone()),
-            (
-                "register_guarantee",
-                self.register_guarantee_ix(&op.pubkey(), args),
-                op.insecure_clone(),
-            ),
+            ("register_guarantee", register, op.insecure_clone()),
             (
                 "file_claim",
                 self.file_claim_ix(&op.pubkey(), claim),

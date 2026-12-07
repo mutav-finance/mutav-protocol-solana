@@ -3,7 +3,7 @@
 //! 2 and 3, §5.4; ADR 0014). After every step the on-chain book must match a
 //! model rebuilt from the accounts.
 
-use mutav::{constants::*, errors::MutavError, state::Guarantee};
+use mutav::{constants::*, errors::MutavError, state::LegacyGuarantee as Guarantee};
 use mutav_tests::helpers::*;
 
 /// Deterministic xorshift, so a failure names a reproducible seed and step.

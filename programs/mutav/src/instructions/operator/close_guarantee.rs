@@ -9,7 +9,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::{CoverAdjustmentCancelled, GuaranteeClosed},
-    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
+    state::{LegacyGuarantee as Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]

@@ -10,7 +10,7 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{CoverAdjusted, CoverAdjustmentCancelled, CoverAdjustmentProposed},
-    AdjustCoverArgs, RegisterGuaranteeArgs, ReserveParam,
+    AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -25,7 +25,7 @@ const E: u64 = 12_000 * BRL;
 
 /// A funded reserve, the cap posted, one guarantee registered at `T0`, the
 /// clock one year later.
-fn setup() -> (Fixture, RegisterGuaranteeArgs) {
+fn setup() -> (Fixture, LegacyGuaranteeArgs) {
     let mut f = Fixture::new();
     f.fund_reserve(40_000 * BRL);
     f.set_config(vec![ReserveParam::MaxCoverAdjustBps(CAP_BPS)])
@@ -274,7 +274,7 @@ fn the_per_guarantee_cap_still_binds() {
 const WINDOW: i64 = COVER_ADJUST_WINDOW_SECS;
 
 /// `setup`, with the first adjustment made at `T0 + YEAR`: the anchor.
-fn anchored() -> (Fixture, RegisterGuaranteeArgs, i64) {
+fn anchored() -> (Fixture, LegacyGuaranteeArgs, i64) {
     let (mut f, g) = setup();
     adjust(&mut f, g.id, up(D + BRL, E)).expect("first adjustment");
     (f, g, T0 + YEAR)
@@ -691,7 +691,7 @@ fn adjustments_until_free_capital_runs_out_then_a_redemption_fill_is_refused() {
 // ---------------------------------------------------------------------------
 
 /// `setup`, the cap dated, and `full()` proposed at `T0 + YEAR`.
-fn proposed() -> (Fixture, RegisterGuaranteeArgs, AdjustCoverArgs) {
+fn proposed() -> (Fixture, LegacyGuaranteeArgs, AdjustCoverArgs) {
     let (mut f, g) = setup();
     date_cap(&mut f);
     let a = full();

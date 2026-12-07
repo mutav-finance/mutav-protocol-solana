@@ -250,6 +250,11 @@ fn set_config_bundle() -> u64 {
 }
 
 /// `approve_claim` above the call cap, then the `pay_claim` it unlocks.
+fn open_agency_book() -> u64 {
+    let mut f = Fixture::new();
+    cu(&f.open_book(unique_agency_key()).unwrap())
+}
+
 fn approve_then_pay() -> (u64, u64) {
     let (mut f, c) = filed_over_the_call_cap();
     let approve = cu(&f.approve_claim(c).expect("approve_claim"));
@@ -277,6 +282,7 @@ fn compute_unit_table() {
     let mut t = Table::default();
     t.sample("initialize_protocol", SAMPLES, initialize_protocol);
     t.sample("init_reserve", SAMPLES, init_reserve);
+    t.sample("open_agency_book", SAMPLES, open_agency_book);
     t.sample(
         format!("fulfil_deposits, {n} whole fills"),
         SAMPLES,

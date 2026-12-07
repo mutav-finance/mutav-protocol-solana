@@ -17,12 +17,13 @@ pub struct AgencyBook {
     pub agency_key: [u8; 16],
     /// Guarantees of this agency not `CLOSED`.
     pub guarantee_count: u32,
-    /// The next `agency_seq`: the agency's registrations so far.
-    pub next_agency_seq: u64,
+    /// The next `agency_seq`: the agency's registrations so far. `u32`, the
+    /// width of the seed and of `Guarantee.agency_seq` (audit #4 L-4).
+    pub next_agency_seq: u32,
     pub remaining_cover_sum: u64,
     pub provisions_sum: u64,
     /// Zeroed. Never read or written by logic.
-    pub _reserved: [u8; 202],
+    pub _reserved: [u8; 206],
 }
 
 const _: () = assert!(8 + AgencyBook::INIT_SPACE == AGENCY_BOOK_SIZE);

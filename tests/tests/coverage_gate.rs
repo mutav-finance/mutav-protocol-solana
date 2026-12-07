@@ -38,8 +38,10 @@ fn demo_registration_over_capacity_is_refused() {
         .expect("R$20k, exactly the free capital");
     assert_eq!(free_capital(&f), 0);
 
-    let before = (f.raw(&f.pdas.state), f.state().active_guarantees);
     let refused = guarantee_args(unique_hash(), 1_000 * BRL, 0);
+    // The agency's book first: the snapshot covers the registration only.
+    f.ready_to_register(mutav::hashing::agency_key(&refused.agency_id));
+    let before = (f.raw(&f.pdas.state), f.state().active_guarantees);
     assert_mutav_err(
         f.register(refused.clone()),
         MutavError::InsufficientFreeCapital,
@@ -171,10 +173,9 @@ fn provisions_bind_coverage_below_one_and_block_registration() {
     let sol = coverage(&f.config(), &f.state());
     assert_eq!(sol.coverage_required, 11_000 * BRL);
     assert!(sol.under_covered());
+    let refused = guarantee_args(unique_hash(), 1_000 * BRL, 0);
+    f.ready_to_register(mutav::hashing::agency_key(&refused.agency_id));
     let before = f.raw(&f.pdas.state);
-    assert_mutav_err(
-        f.register(guarantee_args(unique_hash(), 1_000 * BRL, 0)),
-        MutavError::UnderCovered,
-    );
+    assert_mutav_err(f.register(refused), MutavError::UnderCovered);
     assert_eq!(f.raw(&f.pdas.state), before);
 }
