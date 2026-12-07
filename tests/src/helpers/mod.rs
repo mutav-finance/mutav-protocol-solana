@@ -154,7 +154,39 @@ pub fn send_ixs(svm: &mut LiteSVM, ixs: &[Instruction], signers: &[&Keypair]) ->
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), signers).expect("sign");
     let res = svm.send_transaction(tx);
     svm.expire_blockhash();
+    log_events(&res);
     res
+}
+
+thread_local! {
+    static EVENT_LOG: std::cell::RefCell<Option<Vec<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts recording, on this thread, the data of every event self-CPI
+/// (tag ‖ discriminator ‖ body) of every successful transaction sent with
+/// `send_ixs` or `Fixture::send_traced`, in order (ADR 0036 decision 14
+/// replay tests).
+pub fn record_events() {
+    EVENT_LOG.with(|l| *l.borrow_mut() = Some(Vec::new()));
+}
+
+/// The events recorded since `record_events`.
+pub fn recorded_events() -> Vec<Vec<u8>> {
+    EVENT_LOG.with(|l| l.borrow().clone().unwrap_or_default())
+}
+
+fn log_events(res: &TransactionResult) {
+    let Ok(meta) = res else { return };
+    EVENT_LOG.with(|l| {
+        if let Some(log) = l.borrow_mut().as_mut() {
+            for ix in meta.inner_instructions.iter().flatten() {
+                if ix.instruction.data.starts_with(EVENT_IX_TAG_LE) {
+                    log.push(ix.instruction.data.clone());
+                }
+            }
+        }
+    });
 }
 
 /// Serialized size of a legacy transaction with `n_signers` signatures.
@@ -437,6 +469,7 @@ pub fn promote_reserve_ix(admin: &Pubkey, reserve_index: u32) -> Instruction {
             admin: *admin,
             protocol: p.protocol,
             reserve_config: p.config,
+            state: p.state,
             event_authority: p.event_authority,
             program: mutav::ID,
         }
@@ -801,6 +834,7 @@ impl Fixture {
                 new_operator: *new_operator,
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 treasury_account: *treasury_account,
                 payments_account: *payments_account,
                 event_authority: self.pdas.event_authority,
@@ -815,6 +849,7 @@ impl Fixture {
             admin: *signer,
             protocol: self.pdas.protocol,
             reserve_config: self.pdas.config,
+            state: self.pdas.state,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -877,6 +912,7 @@ impl Fixture {
                 admin: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 treasury_account: *treasury,
                 payments_account: self.config().payments_account,
                 event_authority: self.pdas.event_authority,
@@ -898,6 +934,7 @@ impl Fixture {
                 admin: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 payments_account: *payments,
                 treasury_account: *treasury,
                 event_authority: self.pdas.event_authority,
@@ -914,6 +951,7 @@ impl Fixture {
                 admin: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -954,6 +992,7 @@ impl Fixture {
                 signer: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -988,6 +1027,14 @@ impl Fixture {
     /// Raw bytes of an account (discriminator included).
     pub fn raw(&self, addr: &Pubkey) -> Vec<u8> {
         self.svm.get_account(addr).expect("account").data
+    }
+
+    /// `VaultState`'s bytes with `event_seq` and `event_hash` zeroed: what an
+    /// instruction that only emits events must leave unchanged.
+    pub fn raw_state_but_events(&self) -> Vec<u8> {
+        let mut raw = self.raw(&self.pdas.state);
+        raw[1120..1160].fill(0);
+        raw
     }
 
     /// Overwrites an account's data in place, as a newer binary (or a test)
@@ -1191,6 +1238,7 @@ impl Fixture {
             VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &signers).expect("sign");
         let res = self.svm.send_transaction(tx);
         self.svm.expire_blockhash();
+        log_events(&res);
         (res, keys)
     }
 

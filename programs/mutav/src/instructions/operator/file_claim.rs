@@ -196,6 +196,10 @@ pub fn handle_file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result
         .provisions_sum
         .checked_add(args.amount)
         .ok_or(MutavError::MathOverflow)?;
+    book.claims_filed_count = book
+        .claims_filed_count
+        .checked_add(1)
+        .ok_or(MutavError::MathOverflow)?;
 
     let state = &mut ctx.accounts.state;
     state.provisions = state
@@ -258,7 +262,8 @@ pub fn handle_file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result
             args.agency_key,
             args.agency_seq,
             &ctx.accounts.guarantee,
-            state.mutation_seq,
+            &ctx.accounts.book,
+            ctx.accounts.state.mutation_seq,
         )?
     );
     Ok(())

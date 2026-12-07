@@ -43,22 +43,14 @@ fn guarantee_layout_is_frozen() {
 
 #[test]
 fn income_receipt_layout_is_frozen() {
-    assert_eq!(8 + IncomeReceipt::INIT_SPACE, LEGACY_INCOME_RECEIPT_SIZE);
-    assert_eq!(LEGACY_INCOME_RECEIPT_SIZE, 143);
-    assert_eq!(8 + INCOME_RECEIPT_V1_LEN, LEGACY_INCOME_RECEIPT_SIZE);
-    assert_eq!(
-        8 + ser(&zeroed::<IncomeReceipt>()).len(),
-        LEGACY_INCOME_RECEIPT_SIZE
-    );
+    // The pilot receipt is gone (layout pass 2.9, plan D11); its frozen v1
+    // table stays for the pilot layout history until step 4.7. The current
+    // layout is pinned in `v1.rs`.
+    assert_eq!(8 + INCOME_RECEIPT_V1_LEN, 143);
     assert_eq!(
         income_receipt_fields!(IncomeReceiptV1),
         INCOME_RECEIPT_V1.to_vec()
     );
-    assert_eq!(
-        income_receipt_fields!(IncomeReceipt),
-        INCOME_RECEIPT_V1.to_vec()
-    );
-    v1_round_trip::<IncomeReceiptV1, IncomeReceipt>(LEGACY_INCOME_RECEIPT_SIZE);
     // sha256("account:IncomeReceipt")[..8], computed independently.
     assert_eq!(
         IncomeReceipt::DISCRIMINATOR,

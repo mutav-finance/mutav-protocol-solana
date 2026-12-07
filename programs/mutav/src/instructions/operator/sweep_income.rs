@@ -47,7 +47,7 @@ pub struct SweepIncome<'info> {
     #[account(
         init,
         payer = payer,
-        space = LEGACY_INCOME_RECEIPT_SIZE,
+        space = INCOME_RECEIPT_SIZE,
         seeds = [INCOME_SEED, reserve_config.key().as_ref(), income_ref_hash.as_ref()],
         bump,
     )]
@@ -171,6 +171,7 @@ pub fn handle_sweep_income(
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.income_receipt;
     r.kind = INCOME_KIND_ISSUER_STATEMENT;
+    r.reserve_config = ctx.accounts.reserve_config.key();
     r.ref_hash = income_ref_hash;
     r.period = period;
     r.gross = amount;

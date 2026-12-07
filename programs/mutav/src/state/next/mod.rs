@@ -13,10 +13,8 @@
 //! the transient `PendingAdjustment`, R9), uses fixed-size types only (R2) and
 //! has its size pinned against `constants` (R7).
 
-pub mod income;
 pub mod request;
 
-pub use income::*;
 pub use request::*;
 
 /// Asserts, for each listed account, that a zeroed account decodes, that it
@@ -49,8 +47,8 @@ mod tests {
     use super::*;
     use crate::constants::*;
     use crate::state::{
-        AgencyBook, ClaimFiling, Guarantee, PendingAdjustment, Product, ProtocolConfig,
-        ReserveConfig, VaultState,
+        AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, PendingAdjustment, Product,
+        ProtocolConfig, ReserveConfig, VaultState,
     };
 
     account_basics!(
@@ -64,6 +62,5 @@ mod tests {
         PendingAdjustment => PENDING_ADJUSTMENT_SIZE,
         DepositRequest => DEPOSIT_REQUEST_SIZE,
         RedeemRequest => REDEEM_REQUEST_SIZE,
-        IncomeReceipt => INCOME_RECEIPT_SIZE,
     );
 }

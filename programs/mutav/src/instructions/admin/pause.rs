@@ -50,10 +50,10 @@ pub fn handle_pause(ctx: Context<Pause>) -> Result<()> {
     set_paused(&mut ctx.accounts.protocol, 1, &ctx.accounts.event_authority)?;
     let config = ctx.accounts.protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_event!(
+    emit_protocol_event!(
         ctx,
         Paused {
-            reserve: config,
+            protocol: config,
             ts,
             by
         }
@@ -66,10 +66,10 @@ pub fn handle_unpause(ctx: Context<Unpause>) -> Result<()> {
     set_paused(&mut ctx.accounts.protocol, 0, &ctx.accounts.event_authority)?;
     let config = ctx.accounts.protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_event!(
+    emit_protocol_event!(
         ctx,
         Unpaused {
-            reserve: config,
+            protocol: config,
             ts,
             by
         }
@@ -84,9 +84,11 @@ fn set_paused(
 ) -> Result<()> {
     let mut ch = ConfigChanges::default();
     ch.set(field::PAUSED, &mut protocol.paused, value);
+    let key = protocol.key();
     emit_config_changes(
         event_authority,
-        protocol.key(),
+        &mut **protocol,
+        key,
         Clock::get()?.unix_timestamp,
         &ch,
     )

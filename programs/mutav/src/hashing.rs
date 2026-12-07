@@ -63,6 +63,20 @@ pub fn fold_history(root: &[u8; 32], account: &Pubkey, final_state_hash: &[u8; 3
     hashv(&[CLOSED_HISTORY_TAG, root, account.as_ref(), final_state_hash]).to_bytes()
 }
 
+/// The next running event hash (ADR 0036 decision 14b):
+/// `sha256("mutav:events:v1" ‖ prev ‖ event_seq LE ‖ sha256(data))`, `data`
+/// the event's self-CPI instruction data (tag ‖ discriminator ‖ body).
+pub fn fold_event(prev: &[u8; 32], event_seq: u64, data: &[u8]) -> [u8; 32] {
+    let inner = hashv(&[data]).to_bytes();
+    hashv(&[
+        crate::constants::EVENTS_HASH_TAG,
+        prev,
+        &event_seq.to_le_bytes(),
+        &inner,
+    ])
+    .to_bytes()
+}
+
 /// `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]` (ADR 0036 decision 2).
 /// Off-chain only: the program never derives the key, it is an instruction
 /// argument. Host builds only, for tests and the golden vectors.
@@ -120,6 +134,15 @@ mod tests {
         assert_eq!(
             hex(&h),
             "ce821c061fad5c0c449548c5127c416e182c504891e11cd609e00626aa9a7ed9"
+        );
+    }
+
+    #[test]
+    fn fold_event_golden() {
+        // Computed independently: sha256(tag ‖ [1;32] ‖ 3u64 LE ‖ sha256([9;10])).
+        assert_eq!(
+            hex(&fold_event(&[1; 32], 3, &[9; 10])),
+            "1976685cb17ac0a1d7e23f61b21ae8e041b4ed0cdc6e1f8cab61eda6aebe97f0"
         );
     }
 

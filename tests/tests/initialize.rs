@@ -79,7 +79,7 @@ fn initialize_protocol_creates_the_singleton() {
     assert_eq!(p.paused, 0);
     assert_eq!(p.guardians, [Pubkey::default(); 3]);
     assert_eq!((p.reserve_count, p.product_count), (0, 0));
-    assert_eq!(p._reserved, [0; 201]);
+    assert_eq!(p._reserved, [0; 193]);
 
     let ev = events::<ProtocolInitialized>(&meta);
     assert_eq!(ev.len(), 1);

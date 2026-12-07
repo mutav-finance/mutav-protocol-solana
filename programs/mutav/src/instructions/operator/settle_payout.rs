@@ -8,7 +8,7 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::PayoutSettled,
-    state::{ClaimFiling, Guarantee, ReserveConfig},
+    state::{ClaimFiling, Guarantee, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -22,6 +22,15 @@ pub struct SettlePayout<'info> {
         constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 
     #[account(
         seeds = [

@@ -5,11 +5,11 @@ use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
 
 use crate::{
-    constants::{PROTOCOL_SEED, SEGMENT_SEED},
+    constants::{PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED},
     errors::MutavError,
     events::TreasuryAccountUpdated,
     instructions::admin::{install_money_account, Installing},
-    state::{ProtocolConfig, ReserveConfig},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -34,6 +34,15 @@ pub struct SetTreasuryAccount<'info> {
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
     /// The new treasury token account (BRS). Its owner is MUTAV's treasury
     /// wallet, an off-chain fact; the program records the account. It may
     /// not be owned by the operator (ADR 0020).
@@ -55,6 +64,7 @@ pub fn handle_set_treasury_account(ctx: Context<SetTreasuryAccount>) -> Result<(
         &a.payments_account,
         Installing::Treasury,
         &a.event_authority,
+        &mut a.state,
     )?;
     emit_event!(
         ctx,

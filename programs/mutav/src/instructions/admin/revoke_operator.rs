@@ -3,10 +3,10 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{field, PROTOCOL_SEED, SEGMENT_SEED},
+    constants::{field, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED},
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges, OperatorRevoked, PauserRevoked},
-    state::{ProtocolConfig, ReserveConfig},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -31,6 +31,15 @@ pub struct RevokeOperator<'info> {
         constraint = protocol.is_pauser_or_admin(&signer.key()) @ MutavError::Unauthorized,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 }
 
 /// Sets `operator = Pubkey::default()` and clears the pending operator key
@@ -61,7 +70,13 @@ pub fn handle_revoke_operator(ctx: Context<RevokeOperator>) -> Result<()> {
 
     let config_key = reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config_key,
+        ts,
+        &ch,
+    )?;
     emit_event!(
         ctx,
         OperatorRevoked {
@@ -100,13 +115,19 @@ pub fn handle_revoke_pauser(ctx: Context<RevokePauser>) -> Result<()> {
     );
     protocol.pending_pauser_expires_at = 0;
 
-    let config_key = protocol.key();
+    let config = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
         PauserRevoked {
-            reserve: config_key,
+            protocol: config,
             ts,
             by,
         }

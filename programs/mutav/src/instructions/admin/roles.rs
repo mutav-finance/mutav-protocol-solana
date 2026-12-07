@@ -22,15 +22,16 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{
         field, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER,
-        SEGMENT_SEED,
+        SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
-        emit_config_changes, ConfigChanges, GuardiansUpdated, HandoverCancelled, RoleAccepted,
+        emit_config_changes, ConfigChanges, GuardiansUpdated, HandoverCancelled,
+        ProtocolHandoverCancelled, ProtocolRoleAccepted, ProtocolRoleProposed, RoleAccepted,
         RoleProposed,
     },
     instructions::admin::{load_money_account, require_not_operator_owned, validate_role_key},
-    state::{ProtocolConfig, ReserveConfig},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// A pending handover: the key, its expiry and the key's field id.
@@ -130,11 +131,17 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
     let mut ch = ConfigChanges::default();
     let expires_at = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;
     let config = protocol.key();
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        RoleProposed {
-            reserve: config,
+        ProtocolRoleProposed {
+            protocol: config,
             ts,
             role,
             key,
@@ -156,11 +163,17 @@ pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<
     let key = clear(pending, &mut ch);
     let config = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        HandoverCancelled {
-            reserve: config,
+        ProtocolHandoverCancelled {
+            protocol: config,
             ts,
             role,
             key,
@@ -190,11 +203,17 @@ pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3
     }
     let config = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
         GuardiansUpdated {
-            reserve: config,
+            protocol: config,
             ts,
             guardians,
         }
@@ -228,11 +247,17 @@ pub fn handle_accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
     let old = protocol.pauser;
     ch.set(field::PAUSER, &mut protocol.pauser, key);
     let config = protocol.key();
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        RoleAccepted {
-            reserve: config,
+        ProtocolRoleAccepted {
+            protocol: config,
             ts,
             role,
             old,
@@ -271,11 +296,17 @@ pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
     ch.set(field::ADMIN, &mut protocol.admin, key);
     clear(pending_of(protocol, ROLE_PAUSER)?, &mut ch);
     let config = protocol.key();
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        RoleAccepted {
-            reserve: config,
+        ProtocolRoleAccepted {
+            protocol: config,
             ts,
             role: ROLE_ADMIN,
             old,
@@ -310,6 +341,15 @@ pub struct OperatorRoleUpdate<'info> {
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 }
 
 pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) -> Result<()> {
@@ -319,7 +359,13 @@ pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) ->
     let mut ch = ConfigChanges::default();
     let expires_at = propose(operator_pending(r), key, ts, &mut ch)?;
     let config = r.key();
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config,
+        ts,
+        &ch,
+    )?;
     emit_event!(
         ctx,
         RoleProposed {
@@ -345,7 +391,13 @@ pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Resul
     let key = clear(pending, &mut ch);
     let config = r.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config,
+        ts,
+        &ch,
+    )?;
     emit_event!(
         ctx,
         HandoverCancelled {
@@ -378,6 +430,15 @@ pub struct AcceptOperator<'info> {
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 
     /// CHECK: read leniently by `load_money_account` (a closed account passes).
     #[account(address = reserve_config.treasury_account @ MutavError::InvalidTreasuryAccount)]
@@ -413,7 +474,13 @@ pub fn handle_accept_operator(ctx: Context<AcceptOperator>) -> Result<()> {
     let old = r.operator;
     ch.set(field::OPERATOR, &mut r.operator, key);
     let config = r.key();
-    emit_config_changes(&ctx.accounts.event_authority, config, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config,
+        ts,
+        &ch,
+    )?;
     emit_event!(
         ctx,
         RoleAccepted {

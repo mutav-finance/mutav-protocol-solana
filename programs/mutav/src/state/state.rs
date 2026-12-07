@@ -62,6 +62,15 @@ pub struct VaultState {
     /// the ADR 0012 counters 16, the ADR 0034 d4 new-cover ring 256, the
     /// registry tree and root 64.
     pub _reserved: [u8; 564],
+    /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
+    /// of this reserve, in emission order; each reserve event carries it.
+    /// Appended after `_reserved` so its earmarks and the R9 floor stay.
+    pub event_seq: u64,
+    /// Running event hash (decision 14b): `sha256("mutav:events:v1" ‖
+    /// event_hash ‖ event_seq LE ‖ sha256(event ix data))`.
+    pub event_hash: [u8; 32],
+    /// Zeroed. Never read or written by logic.
+    pub _reserved_tail: [u8; 24],
 }
 
 const _: () = assert!(8 + VaultState::INIT_SPACE == VAULT_STATE_SIZE);

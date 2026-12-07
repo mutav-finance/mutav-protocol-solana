@@ -295,6 +295,7 @@ impl Fixture {
             mutav::accounts::ClaimShares {
                 owner: *owner,
                 reserve_config: config,
+                state: self.pdas.state,
                 deposit_request: deposit_pda(&config, seq),
                 share_mint: self.pdas.share_mint,
                 owner_shares: *owner_shares,

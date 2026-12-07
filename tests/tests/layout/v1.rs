@@ -12,7 +12,7 @@ use anchor_lang::{Discriminator, Space};
 use mutav::{
     constants::*,
     state::next::*,
-    state::{AgencyBook, ClaimFiling, Guarantee, Leg, PendingAdjustment},
+    state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, Leg, PendingAdjustment},
     state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -54,7 +54,8 @@ pub const PROTOCOL_CONFIG: OffsetTable = &[
     ("rent_collector", 271, 32),
     ("pending_rent_collector", 303, 32),
     ("pending_rent_collector_at", 335, 8),
-    ("_reserved", 343, 201),
+    ("config_seq", 343, 8),
+    ("_reserved", 351, 193),
 ];
 
 pub const RESERVE_CONFIG: OffsetTable = &[
@@ -156,6 +157,9 @@ pub const VAULT_STATE: OffsetTable = &[
     ("closed_history_count", 540, 8),
     ("mutation_seq", 548, 8),
     ("_reserved", 556, 564),
+    ("event_seq", 1120, 8),
+    ("event_hash", 1128, 32),
+    ("_reserved_tail", 1160, 24),
 ];
 
 pub const PRODUCT: OffsetTable = &[
@@ -197,7 +201,9 @@ pub const AGENCY_BOOK: OffsetTable = &[
     ("next_agency_seq", 30, 4),
     ("remaining_cover_sum", 34, 8),
     ("provisions_sum", 42, 8),
-    ("_reserved", 50, 206),
+    ("claims_filed_count", 50, 4),
+    ("claims_paid_sum", 54, 8),
+    ("_reserved", 62, 194),
 ];
 
 pub const GUARANTEE: OffsetTable = &[
@@ -298,7 +304,7 @@ pub const INCOME_RECEIPT: OffsetTable = &[
     ("take", 87, 8),
     ("net", 95, 8),
     ("slot", 103, 8),
-    ("_reserved", 111, 256),
+    ("_reserved", 111, 32),
 ];
 
 /// Every account table with its pinned size.
@@ -338,7 +344,7 @@ macro_rules! pin {
 fn sizes_are_pinned() {
     pin!(ProtocolConfig, PROTOCOL_CONFIG_SIZE, 544);
     pin!(ReserveConfig, RESERVE_CONFIG_SIZE, 1_256);
-    pin!(VaultState, VAULT_STATE_SIZE, 1_120);
+    pin!(VaultState, VAULT_STATE_SIZE, 1_184);
     pin!(Product, PRODUCT_SIZE, 353);
     pin!(AgencyBook, AGENCY_BOOK_SIZE, 256);
     pin!(Guarantee, GUARANTEE_SIZE, 192);
@@ -346,7 +352,7 @@ fn sizes_are_pinned() {
     pin!(PendingAdjustment, PENDING_ADJUSTMENT_SIZE, 142);
     pin!(DepositRequest, DEPOSIT_REQUEST_SIZE, 187);
     pin!(RedeemRequest, REDEEM_REQUEST_SIZE, 187);
-    pin!(IncomeReceipt, INCOME_RECEIPT_SIZE, 367);
+    pin!(IncomeReceipt, INCOME_RECEIPT_SIZE, 143);
     assert_eq!(Caps::INIT_SPACE, 106);
     assert_eq!(LegRules::INIT_SPACE, 16);
     assert_eq!(Leg::INIT_SPACE, 24);
@@ -410,7 +416,7 @@ fn offsets_match_plan_section_2() {
         "rent_collector" => rent_collector,
         "pending_rent_collector" => pending_rent_collector,
         "pending_rent_collector_at" => pending_rent_collector_at,
-        "_reserved" => _reserved,
+        "config_seq" => config_seq, "_reserved" => _reserved,
     );
     assert_eq!(account(protocol), PROTOCOL_CONFIG.to_vec());
 
@@ -476,6 +482,8 @@ fn offsets_match_plan_section_2() {
         "closed_history_root" => closed_history_root,
         "closed_history_count" => closed_history_count,
         "mutation_seq" => mutation_seq, "_reserved" => _reserved,
+        "event_seq" => event_seq, "event_hash" => event_hash,
+        "_reserved_tail" => _reserved_tail,
     );
     assert_eq!(account(state), VAULT_STATE.to_vec());
 
@@ -507,7 +515,9 @@ fn offsets_match_plan_section_2() {
         "guarantee_count" => guarantee_count,
         "next_agency_seq" => next_agency_seq,
         "remaining_cover_sum" => remaining_cover_sum,
-        "provisions_sum" => provisions_sum, "_reserved" => _reserved,
+        "provisions_sum" => provisions_sum,
+        "claims_filed_count" => claims_filed_count,
+        "claims_paid_sum" => claims_paid_sum, "_reserved" => _reserved,
     );
     assert_eq!(account(book), AGENCY_BOOK.to_vec());
 
@@ -660,11 +670,15 @@ fn padding_holds_every_planned_carve() {
 
     // VaultState: phase-2 `InstantExitState` 88 + buffer earmark 8, the
     // notice counter 4, the ADR 0012 counters 16; the ADR 0034 d4 new-cover
-    // ring `[u64; 31]` + anchor; `tree_registry` + `registry_root`.
+    // ring `[u64; 31]` + anchor; `tree_registry` + `registry_root`. The
+    // event sequence and hash (ADR 0036 decision 14e) are appended after
+    // `_reserved` with 24 more reserved, so these earmarks are untouched.
     let state_planned = (88 + 8 + 4 + 16) + (31 * 8 + 8) + (32 + 32);
     assert_eq!(state_planned, 436);
-    assert_eq!(padding_of(VAULT_STATE) - state_planned, 128);
-    assert!(padding_of(VAULT_STATE) - state_planned >= SINGLETON_FLOOR);
+    let state_reserved = VAULT_STATE.iter().find(|f| f.0 == "_reserved").unwrap().2;
+    assert_eq!(state_reserved - state_planned, 128);
+    assert!(state_reserved - state_planned >= SINGLETON_FLOOR);
+    assert_eq!(VAULT_STATE.last().unwrap(), &("_reserved_tail", 1160, 24));
 
     // Product: immutable after creation; keeps the singleton floor.
     assert!(padding_of(PRODUCT) >= SINGLETON_FLOOR);
@@ -681,16 +695,12 @@ fn padding_holds_every_planned_carve() {
     // 16 bytes stay free after it.
     assert!(padding_of(GUARANTEE) - 1 >= 16);
 
-    // Never-closed accounts.
-    for (name, t, size) in [
-        ("AgencyBook", AGENCY_BOOK, AGENCY_BOOK_SIZE),
-        ("IncomeReceipt", INCOME_RECEIPT, INCOME_RECEIPT_SIZE),
-    ] {
-        assert!(size >= 256, "{name}: at least 256 bytes");
-        assert!(3 * padding_of(t) >= size, "{name}: a third reserved");
-    }
-    // `IncomeReceipt` keeps 256 reserved (plan D25).
-    assert_eq!(padding_of(INCOME_RECEIPT), 256);
+    // Never-closed accounts. The book: at least 256 bytes, a third reserved.
+    assert!(AGENCY_BOOK_SIZE >= 256);
+    assert!(3 * padding_of(AGENCY_BOOK) >= AGENCY_BOOK_SIZE);
+    // `IncomeReceipt` is write-once: 32 reserved, 143 B (plan D11, overriding
+    // D25's 256).
+    assert_eq!(padding_of(INCOME_RECEIPT), 32);
 
     // Transient: no `_reserved`.
     assert_ne!(PENDING_ADJUSTMENT.last().unwrap().0, "_reserved");
@@ -700,14 +710,14 @@ fn padding_holds_every_planned_carve() {
     assert!(padding_of(REDEEM_REQUEST) >= 8 + 2 + 8);
 
     // The structs carry the padding of the tables.
-    assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 201);
+    assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 193);
     assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 512);
     assert_eq!(zeroed::<VaultState>()._reserved.len(), 564);
     assert_eq!(zeroed::<Product>()._reserved.len(), 128);
-    assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 206);
+    assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 194);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 19);
     assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 24);
-    assert_eq!(zeroed::<IncomeReceipt>()._reserved.len(), 256);
+    assert_eq!(zeroed::<IncomeReceipt>()._reserved.len(), 32);
 }
 
 /// A zeroed account has zero padding everywhere, including the nested

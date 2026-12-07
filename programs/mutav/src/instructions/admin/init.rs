@@ -109,7 +109,7 @@ pub fn handle_initialize_protocol(
     validate_role_key(p, ROLE_PAUSER, &args.pauser)?;
     validate_protocol_config(p)?;
 
-    emit_event!(
+    emit_protocol_event!(
         ctx,
         ProtocolInitialized {
             protocol: ctx.accounts.protocol.key(),
@@ -348,6 +348,7 @@ pub fn handle_init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> 
     let r = &ctx.accounts.reserve_config;
     let event = ReserveInitialized {
         reserve: reserve_key,
+        event_seq: 0,
         ts: Clock::get()?.unix_timestamp,
         reserve_index: r.reserve_index,
         jurisdiction: r.jurisdiction,
@@ -392,6 +393,15 @@ pub struct PromoteReserve<'info> {
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 }
 
 /// Clears the sandbox (ADR 0033 §7). The admin is a time-locked Squads vault.
@@ -405,7 +415,13 @@ pub fn handle_promote_reserve(ctx: Context<PromoteReserve>) -> Result<()> {
     ch.set(field::STATUS_FLAGS, &mut r.status_flags, flags);
     let reserve = r.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, reserve, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        reserve,
+        ts,
+        &ch,
+    )?;
     emit_event!(ctx, ReservePromoted { reserve, ts });
     Ok(())
 }

@@ -1126,7 +1126,7 @@ fn demo_settle_payout_records_the_settlement_hash() {
     let (record, book, state) = (
         f.raw(&record_pda(&f.pdas.config, &c.k, c.s)),
         f.raw(&book_pda(&f.pdas.config, &c.k)),
-        f.raw(&f.pdas.state),
+        f.raw_state_but_events(),
     );
     let meta = f.settle_payout(c, hash).expect("settle");
 
@@ -1135,7 +1135,7 @@ fn demo_settle_payout_records_the_settlement_hash() {
     // Not a guarantee mutation, not a book writer.
     assert_eq!(f.raw(&record_pda(&f.pdas.config, &c.k, c.s)), record);
     assert_eq!(f.raw(&book_pda(&f.pdas.config, &c.k)), book);
-    assert_eq!(f.raw(&f.pdas.state), state);
+    assert_eq!(f.raw_state_but_events(), state);
     let ev = events::<PayoutSettled>(&meta);
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
@@ -1213,11 +1213,11 @@ fn record_late_settlement_emits_one_event_and_writes_nothing() {
     set_time(&mut f.svm, T);
     let c = on(k, BRL);
     let hash = unique_hash();
-    let state = f.raw(&f.pdas.state);
+    let state = f.raw_state_but_events();
     let op = f.operator.insecure_clone();
     let ix = f.record_late_settlement_ix(&op.pubkey(), c, hash);
     let meta = f.send(ix, &op).expect("late settlement");
-    assert_eq!(f.raw(&f.pdas.state), state);
+    assert_eq!(f.raw_state_but_events(), state);
     let ev = events::<LateSettlementRecorded>(&meta);
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
@@ -1342,12 +1342,12 @@ fn claim_padding_is_preserved_in_place() {
     f.write_claim_filing(&c, &x);
     edit_record(&mut f, &k, |g| g._reserved = [0xc3; 19]);
     let mut b = f.book(&k);
-    b._reserved = [0x5a; 206];
+    b._reserved = [0x5a; 194];
     f.write_book(&b);
     f.pay_claim(c).unwrap();
     assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 24]);
     assert_eq!(f.record(&k, 0)._reserved, [0xc3; 19]);
-    assert_eq!(f.book(&k)._reserved, [0x5a; 206]);
+    assert_eq!(f.book(&k)._reserved, [0x5a; 194]);
     let mut p = f.claim_filing(&c);
     p._reserved = [0x77; 24];
     f.write_claim_filing(&c, &p);
@@ -1357,5 +1357,5 @@ fn claim_padding_is_preserved_in_place() {
     edit_record(&mut f, &k, |g| g._reserved = [0x11; 19]);
     f.file_claim(on(k, BRL)).unwrap();
     assert_eq!(f.record(&k, 0)._reserved, [0x11; 19]);
-    assert_eq!(f.book(&k)._reserved, [0x5a; 206]);
+    assert_eq!(f.book(&k)._reserved, [0x5a; 194]);
 }

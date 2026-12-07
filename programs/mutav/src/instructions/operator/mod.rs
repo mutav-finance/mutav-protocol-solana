@@ -35,7 +35,7 @@ use crate::{
     coverage::{Coverage, CoverageInputs},
     events::GuaranteeState,
     hashing::{state_hash, GUARANTEE_RECORD_LEN},
-    state::{Guarantee, ProtocolConfig, ReserveConfig, VaultState},
+    state::{AgencyBook, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// The `GuaranteeState` event of `g` after a mutation (plan §3): the record
@@ -45,17 +45,22 @@ pub(crate) fn guarantee_state(
     agency_key: [u8; 16],
     agency_seq: u32,
     g: &Guarantee,
+    book: &AgencyBook,
     mutation_seq: u64,
 ) -> Result<GuaranteeState> {
     let mut record = [0u8; GUARANTEE_RECORD_LEN];
     g.serialize(&mut record.as_mut_slice())?;
     Ok(GuaranteeState {
         reserve,
+        event_seq: 0,
         agency_key,
         agency_seq,
         record,
         state_hash: state_hash(&reserve, &agency_key, agency_seq, &record),
         mutation_seq,
+        remaining_cover_sum: book.remaining_cover_sum,
+        provisions_sum: book.provisions_sum,
+        guarantee_count: book.guarantee_count,
     })
 }
 

@@ -52,7 +52,8 @@ fn contribute_splits_take_to_treasury_and_net_to_reserve() {
         (10_000 * BRL, 2_000 * BRL, 8_000 * BRL)
     );
     assert_eq!(r.slot, clock(&f.svm).slot);
-    assert_eq!(r._reserved, [0; 64]);
+    assert_eq!(r._reserved, [0; 32]);
+    assert_eq!(r.reserve_config, f.pdas.config);
 
     let ev = events::<FeesContributed>(&meta);
     assert_eq!(ev.len(), 1);

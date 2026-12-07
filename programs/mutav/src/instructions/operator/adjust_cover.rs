@@ -82,6 +82,15 @@ pub struct AdjustCover<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c).
+    #[account(
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), args.agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == args.agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
+
     #[account(
         mut,
         seeds = [
@@ -232,6 +241,15 @@ pub struct CancelCoverAdjustment<'info> {
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c).
+    #[account(
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
 
     #[account(
         mut,
@@ -465,6 +483,7 @@ pub fn handle_adjust_cover(ctx: Context<AdjustCover>, args: AdjustCoverArgs) -> 
             args.agency_key,
             args.agency_seq,
             g,
+            &ctx.accounts.book,
             ctx.accounts.state.mutation_seq,
         )?
     );
@@ -551,7 +570,14 @@ pub fn handle_finalize_cover_adjustment(
     );
     emit_event!(
         ctx,
-        guarantee_state(reserve, agency_key, agency_seq, g, state.mutation_seq)?
+        guarantee_state(
+            reserve,
+            agency_key,
+            agency_seq,
+            &ctx.accounts.guarantee,
+            &ctx.accounts.book,
+            ctx.accounts.state.mutation_seq,
+        )?
     );
     Ok(())
 }
@@ -588,6 +614,7 @@ pub fn handle_cancel_cover_adjustment(
             agency_key,
             agency_seq,
             &ctx.accounts.guarantee,
+            &ctx.accounts.book,
             ctx.accounts.state.mutation_seq,
         )?
     );

@@ -9,7 +9,9 @@ use mutav_tests::helpers::*;
 /// `ProtocolConfig` (the ADR 0033 layouts).
 const CONFIG_PAD: usize = 512;
 const STATE_PAD: usize = 564;
-const PROTOCOL_PAD: usize = 201;
+const PROTOCOL_PAD: usize = 193;
+/// `VaultState._reserved_tail`, after `event_seq` and `event_hash`.
+const STATE_TAIL_PAD: usize = 24;
 
 /// Every `_reserved` region of `ReserveConfig`, top-level and nested.
 fn config_padding(c: &ReserveConfig) -> Vec<Vec<u8>> {
@@ -37,6 +39,8 @@ fn inject_noise(f: &mut Fixture, seed: u64) {
     f.write_config(&c);
     let mut s = f.state();
     s._reserved.copy_from_slice(&noise(seed + 100, STATE_PAD));
+    s._reserved_tail
+        .copy_from_slice(&noise(seed + 300, STATE_TAIL_PAD));
     f.write_state(&s);
     let mut p = f.protocol();
     p._reserved
@@ -53,15 +57,23 @@ fn init_leaves_padding_zero() {
     }
     assert_eq!(config_padding(&c).len(), 2);
     assert_eq!(f.state()._reserved, [0; STATE_PAD]);
+    assert_eq!(f.state()._reserved_tail, [0; STATE_TAIL_PAD]);
     assert_eq!(f.protocol()._reserved, [0; PROTOCOL_PAD]);
 
     // `VaultState` starts empty: after the discriminator, only `version`,
-    // `bump` and the `reserve_config` back-reference (ADR 0033) are set.
+    // `bump`, the `reserve_config` back-reference (ADR 0033) and the event
+    // sequence (ADR 0036 decision 14: `ReserveInitialized`, then
+    // `promote_reserve`'s `ConfigUpdated` and `ReservePromoted`) are set.
     let raw = f.raw(&f.pdas.state);
     assert_eq!(raw[8], PROGRAM_LAYOUT_VERSION);
     assert_eq!(raw[10], 0, "mode");
     assert_eq!(&raw[11..43], f.pdas.config.as_ref());
-    assert!(raw[43..].iter().all(|b| *b == 0), "state not empty at init");
+    assert!(
+        raw[43..1120].iter().all(|b| *b == 0),
+        "state not empty at init"
+    );
+    assert_eq!(f.state().event_seq, 3);
+    assert!(raw[1160..].iter().all(|b| *b == 0));
 }
 
 #[test]
@@ -69,7 +81,7 @@ fn padding_survives_every_instruction() {
     let mut f = Fixture::new();
     inject_noise(&mut f, 0x5eed);
     let config_before = config_padding(&f.config());
-    let state_before = f.state()._reserved;
+    let state_before = (f.state()._reserved, f.state()._reserved_tail);
     let protocol_before = f.protocol()._reserved;
 
     for (name, ix, signer) in f.pilot_instructions() {
@@ -81,7 +93,7 @@ fn padding_survives_every_instruction() {
             "{name} changed ReserveConfig padding"
         );
         assert_eq!(
-            f.state()._reserved,
+            (f.state()._reserved, f.state()._reserved_tail),
             state_before,
             "{name} changed VaultState padding"
         );
@@ -104,7 +116,11 @@ fn padding_bytes_are_where_the_layout_says() {
     let c = f.raw(&f.pdas.config);
     assert_eq!(&c[c.len() - CONFIG_PAD..], noise(42, CONFIG_PAD).as_slice());
     let s = f.raw(&f.pdas.state);
-    assert_eq!(&s[s.len() - STATE_PAD..], noise(142, STATE_PAD).as_slice());
+    assert_eq!(&s[556..556 + STATE_PAD], noise(142, STATE_PAD).as_slice());
+    assert_eq!(
+        &s[s.len() - STATE_TAIL_PAD..],
+        noise(342, STATE_TAIL_PAD).as_slice()
+    );
     let p = f.raw(&f.pdas.protocol);
     assert_eq!(
         &p[p.len() - PROTOCOL_PAD..],
@@ -158,9 +174,10 @@ fn income_receipt_padding_is_zero_at_init_and_never_written() {
     f.inject_shares(1_000 * BRL);
     let r = f.pay_and_sweep(1_000 * BRL);
     let raw = f.raw(&income_receipt_pda(&f.pdas.config, &r));
-    assert_eq!(raw.len(), mutav::constants::LEGACY_INCOME_RECEIPT_SIZE);
-    assert_eq!(&raw[raw.len() - 64..], &[0; 64]);
+    assert_eq!(raw.len(), mutav::constants::INCOME_RECEIPT_SIZE);
+    assert_eq!(&raw[raw.len() - 32..], &[0; 32]);
     let receipt = f.income_receipt(&r);
-    assert_eq!(receipt._reserved, [0; 64]);
+    assert_eq!(receipt._reserved, [0; 32]);
+    assert_eq!(receipt.reserve_config, f.pdas.config);
     assert_eq!(receipt.kind, mutav::constants::INCOME_KIND_ISSUER_STATEMENT);
 }

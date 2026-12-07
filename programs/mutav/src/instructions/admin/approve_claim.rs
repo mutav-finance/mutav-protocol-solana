@@ -14,7 +14,7 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::ClaimApproved,
-    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig},
+    state::{ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -39,6 +39,15 @@ pub struct ApproveClaim<'info> {
         constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 
     #[account(
         seeds = [

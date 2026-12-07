@@ -4,7 +4,12 @@
 
 use anchor_lang::prelude::*;
 
-use crate::{errors::MutavError, events::LateSettlementRecorded, state::ReserveConfig};
+use crate::{
+    constants::STATE_SEED,
+    errors::MutavError,
+    events::LateSettlementRecorded,
+    state::{ReserveConfig, VaultState},
+};
 
 #[event_cpi]
 #[derive(Accounts)]
@@ -16,6 +21,15 @@ pub struct RecordLateSettlement<'info> {
         constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 }
 
 pub fn handle_record_late_settlement(

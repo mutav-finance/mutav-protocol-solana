@@ -49,9 +49,13 @@ fn all_events() -> Vec<EventRow> {
         ProductCreated,
         ProductStatusChanged,
         ConfigUpdated,
+        ProtocolConfigUpdated,
         RoleProposed,
+        ProtocolRoleProposed,
         RoleAccepted,
+        ProtocolRoleAccepted,
         HandoverCancelled,
+        ProtocolHandoverCancelled,
         GuardiansUpdated,
         OperatorRevoked,
         PauserRevoked,
@@ -302,15 +306,24 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         ("advance_queue_head", vec!["QueueHeadsAdvanced"]),
         ("refresh", vec!["StateRefreshed"]),
         ("set_reserve_config", vec!["ConfigUpdated"]),
-        ("set_protocol_config", vec!["ConfigUpdated"]),
+        ("set_protocol_config", vec!["ProtocolConfigUpdated"]),
         ("propose_operator", vec!["ConfigUpdated", "RoleProposed"]),
         (
             "accept_operator",
             vec!["ConfigUpdated", "ConfigUpdated", "RoleAccepted"],
         ),
-        ("propose_role", vec!["ConfigUpdated", "RoleProposed"]),
-        ("cancel_pending", vec!["ConfigUpdated", "HandoverCancelled"]),
-        ("set_guardians", vec!["ConfigUpdated", "GuardiansUpdated"]),
+        (
+            "propose_role",
+            vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
+        ),
+        (
+            "cancel_pending",
+            vec!["ProtocolConfigUpdated", "ProtocolHandoverCancelled"],
+        ),
+        (
+            "set_guardians",
+            vec!["ProtocolConfigUpdated", "GuardiansUpdated"],
+        ),
         (
             "set_treasury_account",
             vec!["ConfigUpdated", "TreasuryAccountUpdated"],
@@ -323,14 +336,84 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
             "set_allowlist_root",
             vec!["ConfigUpdated", "AllowlistRootUpdated"],
         ),
-        ("pause", vec!["ConfigUpdated", "Paused"]),
-        ("unpause", vec!["ConfigUpdated", "Unpaused"]),
+        ("pause", vec!["ProtocolConfigUpdated", "Paused"]),
+        ("unpause", vec!["ProtocolConfigUpdated", "Unpaused"]),
         ("revoke_operator", vec!["ConfigUpdated", "OperatorRevoked"]),
-        ("revoke_pauser", vec!["ConfigUpdated", "PauserRevoked"]),
-        ("propose_admin", vec!["ConfigUpdated", "RoleProposed"]),
+        (
+            "revoke_pauser",
+            vec!["ProtocolConfigUpdated", "PauserRevoked"],
+        ),
+        (
+            "propose_admin",
+            vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
+        ),
         (
             "accept_admin",
-            vec!["ConfigUpdated", "ConfigUpdated", "RoleAccepted"],
+            vec![
+                "ProtocolConfigUpdated",
+                "ProtocolConfigUpdated",
+                "ProtocolRoleAccepted",
+            ],
         ),
     ]
+}
+
+/// ADR 0036 decision 14: `GuaranteeState` carries `event_seq` and the
+/// book's totals after the change; the book counts claims filed and paid;
+/// protocol events carry `protocol` and `config_seq`.
+#[test]
+fn decision_14_fields_decode() {
+    use solana_signer::Signer;
+    let mut f = Fixture::new();
+    f.fund_reserve(40_000 * BRL);
+    let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
+    let c = Claim::on(&g, 300 * BRL);
+    let book_key = g.k;
+
+    let meta = f.file_claim(c).expect("file");
+    let st = events::<GuaranteeState>(&meta);
+    let b = f.book(&book_key);
+    assert_eq!(b.claims_filed_count, 1);
+    assert_eq!(st.len(), 1);
+    assert_eq!(
+        (
+            st[0].event_seq,
+            st[0].remaining_cover_sum,
+            st[0].provisions_sum,
+            st[0].guarantee_count
+        ),
+        (
+            f.state().event_seq,
+            b.remaining_cover_sum,
+            b.provisions_sum,
+            b.guarantee_count
+        )
+    );
+    assert_eq!(b.provisions_sum, 300 * BRL);
+    let filed = events::<ClaimFiled>(&meta);
+    assert_eq!(filed[0].event_seq + 1, st[0].event_seq, "emission order");
+
+    let meta = f.pay_claim(c).expect("pay");
+    let b = f.book(&book_key);
+    assert_eq!(b.claims_paid_sum, 300 * BRL);
+    let st = events::<GuaranteeState>(&meta);
+    assert_eq!(
+        (st[0].remaining_cover_sum, st[0].provisions_sum),
+        (b.remaining_cover_sum, 0)
+    );
+
+    let admin = f.admin.insecure_clone();
+    let before = f.protocol().config_seq;
+    let meta = f.send(f.pause_ix(&admin.pubkey()), &admin).expect("pause");
+    let upd = events::<ProtocolConfigUpdated>(&meta);
+    let paused = events::<Paused>(&meta);
+    assert_eq!(
+        (upd[0].protocol, upd[0].config_seq),
+        (f.pdas.protocol, before + 1)
+    );
+    assert_eq!(
+        (paused[0].protocol, paused[0].config_seq),
+        (f.pdas.protocol, before + 2)
+    );
+    assert_eq!(f.protocol().config_seq, before + 2);
 }

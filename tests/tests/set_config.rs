@@ -6,7 +6,9 @@ use anchor_lang::prelude::Pubkey;
 use mutav::{
     constants::*,
     errors::MutavError,
-    events::{ConfigUpdated, PaymentsAccountUpdated, TreasuryAccountUpdated},
+    events::{
+        ConfigUpdated, PaymentsAccountUpdated, ProtocolConfigUpdated, TreasuryAccountUpdated,
+    },
     ProtocolParam,
     ReserveParam::{self, *},
 };
@@ -14,10 +16,12 @@ use mutav_tests::helpers::*;
 use solana_signer::Signer;
 
 fn fields(meta: &litesvm::types::TransactionMetadata) -> Vec<u16> {
-    events::<ConfigUpdated>(meta)
-        .iter()
-        .map(|e| e.field)
-        .collect()
+    // A transaction writes either the reserve's config or the protocol's.
+    let reserve = events::<ConfigUpdated>(meta).into_iter().map(|e| e.field);
+    let protocol = events::<ProtocolConfigUpdated>(meta)
+        .into_iter()
+        .map(|e| e.field);
+    reserve.chain(protocol).collect()
 }
 
 #[test]
@@ -376,8 +380,8 @@ fn set_treasury_account_rules() {
     // A payments account other than the configured one.
     let new_treasury = f.token_account(&Pubkey::new_unique());
     let mut ix = f.set_treasury_account_ix(&a, &new_treasury);
-    assert_eq!(ix.accounts[4].pubkey, payments);
-    ix.accounts[4].pubkey = f.token_account(&Pubkey::new_unique());
+    assert_eq!(ix.accounts[5].pubkey, payments);
+    ix.accounts[5].pubkey = f.token_account(&Pubkey::new_unique());
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidPaymentsAccount);
     assert_eq!(f.config().treasury_account, f.treasury);
 
@@ -678,7 +682,7 @@ fn set_protocol_config_bounds_and_authority() {
             MaxCoverAdjustBpsCeiling(0),
         ])
         .expect("edges");
-    let ev = events::<ConfigUpdated>(&meta);
+    let ev = events::<ProtocolConfigUpdated>(&meta);
     assert_eq!(
         ev.iter().map(|e| e.field).collect::<Vec<_>>(),
         vec![
@@ -687,7 +691,7 @@ fn set_protocol_config_bounds_and_authority() {
             field::MAX_COVER_ADJUST_BPS_CEILING
         ]
     );
-    assert!(ev.iter().all(|e| e.reserve == f.pdas.protocol));
+    assert!(ev.iter().all(|e| e.protocol == f.pdas.protocol));
     let p = f.protocol();
     assert_eq!(
         (

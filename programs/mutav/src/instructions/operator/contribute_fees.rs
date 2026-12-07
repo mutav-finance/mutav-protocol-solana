@@ -48,7 +48,7 @@ pub struct ContributeFees<'info> {
     #[account(
         init,
         payer = payer,
-        space = LEGACY_INCOME_RECEIPT_SIZE,
+        space = INCOME_RECEIPT_SIZE,
         seeds = [FEE_SEED, reserve_config.key().as_ref(), invoice_ref_hash.as_ref()],
         bump,
     )]
@@ -141,6 +141,7 @@ pub fn handle_contribute_fees(
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.fee_receipt;
     r.kind = INCOME_KIND_FEE;
+    r.reserve_config = ctx.accounts.reserve_config.key();
     r.ref_hash = invoice_ref_hash;
     r.gross = amount;
     r.take = take;

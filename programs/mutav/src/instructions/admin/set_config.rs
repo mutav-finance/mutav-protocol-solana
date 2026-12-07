@@ -189,7 +189,13 @@ pub fn handle_set_protocol_config(
     validate_protocol_config(protocol)?;
     let key = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, key, ts, &ch)
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        key,
+        ts,
+        &ch,
+    )
 }
 
 #[event_cpi]
@@ -299,7 +305,13 @@ pub fn handle_set_reserve_config(
 
     let config_key = ctx.accounts.reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config_key,
+        ts,
+        &ch,
+    )?;
     Ok(())
 }
 

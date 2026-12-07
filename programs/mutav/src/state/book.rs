@@ -22,8 +22,12 @@ pub struct AgencyBook {
     pub next_agency_seq: u32,
     pub remaining_cover_sum: u64,
     pub provisions_sum: u64,
+    /// Claims filed against this agency's guarantees (`file_claim`).
+    pub claims_filed_count: u32,
+    /// Claim payments made (`pay_claim`, saturating: never refuses).
+    pub claims_paid_sum: u64,
     /// Zeroed. Never read or written by logic.
-    pub _reserved: [u8; 206],
+    pub _reserved: [u8; 194],
 }
 
 const _: () = assert!(8 + AgencyBook::INIT_SPACE == AGENCY_BOOK_SIZE);

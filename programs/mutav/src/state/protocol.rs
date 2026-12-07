@@ -47,9 +47,12 @@ pub struct ProtocolConfig {
     pub pending_rent_collector: Pubkey,
     /// When the proposed `rent_collector` may be activated. `0` = none.
     pub pending_rent_collector_at: i64,
+    /// Protocol event sequence (ADR 0036 decision 14a): `+= 1` per event of
+    /// this account, in emission order; each protocol event carries it.
+    pub config_seq: u64,
     /// Zeroed. Never read or written by logic. Planned: the program time
     /// lock (spec §12 Q15, 8 bytes).
-    pub _reserved: [u8; 201],
+    pub _reserved: [u8; 193],
 }
 
 const _: () = assert!(8 + ProtocolConfig::INIT_SPACE == PROTOCOL_CONFIG_SIZE);

@@ -302,6 +302,7 @@ pub(crate) fn install_money_account(
     other: &AccountInfo,
     side: Installing,
     event_authority: &AccountInfo,
+    state: &mut crate::state::VaultState,
 ) -> Result<(Pubkey, Pubkey, i64)> {
     let treasury_side = side == Installing::Treasury;
     let config_key = reserve_config.key();
@@ -348,7 +349,7 @@ pub(crate) fn install_money_account(
     let mut ch = ConfigChanges::default();
     ch.set(id, slot, new);
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(event_authority, config_key, ts, &ch)?;
+    emit_config_changes(event_authority, state, config_key, ts, &ch)?;
     Ok((old, new, ts))
 }
 

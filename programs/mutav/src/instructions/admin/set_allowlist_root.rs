@@ -2,12 +2,12 @@
 
 use anchor_lang::prelude::*;
 
-use crate::constants::{PROTOCOL_SEED, SEGMENT_SEED};
+use crate::constants::{PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED};
 use crate::{
     constants::field,
     errors::MutavError,
     events::{emit_config_changes, AllowlistRootUpdated, ConfigChanges},
-    state::{ProtocolConfig, ReserveConfig},
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -31,6 +31,15 @@ pub struct SetAllowlistRoot<'info> {
         constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 }
 
 /// Sets the Merkle root of allowlisted investor wallets. A zero root
@@ -46,7 +55,13 @@ pub fn handle_set_allowlist_root(ctx: Context<SetAllowlistRoot>, root: [u8; 32])
 
     let config_key = reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config_key,
+        ts,
+        &ch,
+    )?;
     emit_event!(
         ctx,
         AllowlistRootUpdated {

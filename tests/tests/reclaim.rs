@@ -136,7 +136,7 @@ fn a_rent_collector_other_than_the_protocols_is_refused() {
     c.f.svm.airdrop(&book, 1_000).unwrap();
     let thief = Pubkey::new_unique();
     for (mut ix, at) in [
-        (filing_ix(&c, &c.settled), 5),
+        (filing_ix(&c, &c.settled), 6),
         (c.f.close_guarantee_account_ix(c.k, c.s), 4),
         (c.f.withdraw_excess_rent_ix(&book), 1),
     ] {

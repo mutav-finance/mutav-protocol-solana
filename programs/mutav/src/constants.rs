@@ -342,6 +342,7 @@ pub const AGENCY_KEY_TAG: &[u8] = b"mutav:agency_key:v1";
 pub const GUARANTEE_HASH_TAG: &[u8] = b"mutav:guarantee:v1";
 pub const FILING_HASH_TAG: &[u8] = b"mutav:filing:v1";
 pub const CLOSED_HISTORY_TAG: &[u8] = b"mutav:closed-history:v1";
+pub const EVENTS_HASH_TAG: &[u8] = b"mutav:events:v1";
 
 /// `IncomeReceipt.kind` (ADR 0019).
 pub const INCOME_KIND_ISSUER_STATEMENT: u8 = 0;
@@ -376,12 +377,11 @@ pub const REDEEM_CANCELLED: u8 = 2;
 // ports each instruction.
 pub const LEGACY_DEPOSIT_REQUEST_SIZE: usize = 155;
 pub const LEGACY_REDEEM_REQUEST_SIZE: usize = 155;
-pub const LEGACY_INCOME_RECEIPT_SIZE: usize = 143;
 
 // The layout pass (ADR 0033 to 0036; R9 as amended by ADR 0036).
 pub const PROTOCOL_CONFIG_SIZE: usize = 544;
 pub const RESERVE_CONFIG_SIZE: usize = 1_256;
-pub const VAULT_STATE_SIZE: usize = 1_120;
+pub const VAULT_STATE_SIZE: usize = 1_184;
 pub const PRODUCT_SIZE: usize = 353;
 pub const AGENCY_BOOK_SIZE: usize = 256;
 pub const GUARANTEE_SIZE: usize = 192;
@@ -389,7 +389,7 @@ pub const CLAIM_FILING_SIZE: usize = 160;
 pub const PENDING_ADJUSTMENT_SIZE: usize = 142;
 pub const DEPOSIT_REQUEST_SIZE: usize = 187;
 pub const REDEEM_REQUEST_SIZE: usize = 187;
-pub const INCOME_RECEIPT_SIZE: usize = 367;
+pub const INCOME_RECEIPT_SIZE: usize = 143;
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated.field` ids (spec §9). Append-only. Top-level fields use

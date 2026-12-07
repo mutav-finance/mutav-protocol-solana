@@ -262,7 +262,10 @@ pub fn handle_register_guarantee(
             agency_seq: args.agency_seq,
             record,
             state_hash: state_hash(&reserve, &args.agency_key, args.agency_seq, &record),
-            mutation_seq: state.mutation_seq,
+            mutation_seq: ctx.accounts.state.mutation_seq,
+            remaining_cover_sum: ctx.accounts.book.remaining_cover_sum,
+            provisions_sum: ctx.accounts.book.provisions_sum,
+            guarantee_count: ctx.accounts.book.guarantee_count,
         }
     );
     Ok(())

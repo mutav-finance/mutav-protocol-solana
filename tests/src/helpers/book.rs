@@ -585,6 +585,7 @@ impl Fixture {
                 operator: *signer,
                 reserve_config: config,
                 state: self.pdas.state,
+                book: book_pda(&config, &k),
                 guarantee,
                 product: super::product_pda(product.0, product.1),
                 event_authority: self.pdas.event_authority,
@@ -630,6 +631,7 @@ impl Fixture {
     ) -> Instruction {
         let config = self.pdas.config;
         let guarantee = record_pda(&config, &args.agency_key, args.agency_seq);
+        let book = book_pda(&config, &args.agency_key);
         let product = self
             .svm
             .get_account(&guarantee)
@@ -644,6 +646,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
+                book,
                 guarantee,
                 product: super::product_pda(product.0, product.1),
                 pending: pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]),
@@ -735,6 +738,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
+                book: book_pda(&config, &k),
                 guarantee,
                 pending: pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]),
                 payer: self.pending_payer(&k, s),
@@ -934,6 +938,7 @@ impl Fixture {
             mutav::accounts::SettlePayout {
                 operator: *signer,
                 reserve_config: config,
+                state: self.pdas.state,
                 guarantee: record_pda(&config, &c.k, c.s),
                 claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
                 event_authority: self.pdas.event_authority,
@@ -961,6 +966,7 @@ impl Fixture {
             mutav::accounts::RecordLateSettlement {
                 operator: *signer,
                 reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -996,6 +1002,7 @@ impl Fixture {
                 admin: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: config,
+                state: self.pdas.state,
                 guarantee: record_pda(&config, &c.k, c.s),
                 claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
                 event_authority: self.pdas.event_authority,
@@ -1157,6 +1164,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
+                book: book_pda(&config, &k),
                 guarantee: record_pda(&config, &k, s),
                 claim_filing: filing_pda(&config, &k, s, notice),
                 rent_collector: self.protocol().rent_collector,

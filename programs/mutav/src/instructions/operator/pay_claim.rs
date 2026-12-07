@@ -289,6 +289,7 @@ pub fn handle_pay_claim(
     let provisions_before = book.provisions_sum;
     book.remaining_cover_sum = cover_before.saturating_sub(amount);
     book.provisions_sum = provisions_before.saturating_sub(released);
+    book.claims_paid_sum = book.claims_paid_sum.saturating_add(amount);
 
     let window_paid = u64::try_from(state.claim_window_paid()).unwrap_or(u64::MAX);
     let (provisions_after, coverage_required_after, brs_balance_after, claims_paid_total) = (
@@ -343,6 +344,7 @@ pub fn handle_pay_claim(
             agency_key,
             agency_seq,
             &ctx.accounts.guarantee,
+            &ctx.accounts.book,
             mutation_seq,
         )?
     );

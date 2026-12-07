@@ -94,6 +94,7 @@ pub struct SetProductStatus<'info> {
     pub authority: Signer<'info>,
 
     #[account(
+        mut,
         seeds = [PROTOCOL_SEED],
         bump = protocol.bump,
         constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
@@ -259,7 +260,7 @@ pub fn handle_create_product(ctx: Context<CreateProduct>, args: CreateProductArg
     product.end_reason_rules = args.end_reason_rules;
 
     let product = product.key();
-    emit_event!(
+    emit_protocol_event!(
         ctx,
         ProductCreated {
             product,
@@ -305,12 +306,13 @@ fn set_status(ctx: Context<SetProductStatus>, status: u8, ts: i64) -> Result<()>
     p.status = status;
     let event = ProductStatusChanged {
         product: p.key(),
+        config_seq: 0,
         ts,
         product_id: p.product_id,
         product_version: p.product_version,
         status,
         by: ctx.accounts.authority.key(),
     };
-    emit_event!(ctx, event);
+    emit_protocol_event!(ctx, event);
     Ok(())
 }

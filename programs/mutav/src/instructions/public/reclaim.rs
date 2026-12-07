@@ -76,6 +76,15 @@ pub struct CloseClaimFiling<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c).
+    #[account(
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
+
     #[account(
         mut,
         seeds = [
@@ -165,6 +174,7 @@ pub fn handle_close_claim_filing(
             agency_key,
             agency_seq,
             &ctx.accounts.guarantee,
+            &ctx.accounts.book,
             ctx.accounts.state.mutation_seq,
         )?
     );
@@ -304,12 +314,14 @@ pub fn handle_withdraw_excess_rent(ctx: Context<WithdrawExcessRent>) -> Result<(
         .ok_or(MutavError::InvalidParameter)?;
     target.sub_lamports(excess)?;
     ctx.accounts.rent_collector.add_lamports(excess)?;
-    emit_event!(
-        ctx,
-        RentWithdrawn {
+    // Not sequenced: the target may be the `ProtocolConfig` itself, which
+    // cannot also be passed writable as the log (ADR 0036 decision 14a).
+    crate::events::emit_event(
+        &ctx.accounts.event_authority,
+        &RentWithdrawn {
             account: target.key(),
             amount: excess,
-        }
-    );
+        },
+    )?;
     Ok(())
 }

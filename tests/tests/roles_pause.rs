@@ -10,8 +10,9 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{
-        ConfigUpdated, GuardiansUpdated, HandoverCancelled, OperatorRevoked, Paused, RoleAccepted,
-        RoleProposed, Unpaused,
+        ConfigUpdated, GuardiansUpdated, HandoverCancelled, OperatorRevoked, Paused,
+        ProtocolConfigUpdated, ProtocolHandoverCancelled, ProtocolRoleAccepted,
+        ProtocolRoleProposed, RoleAccepted, RoleProposed, Unpaused,
     },
     ProtocolParam, ReserveParam,
 };
@@ -26,10 +27,12 @@ fn funded(f: &mut Fixture) -> Keypair {
 }
 
 fn fields(meta: &litesvm::types::TransactionMetadata) -> Vec<u16> {
-    events::<ConfigUpdated>(meta)
-        .iter()
-        .map(|e| e.field)
-        .collect()
+    // A transaction writes either the reserve's config or the protocol's.
+    let reserve = events::<ConfigUpdated>(meta).into_iter().map(|e| e.field);
+    let protocol = events::<ProtocolConfigUpdated>(meta)
+        .into_iter()
+        .map(|e| e.field);
+    reserve.chain(protocol).collect()
 }
 
 fn propose(f: &mut Fixture, role: u8, key: Pubkey) -> litesvm::types::TransactionResult {
@@ -157,11 +160,11 @@ fn pause_by_pauser_admin_or_guardian() {
     assert_eq!(ev.len(), 1);
     assert_eq!(ev[0].by, pauser.pubkey());
     // The pause is protocol-wide (ADR 0033 §6).
-    assert_eq!(ev[0].reserve, f.pdas.protocol);
-    let cu = events::<ConfigUpdated>(&meta);
+    assert_eq!(ev[0].protocol, f.pdas.protocol);
+    let cu = events::<ProtocolConfigUpdated>(&meta);
     assert_eq!(cu.len(), 1);
     assert_eq!(
-        (cu[0].field, cu[0].reserve),
+        (cu[0].field, cu[0].protocol),
         (field::PAUSED, f.pdas.protocol)
     );
     assert_eq!((cu[0].old[0], cu[0].new[0]), (0, 1));
@@ -616,7 +619,7 @@ fn cancel_pending_clears_a_handover() {
         (Pubkey::default(), 0)
     );
     assert_eq!(fields(&meta), vec![field::PENDING_PAUSER]);
-    let ev = events::<HandoverCancelled>(&meta);
+    let ev = events::<ProtocolHandoverCancelled>(&meta);
     assert_eq!((ev[0].role, ev[0].key), (ROLE_PAUSER, x.pubkey()));
     assert_mutav_err(
         accept(&mut f, ROLE_PAUSER, &x),
@@ -663,7 +666,7 @@ fn admin_handover_in_two_steps() {
     let ix = f.propose_admin_ix(&old.pubkey(), new.pubkey());
     let meta = f.send(ix, &old).expect("propose_admin");
     assert_eq!(fields(&meta), vec![field::PENDING_ADMIN]);
-    assert_eq!(events::<RoleProposed>(&meta)[0].role, ROLE_ADMIN);
+    assert_eq!(events::<ProtocolRoleProposed>(&meta)[0].role, ROLE_ADMIN);
     assert_mutav_err(
         f.send(f.accept_admin_ix(&stranger.pubkey()), &stranger),
         MutavError::Unauthorized,
@@ -682,7 +685,7 @@ fn admin_handover_in_two_steps() {
     assert_eq!(c.admin, new.pubkey());
     assert_eq!(c.pending_admin, Pubkey::default());
     assert_eq!(fields(&meta), vec![field::PENDING_ADMIN, field::ADMIN]);
-    let ev = events::<RoleAccepted>(&meta);
+    let ev = events::<ProtocolRoleAccepted>(&meta);
     assert_eq!(
         (ev[0].role, ev[0].old, ev[0].new),
         (ROLE_ADMIN, old.pubkey(), new.pubkey())

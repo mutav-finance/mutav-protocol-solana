@@ -41,7 +41,8 @@ fn open_agency_book_creates_an_empty_book() {
         ),
         (0, 0, 0, 0)
     );
-    assert_eq!(b._reserved, [0; 206]);
+    assert_eq!((b.claims_filed_count, b.claims_paid_sum), (0, 0));
+    assert_eq!(b._reserved, [0; 194]);
     assert_eq!(f.state().books_opened, 1);
     let ev = events::<AgencyBookOpened>(&meta);
     assert_eq!(ev.len(), 1);
@@ -578,11 +579,11 @@ fn a_newer_or_unknown_book_is_refused() {
 fn book_padding_is_preserved_by_a_registration() {
     let (mut f, k) = ready(10_000 * BRL);
     let mut b = f.book(&k);
-    b._reserved = [0xa5; 206];
+    b._reserved = [0xa5; 194];
     f.write_book(&b);
     f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0]))
         .unwrap();
-    assert_eq!(f.book(&k)._reserved, [0xa5; 206]);
+    assert_eq!(f.book(&k)._reserved, [0xa5; 194]);
 }
 
 #[test]

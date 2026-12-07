@@ -15,7 +15,7 @@ use crate::{
     errors::MutavError,
     events::LiabilityEnded,
     instructions::operator::{adjust_cover::bump_mutation_seq, guarantee_state},
-    state::{Guarantee, Product, ReserveConfig, VaultState},
+    state::{AgencyBook, Guarantee, Product, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -38,6 +38,15 @@ pub struct RecordLiabilityEnd<'info> {
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c).
+    #[account(
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
 
     #[account(
         mut,
@@ -147,6 +156,7 @@ pub fn handle_record_liability_end(
             agency_key,
             agency_seq,
             g,
+            &ctx.accounts.book,
             ctx.accounts.state.mutation_seq,
         )?
     );

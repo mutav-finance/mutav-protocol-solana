@@ -158,6 +158,7 @@ pub fn handle_fulfil_deposits(
                     .ok_or(MutavError::MathOverflow)?;
                 filled.push(DepositFilled {
                     reserve: config_key,
+                    event_seq: 0,
                     ts: now,
                     owner: r.owner,
                     seq,

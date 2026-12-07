@@ -61,21 +61,23 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
     // No adapter in this binary: a reserve with adapters fails closed.
     crate::instructions::capital::split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     let a = &ctx.accounts;
-    let mut reserve_frozen = false;
-    for (account, counts) in [
+    let frozen = [
         (&a.reserve, true),
         (&a.pending_deposits, false),
         (&a.pending_redemptions, false),
         (&a.claims, false),
-    ] {
-        if account.is_frozen() {
+    ]
+    .map(|(account, counts)| (account.is_frozen(), account.key(), counts));
+    let mut reserve_frozen = false;
+    for (is_frozen, token_account, counts) in frozen {
+        if is_frozen {
             reserve_frozen |= counts;
             emit_event!(
                 ctx,
                 ReserveFrozenDetected {
                     reserve: config_key,
                     ts: now,
-                    token_account: account.key(),
+                    token_account,
                 }
             );
         }

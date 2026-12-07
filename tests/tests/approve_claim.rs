@@ -65,7 +65,7 @@ fn approve_claim_records_the_exact_amount_and_unlocks_pay_claim() {
     set_time(&mut f.svm, 1_760_000_000);
     assert_mutav_err(f.pay_claim(c), MutavError::ClaimCallCapExceeded);
 
-    let state_before = f.raw(&f.pdas.state);
+    let state_before = f.raw_state_but_events();
     let config_before = f.raw(&f.pdas.config);
     let record_before = f.raw(&record_pda(&f.pdas.config, &c.k, c.s));
     let book_before = f.raw(&book_pda(&f.pdas.config, &c.k));
@@ -91,7 +91,7 @@ fn approve_claim_records_the_exact_amount_and_unlocks_pay_claim() {
     );
     // No funds, no book: state, config, guarantee, book and reserve are
     // untouched.
-    assert_eq!(f.raw(&f.pdas.state), state_before);
+    assert_eq!(f.raw_state_but_events(), state_before);
     assert_eq!(f.raw(&f.pdas.config), config_before);
     assert_eq!(f.raw(&record_pda(&f.pdas.config, &c.k, c.s)), record_before);
     assert_eq!(

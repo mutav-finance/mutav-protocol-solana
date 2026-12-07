@@ -205,7 +205,8 @@ pub fn handle_close_guarantee(
             agency_key,
             agency_seq,
             &ctx.accounts.guarantee,
-            state.mutation_seq,
+            &ctx.accounts.book,
+            ctx.accounts.state.mutation_seq,
         )?
     );
     Ok(())

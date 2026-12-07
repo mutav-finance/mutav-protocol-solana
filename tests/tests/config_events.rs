@@ -8,7 +8,7 @@ use mutav::{
         field, CONFIG_FIELDS, INSTANT_EXIT, MIN_CLOSE_DELAY_SECS, RESERVE_SANDBOX, ROLE_OPERATOR,
         ROLE_PAUSER,
     },
-    events::{ConfigUpdated, FieldBytes},
+    events::{ConfigUpdated, FieldBytes, ProtocolConfigUpdated},
     state::{ProtocolConfig, ReserveConfig},
     ProtocolParam, ReserveParam,
 };
@@ -295,24 +295,32 @@ fn every_mutable_config_field_emits_config_updated() {
         let after = (f.protocol(), f.config());
         // An acceptance also clears its pending key; every other path changes
         // one field. Either way the field appears exactly once.
-        let ev: Vec<ConfigUpdated> = events::<ConfigUpdated>(&meta)
+        // (field, old, new, account) of `ConfigUpdated` and
+        // `ProtocolConfigUpdated` alike.
+        let ev: Vec<_> = events::<ConfigUpdated>(&meta)
             .into_iter()
-            .filter(|e| e.field == row.id)
+            .map(|e| (e.field, e.old, e.new, e.reserve))
+            .chain(
+                events::<ProtocolConfigUpdated>(&meta)
+                    .into_iter()
+                    .map(|e| (e.field, e.old, e.new, e.protocol)),
+            )
+            .filter(|e| e.0 == row.id)
             .collect();
         assert_eq!(ev.len(), 1, "{}: expected one ConfigUpdated", row.name);
         let e = &ev[0];
-        assert_eq!(e.field, row.id, "{}", row.name);
+        assert_eq!(e.0, row.id, "{}", row.name);
         let account = if is_protocol_field(row.id) {
             f.pdas.protocol
         } else {
             f.pdas.config
         };
-        assert_eq!(e.reserve, account, "{} account", row.name);
+        assert_eq!(e.3, account, "{} account", row.name);
         let old = value_bytes(&before.0, &before.1, row.id);
-        assert_eq!(e.old, old, "{} old", row.name);
+        assert_eq!(e.1, old, "{} old", row.name);
         let new = value_bytes(&after.0, &after.1, row.id);
-        assert_eq!(e.new, new, "{} new", row.name);
-        assert_ne!(e.old, e.new, "{}", row.name);
+        assert_eq!(e.2, new, "{} new", row.name);
+        assert_ne!(e.1, e.2, "{}", row.name);
         covered += 1;
     }
     assert_eq!(

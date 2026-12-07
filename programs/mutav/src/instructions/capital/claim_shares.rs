@@ -12,7 +12,7 @@ use crate::{
     errors::MutavError,
     events::SharesClaimed,
     instructions::capital::{create_owner_ata, owner_ata},
-    state::{DepositRequest, ReserveConfig},
+    state::{DepositRequest, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -28,6 +28,15 @@ pub struct ClaimShares<'info> {
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 
     #[account(
         mut,
