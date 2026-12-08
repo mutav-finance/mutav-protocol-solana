@@ -55,6 +55,10 @@
 * [Incident response](security/incident-response.md)
 * [Reviews and audits](security/reviews-and-audits.md)
 * [Known limitations](security/known-limitations.md)
+* [Audit package](security/audit-package/README.md)
+  * [Scope](security/audit-package/scope.md)
+  * [Threat model](security/audit-package/threat-model.md)
+  * [Known issues](security/audit-package/known-issues.md)
 
 ## Technical resources
 

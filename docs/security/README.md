@@ -17,6 +17,7 @@ This section describes how the MUTAV reserve program protects the reserve, who h
 | [Incident response](incident-response.md) | Pause scope, the operator-compromise runbook, frozen reserve handling, unsolicited money. |
 | [Reviews and audits](reviews-and-audits.md) | Test suites, layout fixtures, CI gates, the pre-devnet review cycle, the audit plan. |
 | [Known limitations](known-limitations.md) | Features deferred from this release and when they are planned. |
+| [Audit package](audit-package/README.md) | For the external audit: scope, threat model, every known issue, and the reviews index. |
 
 ## The security model in one page
 
