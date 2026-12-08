@@ -23,7 +23,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWallet } from "@/components/WalletProvider";
 import { ActionGate, IxText, LiveProvider, Note, useLive } from "@/components/demo/shared";
-import { CloseGuaranteeForm, FeeForm, FileClaimForm, IncomeForm, PayClaimList, RegisterForm, SettleList } from "@/components/demo/forms";
+import { CloseGuaranteeForm, LiabilityEndForm, FeeForm, FileClaimForm, IncomeForm, PayClaimList, RegisterForm, SettleList } from "@/components/demo/forms";
 import { usePoll } from "@/lib/client/use-poll";
 import { fmtBrs, fmtPct, fmtTime } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
@@ -152,6 +152,7 @@ const TABS = [
   ["file", "file_claim"],
   ["pay", "pay_claim"],
   ["settle", "settle_payout"],
+  ["end", "record_liability_end"],
   ["close", "close_guarantee"],
 ] as const;
 
@@ -172,7 +173,7 @@ function Console({ locked }: { locked: boolean }) {
         </TabsContent>
         <TabsContent value="fee">
           <Bound>
-            {kv("MUTAV take to the treasury", fmtPct(reserve.config.feeTakeBps))}
+            {kv("MUTAV take to the treasury", fmtPct(reserve.protocol.feeTakeBps))}
             <span>MUTAV&apos;s share of each guarantee fee; the rest goes to the reserve. Issuer income goes 100% to the reserve. Each invoice reference is recorded once (FeeReceipt). Fees are never paused or gated. The BRS comes from the operator wallet&apos;s own BRS account.</span>
           </Bound>
           <FeeForm p="op-" />
@@ -195,9 +196,15 @@ function Console({ locked }: { locked: boolean }) {
           <SettleBound />
           <SettleList />
         </TabsContent>
+        <TabsContent value="end">
+          <Bound>
+            <span>Records why and when the liability ends; claims may still be filed until the product&apos;s claims tail runs out. Never paused, never gated.</span>
+          </Bound>
+          <LiabilityEndForm p="op-" />
+        </TabsContent>
         <TabsContent value="close">
           <Bound>
-            <span>Only an active guarantee with no open claims. Releases its remaining cover.</span>
+            <span>No open claim, and either every leg paid, or the liability ended and its claims tail ran out; VOID only reverses an active guarantee with nothing paid (D26). Releases its remaining cover.</span>
           </Bound>
           <CloseGuaranteeForm p="op-" />
         </TabsContent>

@@ -31,6 +31,7 @@ import { useWallet } from "@/components/WalletProvider";
 import { ACCOUNT_ROLES } from "@/lib/roles";
 import { operatorDay } from "@/lib/operator";
 import { paymentsAlerts } from "@/lib/view";
+import { ProductRules } from "@/components/reserve/ProductRules";
 import { bytesToHex } from "@/lib/serde";
 
 const m = (x: ReactNode) => <Mono style={{ fontSize: 12 }}>{x}</Mono>;
@@ -49,7 +50,7 @@ function RoleKey({ label, a }: { label: string; a: (typeof ACCOUNT_ROLES)[keyof 
 /** The reserve's stop switches: state now, and who can flip each one (verified against the signer constraints). */
 function Emergency({ mode }: { mode: Mode }) {
   const { reserve } = useLive();
-  const paused = reserve.config.paused;
+  const paused = reserve.protocol.paused !== 0;
   const halted = reserve.state.fulfilHalted;
   const revoked = reserve.config.operator === UNSET_ADDRESS;
   const flag = (bad: boolean, on: string, off: string) => <StatusBadge bordered color={bad ? "var(--color-error)" : "var(--color-success)"} label={bad ? on : off} />;
@@ -79,7 +80,7 @@ function Emergency({ mode }: { mode: Mode }) {
           title="Share-price guard"
           mode={mode}
           fields={[bpsField("maxNavMoveBps", "Max share-price move per refresh (bps)", reserve.config.caps.maxNavMoveBps, 10_000)]}
-          build={(v) => ({ kind: "set_config", maxNavMoveBps: v.maxNavMoveBps as number })}
+          build={(v) => ({ kind: "set_reserve_config", maxNavMoveBps: v.maxNavMoveBps as number })}
           bound="0–10000 bps"
           does="If the share price moves more than this in one refresh (net of fees and swept income), refresh sets fulfil_halted and both capital queues stop until clear_fulfil_halt. Lower it for the real pilot; the devnet example uses 100%."
         />
@@ -94,16 +95,20 @@ function Emergency({ mode }: { mode: Mode }) {
  * directly. The admin multisig is not on the list (ADR 0020).
  */
 function VetoAdjustment() {
-  const [id, setId] = useState("");
-  const ok = /^[0-9a-fA-F]{64}$/.test(id.trim());
+  const [key, setKey] = useState("");
+  const [seq, setSeq] = useState("");
+  const ok = /^[0-9a-fA-F]{32}$/.test(key.trim()) && /^\d+$/.test(seq.trim());
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
       <h3 style={{ fontSize: 15, margin: 0 }}>Veto a cover adjustment</h3>
       <Note>
-        The pauser key or a guardian (the operator too) cancels a pending <Mono>adjust_cover</Mono> before its 48-hour delay ends. The governance watch lists each pending one with its id. Runbook: docs/security/incident-response.md, &quot;Veto a cover adjustment&quot;.
+        The pauser key or a guardian (the operator too) cancels a pending <Mono>adjust_cover</Mono> before its delay ends. The governance watch lists each pending one with its agency key and seq. Runbook: docs/security/incident-response.md, &quot;Veto a cover adjustment&quot;.
       </Note>
-      <TextField id="adm-veto-id" label="Guarantee id (64 hex)" value={id} onChange={setId} />
-      <Action label={ixLabel("cancel_cover_adjustment")} ix="cancel_cover_adjustment" request={ok ? { kind: "cancel_cover_adjustment", id: id.trim() } : null} variant="destructive-outline" disabled={!ok} />
+      <Grid>
+        <TextField id="adm-veto-key" label="Agency key (32 hex)" value={key} onChange={setKey} />
+        <TextField id="adm-veto-seq" label="Agency seq" value={seq} onChange={setSeq} />
+      </Grid>
+      <Action label={ixLabel("cancel_cover_adjustment")} ix="cancel_cover_adjustment" request={ok ? { kind: "cancel_cover_adjustment", agencyKey: key.trim().toLowerCase(), agencySeq: Number(seq.trim()) } : null} variant="destructive-outline" disabled={!ok} />
     </article>
   );
 }
@@ -155,9 +160,9 @@ function RolesTable() {
   return (
     <KV
       rows={[
-        [<RoleKey key="a" label="Admin (Squads vault)" a={ACCOUNT_ROLES.admin} />, <Explorer key="a" value={c.admin} full />],
+        [<RoleKey key="a" label="Admin (Squads vault)" a={ACCOUNT_ROLES.admin} />, <Explorer key="a" value={reserve.protocol.admin} full />],
         [<RoleKey key="o" label="Operator" a={ACCOUNT_ROLES.operator} />, c.operator === UNSET_ADDRESS ? m("revoked") : <Explorer key="o" value={c.operator} full />],
-        [<RoleKey key="p" label="Pauser" a={ACCOUNT_ROLES.pauser} />, <Explorer key="p" value={c.pauser} full />],
+        [<RoleKey key="p" label="Pauser" a={ACCOUNT_ROLES.pauser} />, <Explorer key="p" value={reserve.protocol.pauser} full />],
         [<RoleKey key="c" label="MUTAV capital wallet" a={ACCOUNT_ROLES.capital} />, <Explorer key="c" value={c.mutavCapitalWallet} full />],
       ]}
     />
@@ -174,16 +179,16 @@ function CoverageControl({ mode }: { mode: Mode }) {
       title="Coverage ratio and reserve limits"
       mode={mode}
       fields={[
-        bpsField("coverageRatioBps", "Coverage ratio c (bps)", c.coverageRatioBps, 10_000, MIN_COVERAGE_RATIO_BPS),
+        bpsField("coverageRatioBps", "Coverage ratio c (bps)", c.coverageRatioBps, 10_000, Math.max(MIN_COVERAGE_RATIO_BPS, reserve.protocol.minCoverageRatioBps)),
         brsField("maxTvl", "Max reserve (BRS)", c.caps.maxTvl),
         brsField("maxCoverPerGuarantee", "Max cover per guarantee (BRS)", c.caps.maxCoverPerGuarantee),
       ]}
       build={(v) => {
         const caps: Record<string, bigint> = {};
         for (const k of ["maxTvl", "maxCoverPerGuarantee"]) if (v[k] !== undefined) caps[k] = v[k] as bigint;
-        return { kind: "set_config", coverageRatioBps: v.coverageRatioBps as number | undefined, caps };
+        return { kind: "set_reserve_config", coverageRatioBps: v.coverageRatioBps as number | undefined, caps };
       }}
-      bound={`c ≥ ${fmtPct(MIN_COVERAGE_RATIO_BPS)} (ADR 0016)`}
+      bound={`c ≥ the protocol floor ${fmtPct(reserve.protocol.minCoverageRatioBps)} (ADR 0016, ADR 0033)`}
       does="c sizes the reserve against the book: coverage required = c × remaining cover (never below open provisions). The limits bound the reserve and each guarantee."
     />
   );
@@ -225,12 +230,12 @@ function AccountsTable() {
 function RolesControl({ mode }: { mode: Mode }) {
   const { reserve } = useLive();
   const [operator, setOperator] = useState<string>(reserve.config.operator);
-  const [pauser, setPauser] = useState<string>(reserve.config.pauser);
+  const [pauser, setPauser] = useState<string>(reserve.protocol.pauser);
   const req = { kind: "set_roles" as const, operator: operator.trim(), pauser: pauser.trim() };
-  const bad = rolesError(req, reserve.config.admin);
+  const bad = rolesError(req, reserve.protocol.admin);
   return (
     <AdminAction title="Operator and pauser keys" label="propose_role" mode={mode} request={bad ? null : req}>
-      <Facts now={<><Explorer value={reserve.config.operator} /> · <Explorer value={reserve.config.pauser} /></>} bound={m("set, distinct from the admin and from each other")} does="Proposes a new operator key (for example after revoke_operator) or a new pauser key; each new key signs accept_role within 72 hours (ADR 0020)." />
+      <Facts now={<><Explorer value={reserve.config.operator} /> · <Explorer value={reserve.protocol.pauser} /></>} bound={m("set, distinct from the admin and from each other")} does="Proposes a new operator key (for example after revoke_operator) or a new pauser key; each new key signs accept_role within 72 hours (ADR 0020)." />
       <Grid>
         <TextField id="adm-operator" label="Operator" value={operator} onChange={setOperator} />
         <TextField id="adm-pauser" label="Pauser" value={pauser} onChange={setPauser} />
@@ -249,10 +254,12 @@ function Handovers({ mode }: { mode: Mode }) {
   const { reserve } = useLive();
   const { address } = useWallet();
   const c = reserve.config;
+  const p = reserve.protocol;
   const rows = [
-    { role: 1 as const, name: "operator", key: c.pendingOperator, expiresAt: c.pendingOperatorExpiresAt },
-    { role: 2 as const, name: "pauser", key: c.pendingPauser, expiresAt: c.pendingPauserExpiresAt },
-    { role: 3 as const, name: "admin", key: c.pendingAdmin, expiresAt: c.pendingAdminExpiresAt },
+    { role: 1 as const, name: "operator", key: c.pendingOperator, readyAt: 0n, expiresAt: c.pendingOperatorExpiresAt },
+    { role: 2 as const, name: "pauser", key: p.pendingPauser, readyAt: 0n, expiresAt: p.pendingPauserExpiresAt },
+    // ADR 0034 decision 7: the new admin accepts from 24 h after the proposal.
+    { role: 3 as const, name: "admin", key: p.pendingAdmin, readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt },
   ].filter((r) => r.key !== UNSET_ADDRESS);
   return (
     <div id="general-handovers" style={{ display: "flex", flexDirection: "column", gap: 10, scrollMarginTop: 112 }}>
@@ -263,22 +270,28 @@ function Handovers({ mode }: { mode: Mode }) {
         <Cards>
           {rows.map((r) => {
             const expired = reserve.now > r.expiresAt;
+            const early = reserve.now < r.readyAt;
             const mine = address === r.key;
             return (
               <article key={r.role} style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
                 <h3 style={{ fontSize: 15, margin: 0 }}>New {r.name} key</h3>
                 <Facts
                   now={<Explorer value={r.key} />}
-                  bound={m(expired ? `expired ${fmtTime(r.expiresAt)}` : `accept by ${fmtTime(r.expiresAt)}`)}
-                  does={r.role === 3 ? "The admin handover is accepted by the new admin itself (a Squads vault): outside this app." : `The proposed key signs accept_role(${r.role}) from its own wallet. ${r.role === 1 ? "The program checks the new operator owns neither money account." : ""}`}
+                  bound={m(expired ? `expired ${fmtTime(r.expiresAt)}` : r.readyAt > 0n ? `accept from ${fmtTime(r.readyAt)} until ${fmtTime(r.expiresAt)}` : `accept by ${fmtTime(r.expiresAt)}`)}
+                  does={
+                    r.role === 3
+                      ? "The new admin signs accept_admin itself, from 24 hours after the proposal (ADR 0034). The pauser or a guardian may veto it before then. A Squads vault accepts through its own proposal, in the Squads app."
+                      : `The proposed key signs ${r.role === 1 ? "accept_operator" : "accept_role"} from its own wallet. ${r.role === 1 ? "The program checks the new operator owns neither money account." : ""}`
+                  }
                 />
-                {r.role !== 3 && (
-                  <>
-                    {!mine && <Note tone="dim">Connect the proposed key&apos;s wallet to accept.</Note>}
-                    {expired && <Note tone="warn">Expired: the admin cancels it and proposes again.</Note>}
-                    <Action label={`Accept the ${r.name} role`} ix="accept_role" request={mine && !expired ? { kind: "accept_role", role: r.role } : null} />
-                  </>
-                )}
+                {!mine && <Note tone="dim">Connect the proposed key&apos;s wallet to accept.</Note>}
+                {early && <Note tone="dim">Not yet: the 24-hour wait ends {fmtTime(r.readyAt)}.</Note>}
+                {expired && <Note tone="warn">Expired: the admin cancels it and proposes again.</Note>}
+                <Action
+                  label={`Accept the ${r.name} role`}
+                  ix={r.role === 3 ? "accept_admin" : "accept_role"}
+                  request={mine && !expired && !early ? (r.role === 3 ? { kind: "accept_admin" } : { kind: "accept_role", role: r.role }) : null}
+                />
                 <AdminAction title={`Cancel the ${r.name} handover`} label="cancel_pending" mode={mode} request={{ kind: "cancel_pending", role: r.role }} />
               </article>
             );
@@ -289,8 +302,55 @@ function Handovers({ mode }: { mode: Mode }) {
   );
 }
 
-function PaymentsControl({ mode }: { mode: Mode }) {
+/** The new-admin proposal (ADR 0034 decision 7): accepted by the new key from 24 h later, within 72 h. */
+function AdminHandoverControl({ mode }: { mode: Mode }) {
   const { reserve } = useLive();
+  const [key, setKey] = useState("");
+  const k = key.trim();
+  let bad: string | null = null;
+  try {
+    if (k) toAddress(k);
+  } catch {
+    bad = "not an address";
+  }
+  if (!bad && k === reserve.protocol.admin) bad = "already the admin";
+  return (
+    <AdminAction title="Admin handover" label="propose_admin" mode={mode} request={k && !bad ? { kind: "propose_admin", key: k } : null}>
+      <Facts now={<Explorer value={reserve.protocol.admin} />} bound={m("accepted 24 h to 96 h after the proposal")} does="Proposes the next protocol admin. The new key signs accept_admin itself once 24 hours have passed; the pauser or a guardian can veto before that." />
+      <Grid>
+        <TextField id="adm-new-admin" label="New admin" value={key} onChange={setKey} hint={bad ?? undefined} />
+      </Grid>
+    </AdminAction>
+  );
+}
+
+type DestinationRow = { kind: 1 | 2 | 3; name: string; current: string; pending: string; readyAt: bigint; expiresAt: bigint; other: string | null; does: string };
+
+/**
+ * Destinations (ADR 0034 §7): the payments and treasury accounts of this
+ * reserve and the protocol's rent collector. The admin proposes; after the
+ * delay anyone activates it, before it expires 72 h after ready; the pauser
+ * or a guardian vetoes it, signing directly.
+ */
+function Destinations({ mode }: { mode: Mode }) {
+  const { reserve } = useLive();
+  const c = reserve.config;
+  const p = reserve.protocol;
+  const rows: DestinationRow[] = [
+    { kind: 1, name: "Payments account", current: c.paymentsAccount, pending: c.pendingPaymentsAccount, readyAt: c.pendingPaymentsAt, expiresAt: c.pendingPaymentsExpiresAt, other: c.treasuryAccount, does: "Where pay_claim sends BRS. The program checks the mint and the owners on-chain (spec §2.1)." },
+    { kind: 2, name: "Treasury account", current: c.treasuryAccount, pending: c.pendingTreasuryAccount, readyAt: c.pendingTreasuryAt, expiresAt: c.pendingTreasuryExpiresAt, other: c.paymentsAccount, does: "Receives MUTAV's take of each guarantee fee. Outside the reserve." },
+    { kind: 3, name: "Rent collector", current: p.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: null, does: "Receives the rent of closed records when reclaim is on (ADR 0036 §6). Protocol-wide." },
+  ];
+  return (
+    <>
+      {rows.map((d) => (
+        <DestinationCard key={d.kind} d={d} mode={mode} now={reserve.now} />
+      ))}
+    </>
+  );
+}
+
+function DestinationCard({ d, mode, now }: { d: DestinationRow; mode: Mode; now: bigint }) {
   const [acct, setAcct] = useState("");
   const a = acct.trim();
   let bad: string | null = null;
@@ -299,14 +359,78 @@ function PaymentsControl({ mode }: { mode: Mode }) {
   } catch {
     bad = "not an address";
   }
-  if (!bad && a === reserve.config.treasuryAccount) bad = "must differ from the treasury account";
+  if (!bad && a && a === d.current) bad = "already the account";
+  if (!bad && a && a === d.other) bad = "must differ from the other money account";
+  const pending = d.readyAt !== 0n;
+  const ready = pending && now >= d.readyAt && now <= d.expiresAt;
+  const expired = pending && now > d.expiresAt;
   return (
-    <AdminAction title="Payments account" label="set_payments_account" mode={mode} request={a && !bad ? { kind: "set_payments_account", paymentsAccount: a } : null}>
-      <Facts now={<Explorer value={reserve.config.paymentsAccount} />} bound={m("a BRS token account; not the treasury; not owned by the capital wallet or the vault authority")} does="Where pay_claim sends BRS. The program checks the mint and the owners on-chain (spec §2.1)." />
+    <AdminAction title={d.name} label="propose_destination" mode={mode} request={a && !bad ? { kind: "propose_destination", destination: d.kind, account: a } : null}>
+      <Facts now={<Explorer value={d.current} />} bound={m("proposed, then a delay, then anyone activates it within 72 h")} does={d.does} />
+      {pending && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <KV
+            rows={[
+              ["Pending", <Explorer key="p" value={d.pending} full />],
+              ["Ready at", m(fmtTime(d.readyAt))],
+              ["Expires at", m(fmtTime(d.expiresAt))],
+            ]}
+          />
+          {expired && <Note tone="warn">Expired: propose it again.</Note>}
+          <Action label={ixLabel("activate_destination")} ix="activate_destination" request={ready ? { kind: "activate_destination", destination: d.kind } : null} disabled={!ready} />
+          <Action label={ixLabel("cancel_destination")} ix="cancel_destination" request={!expired ? { kind: "cancel_destination", destination: d.kind } : null} variant="destructive-outline" disabled={expired} />
+          <Note tone="dim">Activate: any wallet, once ready. Veto: the pauser key or a guardian, signing directly; the admin vetoes by proposing again.</Note>
+        </div>
+      )}
       <Grid>
-        <TextField id="adm-payments" label="New payments token account" value={acct} onChange={setAcct} hint={bad ?? undefined} />
+        <TextField id={`adm-dest-${d.kind}`} label={`New ${d.name.toLowerCase()}`} value={acct} onChange={setAcct} hint={bad ?? undefined} />
       </Grid>
     </AdminAction>
+  );
+}
+
+/** Protocol-wide settings (ADR 0033): the floors every reserve keeps. */
+function ProtocolControl({ mode }: { mode: Mode }) {
+  const { reserve } = useLive();
+  const p = reserve.protocol;
+  return (
+    <ConfigCard
+      title="Protocol floors"
+      mode={mode}
+      fields={[
+        bpsField("minCoverageRatioBps", "Coverage ratio floor (bps)", p.minCoverageRatioBps, 10_000, MIN_COVERAGE_RATIO_BPS),
+        bpsField("maxCoverAdjustBpsCeiling", "Cover adjustment ceiling (bps)", p.maxCoverAdjustBpsCeiling, 10_000),
+      ]}
+      build={(v) => ({ kind: "set_protocol_config", minCoverageRatioBps: v.minCoverageRatioBps as number | undefined, maxCoverAdjustBpsCeiling: v.maxCoverAdjustBpsCeiling as number | undefined })}
+      bound={`floor ≥ ${fmtPct(MIN_COVERAGE_RATIO_BPS)}`}
+      does="set_protocol_config: every reserve's coverage ratio stays at or above the floor, and its cover adjustment cap at or below the ceiling. The fee take sits with guarantee fees (Money in & out)."
+    />
+  );
+}
+
+const PRODUCT_STATUS = ["DRAFT", "ACTIVE", "RETIRED"];
+
+/** Products (ADR 0035): each version's status and rules, and the admin's activate, retire and new-version proposals. */
+function ProductsControl({ mode }: { mode: Mode }) {
+  const { reserve } = useLive();
+  if (reserve.products.length === 0) return <Note>No product this reserve accepts is on-chain.</Note>;
+  return (
+    <>
+      {reserve.products.map(({ address, data: p }) => {
+        const newer = reserve.products.some((x) => x.data.productId === p.productId && x.data.productVersion > p.productVersion);
+        return (
+          <article key={address} style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
+            <h3 style={{ fontSize: 15, margin: 0 }}>
+              Product {p.productId} v{p.productVersion} · {PRODUCT_STATUS[p.status] ?? p.status}
+            </h3>
+            <ProductRules p={p} />
+            {p.status === 0 && <AdminAction title="Activate" label="activate_product" mode={mode} request={{ kind: "activate_product", productId: p.productId, version: p.productVersion }} />}
+            {p.status === 1 && <AdminAction title="Retire" label="retire_product" mode={mode} request={{ kind: "retire_product", productId: p.productId, version: p.productVersion }} note="No new guarantee may use it; existing ones keep it." />}
+            {!newer && <AdminAction title={`New version v${p.productVersion + 1}`} label="create_product" mode={mode} request={{ kind: "create_product", productId: p.productId, version: p.productVersion + 1 }} note="Copies these rules into a DRAFT version; activate it with a second proposal." />}
+          </article>
+        );
+      })}
+    </>
   );
 }
 
@@ -354,10 +478,10 @@ export function General({ mode, sq, sqError, onSquadsDone }: { mode: Mode; sq: S
       <Watch />
       <Sub id="general-roles" title="Roles & multisig">
         <Note>
-          Every admin change on this page is a Squads vault-transaction proposal: one member creates it here, members approve it (the creator too, outside localnet), and any member executes it once the threshold is met and the time lock has passed. Members reject a proposal while it is Active, or vote to cancel it once Approved; a live set_config blocks the next one until it runs or is rejected or cancelled.{" "}
+          Every admin change on this page is a Squads vault-transaction proposal: one member creates it here, members approve it (the creator too, outside localnet), and any member executes it once the threshold is met and the time lock has passed. Members reject a proposal while it is Active, or vote to cancel it once Approved; a live config change blocks the next one until it runs or is rejected or cancelled.{" "}
           {IN_APP_APPROVAL
-            ? "On localnet, approve, reject, cancel and execute below; execute refuses a set_config whose fields moved on-chain since it was proposed."
-            : `Every member, the creator included, approves, rejects, cancels and executes in the Squads client, after checking it on their own machine with ${VERIFY_COMMAND} (${VERIFY_PROPOSAL_DOC}); this page shows each proposal decoded, read-only, as a cross-check. When you create one here, your wallet must show only vault_transaction_create and proposal_create: refuse to sign anything else. The Squads app does not run this app's stale-carry check: confirm a set_config diff still holds before executing.`}{" "}
+            ? "On localnet, approve, reject, cancel and execute below; execute refuses a config change whose fields moved on-chain since it was proposed."
+            : `Every member, the creator included, approves, rejects, cancels and executes in the Squads client, after checking it on their own machine with ${VERIFY_COMMAND} (${VERIFY_PROPOSAL_DOC}); this page shows each proposal decoded, read-only, as a cross-check. When you create one here, your wallet must show only vault_transaction_create and proposal_create: refuse to sign anything else. The Squads app does not run this app's stale-carry check: confirm a config diff still holds before executing.`}{" "}
           This page holds no key.
         </Note>
         <SquadsPanel sq={sq} error={sqError} onDone={onSquadsDone} />
@@ -366,18 +490,29 @@ export function General({ mode, sq, sqError, onSquadsDone }: { mode: Mode; sq: S
           <RolesControl mode={mode} />
         </div>
         <Handovers mode={mode} />
+        <Cards>
+          <AdminHandoverControl mode={mode} />
+        </Cards>
       </Sub>
       <Sub id="general-coverage" title="Coverage & reserve limits">
         <div className="grid-2">
           <CoverageTable />
           <CoverageControl mode={mode} />
         </div>
+        <Cards>
+          <ProtocolControl mode={mode} />
+        </Cards>
+      </Sub>
+      <Sub id="general-products" title="Products">
+        <Cards>
+          <ProductsControl mode={mode} />
+        </Cards>
       </Sub>
       <Sub id="general-accounts" title="Allowlist & accounts">
         <AccountsTable />
         <Cards>
           <AllowlistControl mode={mode} />
-          <PaymentsControl mode={mode} />
+          <Destinations mode={mode} />
         </Cards>
       </Sub>
     </Section>

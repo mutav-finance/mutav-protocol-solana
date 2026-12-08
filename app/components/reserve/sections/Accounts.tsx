@@ -71,10 +71,10 @@ export function Accounts({ r }: { r: ReserveView }) {
 
   // Hero: the keys that sign. What a verifier checks first.
   const signers: Signer[] = [
-    { name: "Reserve Admin (Squads multisig)", address: r.config.admin, a: ACCOUNT_ROLES.admin, does: "Governs the reserve. Also the program's upgrade authority." },
+    { name: "Reserve Admin (Squads multisig)", address: r.protocol.admin, a: ACCOUNT_ROLES.admin, does: "Governs the reserve. Also the program's upgrade authority." },
     {
       name: "Pauser",
-      address: r.config.pauser,
+      address: r.protocol.pauser,
       a: ACCOUNT_ROLES.pauser,
       does: "Can pause and revoke the operator. Nothing else.",
       // Its own key, held on the Reserve Admin side: a PAUSER tag (admin colour, hollow), so it does not read as the admin.

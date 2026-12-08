@@ -23,7 +23,7 @@ import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/
 import { claimCap, claimCapRefusal } from "@/lib/operator";
 import { incomeSummary } from "@/lib/reserve-assets";
 import type { Role } from "@/lib/roles";
-import { capitalQueue, CLAIM_STAGE_LABEL, claimsTimeline, fmtPeriod } from "@/lib/view";
+import { capitalQueue, CLAIM_STAGE_LABEL, claimsTimeline, fmtPeriod, withPause } from "@/lib/view";
 
 const m = (x: ReactNode) => <Mono style={{ fontSize: 12 }}>{x}</Mono>;
 
@@ -112,7 +112,7 @@ function Deposits({ mode }: { mode: Mode }) {
   const c = reserve.config;
   const [count, setCount] = useState("8");
   const nb = useNavBounds("adm-dep-nav");
-  const head = depositHead(c, reserve.state, reserve.coverage, ledger, null);
+  const head = depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null);
   return (
     <Sub id="money-deposits" title="Capital deposits" badge={<RoleTag role="admin" prefix="filled by the" />}>
       <Contexts>
@@ -143,7 +143,7 @@ function Deposits({ mode }: { mode: Mode }) {
             const caps: Record<string, bigint> = {};
             for (const k of ["minRequest", "maxRequest"]) if (v[k] !== undefined) caps[k] = v[k] as bigint;
             const bad = capsError({ ...c.caps, ...caps });
-            return bad ?? { kind: "set_config", caps };
+            return bad ?? { kind: "set_reserve_config", caps };
           }}
           bound="min request ≤ max request"
           does="Bound every request_deposit and request_redeem."
@@ -167,8 +167,8 @@ function Fees({ mode }: { mode: Mode }) {
         <ConfigCard
           title="Fee take"
           mode={mode}
-          fields={[bpsField("feeTakeBps", "Fee take (bps)", reserve.config.feeTakeBps, MAX_FEE_TAKE_BPS)]}
-          build={(v) => ({ kind: "set_config", feeTakeBps: v.feeTakeBps as number })}
+          fields={[bpsField("feeTakeBps", "Fee take (bps)", reserve.protocol.feeTakeBps, MAX_FEE_TAKE_BPS)]}
+          build={(v) => ({ kind: "set_protocol_config", feeTakeBps: v.feeTakeBps as number })}
           bound={`≤ MAX_FEE_TAKE_BPS = ${MAX_FEE_TAKE_BPS} (30%)`}
           does="MUTAV's share of each guarantee fee. Issuer income goes 100% to the reserve."
         />
@@ -217,7 +217,7 @@ function Redemptions({ mode }: { mode: Mode }) {
   const [maxAssets, setMaxAssets] = useState("");
   const nb = useNavBounds("adm-red-nav");
   const max = parseBrs(maxAssets);
-  const head = redeemHead(reserve.config, reserve.state, reserve.coverage, ledger, max);
+  const head = redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger, max);
   return (
     <Sub id="money-redemptions" title="Redemptions" badge={<RoleTag role="admin" prefix="filled by the" />}>
       <Contexts>
@@ -268,7 +268,7 @@ function Claims({ mode }: { mode: Mode }) {
           build={(v) => {
             const caps: Record<string, bigint> = {};
             for (const k of ["maxClaimPerCall", "maxClaimPerPeriod"]) if (v[k] !== undefined) caps[k] = v[k] as bigint;
-            return { kind: "set_config", caps };
+            return { kind: "set_reserve_config", caps };
           }}
           bound="BRS amounts"
           does="Bound what the operator key can pay: per pay_claim and over any 31 days (a sliding window, ADR 0019). They bound a compromised key, not MUTAV's liability; a payment above the per-call one needs the admin's approve_claim below."
@@ -286,7 +286,7 @@ function Claims({ mode }: { mode: Mode }) {
                 title={`Approve claim ${x.guaranteeId.slice(0, 8)}… · ${x.leg}`}
                 label="approve_claim"
                 mode={mode}
-                request={x.stage === "needs_approval" ? { kind: "approve_claim", guarantee: x.guarantee, filing: x.filing } : null}
+                request={x.stage === "needs_approval" && x.agencyKey !== null && x.agencySeq !== null ? { kind: "approve_claim", agencyKey: x.agencyKey, agencySeq: x.agencySeq, filing: x.filing } : null}
               >
                 <Facts
                   now={m(`${CLAIM_STAGE_LABEL[x.stage]} · provision ${fmtBrs(x.provision)} · filed ${fmtTime(x.filedAt)}`)}
