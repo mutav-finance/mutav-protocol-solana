@@ -4,10 +4,13 @@
  *
  *   anchor build && bun tests-fork/happy-path.ts [--program-keypair <path>]
  *
- * 1. deploy the program into the fork and `initialize` with the real mint
- *    (the mint guard must accept it: classic SPL Token, 6 dp);
+ * 1. deploy the program into the fork and run the init sequence (plan
+ *    §7.2): `initialize_protocol` → `create_product(1, 1)` +
+ *    `activate_product` → `init_reserve(0)` with the real mint (the mint
+ *    guard must accept it: classic SPL Token, 6 dp) → `promote_reserve` →
+ *    caps out of the sandbox → allowlist root;
  * 2. deposit → fulfil → claim shares;
- * 3. register → guarantee fee → file → pay → settle.
+ * 3. open the agency book → register → guarantee fee → file → pay → settle.
  *
  * Surfpool reads devnet accounts lazily over RPC and executes everything
  * locally: no devnet transaction is sent. BRS balances come from the
@@ -30,36 +33,49 @@ import {
   type TransactionSigner,
 } from '@solana/kit';
 import {
+  agencyKey as deriveAgencyKey,
+  ANY_NAV,
+  bookPda,
   buildAllowlist,
-  fetchReserve,
-  findClaimFilingPda,
+  fetchClaimFiling,
+  fetchGuarantee,
+  filingPda,
   findDepositRequestPda,
   findFeeReceiptPda,
-  findGuaranteePda,
   findReserveAddresses,
   getClaimSharesInstruction,
   getContributeFeesInstruction,
   getFileClaimInstruction,
-  ANY_NAV,
   getFulfilDepositsInstruction,
+  getOpenAgencyBookInstruction,
   getPayClaimInstruction,
   getRegisterGuaranteeInstruction,
   getRequestDepositInstruction,
   getSettlePayoutInstruction,
-  fetchClaimFiling,
-  fetchGuarantee,
+  guaranteePda,
   MUTAV_PROGRAM_ADDRESS,
+  productPda,
 } from '../clients/js/src';
 import { opt, parseArgs } from '../scripts/devnet/lib/cli';
 import {
   associatedTokenAddress,
-  composeInitialize,
+  composeCreateProduct,
+  composeInitializeProtocol,
+  composeInitReserve,
+  composePromoteReserve,
   composeSetAllowlistRoot,
+  composeSetCaps,
   TOKEN_PROGRAM,
 } from '../scripts/devnet/lib/compose';
 import { parseConfig } from '../scripts/devnet/lib/config';
-import { INITIALIZE_COMPUTE_UNIT_LIMIT, setComputeUnitLimitInstruction } from '../scripts/devnet/lib/compute';
+import {
+  CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT,
+  INIT_RESERVE_COMPUTE_UNIT_LIMIT,
+  PAY_CLAIM_COMPUTE_UNIT_LIMIT,
+  setComputeUnitLimitInstruction,
+} from '../scripts/devnet/lib/compute';
 import { airdrop, assertNoProcess, LocalCluster, run, send, tempDir, type LocalRpc } from '../scripts/devnet/lib/local';
+import { fetchChain } from '../scripts/devnet/lib/rpc';
 import { deploy } from '../scripts/devnet/deploy';
 
 export const BRS_DEVNET_MINT = address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4');
@@ -138,10 +154,11 @@ export async function forkHappyPath(programKeypair?: string) {
     console.log(`  mint authority ${info.mintAuthority}, freeze authority ${info.freezeAuthority}, decimals ${info.decimals}`);
     check(info.decimals === 6, 'BRS has 6 decimals');
 
-    const [vault, operator, pauser, capital, treasuryOwner, paymentsOwner, investor] = await Promise.all(
-      Array.from({ length: 7 }, () => generateKeyPairSigner()),
+    const [vault, operator, pauser, capital, treasuryOwner, paymentsOwner, investor, rentPayer] = await Promise.all(
+      Array.from({ length: 8 }, () => generateKeyPairSigner()),
     );
-    for (const s of [vault!, operator!, investor!]) await airdrop(rpc, s.address, 10);
+    // The rent payer of book, guarantee and filing accounts must not be the operator (plan D28).
+    for (const s of [vault!, operator!, investor!, rentPayer!]) await airdrop(rpc, s.address, 10);
 
     const treasury = await setTokenBalance(treasuryOwner!.address, BRS_DEVNET_MINT, 0n);
     const payments = await setTokenBalance(paymentsOwner!.address, BRS_DEVNET_MINT, 0n);
@@ -161,8 +178,14 @@ export async function forkHappyPath(programKeypair?: string) {
       mutavCapitalWallet: capital!.address,
       treasuryAccount: treasury,
       paymentsAccount: payments,
+      reserveIndex: 0,
+      jurisdiction: 'BR',
       coverageRatioBps: 10_000,
       feeTakeBps: 2_000,
+      minCoverageRatioBps: 1_000,
+      maxCoverAdjustBpsCeiling: 5_000,
+      rentCollector: capital!.address,
+      settleGraceSecs: 30 * 86_400,
       caps: {
         maxTvl: '100000000000', maxCoverPerGuarantee: '30000000000', maxClaimPerCall: '10000000000',
         maxClaimPerPeriod: '20000000000', minRequest: '1000000000', maxRequest: '30000000000', maxNavMoveBps: 10_000,
@@ -181,15 +204,18 @@ export async function forkHappyPath(programKeypair?: string) {
     });
     const po = { programAddress: programId };
 
-    step('initialize with the real BRS mint (mint guard)');
     const sendAs = (s: TransactionSigner, ixs: Instruction[]) => send(rpc, s, ixs);
-    await sendAs(vault!, [
-      setComputeUnitLimitInstruction(INITIALIZE_COMPUTE_UNIT_LIMIT),
-      await composeInitialize(cfg, { upgradeAuthority: vault!, payer: vault! }),
-    ]);
-    const a = await findReserveAddresses(BRS_DEVNET_MINT, po);
-    let r = await fetchReserve(rpc, BRS_DEVNET_MINT, po);
-    check(r.config.data.reserveMint === BRS_DEVNET_MINT, 'initialized with the real BRS mint');
+    step('initialize_protocol, product 1 v1, init_reserve(0) with the real BRS mint (mint guard), promote_reserve');
+    await sendAs(vault!, [await composeInitializeProtocol(cfg, { upgradeAuthority: vault!, payer: vault! })]);
+    await sendAs(vault!, await composeCreateProduct(cfg, vault!));
+    await sendAs(vault!, [setComputeUnitLimitInstruction(INIT_RESERVE_COMPUTE_UNIT_LIMIT), await composeInitReserve(cfg, vault!)]);
+    await sendAs(vault!, [await composePromoteReserve(cfg, vault!)]);
+    await sendAs(vault!, [setComputeUnitLimitInstruction(CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT), ...(await composeSetCaps(cfg, await fetchChain(rpc, cfg), vault!))]);
+    const a = await findReserveAddresses(0, po);
+    let r = await fetchChain(rpc, cfg);
+    check(r.reserve.reserveMint === BRS_DEVNET_MINT, 'reserve 0 holds the real BRS mint');
+    check((r.reserve.statusFlags & 1) === 0, 'reserve 0 is out of its sandbox');
+    check(r.reserve.caps.maxTvl === cfg.caps.maxTvl, 'caps raised to the file');
 
     const tree = await buildAllowlist(cfg.allowlist);
     await sendAs(vault!, [await composeSetAllowlistRoot(cfg, tree.root, vault!)]);
@@ -197,12 +223,12 @@ export async function forkHappyPath(programKeypair?: string) {
     step('deposit → fulfil → claim shares');
     const deposit = 2_000n * BRL;
     const investorBrs = await setTokenBalance(investor!.address, BRS_DEVNET_MINT, deposit);
-    const seq = r.state.data.nextDepositSeq;
+    const seq = r.state.nextDepositSeq;
     const [depositRequest] = await findDepositRequestPda({ config: a.config, seq }, po);
     await sendAs(investor!, [
       getRequestDepositInstruction(
         {
-          owner: investor!, config: a.config, state: a.state, depositRequest, source: investorBrs,
+          owner: investor!, protocol: a.protocol, reserveConfig: a.config, state: a.state, depositRequest, source: investorBrs,
           pendingDeposits: a.pendingDeposits, reserveMint: BRS_DEVNET_MINT, tokenProgram: TOKEN_PROGRAM,
           eventAuthority: a.eventAuthority, program: programId, assets: deposit, minSharesOut: 0n,
           eligibility: { __kind: 'Merkle', proof: tree.proofs.get(investor!.address)! },
@@ -212,7 +238,7 @@ export async function forkHappyPath(programKeypair?: string) {
     ]);
     const fulfil = getFulfilDepositsInstruction(
       {
-        admin: vault!, config: a.config, state: a.state, pendingDeposits: a.pendingDeposits, reserve: a.reserve,
+        admin: vault!, protocol: a.protocol, reserveConfig: a.config, state: a.state, pendingDeposits: a.pendingDeposits, reserve: a.reserve,
         vaultAuthority: a.vaultAuthority, reserveMint: BRS_DEVNET_MINT, tokenProgram: TOKEN_PROGRAM,
         eventAuthority: a.eventAuthority, program: programId, count: 1, navBounds: ANY_NAV,
       },
@@ -223,27 +249,32 @@ export async function forkHappyPath(programKeypair?: string) {
     await sendAs(investor!, [
       getClaimSharesInstruction(
         {
-          owner: investor!, config: a.config, depositRequest, shareMint: a.shareMint,
+          owner: investor!, reserveConfig: a.config, state: a.state, depositRequest, shareMint: a.shareMint,
           ownerShares: investorShares, vaultAuthority: a.vaultAuthority, eventAuthority: a.eventAuthority, program: programId,
         },
         po,
       ),
     ]);
-    r = await fetchReserve(rpc, BRS_DEVNET_MINT, po);
+    r = await fetchChain(rpc, cfg);
     check((await tokenAmount(rpc, investorShares)) === deposit, 'investor holds 2,000 shares (NAV 1.0)');
-    check(r.state.data.brsBalance === deposit, 'reserve tracks 2,000 BRS');
+    check(r.state.brsBalance === deposit, 'reserve tracks 2,000 BRS');
     check((await tokenAmount(rpc, a.reserve)) === deposit, 'reserve token account holds 2,000 BRS');
 
-    step('register → guarantee fee → file → pay → settle');
-    const id = bytes32('fork-guarantee-1');
-    const agencyId = bytes32('fork-agency-1');
-    const [guarantee] = await findGuaranteePda({ config: a.config, id }, po);
-    const op = { operator: operator!, config: a.config, eventAuthority: a.eventAuthority, program: programId };
+    step('open book → register → guarantee fee → file → pay → settle');
+    const agencyKey = await deriveAgencyKey(bytes32('fork-agency-1'));
+    const agencySeq = 0;
+    const book = await bookPda(a.config, agencyKey, po);
+    const guarantee = await guaranteePda(a.config, agencyKey, agencySeq, po);
+    const product = await productPda(1, 1, po);
+    const op = { operator: operator!, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: programId };
+    const keyed = { agencyKey, agencySeq };
+    await sendAs(operator!, [getOpenAgencyBookInstruction({ ...op, payer: rentPayer!, book, agencyKey }, po)]);
     await sendAs(operator!, [
       getRegisterGuaranteeInstruction(
         {
-          ...op, state: a.state, guarantee, reserve: a.reserve, payer: operator!,
-          id, agencyId, refsHash: bytes32('refs'), defaultCover: 1_000n * BRL, exitCover: 500n * BRL,
+          ...op, ...keyed, protocol: a.protocol, payer: rentPayer!, book, product, guarantee, reserve: a.reserve,
+          guaranteeId: bytes32('fork-guarantee-1'), productId: 1, productVersion: 1, riskBand: 0,
+          refsRoot: bytes32('refs'), covers: [1_000n * BRL, 500n * BRL, 0n, 0n],
         },
         po,
       ),
@@ -254,7 +285,7 @@ export async function forkHappyPath(programKeypair?: string) {
     await sendAs(operator!, [
       getContributeFeesInstruction(
         {
-          ...op, state: a.state, feeReceipt: (await findFeeReceiptPda({ config: a.config, invoiceRefHash: invoice }, po))[0],
+          ...op, protocol: a.protocol, feeReceipt: (await findFeeReceiptPda({ reserveConfig: a.config, invoiceRefHash: invoice }, po))[0],
           source: operatorBrs, reserve: a.reserve, treasuryAccount: treasury, reserveMint: BRS_DEVNET_MINT,
           tokenProgram: TOKEN_PROGRAM, payer: operator!, invoiceRefHash: invoice, amount: fee,
         },
@@ -265,17 +296,23 @@ export async function forkHappyPath(programKeypair?: string) {
 
     const notice = bytes32('notice-1');
     const claim = 400n * BRL;
-    const [claimFiling] = await findClaimFilingPda({ guarantee, noticeRefHash: notice }, po);
+    const now = Math.floor(Date.now() / 1000);
+    const claimFiling = await filingPda({ reserveConfig: a.config, agencyKey, agencySeq, noticeRefHash: notice }, po);
     await sendAs(operator!, [
       getFileClaimInstruction(
-        { ...op, state: a.state, guarantee, claimFiling, payer: operator!, leg: 1, amount: claim, noticeRefHash: notice },
+        {
+          ...op, ...keyed, protocol: a.protocol, payer: rentPayer!, book, guarantee, product, claimFiling,
+          leg: 1, category: 1, amount: claim, noticeRefHash: notice,
+          accruedUntilTs: now, requestCompleteTs: now, debtCalcHash: bytes32('debt-calc-1'),
+        },
         po,
       ),
     ]);
     await sendAs(operator!, [
+      setComputeUnitLimitInstruction(PAY_CLAIM_COMPUTE_UNIT_LIMIT),
       getPayClaimInstruction(
         {
-          ...op, state: a.state, guarantee, claimFiling, reserve: a.reserve,
+          ...op, ...keyed, protocol: a.protocol, book, guarantee, claimFiling, reserve: a.reserve,
           paymentsAccount: payments, vaultAuthority: a.vaultAuthority, reserveMint: BRS_DEVNET_MINT,
           tokenProgram: TOKEN_PROGRAM, noticeRefHash: notice, expectedAmount: claim,
         },
@@ -284,15 +321,15 @@ export async function forkHappyPath(programKeypair?: string) {
     ]);
     check((await tokenAmount(rpc, payments)) === claim, 'claim payment reached the payments account');
     await sendAs(operator!, [
-      getSettlePayoutInstruction({ ...op, guarantee, claimFiling, noticeRefHash: notice, pixE2eHash: bytes32('pix-e2e-1') }, po),
+      getSettlePayoutInstruction({ ...op, ...keyed, guarantee, claimFiling, noticeRefHash: notice, settlementHash: bytes32('pix-e2e-1') }, po),
     ]);
     const g = await fetchGuarantee(rpc, guarantee);
     const p = await fetchClaimFiling(rpc, claimFiling);
-    check(g.data.defaultPaid === claim, 'guarantee records the paid default leg');
-    check(p.data.status === 3 && p.data.paidAmount === claim, 'claim paid and settled');
-    r = await fetchReserve(rpc, BRS_DEVNET_MINT, po);
-    check(r.state.data.brsBalance === deposit + fee - 20n * BRL - claim, 'reserve = deposit + fee − take − claim');
-    check(r.config.data.featureFlags === 0n, 'feature flags stay 0');
+    check(g.data.legs[0]!.paid === claim, 'guarantee records the paid default leg');
+    check(p.data.status === 3, 'claim paid and settled');
+    r = await fetchChain(rpc, cfg);
+    check(r.state.brsBalance === deposit + fee - 20n * BRL - claim, 'reserve = deposit + fee − take − claim');
+    check(r.reserve.featureFlags === 0n, 'feature flags stay 0');
     console.log('\nFORK HAPPY PATH PASSED');
   } finally {
     step('stop Surfpool');
