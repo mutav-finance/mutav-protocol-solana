@@ -119,6 +119,12 @@ pub fn handle_fulfil_deposits(
             break;
         }
         let expected = deposit_request_address(&config_key, seq);
+        // Not the PDA of the current seq (ADR 0038 d8, #139): skipped, as
+        // `advance_queue_head` does; `seq` moves only on a match, so FIFO
+        // holds and a head cancel under the time lock cannot revert the batch.
+        if *info.key != expected {
+            continue;
+        }
         if let Slot::Open(mut r) = load_slot::<DepositRequest>(info, &expected)? {
             require!(r.is_supported(), MutavError::UnsupportedVersion);
             require!(
@@ -129,7 +135,12 @@ pub fn handle_fulfil_deposits(
                 // Priced at the NAV at fulfil, after the earlier fills.
                 let nav = conversion_nav(shares_outstanding, net_assets)?;
                 nav_bounds.check(nav)?;
-                let shares = shares_for(r.assets, shares_outstanding, net_assets)?;
+                // A conversion that does not fit `u64` stops the batch at this
+                // request, like the zero-share case (ADR 0038 d9, #144).
+                let Ok(shares) = shares_for(r.assets, shares_outstanding, net_assets) else {
+                    blocked = Some(MutavError::MathOverflow);
+                    break;
+                };
                 if shares == 0 {
                     // Would mint nothing at this NAV: no fill, the BRS stays
                     // pending. The batch stops at this request.

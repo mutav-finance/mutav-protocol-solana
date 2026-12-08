@@ -26,7 +26,11 @@ pub struct Refresh<'info> {
     )]
     pub protocol: Box<Account<'info, ProtocolConfig>>,
 
-    #[account(constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion)]
+    #[account(
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(

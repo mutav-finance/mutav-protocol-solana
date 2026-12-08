@@ -166,6 +166,10 @@ pub fn handle_fulfil_redeems(
             break;
         }
         let expected = redeem_request_address(&config_key, seq);
+        // Not the PDA of the current seq: skipped (ADR 0038 d8, #139).
+        if *info.key != expected {
+            continue;
+        }
         let mut r = match load_slot::<RedeemRequest>(info, &expected)? {
             // A closed seq passes the skip proof.
             Slot::Closed => {

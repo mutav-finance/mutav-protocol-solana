@@ -453,14 +453,20 @@ fn fulfil_deposits_count_and_skip_proof() {
     assert_eq!(f.deposit_request(2).unwrap().status, DEPOSIT_FULFILLED);
     assert_eq!(f.deposit_request(3).unwrap().status, DEPOSIT_PENDING);
     assert_eq!(f.state().deposit_head, 3);
-    // A pending request is never skipped: starting past the head fails.
-    assert_mutav_err(f.fulfil_deposits(1, &[4]), MutavError::QueueOrderViolation);
-    // Out of order fails.
+    // A pending request is never skipped: an account that is not the PDA of
+    // the head is passed over (ADR 0038 d8), so starting past the head fills
+    // nothing and changes nothing.
+    let before = f.raw_state_but_events();
+    f.fulfil_deposits(1, &[4]).unwrap();
+    assert_eq!(f.raw_state_but_events(), before);
+    assert_eq!(f.deposit_request(3).unwrap().status, DEPOSIT_PENDING);
+    // Out of order: the account before the head's is skipped, the head
+    // fills, and seq 4 waits for its own account.
     f.request_deposit(a, &list, 1_000 * BRL).0.unwrap(); // seq 4
-    assert_mutav_err(
-        f.fulfil_deposits(2, &[4, 3]),
-        MutavError::QueueOrderViolation,
-    );
+    f.fulfil_deposits(2, &[4, 3]).unwrap();
+    assert_eq!(f.deposit_request(3).unwrap().status, DEPOSIT_FULFILLED);
+    assert_eq!(f.deposit_request(4).unwrap().status, DEPOSIT_PENDING);
+    assert_eq!(f.state().deposit_head, 4);
     f.fulfil_deposits(2, &[3, 4]).unwrap();
     assert_eq!(f.state().deposit_head, 5);
     f.assert_capital_invariants("after skips");
@@ -956,11 +962,8 @@ fn fulfil_redeems_queue_order() {
     let (_, s0) = f.request_redeem(&inv[0], &list, 2_000 * BRL);
     let (_, s1) = f.request_redeem(&inv[1], &list, 2_000 * BRL);
     let (_, s2) = f.request_redeem(&inv[2], &list, 2_000 * BRL);
-    // Out of order, starting past the head, or a foreign account.
-    assert_mutav_err(
-        f.fulfil_redeems(3, u64::MAX, &[s1, s0]),
-        MutavError::QueueOrderViolation,
-    );
+    // Starting past the head, or a foreign account: every account is
+    // skipped (ADR 0038 d8), nothing fills, and an empty batch fails.
     assert_mutav_err(
         f.fulfil_redeems(3, u64::MAX, &[s1]),
         MutavError::QueueOrderViolation,
@@ -970,9 +973,14 @@ fn fulfil_redeems_queue_order() {
     let last = ix.accounts.len() - 1;
     ix.accounts[last].pubkey = deposit_pda(&f.pdas.config, s0);
     assert_mutav_err(f.send(ix, &admin), MutavError::QueueOrderViolation);
+    // Out of order: s1 is skipped, the head s0 fills, s1 waits.
+    f.fulfil_redeems(3, u64::MAX, &[s1, s0]).unwrap();
+    assert_eq!(f.redeem_request(s0).unwrap().status, REDEEM_FILLED);
+    assert_eq!(f.redeem_request(s1).unwrap().status, REDEEM_PENDING);
+    assert_eq!(f.state().redeem_head, s1);
     // A cancelled (closed) seq is skipped by the inline skip proof.
     f.cancel_redeem(&inv[1], s1).unwrap();
-    f.fulfil_redeems(3, u64::MAX, &[s0, s1, s2]).unwrap();
+    f.fulfil_redeems(3, u64::MAX, &[s1, s2]).unwrap();
     assert_eq!(f.redeem_request(s2).unwrap().status, REDEEM_FILLED);
     assert_eq!(f.state().redeem_head, s2 + 1);
     // Nothing live left: an empty batch is not a success.

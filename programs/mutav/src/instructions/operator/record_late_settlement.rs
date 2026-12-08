@@ -5,7 +5,7 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::STATE_SEED,
+    constants::{SEGMENT_SEED, STATE_SEED},
     errors::MutavError,
     events::LateSettlementRecorded,
     state::{ReserveConfig, VaultState},
@@ -17,6 +17,8 @@ pub struct RecordLateSettlement<'info> {
     pub operator: Signer<'info>,
 
     #[account(
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
         constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
     )]

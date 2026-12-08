@@ -38,6 +38,8 @@ pub struct CloseGuarantee<'info> {
     pub protocol: Box<Account<'info, ProtocolConfig>>,
 
     #[account(
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
         has_one = protocol,
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
         constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
