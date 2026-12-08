@@ -7,12 +7,11 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    DEPOSIT_CANCELLED, DEPOSIT_FULFILLED, DEPOSIT_PENDING, LEGACY_DEPOSIT_REQUEST_SIZE,
-    LEGACY_REDEEM_REQUEST_SIZE, PROGRAM_LAYOUT_VERSION, REDEEM_CANCELLED, REDEEM_FILLED,
-    REDEEM_PENDING,
+    DEPOSIT_CANCELLED, DEPOSIT_FULFILLED, DEPOSIT_PENDING, DEPOSIT_REQUEST_SIZE,
+    PROGRAM_LAYOUT_VERSION, REDEEM_CANCELLED, REDEEM_FILLED, REDEEM_PENDING, REDEEM_REQUEST_SIZE,
 };
 
-/// Seeds: `["deposit", config, seq]` (`seq` as `u64` little-endian). Rent is
+/// Seeds: `["deposit", reserve_config, seq]` (`seq` as `u64` little-endian). Rent is
 /// paid by the owner and returned on `claim_shares` or the owner's
 /// `cancel_deposit` (an admin cancel parks the request; ADR 0030).
 #[account]
@@ -20,6 +19,8 @@ use crate::constants::{
 pub struct DepositRequest {
     pub version: u8,
     pub bump: u8,
+    /// The reserve this request queues in (ADR 0033); equals the seed.
+    pub reserve_config: Pubkey,
     pub owner: Pubkey,
     /// FIFO position.
     pub seq: u64,
@@ -43,7 +44,7 @@ pub struct DepositRequest {
     pub _reserved: [u8; 56],
 }
 
-const _: () = assert!(8 + DepositRequest::INIT_SPACE == LEGACY_DEPOSIT_REQUEST_SIZE);
+const _: () = assert!(8 + DepositRequest::INIT_SPACE == DEPOSIT_REQUEST_SIZE);
 
 impl DepositRequest {
     /// Version guard (spec §14.2 R1b): known version and status.
@@ -56,7 +57,7 @@ impl DepositRequest {
     }
 }
 
-/// Seeds: `["redeem", config, seq]` (`seq` as `u64` little-endian). Filled
+/// Seeds: `["redeem", reserve_config, seq]` (`seq` as `u64` little-endian). Filled
 /// whole, at the NAV of the fill; the partial fills of ADR 0010 are carved
 /// from `_reserved` when they are built (ADR 0019). Rent is paid by the owner
 /// and returned on `claim_assets` or the owner's `cancel_redeem` (an admin
@@ -66,6 +67,8 @@ impl DepositRequest {
 pub struct RedeemRequest {
     pub version: u8,
     pub bump: u8,
+    /// The reserve this request queues in (ADR 0033); equals the seed.
+    pub reserve_config: Pubkey,
     pub owner: Pubkey,
     /// FIFO position. Never changes.
     pub seq: u64,
@@ -94,7 +97,7 @@ pub struct RedeemRequest {
     pub _reserved: [u8; 48],
 }
 
-const _: () = assert!(8 + RedeemRequest::INIT_SPACE == LEGACY_REDEEM_REQUEST_SIZE);
+const _: () = assert!(8 + RedeemRequest::INIT_SPACE == REDEEM_REQUEST_SIZE);
 
 impl RedeemRequest {
     /// Version guard (spec §14.2 R1b): known version and status.

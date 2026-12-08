@@ -175,7 +175,10 @@ pub fn handle_fulfil_redeems(
             Slot::Open(r) => r,
         };
         require!(r.is_supported(), MutavError::UnsupportedVersion);
-        require!(r.seq == seq, MutavError::QueueOrderViolation);
+        require!(
+            r.seq == seq && r.reserve_config == config_key,
+            MutavError::QueueOrderViolation
+        );
         if r.status != REDEEM_PENDING {
             // Filled, or parked by the admin (ADR 0030): dead for the queue,
             // skipped, never filled.

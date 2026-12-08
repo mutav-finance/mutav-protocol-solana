@@ -259,7 +259,7 @@ fn legacy_padding_holds_every_planned_carve() {
     // The rest of the ADR 0010 partial fills: `assets_claimed`, `fill_count`,
     // `last_fill_at`. `shares_filled` is already a v1 field; the remainder
     // (`shares − shares_filled`) and the claimable amount are derived.
-    assert!(padding_of(REDEEM_REQUEST_V1) >= 8 + 2 + 8);
+    assert!(padding_of(v1::REDEEM_REQUEST) >= 8 + 2 + 8);
     // The pilot structs still live carry the same padding as the tables
     // (the pilot config and state are checked in `v1.rs` now).
     // Less the ADR 0032 carve `max_cover_adjust_bps` (2). The pilot
@@ -268,7 +268,7 @@ fn legacy_padding_holds_every_planned_carve() {
     assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
     assert_eq!(
         zeroed::<RedeemRequest>()._reserved.len(),
-        padding_of(REDEEM_REQUEST_V1)
+        padding_of(v1::REDEEM_REQUEST)
     );
 }
 

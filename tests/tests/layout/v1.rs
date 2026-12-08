@@ -11,9 +11,9 @@
 use anchor_lang::{Discriminator, Space};
 use mutav::{
     constants::*,
-    state::next::*,
     state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, Leg, PendingAdjustment},
     state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
+    state::{DepositRequest, RedeemRequest},
 };
 
 use crate::{padding_of, ser, spans, zeroed, OffsetTable};

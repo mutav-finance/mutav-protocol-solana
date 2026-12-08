@@ -89,6 +89,7 @@ fn request_deposit_escrows_and_queues() {
         )
     );
     assert_ne!(r.bump, 0);
+    assert_eq!(r.reserve_config, f.pdas.config);
     assert_eq!((r.shares_out, r.nav_at_fulfil, r.fulfilled_at), (0, 0, 0));
     assert_eq!(r.requested_at, T0);
     assert_eq!(r._reserved, [0; 56]);
@@ -1199,6 +1200,43 @@ fn unknown_request_status_or_version_is_refused() {
         );
         f.write_deposit_request(&orig);
     }
+}
+
+#[test]
+fn a_request_naming_another_reserve_is_refused() {
+    let (mut f, list, inv) = queue_book();
+    let a = &inv[0];
+    f.mint_brs(&a.brs, 10_000 * BRL);
+    let (_, rs) = f.request_redeem(a, &list, 2_000 * BRL);
+    let (_, ds) = f.request_deposit(a, &list, 1_000 * BRL);
+    assert_eq!(f.redeem_request(rs).unwrap().reserve_config, f.pdas.config);
+    let other = Pubkey::new_unique();
+    let has_one = anchor_lang::error::ErrorCode::ConstraintHasOne;
+
+    let mut r = f.redeem_request(rs).unwrap();
+    r.reserve_config = other;
+    f.write_redeem_request(&r);
+    assert_anchor_err(f.cancel_redeem(a, rs), has_one);
+    assert_anchor_err(f.claim_assets(a, rs), has_one);
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[rs]),
+        MutavError::QueueOrderViolation,
+    );
+    assert_mutav_err(
+        f.advance_queue_heads(1, &[rs], &[]),
+        MutavError::QueueOrderViolation,
+    );
+
+    let mut d = f.deposit_request(ds).unwrap();
+    d.reserve_config = other;
+    f.write_deposit_request(&d);
+    assert_anchor_err(f.cancel_deposit(a, ds), has_one);
+    assert_anchor_err(f.claim_shares(a, ds), has_one);
+    let head = f.state().deposit_head;
+    assert_mutav_err(
+        f.fulfil_deposits(1, &(head..=ds).collect::<Vec<_>>()),
+        MutavError::QueueOrderViolation,
+    );
 }
 
 // ===========================================================================

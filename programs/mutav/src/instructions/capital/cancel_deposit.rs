@@ -77,6 +77,7 @@ pub struct CancelDeposit<'info> {
         mut,
         seeds = [DEPOSIT_SEED, reserve_config.key().as_ref(), deposit_request.seq.to_le_bytes().as_ref()],
         bump = deposit_request.bump,
+        has_one = reserve_config,
         constraint = deposit_request.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub deposit_request: Box<Account<'info, DepositRequest>>,

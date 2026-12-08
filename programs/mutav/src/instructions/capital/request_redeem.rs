@@ -60,7 +60,7 @@ pub struct RequestRedeem<'info> {
     #[account(
         init,
         payer = owner,
-        space = LEGACY_REDEEM_REQUEST_SIZE,
+        space = REDEEM_REQUEST_SIZE,
         seeds = [REDEEM_SEED, reserve_config.key().as_ref(), state.next_redeem_seq.to_le_bytes().as_ref()],
         bump,
     )]
@@ -159,6 +159,7 @@ pub fn handle_request_redeem(
     let r = &mut ctx.accounts.redeem_request;
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.redeem_request;
+    r.reserve_config = ctx.accounts.reserve_config.key();
     r.owner = owner;
     r.seq = seq;
     r.shares = shares;

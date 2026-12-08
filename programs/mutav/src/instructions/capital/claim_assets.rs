@@ -42,6 +42,7 @@ pub struct ClaimAssets<'info> {
         mut,
         seeds = [REDEEM_SEED, reserve_config.key().as_ref(), redeem_request.seq.to_le_bytes().as_ref()],
         bump = redeem_request.bump,
+        has_one = reserve_config,
         has_one = owner @ MutavError::Unauthorized,
         constraint = redeem_request.is_supported() @ MutavError::UnsupportedVersion,
     )]

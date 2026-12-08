@@ -59,7 +59,6 @@ The layout pass (ADRs 0033–0036, Proposed; plan `layout-pass-plan.md`) departs
 | Nonce scan of every top-level instruction | `refuse_advance_nonce` loads every top-level instruction from the instructions sysvar, not only index 0 (~1.3–1.5k CU plus the sysvar account). | A protocol-admin call made by CPI (a Squads vault transaction) is covered whatever its position. |
 | Test-only `forward` instruction on `mutav-adapter-mock` | The mock adapter has a `forward` instruction used by the nonce CPI test. | The mock is never deployed to mainnet; it is a test program. |
 | `?fresh` read window per app instance | The app's 30-second fresh-read window after a transaction route is kept per server instance, with no per-IP limit. | Accepted for pilot and devnet (Julia, 2026-12-08); a per-IP rate limit on `?fresh` is a pre-launch item before mainnet. |
-| Request accounts keep the pilot layout | `DepositRequest` and `RedeemRequest` are 155 bytes without a stored `reserve_config` (the 187-byte layout of plan §2.10 is defined but not wired); their seeds bind the reserve. | Nothing reads the stored reserve; the seeds already bind it. |
 | `Product` and `IncomeReceipt` below the R9 floor | `Product` keeps 127 reserved bytes (one went to `ref_schema`), `IncomeReceipt` 32 (143 bytes). | `Product` is immutable and never carved in place; `IncomeReceipt` is write-once (plan D11). |
 
 ## Sources

@@ -1,31 +1,13 @@
-//! Golden layouts of the guarantee-book and receipt accounts: size pins,
-//! frozen v1 offset tables, v1 bytes decoding under the current structs, and
-//! frozen discriminators.
+//! Golden layouts of the guarantee-book and receipt accounts: frozen v1
+//! offset tables and frozen discriminators.
 
-use anchor_lang::{AccountDeserialize, AnchorDeserialize, Discriminator, Space};
+use anchor_lang::Discriminator;
 use mutav::{
     constants::*,
     state::{Guarantee, IncomeReceipt},
 };
 
-use crate::{legacy_v1::*, pattern, ser, zeroed};
-
-/// Re-decodes v1 bytes under the current account type and checks nothing
-/// moved.
-pub fn v1_round_trip<
-    V: AnchorDeserialize + anchor_lang::AnchorSerialize,
-    T: AccountDeserialize + anchor_lang::AnchorSerialize + Discriminator,
->(
-    size: usize,
-) {
-    let bytes = pattern(size - 8, &[]);
-    let v1 = V::deserialize(&mut bytes.as_slice()).unwrap();
-    assert_eq!(ser(&v1), bytes);
-    let mut account = T::DISCRIMINATOR.to_vec();
-    account.extend(&bytes);
-    let cur = T::try_deserialize(&mut account.as_slice()).unwrap();
-    assert_eq!(ser(&cur), bytes, "bytes moved");
-}
+use crate::legacy_v1::*;
 
 #[test]
 fn guarantee_layout_is_frozen() {

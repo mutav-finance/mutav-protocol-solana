@@ -47,7 +47,7 @@ pub struct RequestDeposit<'info> {
     #[account(
         init,
         payer = owner,
-        space = LEGACY_DEPOSIT_REQUEST_SIZE,
+        space = DEPOSIT_REQUEST_SIZE,
         seeds = [DEPOSIT_SEED, reserve_config.key().as_ref(), state.next_deposit_seq.to_le_bytes().as_ref()],
         bump,
     )]
@@ -112,6 +112,7 @@ pub fn handle_request_deposit(
     let r = &mut ctx.accounts.deposit_request;
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.deposit_request;
+    r.reserve_config = ctx.accounts.reserve_config.key();
     r.owner = owner;
     r.seq = seq;
     r.assets = assets;

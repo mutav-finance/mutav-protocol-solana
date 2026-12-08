@@ -121,7 +121,10 @@ pub fn handle_fulfil_deposits(
         let expected = deposit_request_address(&config_key, seq);
         if let Slot::Open(mut r) = load_slot::<DepositRequest>(info, &expected)? {
             require!(r.is_supported(), MutavError::UnsupportedVersion);
-            require!(r.seq == seq, MutavError::QueueOrderViolation);
+            require!(
+                r.seq == seq && r.reserve_config == config_key,
+                MutavError::QueueOrderViolation
+            );
             if r.status == DEPOSIT_PENDING {
                 // Priced at the NAV at fulfil, after the earlier fills.
                 let nav = conversion_nav(shares_outstanding, net_assets)?;

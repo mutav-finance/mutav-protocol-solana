@@ -43,6 +43,7 @@ pub struct ClaimShares<'info> {
         close = owner,
         seeds = [DEPOSIT_SEED, reserve_config.key().as_ref(), deposit_request.seq.to_le_bytes().as_ref()],
         bump = deposit_request.bump,
+        has_one = reserve_config,
         has_one = owner @ MutavError::Unauthorized,
         constraint = deposit_request.is_supported() @ MutavError::UnsupportedVersion,
     )]

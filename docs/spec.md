@@ -378,6 +378,7 @@ Seeds: `["deposit", reserve_config, seq]` and `["redeem", reserve_config, seq]`,
 | Field | Type | Meaning |
 |---|---|---|
 | `version`, `bump` | `u8`, `u8` | |
+| `reserve_config` | `Pubkey` | The reserve it queues in; equals the seed, checked by `has_one` and on every queue read (ADR 0033) |
 | `owner` | `Pubkey` | |
 | `seq` | `u64` | FIFO position |
 | `assets` | `u64` | BRS escrowed |
@@ -393,6 +394,7 @@ Seeds: `["deposit", reserve_config, seq]` and `["redeem", reserve_config, seq]`,
 | Field | Type | Meaning |
 |---|---|---|
 | `version`, `bump` | `u8`, `u8` | |
+| `reserve_config` | `Pubkey` | The reserve it queues in; equals the seed, checked by `has_one` and on every queue read (ADR 0033) |
 | `owner` | `Pubkey` | |
 | `seq` | `u64` | FIFO position. Never changes |
 | `shares` | `u64` | Shares escrowed in `pending_redemptions` by `request_redeem`. Immutable |
@@ -404,7 +406,7 @@ Seeds: `["deposit", reserve_config, seq]` and `["redeem", reserve_config, seq]`,
 | `min_assets_out` | `u64` | *Carve (ADR 0019).* The owner's price limit: the least BRS this request accepts (ADR 0023). `0` = no limit |
 | `_reserved` | `[u8; 48]` | Zeroed. Holds the rest of the ADR 0010 partial-fill fields (18 bytes) without a migration |
 
-Both are **155 bytes** including the discriminator, pinned in `constants.rs` (`LEGACY_DEPOSIT_REQUEST_SIZE`, `LEGACY_REDEEM_REQUEST_SIZE`).
+Both are **187 bytes** including the discriminator, pinned in `constants.rs` (`DEPOSIT_REQUEST_SIZE`, `REDEEM_REQUEST_SIZE`).
 
 - **Close rule:** a `PENDING` or `CANCELLED` request closes on the owner's `cancel_redeem` (shares back to the owner); a `FILLED` request closes on `claim_assets`. The admin's cancel never closes: it parks a `PENDING` request as `CANCELLED` (ADR 0030). A fill never closes the account, because it always leaves `assets_out > 0`.
 - **Partial fills (ADR 0010, a later carve).** `shares_filled` is already a v1 field, written `= shares` on every whole fill. The first post-hackathon upgrade carves the rest (`assets_claimed: u64`, `fill_count: u16`, `last_fill_at: i64`, 18 bytes) from `_reserved`, adds a `PARTIALLY_FILLED` status constant and lets `claim_assets` collect between fills. The remainder `shares − shares_filled` and the claimable amount are derived, never stored, so a request live at that upgrade decodes as it is: a pending request with every share remaining, a filled one with none, and no stored remainder can disagree with `shares`. Until then a head that does not fit the budget stops the batch (§5.5).
@@ -1636,14 +1638,14 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 | `ClaimFiling` | 160 | 24 | None | 24 |
 | `PendingAdjustment` | 142 | none (transient) | — | — |
 | `IncomeReceipt` | 143 | 32 | None | 32 (exception) |
-| `DepositRequest` | 155 | 56 | None | 56 |
-| `RedeemRequest` | 155 | 48 | The rest of the ADR 0010 partial fills (18) | 30 |
+| `DepositRequest` | 187 | 56 | None | 56 |
+| `RedeemRequest` | 187 | 48 | The rest of the ADR 0010 partial fills (18) | 30 |
 
 `ClaimNotice` (built later) and `AdapterState` (built with adapters) get their own `_reserved: [u8; 64]` when they ship.
 
 **The layout pass (ADRs 0033–0036).** One more reset of the v1 layout, allowed only because it ships on a **new program ID** with no live accounts (plan §7): `ProtocolConfig` and `ReserveConfig` replace `ReserveConfig`; `VaultState` gains the registry counters and the event log; `Product`, `AgencyBook` and `PendingAdjustment` are new; `Guarantee` and `ClaimFiling` are reset to 192 and 160 closable bytes; `IncomeReceipt` gains `reserve_config`. `PROGRAM_LAYOUT_VERSION` is `1` again on the new ID. The new golden fixtures and offset tables are `tests/tests/layout/v1.rs` (the pilot's tables moved to `layout/legacy_v1.rs`, deleted at the devnet redeploy). From the `v2.0.0-devnet` deploy on, this layout is frozen; every change is a carve from padding or a new account.
 
-**Pinned sizes** (discriminator included, `constants.rs`, R7): `ProtocolConfig` 544, `ReserveConfig` 1,256 (`Caps` 106), `VaultState` 1,184, `Product` 353, `AgencyBook` 256, `Guarantee` 192, `ClaimFiling` 160, `PendingAdjustment` 142, `IncomeReceipt` 143, `DepositRequest` 155, `RedeemRequest` 155. **Carve order:** each later feature carves from the front of the padding it needs, in the order it ships; its offsets are fixed by that upgrade's own golden test.
+**Pinned sizes** (discriminator included, `constants.rs`, R7): `ProtocolConfig` 544, `ReserveConfig` 1,256 (`Caps` 106), `VaultState` 1,184, `Product` 353, `AgencyBook` 256, `Guarantee` 192, `ClaimFiling` 160, `PendingAdjustment` 142, `IncomeReceipt` 143, `DepositRequest` 187, `RedeemRequest` 187. **Carve order:** each later feature carves from the front of the padding it needs, in the order it ships; its offsets are fixed by that upgrade's own golden test.
 
 **Layout freeze** (checked before the devnet deploy): every account's padding holds its planned carves; `Caps` carries its tail; every status, leg, mode, kind and flag is a `u8` constant; every account has `version`, `bump` and `_reserved` (except the transient `PendingAdjustment`); the event set and the error list are final for append-only use; the retired seeds and field ids are guarded by tests.
 

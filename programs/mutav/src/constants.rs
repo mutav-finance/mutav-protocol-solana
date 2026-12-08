@@ -62,9 +62,9 @@ pub const INCOME_SEED: &[u8] = b"income";
 /// instructions that move money in and out of it come in a later upgrade.
 pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 
-/// `DepositRequest`: `["deposit", config, seq]`, `seq` as `u64` LE (spec §3.8).
+/// `DepositRequest`: `["deposit", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
 pub const DEPOSIT_SEED: &[u8] = b"deposit";
-/// `RedeemRequest`: `["redeem", config, seq]`, `seq` as `u64` LE (spec §3.8).
+/// `RedeemRequest`: `["redeem", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
 pub const REDEEM_SEED: &[u8] = b"redeem";
 // `"holder"` was the seed of `HolderState`, retired before the freeze
 // (ADR 0019). Never reuse it: see `RETIRED_SEEDS`.
@@ -384,11 +384,6 @@ pub const REDEEM_CANCELLED: u8 = 2;
 // Pinned account sizes, discriminator included (spec §14.2 R7). Asserted
 // against `8 + INIT_SPACE` in `state/`.
 // ---------------------------------------------------------------------------
-
-// Legacy sizes of the pilot layout, removed as stage 2 of the layout pass
-// ports each instruction.
-pub const LEGACY_DEPOSIT_REQUEST_SIZE: usize = 155;
-pub const LEGACY_REDEEM_REQUEST_SIZE: usize = 155;
 
 // The layout pass (ADR 0033 to 0036; R9 as amended by ADR 0036).
 pub const PROTOCOL_CONFIG_SIZE: usize = 544;

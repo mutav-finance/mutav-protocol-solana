@@ -196,6 +196,7 @@ fn v2_bytes_survive_a_v1_decode_and_rewrite() {
 pub struct RedeemRequestV2 {
     pub version: u8,
     pub bump: u8,
+    pub reserve_config: Pubkey,
     pub owner: Pubkey,
     pub seq: u64,
     pub shares: u64,
@@ -221,11 +222,13 @@ impl RedeemRequestV2 {
 
 #[test]
 fn redeem_carve_starts_where_v1_padding_starts() {
-    let (_, at, len) = *REDEEM_REQUEST_V1.last().unwrap();
+    // `v1.rs` tables are account offsets; `span` is within the struct.
+    let (_, at, len) = *super::v1::REDEEM_REQUEST.last().unwrap();
+    let at = at - 8;
     assert_eq!(len, 48);
     assert_eq!(
         8 + ser(&zeroed::<RedeemRequestV2>()).len(),
-        mutav::constants::LEGACY_REDEEM_REQUEST_SIZE
+        mutav::constants::REDEEM_REQUEST_SIZE
     );
     assert_eq!(
         span::<RedeemRequestV2>(|x| x.assets_claimed = Sentinel::sentinel()),

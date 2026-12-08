@@ -65,7 +65,10 @@ pub fn handle_advance_queue_head(ctx: Context<AdvanceQueueHead>, queue: u8, max:
                 Slot::Closed => true,
                 Slot::Open(r) => {
                     require!(r.is_supported(), MutavError::UnsupportedVersion);
-                    require!(r.seq == head, MutavError::QueueOrderViolation);
+                    require!(
+                        r.seq == head && r.reserve_config == config_key,
+                        MutavError::QueueOrderViolation
+                    );
                     r.status != DEPOSIT_PENDING
                 }
             },
@@ -73,7 +76,10 @@ pub fn handle_advance_queue_head(ctx: Context<AdvanceQueueHead>, queue: u8, max:
                 Slot::Closed => true,
                 Slot::Open(r) => {
                     require!(r.is_supported(), MutavError::UnsupportedVersion);
-                    require!(r.seq == head, MutavError::QueueOrderViolation);
+                    require!(
+                        r.seq == head && r.reserve_config == config_key,
+                        MutavError::QueueOrderViolation
+                    );
                     r.status != REDEEM_PENDING
                 }
             },

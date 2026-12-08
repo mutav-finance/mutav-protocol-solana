@@ -77,6 +77,7 @@ pub struct CancelRedeem<'info> {
         mut,
         seeds = [REDEEM_SEED, reserve_config.key().as_ref(), redeem_request.seq.to_le_bytes().as_ref()],
         bump = redeem_request.bump,
+        has_one = reserve_config,
         constraint = redeem_request.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub redeem_request: Box<Account<'info, RedeemRequest>>,

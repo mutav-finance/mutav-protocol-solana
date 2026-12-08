@@ -177,8 +177,8 @@ Sizes include the 8-byte Anchor discriminator. Every program-owned account start
 | `Guarantee` | 377 | 203 | Grown from 64 before the freeze, to hold the planned guarantee lifecycle fields without migration. |
 | `ClaimFiling` | 380 | 192 | Holds `approved_amount` and the payment and settlement fields of the former `Payout` account. The padding holds the planned claim and settlement fields. |
 | `IncomeReceipt` | 143 | 64 | Holds `kind`. |
-| `DepositRequest` | 155 | 56 | Holds `min_shares_out`. |
-| `RedeemRequest` | 155 | 48 | Holds `min_assets_out`. The padding test reserves room for the partial-fill fields. |
+| `DepositRequest` | 187 | 56 | Holds `min_shares_out`. |
+| `RedeemRequest` | 187 | 48 | Holds `min_assets_out`. The padding test reserves room for the partial-fill fields. |
 | Nested `Caps` | | 32 | Holds `stress_buffer`, `max_queue_wait_secs` and `max_reinstate_age`. A later concentration limit is carved here. |
 
 Sizes follow the v1 layout of ADR 0019. Sizes are pinned in `constants.rs` (`VAULT_CONFIG_SIZE` and the others) and asserted against `8 + INIT_SPACE`; exact field offsets are pinned by the golden layout test against `tests/fixtures/layout/v1/` at the freeze.
