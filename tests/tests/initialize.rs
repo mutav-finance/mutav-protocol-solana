@@ -79,7 +79,7 @@ fn initialize_protocol_creates_the_singleton() {
     assert_eq!(p.paused, 0);
     assert_eq!(p.guardians, [Pubkey::default(); 3]);
     assert_eq!((p.reserve_count, p.product_count), (0, 0));
-    assert_eq!(p._reserved, [0; 193]);
+    assert_eq!(p._reserved, [0; 185]);
 
     let ev = events::<ProtocolInitialized>(&meta);
     assert_eq!(ev.len(), 1);
@@ -131,7 +131,7 @@ fn initialize_creates_the_reserve() {
     // Pilot defaults: no features, zero padding.
     assert_eq!(c.feature_flags, 0);
     assert_eq!(c.caps._reserved, [0; 30]);
-    assert_eq!(c._reserved, [0; 512]);
+    assert_eq!(c._reserved, [0; 496]);
     assert_eq!(c.max_cover_adjust_until, 0);
     assert_eq!(f.protocol().reserve_count, 1);
 
