@@ -1,6 +1,8 @@
 //! `refresh()` (spec §5.8, §6, §7). Anyone. Detects frozen reserve token
 //! accounts, recomputes and publishes the spec §4 quantities, runs the
-//! NAV-move guard and sets `mode`. It takes no remaining accounts.
+//! NAV-move guard and sets `mode`. Its remaining accounts go through
+//! `split_adapter_accounts`: none are read in this binary, and a reserve with
+//! adapters fails closed with `FeatureNotSupported`.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
