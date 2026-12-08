@@ -487,7 +487,30 @@ The tree holds only the documents in force: a revision replaces its leaf. Earlie
 
 **15d. Attestations later (option C).** Once the program is audited, a second, optional layer can publish document attestations through the Solana Attestation Service: one schema per `doc_type`, issued by MUTAV (and optionally co-signed by the agency), each attestation carrying only the leaf hash and the guarantee's `(reserve, agency_key, agency_seq)`. It adds interoperability (wallets and other programs can read a standard attestation) without changing `refs_root`, which stays the source of truth. No CPI from MUTAV's program into the attestation program; attestations are issued off the money path. To decide before starting: the service's current audit status, rent per attestation at the guarantee volume, and LGPD review of what an attestation reveals.
 
-**Acceptance.** Golden vectors for leaves and roots (Rust and TypeScript agree); `amend_refs` tests: stale root refused, closed guarantee refused, non-operator refused, event and `GuaranteeState` emitted, `event_seq` advanced; the client verifier opens a document against `refs_root` with a Merkle proof.
+**15e. The contract-signature attestation (first schema, defined now).** The signature of the contracts is the event the business rests on. Today only MUTAV's operator says it happened, by registering. This schema lets the party that witnessed the signing vouch for it on chain, without personal data.
+
+- **Schema:** `mutav.contract-signature.v1`. One attestation per signed revision of a document (in the rental product: the signed instrument, `doc_type` 2; the lease and the mandate may get their own).
+- **Data:**
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ref_leaf` | `[u8; 32]` | The decision 15b leaf of the signed document. Salted, so it reveals nothing without the salt |
+| `reserve` | `Pubkey` | The reserve of the guarantee |
+| `agency_key` | `[u8; 16]` | The agency's opaque key (decision 2) |
+| `agency_seq` | `u32` | The guarantee's per-agency seq, pinned in the platform's outbox before signing, so the attestation can precede registration |
+| `doc_type` | `u8` | Decision 15b code |
+| `revision` | `u16` | The document revision signed |
+| `signer_roles` | `u8` | Bitmask of the roles that signed: 1 tenant, 2 beneficiary, 4 agency, 8 guarantor (MUTAV). Roles only, never names or tax ids |
+| `signed_at` | `i64` | Unix time of the last required signature |
+| `method` | `u8` | 1 qualified (ICP-Brasil), 2 advanced, 3 simple, as Lei 14.063 classes them |
+| `envelope_commitment` | `[u8; 32]` | `sha256("mutav:envelope:v1" ‖ salt ‖ sha256(e-signature evidence file))`, with its own random salt: commits to the provider's audit trail, which holds names |
+
+- **Issuer:** the e-signature provider if it can hold an issuer key, otherwise MUTAV's platform after verifying the signed envelope; the issuer set is a short public list. The attestation adds a public, checkable record that a legally signed document with this leaf exists and belongs to this guarantee. The legal validity of the signature comes from the e-signature itself, not from the attestation.
+- **Lifecycle:** no expiry: it records a past fact. Revoked only if the signature is annulled or found fraudulent, never because the guarantee closed or a later revision was signed. An amendment (15c) that changes the signed document gets a new attestation for the new revision; the old one stays valid as history.
+- **Use by the program (later, D13).** After the audit, `register_guarantee` may require a valid signature attestation: an account owned by the attestation program, of this schema, from an allowed issuer, whose `(reserve, agency_key, agency_seq)` match and whose `ref_leaf` opens into `refs_root` with a proof passed in the arguments. Read only, no CPI. It would make "signed before active" a rule the program enforces. Until then, attestations are issued off the money path and checked by the client verifier and the watch.
+- **Checks before building:** the attestation program's audit status and account cost at about 4,000 signatures a month; whether the chosen e-signature provider can issue directly; counsel review that roles, dates and salted commitments disclose no personal data (LGPD).
+
+**Acceptance.** Golden vectors for leaves and roots (Rust and TypeScript agree) and for the 15e attestation data encoding; `amend_refs` tests: stale root refused, closed guarantee refused, non-operator refused, event and `GuaranteeState` emitted, `event_seq` advanced; the client verifier opens a document against `refs_root` with a Merkle proof.
 
 ## Alternatives considered
 
