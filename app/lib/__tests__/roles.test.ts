@@ -92,7 +92,7 @@ describe("role map", () => {
   });
 
   it("agrees with the signer the UI warns about for every composable kind", () => {
-    const kinds: TxKind[] = ["register_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "close_guarantee", "fulfil_deposits", "fulfil_redeems", "set_protocol_config", "set_reserve_config", "set_allowlist_root", "set_roles", "propose_destination", "propose_admin", "accept_admin", "create_product", "activate_product", "retire_product", "record_liability_end", "revoke_operator", "unpause", "clear_fulfil_halt", "pause", "request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets", "refresh", "accept_role", "cancel_pending", "approve_claim", "park_deposit", "park_redeem", "advance_queue_head", "cancel_cover_adjustment"];
+    const kinds: TxKind[] = ["register_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "close_guarantee", "fulfil_deposits", "fulfil_redeems", "set_protocol_config", "set_reserve_config", "set_allowlist_root", "set_roles", "propose_destination", "propose_admin", "accept_admin", "create_product", "activate_product", "retire_product", "record_liability_end", "amend_refs", "revoke_operator", "unpause", "clear_fulfil_halt", "pause", "request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets", "refresh", "accept_role", "cancel_pending", "approve_claim", "park_deposit", "park_redeem", "advance_queue_head", "cancel_cover_adjustment"];
     // The proposed key counts on the admin side (ADR 0020).
     const map = { operator: "operator", admin: "admin", "pauser-or-admin": "admin", "operator, pauser or guardian": "operator", "admin, pauser or guardian": "admin", investor: "investor", anyone: "anyone", "proposed key": "admin" } as const;
     for (const k of kinds) expect([k, roleOf(k)]).toEqual([k, map[expectedSigner(k)]]);
@@ -106,7 +106,7 @@ describe("role map", () => {
   });
 
   it("lists each role's instructions", () => {
-    expect(instructionsBy("operator")).toEqual(["open_agency_book", "register_guarantee", "adjust_cover", "cancel_cover_adjustment", "record_liability_end", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "record_late_settlement"]);
+    expect(instructionsBy("operator")).toEqual(["open_agency_book", "register_guarantee", "adjust_cover", "cancel_cover_adjustment", "record_liability_end", "amend_refs", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "record_late_settlement"]);
     expect(instructionsBy("investor")).toEqual(["request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets"]);
     expect(instructionsBy("anyone")).toEqual(["activate_pending_destination", "refresh", "advance_queue_head", "finalize_cover_adjustment", "close_claim_filing", "close_guarantee_account", "withdraw_excess_rent"]);
   });

@@ -53,6 +53,7 @@ export function ProductRules({ p }: { p: Product }) {
     if (bits & 0x80) rows.push([`End reason ${r} (${END_REASON[r] ?? "other"})`, endRule(bits)]);
   }
   rows.push(["Terms hash", bytesToHex(Uint8Array.from(p.termsHash)).replace(/^0+$/, "not frozen yet")]);
+  rows.push(["Document leaf format", p.refSchema === 1 ? "v1 (ADR 0036 decision 15b)" : `unknown (${p.refSchema})`]);
   return (
     <dl style={{ display: "grid", gridTemplateColumns: "minmax(140px, auto) 1fr", gap: "4px 12px", margin: 0, fontSize: 12 }}>
       {rows.map(([k, v]) => (

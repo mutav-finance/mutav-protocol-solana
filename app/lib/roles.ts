@@ -119,6 +119,7 @@ export const INSTRUCTION_ROLE = {
   // A-R3-11; runbook: docs/security/incident-response.md#veto-a-cover-adjustment).
   cancel_cover_adjustment: ["operator", "admin"],
   record_liability_end: "operator",
+  amend_refs: "operator",
   close_guarantee: "operator",
   contribute_fees: "operator",
   sweep_income: "operator",

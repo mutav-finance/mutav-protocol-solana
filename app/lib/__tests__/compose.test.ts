@@ -10,7 +10,7 @@ import { config, protocol, state } from "./fixtures";
 
 // No RPC in unit tests, except where a test sets `chain.shares`: then the
 // share-account reads (request_redeem's holder check) answer from that map.
-const chain = vi.hoisted(() => ({ shares: undefined as Map<string, bigint> | undefined, reads: [] as string[] }));
+const chain = vi.hoisted(() => ({ shares: undefined as Map<string, bigint> | undefined, raw: new Map<string, Uint8Array>(), reads: [] as string[] }));
 vi.mock("../server/chain", () => ({
   READ: { commitment: "confirmed" },
   rpcFor: () => {
@@ -19,6 +19,8 @@ vi.mock("../server/chain", () => ({
       getAccountInfo: (at: string) => ({
         send: async () => {
           chain.reads.push(at);
+          const raw = chain.raw.get(at);
+          if (raw) return { context: { slot: 0n }, value: { data: [Buffer.from(raw).toString("base64"), "base64"], executable: false, lamports: 1n, owner: MUTAV_PROGRAM_ADDRESS, space: BigInt(raw.length), rentEpoch: 0n } };
           const amount = chain.shares!.get(at);
           return { context: { slot: 0n }, value: amount === undefined ? null : tokenAccount(amount) };
         },
@@ -604,5 +606,81 @@ describe("compose: the admin parks a request (ADR 0030) and anyone advances the 
     expect(acc.slice(-3).every((a) => !a.writable)).toBe(true);
     await expect(composeInstructions({ kind: "advance_queue_head", queue: "redeem" }, WALLET, { reserve: { ...r, state: { ...r.state, redeemHead: 0n, nextRedeemSeq: 0n } } })).rejects.toThrow(/queue is empty/);
     await expect(composeInstructions({ kind: "advance_queue_head", queue: "deposit", max: 0 }, WALLET, { reserve: r })).rejects.toThrow(/max must be/);
+  });
+});
+
+describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2.10)", () => {
+  const KEY = "0c".repeat(16);
+  const SEQ = 1;
+  const ROOT = "aa".repeat(32);
+  /** A `Guarantee` account: product 1 v1, `status`, `flags`, `refs_root`. */
+  async function guarantee(status: number, flags = 0) {
+    const { GUARANTEE_DISCRIMINATOR, guaranteePda } = await import("@mutav-finance/mutav-protocol-solana");
+    const b = new Uint8Array(192);
+    b.set(GUARANTEE_DISCRIMINATOR as Uint8Array, 0);
+    b[8] = 1;
+    b[10] = status;
+    b[14] = flags;
+    b.set([1, 0, 1, 0], 19);
+    b.set([1, 0, 0, 0], 25);
+    b.set(fromHex(ROOT), 125);
+    const at = await guaranteePda((await findReserveAddresses(0)).config, fromHex(KEY), SEQ);
+    chain.raw.set(at, b);
+  }
+  async function run<T>(f: () => Promise<T>): Promise<T> {
+    chain.shares = new Map();
+    try {
+      return await f();
+    } finally {
+      chain.shares = undefined;
+      chain.raw.clear();
+    }
+  }
+  const amend = (over: Record<string, unknown> = {}) => ({ kind: "amend_refs", agencyKey: KEY, agencySeq: SEQ, expectedRefsRoot: ROOT, newRefsRoot: "bb".repeat(32), reason: 3, ...over }) as const;
+
+  it("amend_refs composes the operator instruction with the root the operator saw", async () => {
+    const { getAmendRefsInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const [ix] = await run(async () => {
+      await guarantee(0);
+      return composeInstructions(amend(), WALLET, { reserve: r, env: serverEnv({}) });
+    });
+    expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.AmendRefs);
+    const d = getAmendRefsInstructionDataDecoder().decode(ix!.data!);
+    expect({ seq: d.agencySeq, reason: d.reason, expected: Buffer.from(d.expectedRefsRoot).toString("hex"), next: Buffer.from(d.newRefsRoot).toString("hex") }).toEqual({ seq: SEQ, reason: 3, expected: ROOT, next: "bb".repeat(32) });
+  });
+
+  it("amend_refs refuses a closed guarantee, a pending adjustment, a stale root and an unknown reason", async () => {
+    const r = await reserve();
+    const env = serverEnv({});
+    const refused = (status: number, flags: number, req: object, why: RegExp) =>
+      run(async () => {
+        await guarantee(status, flags);
+        await expect(composeInstructions(req as never, WALLET, { reserve: r, env })).rejects.toThrow(why);
+      });
+    await refused(1, 0, amend(), /closed/);
+    await refused(0, 2, amend(), /pending/);
+    await refused(0, 0, amend({ expectedRefsRoot: "ab".repeat(32) }), /changed since you read/);
+    await refused(0, 0, amend({ reason: 5 }), /reason/);
+  });
+
+  it("file_claim sends the debt calculation commitment and accrued-until it is given, never defaults", async () => {
+    const { getFileClaimInstructionDataDecoder, productPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = { ...(await reserve()), now: 1_800_000_000n };
+    r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1 } as never }];
+    const req = { kind: "file_claim", agencyKey: KEY, agencySeq: SEQ, leg: 1, amount: 5n, noticeRefHash: "09".repeat(32), debtCalcHash: "0d".repeat(32), accruedUntilTs: 1_799_000_000 } as const;
+    const [ix] = await run(async () => {
+      await guarantee(0);
+      return composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}) });
+    });
+    const d = getFileClaimInstructionDataDecoder().decode(ix!.data!);
+    expect(Buffer.from(d.debtCalcHash).toString("hex")).toBe("0d".repeat(32));
+    expect(d.accruedUntilTs).toBe(1_799_000_000);
+    for (const accruedUntilTs of [0, 1_800_000_001, 1.5]) {
+      await run(async () => {
+        await guarantee(0);
+        await expect(composeInstructions({ ...req, accruedUntilTs }, WALLET, { reserve: r, env: serverEnv({}) })).rejects.toThrow(/accrued-until/);
+      });
+    }
   });
 });

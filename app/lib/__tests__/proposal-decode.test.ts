@@ -391,7 +391,7 @@ describe("A3 proposal decoding: claims and the capital queue (ADR 0021, ADR 0030
 
 describe("products (ADR 0035)", () => {
   it("create_product shows the product and its timings; activate_product is flagged", () => {
-    const args = { productId: 1, version: 2, kind: 1, legs: [0, 1, 2, 3].map(() => ({ meaning: 0, categoryMask: 0 })), categoryRules: new Uint8Array(32), adjustEnabled: 0, adjustIntervalSecs: 0n, adjustWindowSecs: 0n, adjustDelaySecs: 0n, adjustProposalLifetimeSecs: 0n, claimsTailSecs: 86_400n, paymentTermSecs: 0n, guarantorNoticeSecs: 0n, termsHash: new Uint8Array(32), endReasonRules: new Uint8Array(8) };
+    const args = { productId: 1, version: 2, kind: 1, legs: [0, 1, 2, 3].map(() => ({ meaning: 0, categoryMask: 0 })), categoryRules: new Uint8Array(32), adjustEnabled: 0, adjustIntervalSecs: 0n, adjustWindowSecs: 0n, adjustDelaySecs: 0n, adjustProposalLifetimeSecs: 0n, claimsTailSecs: 86_400n, paymentTermSecs: 0n, guarantorNoticeSecs: 0n, termsHash: new Uint8Array(32), endReasonRules: new Uint8Array(8), refSchema: 1 };
     const c = decodeInstruction(raw(getCreateProductInstruction({ ...common, admin, payer: admin, product: ANY, previous: ANY, args }, o)), ctx());
     expect(detail(c, "product")?.value).toBe("1 v2 (created as DRAFT)");
     expect(warns(c)).toEqual([]);

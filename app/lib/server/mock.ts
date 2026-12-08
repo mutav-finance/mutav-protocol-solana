@@ -265,7 +265,7 @@ async function build() {
       { meaning: 0, categoryMask: 0, reserved: zeros(3) },
     ],
     categoryRules, adjustEnabled: 1, adjustIntervalSecs: 365n * DAY, adjustWindowSecs: 30n * DAY, adjustDelaySecs: 2n * DAY, adjustProposalLifetimeSecs: 30n * DAY,
-    claimsTailSecs: 365n * DAY, paymentTermSecs: 0n, guarantorNoticeSecs: 120n * DAY, termsHash: zeros(32), endReasonRules, reserved: zeros(32),
+    claimsTailSecs: 365n * DAY, paymentTermSecs: 0n, guarantorNoticeSecs: 120n * DAY, termsHash: zeros(32), endReasonRules, refSchema: 1, reserved: zeros(32),
   } as unknown as Product;
 
   const brsBalance = deposited + seedFill + feesNet + incomeNet - claimsPaid;

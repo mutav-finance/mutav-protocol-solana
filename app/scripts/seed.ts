@@ -206,7 +206,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   // lease-sp-001 is seq 0 of its agency's book (ADR 0036).
   const guarantee = { agencyKey: bytesToHex(await agencyKey(fromHex(agencyId("Imobiliária Paulista")))), agencySeq: 0 };
   const notice = await REF.notice("notice-sp-001-2026-09");
-  await go("operator", { kind: "file_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "file_claim R$2,500 (default leg)");
+  await go("operator", { kind: "file_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice, debtCalcHash: await REF.debtCalc("calc-sp-001-2026-09", 2_500n * BRL), accruedUntilTs: Math.floor(Date.now() / 1000) - 86_400 }, "file_claim R$2,500 (default leg)");
   await go("operator", { kind: "pay_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "pay_claim R$2,500");
   await go("operator", { kind: "settle_payout", ...guarantee, noticeRefHash: notice, pixE2eHash: await REF.pixE2e("E1234567820261006120000demo0001") }, "settle_payout (PIX E2E hash)");
 

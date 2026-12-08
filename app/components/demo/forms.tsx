@@ -13,7 +13,7 @@ import { Mono } from "@/components/Mono";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { previewRegisterGuarantee, REFUSAL_TEXT } from "@/lib/gate";
-import { fmtBrs, fmtPct, fmtTime, parseBrs, parseHundredths } from "@/lib/format";
+import { fmtBrs, fmtPct, fmtTime, parseBrs, parseDay, parseHundredths } from "@/lib/format";
 import { agencyIdFor, agencyNames, knownLeases, refsSaltFor } from "@/lib/client/operator-refs";
 import { refusalReason } from "@/lib/tx-error";
 import { nextRef, REF } from "@/lib/refs";
@@ -279,6 +279,62 @@ export function LiabilityEndForm({ p = "" }: { p?: string }) {
   );
 }
 
+/** `amend_refs` reasons (ADR 0036 decision 15c). */
+const AMEND_REASONS = {
+  "1": { label: "Addendum", note: "A signed addendum that keeps the cover." },
+  "2": { label: "Correction", note: "A corrected document replaces the one in force." },
+  "3": { label: "Beneficiary change", note: "A new beneficiary mandate (after a sale, say). The program still pays only the payments account; the governance watch alerts on an unusual rate of these per agency." },
+  "4": { label: "Other", note: "Any other change to the documents in force." },
+} as const;
+type AmendReason = keyof typeof AMEND_REASONS;
+
+/**
+ * `amend_refs`: replace a guarantee's `refs_root` (ADR 0036 decision 15c).
+ * The platform builds the new root from the documents in force (leaf format
+ * v1); the form sends the root it shows as the expected one, so a change
+ * made meanwhile is refused instead of overwritten.
+ */
+export function AmendRefsForm({ p = "" }: { p?: string }) {
+  const { ledger } = useLive();
+  const [g, setG] = useState("");
+  const [reason, setReason] = useState<AmendReason>("1");
+  const [root, setRoot] = useState("");
+  const picked = ledger.guarantees.find((x) => x.address === g);
+  const newRoot = root.trim().toLowerCase();
+  const valid = /^[0-9a-f]{64}$/.test(newRoot);
+  const current = picked ? bytesToHex(Uint8Array.from(picked.data.refsRoot)) : null;
+  return (
+    <div>
+      <Grid>
+        <GuaranteeSelect id={`${p}amend-g`} value={g} onChange={setG} />
+        <Field id={`${p}amend-reason`} label="Reason">
+          <Select value={reason} onValueChange={(v) => setReason(v as AmendReason)}>
+            <SelectTrigger id={`${p}amend-reason`} className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(Object.keys(AMEND_REASONS) as AmendReason[]).map((k) => (
+                <SelectItem key={k} value={k}>{AMEND_REASONS[k].label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <TextField id={`${p}amend-root`} label="New refs_root (hex)" value={root} onChange={setRoot} hint="32 bytes from the platform: the root of the documents in force" />
+      </Grid>
+      {current && <Note>Current refs_root: <Mono>{current}</Mono></Note>}
+      <Note>{AMEND_REASONS[reason].note} Moves no money and changes no cover.</Note>
+      {root && !valid && <Note tone="warn">The new root must be 64 hex characters.</Note>}
+      <RoleWarning need="operator" />
+      <Action
+        label="Amend documents"
+        ix="amend_refs"
+        request={picked && current && valid ? { kind: "amend_refs", agencyKey: picked.agencyKey, agencySeq: picked.data.agencySeq, expectedRefsRoot: current, newRefsRoot: newRoot, reason: Number(reason) as 1 | 2 | 3 | 4 } : null}
+        variant="outline"
+      />
+    </div>
+  );
+}
+
 export function CloseGuaranteeForm({ p = "" }: { p?: string }) {
   const { ledger, reserve } = useLive();
   const [g, setG] = useState("");
@@ -415,8 +471,12 @@ export function FileClaimForm({ p = "" }: { p?: string }) {
       cancelled = true;
     };
   }, [notice, noticeTyped, held, filed, ledger.filings.length]);
+  const [debtCalc, setDebtCalc] = useState("");
+  const [accrued, setAccrued] = useState("");
+  const accruedUntilTs = parseDay(accrued);
   const value = parseBrs(amount);
   const sent = notice.trim();
+  const calc = debtCalc.trim();
   return (
     <div>
       <Grid>
@@ -446,7 +506,10 @@ export function FileClaimForm({ p = "" }: { p?: string }) {
           }}
           hint="one filing and one payment per notice"
         />
+        <TextField id={`${p}fc-calc`} label="Debt calculation reference" value={debtCalc} onChange={setDebtCalc} hint="the liquidated-amount calculation; committed with the amount" />
+        <TextField id={`${p}fc-accrued`} label="Accrued until (YYYY-MM-DD)" value={accrued} onChange={setAccrued} hint="last day the debt accrued to; not in the future" />
       </Grid>
+      {accrued && accruedUntilTs === null && <Note tone="warn">Accrued until must be a date (YYYY-MM-DD).</Note>}
       <Note>Filing books a provision: it lowers the share price at once, before any money moves. Not gated by required coverage.</Note>
       <RoleWarning need="operator" />
       <div style={{ marginTop: 8 }}>
@@ -458,7 +521,17 @@ export function FileClaimForm({ p = "" }: { p?: string }) {
           onConfirmed={() => setHeld(sent)}
           request={async () => {
             const row = ledger.guarantees.find((x) => x.address === g);
-            return row && value && sent ? { kind: "file_claim", agencyKey: row.agencyKey, agencySeq: row.data.agencySeq, leg: Number(leg) as 1 | 2, amount: value, noticeRefHash: await REF.notice(sent) } : null;
+            if (!row || !value || !sent || !calc || accruedUntilTs === null) return null;
+            return {
+              kind: "file_claim",
+              agencyKey: row.agencyKey,
+              agencySeq: row.data.agencySeq,
+              leg: Number(leg) as 1 | 2,
+              amount: value,
+              noticeRefHash: await REF.notice(sent),
+              debtCalcHash: await REF.debtCalc(calc, value),
+              accruedUntilTs,
+            };
           }}
           next={
             <Button

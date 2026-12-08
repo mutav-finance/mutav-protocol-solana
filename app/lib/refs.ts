@@ -23,6 +23,8 @@ export const REF = {
   /** Salted with `salt` (hex, held by the operator), so the hash cannot be recomputed from the lease alone. */
   refsHash: (lease: string, salt: string) => refHex(`mutav:refs:${salt}:${lease}`),
   notice: (notice: string) => refHex(`mutav:notice:${notice}`),
+  /** The debt calculation behind a claim, bound to the liquidated amount (base units). */
+  debtCalc: (calc: string, amount: bigint) => refHex(`mutav:debt-calc:${calc}:${amount}`),
   invoice: (invoice: string) => refHex(`mutav:invoice:${invoice}`),
   /** An issuer income statement (ADR 0017). */
   income: (statement: string) => refHex(`mutav:income:${statement}`),

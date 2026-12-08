@@ -10,7 +10,7 @@
 import { CLAIM_WINDOW_DAYS, claimWindowPaid, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
 import { isUnpaid, type ClaimRow } from "./view";
 
-export type OperatorInstruction = "open_agency_book" | "register_guarantee" | "adjust_cover" | "cancel_cover_adjustment" | "record_liability_end" | "close_guarantee" | "contribute_fees" | "sweep_income" | "file_claim" | "pay_claim" | "settle_payout" | "record_late_settlement";
+export type OperatorInstruction = "open_agency_book" | "register_guarantee" | "adjust_cover" | "cancel_cover_adjustment" | "record_liability_end" | "amend_refs" | "close_guarantee" | "contribute_fees" | "sweep_income" | "file_claim" | "pay_claim" | "settle_payout" | "record_late_settlement";
 
 export type Duty = {
   ix: OperatorInstruction;
@@ -52,6 +52,12 @@ export const DUTIES: Duty[] = [
     today: "Record why and when a lease's liability ends: keys returned at a date, or MUTAV's notice as guarantor. The claims tail starts then.",
     later: "Triggered by the MUTAV platform when the agency reports the end.",
     bound: "Guarantee active, ending or ended; a reason the product defines; the end only moves earlier. Never paused, never gated: it only narrows liability.",
+  },
+  {
+    ix: "amend_refs",
+    today: "Replace a guarantee's document commitment when its documents change without a cover change: an addendum, a corrected document, a new beneficiary mandate.",
+    later: "Triggered by the MUTAV platform when an amended document is signed (ADR 0036 decision 15c).",
+    bound: "Guarantee not closed, no cover adjustment pending; the root must be the one the operator read (a stale root is refused); reason 1–4. Moves no money and changes no cover. Never paused. A beneficiary change raises a governance watch alert at an unusual rate per agency.",
   },
   {
     ix: "close_guarantee",

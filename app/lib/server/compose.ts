@@ -56,6 +56,7 @@ import {
   getProposeDestinationInstruction,
   getProposeOperatorInstruction,
   getProposeRoleInstruction,
+  getAmendRefsInstruction,
   getRecordLiabilityEndInstruction,
   getRetireProductInstruction,
   getSetProtocolConfigInstruction,
@@ -103,7 +104,7 @@ import { allowlistedFillCount } from "../queue";
 import { capsError, generalConfigError, rolesError } from "../admin";
 import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
-import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
+import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
 import type { TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS } from "../tx-kinds";
 import type { Ledger, ReserveView } from "../view";
@@ -355,6 +356,32 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         ),
       ];
     }
+    case "amend_refs": {
+      // ADR 0036 decision 15c: never on a closed guarantee, never while a
+      // cover adjustment is pending (its finalize would overwrite the root).
+      const g = await guaranteeAndProduct(req);
+      if (g.data.status === GUARANTEE_CLOSED) throw new ComposeError("a closed guarantee's documents cannot change");
+      if (g.data.flags & G_FLAG_PENDING_ADJ) throw new ComposeError("a cover adjustment is pending: cancel or finalize it first");
+      if (![1, 2, 3, 4].includes(req.reason)) throw new ComposeError("reason must be 1 addendum, 2 correction, 3 beneficiary change or 4 other");
+      const expectedRefsRoot = bytes32(req.expectedRefsRoot, "expectedRefsRoot");
+      if (!expectedRefsRoot.every((b, i) => b === g.data.refsRoot[i])) throw new ComposeError("the guarantee's documents changed since you read them");
+      return [
+        getAmendRefsInstruction(
+          {
+            ...reserveAcc,
+            operator: signer,
+            book: g.book,
+            guarantee: g.guarantee,
+            agencyKey: g.agencyKey,
+            agencySeq: g.agencySeq,
+            expectedRefsRoot,
+            newRefsRoot: bytes32(req.newRefsRoot, "newRefsRoot"),
+            reason: req.reason,
+          },
+          o,
+        ),
+      ];
+    }
     case "close_guarantee": {
       const g = await guaranteeAndProduct(req);
       const reason = req.reason ?? CLOSE_RELEASED;
@@ -429,6 +456,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const noticeRefHash = bytes32(req.noticeRefHash, "noticeRefHash");
       const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
       const now = Number(r.now);
+      if (!Number.isInteger(req.accruedUntilTs) || req.accruedUntilTs <= 0 || req.accruedUntilTs > now) {
+        throw new ComposeError("accrued-until must be a past date (now or earlier)");
+      }
       return [
         getFileClaimInstruction(
           {
@@ -445,10 +475,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             category: req.category ?? CAT_UNPAID_OBLIGATION,
             amount: req.amount,
             noticeRefHash,
-            accruedUntilTs: req.accruedUntilTs ?? now,
+            accruedUntilTs: req.accruedUntilTs,
             requestCompleteTs: now,
-            // The debt calculation commits to the notice unless the operator sends its own hash.
-            debtCalcHash: req.debtCalcHash ? bytes32(req.debtCalcHash, "debtCalcHash") : noticeRefHash,
+            debtCalcHash: bytes32(req.debtCalcHash, "debtCalcHash"),
           },
           o,
         ),
@@ -750,6 +779,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
               guarantorNoticeSecs: req.guarantorNoticeSecs ?? p.guarantorNoticeSecs,
               termsHash: req.termsHash ? bytes32(req.termsHash, "termsHash") : p.termsHash,
               endReasonRules: p.endReasonRules,
+              // A new version keeps the leaf format; a new format is its own decision (ADR 0036 15b).
+              refSchema: p.refSchema,
             },
           },
           o,

@@ -44,8 +44,19 @@ export type OperatorTx =
   | { kind: "contribute_fees"; invoiceRefHash: string; amount: bigint }
   /** ADR 0017: sweep one issuer income statement from the income inbox into the reserve. `period` is YYYYMM. */
   | { kind: "sweep_income"; incomeRefHash: string; period: number; amount: bigint }
-  /** `category` 1 unpaid obligation (default), 2 charges, 3 damage … (ADR 0035); `debtCalcHash` defaults to the notice. */
-  | ({ kind: "file_claim"; leg: 1 | 2; category?: number; amount: bigint; noticeRefHash: string; accruedUntilTs?: number; debtCalcHash?: string } & GuaranteeKey)
+  /**
+   * `category` 1 unpaid obligation (default), 2 charges, 3 damage … (ADR 0035).
+   * `debtCalcHash`: the commitment to the liquidated amount (the debt
+   * calculation); `accruedUntilTs`: the last day the debt accrued to (unix
+   * seconds, not in the future). Both required: the program records them as given.
+   */
+  | ({ kind: "file_claim"; leg: 1 | 2; category?: number; amount: bigint; noticeRefHash: string; accruedUntilTs: number; debtCalcHash: string } & GuaranteeKey)
+  /**
+   * ADR 0036 decision 15c: replace the guarantee's `refs_root` (no cover or
+   * money effect). `expectedRefsRoot` is the root the operator saw; a stale
+   * one is refused. `reason` 1 addendum, 2 correction, 3 beneficiary change, 4 other.
+   */
+  | ({ kind: "amend_refs"; expectedRefsRoot: string; newRefsRoot: string; reason: 1 | 2 | 3 | 4 } & GuaranteeKey)
   /** Pays exactly the filing's provision: `amount` is sent as `expected_amount` (ADR 0021). */
   | ({ kind: "pay_claim"; leg?: 1 | 2; amount: bigint; noticeRefHash: string } & GuaranteeKey)
   | ({ kind: "settle_payout"; noticeRefHash: string; pixE2eHash: string } & GuaranteeKey);
@@ -203,6 +214,7 @@ export const ADMIN_KINDS: ReadonlySet<TxKind> = new Set([
 export const OPERATOR_KINDS: ReadonlySet<TxKind> = new Set([
   "register_guarantee",
   "record_liability_end",
+  "amend_refs",
   "close_guarantee",
   "contribute_fees",
   "sweep_income",
@@ -237,6 +249,7 @@ export const IX_LABEL: Record<string, string> = {
   settle_payout: "Settle payout",
   close_guarantee: "Close guarantee",
   record_liability_end: "Record liability end",
+  amend_refs: "Amend documents",
   pause: "Pause",
   unpause: "Unpause",
   revoke_operator: "Revoke operator",
