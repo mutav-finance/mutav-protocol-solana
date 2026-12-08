@@ -472,3 +472,48 @@ export async function checkOutflows(
   }
   return { findings, scanned, total };
 }
+
+/** ADR 0036 decision 15c: beneficiary changes per agency, before an alert. */
+export const DEFAULT_BENEFICIARY_CHANGES = { alertCount: 3, windowSecs: 7 * 86_400 };
+
+/** `amend_refs` reason 3 (ADR 0036 decision 15c). */
+export const AMEND_BENEFICIARY_CHANGE = 3;
+
+/** One `RefsAmended` event with the block time of its transaction. */
+export type RefsAmendedSeen = { agencyKey: Uint8Array; agencySeq: number; reason: number; blockTime: number | null; signature: string };
+
+/**
+ * Beneficiary changes (`RefsAmended` with reason 3) per agency in the last
+ * `windowSecs`: more than `alertCount` for one agency is CRITICAL. A new
+ * mandate moves no money on chain (the program pays only the payments
+ * account), so there is no delay or veto (D14); the rate is the signal of a
+ * compromised operator or platform redirecting off-chain payouts. A missing
+ * block time counts as inside the window.
+ *
+ * TODO(indexer): the watch reads no event history yet (its source sees
+ * balances, not inner instructions). Feed this from the platform event
+ * indexer (`decodeMutavEvents` over the program's transactions), checked
+ * against `VaultState.event_seq`, and add it to `watch.ts` then.
+ */
+export function checkBeneficiaryChanges(
+  events: readonly RefsAmendedSeen[],
+  nowSecs: number,
+  cfg: { alertCount: number; windowSecs: number } = DEFAULT_BENEFICIARY_CHANGES,
+): Finding[] {
+  const since = nowSecs - cfg.windowSecs;
+  const byAgency = new Map<string, Set<string>>();
+  for (const ev of events) {
+    if (ev.reason !== AMEND_BENEFICIARY_CHANGE || (ev.blockTime !== null && ev.blockTime < since)) continue;
+    const k = Buffer.from(ev.agencyKey).toString('hex');
+    if (!byAgency.has(k)) byAgency.set(k, new Set());
+    byAgency.get(k)!.add(`${ev.signature}:${ev.agencySeq}`);
+  }
+  const days = (cfg.windowSecs / 86_400).toFixed(1);
+  return [...byAgency]
+    .filter(([, seen]) => seen.size > cfg.alertCount)
+    .map(([k, seen]) => ({
+      severity: 'CRITICAL' as const,
+      check: 'beneficiary changes',
+      message: `agency ${k}: ${seen.size} beneficiary changes (amend_refs reason 3) in the last ${days} d, above ${cfg.alertCount}: check each new mandate with the agency before any payout; if unexplained, treat as an operator compromise (revoke_operator)`,
+    }));
+}

@@ -28,6 +28,7 @@ import { BPF_LOADER_UPGRADEABLE_ID, executableHash } from '../devnet/lib/hash';
 import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
+  checkBeneficiaryChanges,
   checkMultisig,
   checkNonces,
   checkOutflows,
@@ -683,5 +684,37 @@ describe('checkOutflows', () => {
     const f = chain([['s1', NOW, tx(1n, 0n)]]);
     f.txs = {};
     await expect(checkOutflows(source(f), e.reserve, NOW)).rejects.toThrow('not found');
+  });
+});
+
+describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
+  const key = (n: number) => new Uint8Array(16).fill(n);
+  const ev = (agency: number, i: number, reason = 3, blockTime: number | null = 1_000_000) => ({
+    agencyKey: key(agency),
+    agencySeq: i,
+    reason,
+    blockTime,
+    signature: `sig${agency}-${i}`,
+  });
+  const cfg = { alertCount: 3, windowSecs: 86_400 };
+  const now = 1_000_000;
+
+  test('more than alertCount beneficiary changes for one agency in the window is CRITICAL', () => {
+    const four = [0, 1, 2, 3].map((i) => ev(1, i));
+    const f = checkBeneficiaryChanges(four, now, cfg);
+    expect(f.map((x) => x.severity)).toEqual(['CRITICAL']);
+    expect(f[0]!.message).toContain(Buffer.from(key(1)).toString('hex'));
+  });
+
+  test('at the threshold, other reasons, other agencies and old events stay quiet', () => {
+    const events = [
+      ...[0, 1, 2].map((i) => ev(1, i)),
+      ...[0, 1, 2, 3].map((i) => ev(2, i, 1)),
+      ...[0, 1].map((i) => ev(3, i)),
+      ...[0, 1, 2, 3].map((i) => ev(4, i, 3, now - cfg.windowSecs - 1)),
+    ];
+    expect(checkBeneficiaryChanges(events, now, cfg)).toEqual([]);
+    // A missing block time counts inside the window.
+    expect(checkBeneficiaryChanges([...events, ev(1, 9, 3, null)], now, cfg)).toHaveLength(1);
   });
 });

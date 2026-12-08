@@ -163,6 +163,8 @@ export function productV1(): CreateProductArgs {
     guarantorNoticeSecs: 120n * DAY,
     termsHash: new Uint8Array(32),
     endReasonRules,
+    // ADR 0036 decision 15b: leaf format v1.
+    refSchema: 1,
   };
 }
 

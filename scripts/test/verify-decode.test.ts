@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { AccountRole, createNoopSigner, getAddressEncoder, type Instruction } from '@solana/kit';
 import {
+  getAmendRefsInstruction,
   getCreateProductInstruction,
   getInitReserveInstruction,
   getProposeAdminInstruction,
@@ -124,6 +125,27 @@ describe('MUTAV (Codama client)', () => {
       expect(d.risks[0]!.level).toBe(level as never);
       expect(d.fatal).toBeUndefined();
     }
+  });
+
+  test('amend_refs (an operator instruction) decodes its args and is flagged: the admin vault never signs it', () => {
+    const ix = getAmendRefsInstruction({
+      operator: createNoopSigner(VAULT),
+      reserveConfig: A,
+      state: B,
+      book: C,
+      guarantee: testAddress(11),
+      eventAuthority: testAddress(12),
+      program: MUTAV_PROGRAM_ADDRESS,
+      agencyKey: new Uint8Array(16).fill(7),
+      agencySeq: 3,
+      expectedRefsRoot: new Uint8Array(32).fill(1),
+      newRefsRoot: new Uint8Array(32).fill(2),
+      reason: 3,
+    });
+    const d = roundTrip(ix);
+    expect(d.name).toBe('amend_refs');
+    expect(d.args).toMatchObject({ agencySeq: 3, reason: 3 });
+    expect(d.risks[0]!.note).toContain('not an admin instruction');
   });
 
   test('propose_admin is critical; a deployed program id decodes when named', () => {
