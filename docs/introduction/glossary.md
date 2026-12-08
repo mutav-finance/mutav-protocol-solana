@@ -8,7 +8,7 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 |---|---|
 | Agency (*imobiliária*) | The real-estate agency that runs the lease, offers MUTAV's guarantee, collects the guarantee fee with the rent, pays MUTAV one bill a month and sends payment requests. Agencies never sign on-chain. |
 | *Caução* | A cash deposit given as a lease guarantee. Capped at three months' rent. |
-| Claims tail | A period after the lease ends, or after an exoneration takes effect, during which claims may still be filed. Planned with the fuller fiança lifecycle; its length is open (spec §12, Q35). |
+| Claims tail | A period after the lease ends, or after an exoneration takes effect, during which claims may still be filed. A product field (`claims_tail_secs`, 365 days for the rental product), counted from the recorded liability end. |
 | *Exoneração* (exoneration) | The fiador's exit from a guarantee once a lease runs for an indefinite term, after a statutory notice. Planned with the fuller fiança lifecycle. |
 | Fiador | The guarantor in a fiança. MUTAV is an institutional fiador. |
 | Fiança | A personal guarantee of a lease under Brazilian law (Lei 8.245/91, art. 37 II; Código Civil arts. 818 ff.). A *fiança onerosa* is a paid fiança. |
@@ -31,8 +31,8 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 | Claim payment | `pay_claim`: BRS sent from the reserve to MUTAV's payments account. It pays exactly the filed provision (`expected_amount` must equal it). Within `max_claim_per_call` and the sliding claim window. Never refused by the coverage gate or a pause. |
 | Claim withdrawal | Planned upgrade. The operator releases a filed claim's whole provision with `amend_claim` to 0. The claim becomes `WITHDRAWN`. |
 | Re-file (`refile_claim`) | Planned upgrade. The operator files a `WITHDRAWN` claim again on the same notice. It starts from scratch: provision, filing time and any approval are reset. |
-| Close (`close_guarantee`) | The operator ends a guarantee with a reason: `VOID` (2: still active, nothing paid on either leg, no open claim) or `RELEASED` (1: no open claim). Releases the remaining cover. The account stays readable. |
-| Cover | The R$ ceiling a guarantee can pay, split into two legs. Covers never change after registration. |
+| Close (`close_guarantee`) | The operator ends a guarantee with a reason: `VOID` (2: still active, nothing paid on any leg, no open claim) or `RELEASED` (1: exhausted, or its liability ended and the claims tail ran; no open claim). Releases the remaining cover. The account stays readable until it is reclaimed. |
+| Cover | The R$ ceiling a guarantee can pay, split into up to four legs the product defines (two for the rental product). A cover rises only by a finalized yearly adjustment (ADR 0032). |
 | Default leg / exit leg | The two sub-limits of one guarantee's cover: rent and charges in arrears (default, leg id 1), and the tenant's debts at the end of the lease (exit, leg id 2). |
 | Guarantee | One lease's fiança, recorded as a `Guarantee` account by `register_guarantee`. Holds the agency ID, cover per leg, amounts paid and open provisions per leg, and status. Rent stays off-chain. |
 | Guarantee fee | What the tenant pays each month for the fiança, with the rent. Booked on-chain per agency bill with `contribute_fees`. Net of MUTAV's take, it enters the reserve and raises NAV. Never mints shares. |
@@ -91,11 +91,11 @@ The roles, their powers and what each must never do are defined once, without ch
 
 | Role | On Solana / in mutav-app | Power |
 |---|---|---|
-| **Protocol admin** (the reserve admin) | Squads v4 multisig vault = `VaultConfig.admin`, short time lock ([spec §2](../spec.md#2-roles-and-keys)) | Reserve health through ceilings. See [baseline](../security/baseline.md#protocol-admin-the-reserve-admin) |
+| **Protocol admin** (the reserve admin) | Squads v4 multisig vault = `ProtocolConfig.admin` (one for every reserve), short time lock ([spec §2](../spec.md#2-roles-and-keys)) | Reserve health through ceilings. See [baseline](../security/baseline.md#protocol-admin-the-reserve-admin) |
 | **Upgrade authority** | A second Squads v4 multisig vault, same members, long time lock ([ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md)) | Program upgrades and `initialize` only |
-| **Operator** | `VaultConfig.operator`; held in KMS by mutav-app, used from Convex actions (devnet: a key file used by hand; may be a separate company) | Contracts, agencies and the guarantee and claim cycle, within the admin's caps |
-| **Pauser** | `VaultConfig.pauser` | `pause` and `revoke_operator`, with no time lock |
-| **Guardians** | `VaultConfig.guardians`, up to three (devnet: 1) | `pause` only |
+| **Operator** | `ReserveConfig.operator` (one per reserve); held in KMS by mutav-app, used from Convex actions (devnet: a key file used by hand; may be a separate company) | Contracts, agencies and the guarantee and claim cycle, within the admin's caps |
+| **Pauser** | `ProtocolConfig.pauser` | `pause` and `revoke_operator`, with no time lock |
+| **Guardians** | `ProtocolConfig.guardians`, up to three (devnet: 1) | `pause`, and veto a pending cover adjustment, protocol-admin handover or destination |
 | **Identity** | Auth0 login for mutav-app's `apps/agency` and `apps/admin` (dev tenant today; a separate prod tenant before launch, [mutav-app#119](https://github.com/mutav-finance/mutav-app/issues/119)) | Proves who you are. Grants nothing on its own |
 | **MUTAV staff** | A `mutavStaff` row with role `admin`, `compliance`, `support` or `treasury` in mutav-app's Convex backend (`convex/mutavStaff/domain.ts`, guards in `convex/lib/auth.ts`). The ladder is `support` < `compliance` < `admin`; `treasury` sits outside it | Off-chain back-office actions. No on-chain authority |
 | **Admin app** | mutav-app's `apps/admin`, at admin.mutav.finance | The UI staff use. No on-chain authority |
@@ -125,6 +125,27 @@ Writing rules, for people and agents:
 | Time lock | The delay between approval and execution of a multisig proposal. ADR 0020 targets 5 minutes (admin) and 1 hour (upgrade) on devnet; the current test deploy runs 60 s and 120 s (#99 raises them). Real pilot (L1): 24 hours and 7 days. See `docs/security/baseline.md`. |
 | Two-step handover | A new operator, pauser or admin key must accept its role before it takes effect, so a typo can't appoint a dead address. Operator and pauser use `propose_role` / `accept_role`; the admin uses `propose_admin` / `accept_admin`; the admin clears any pending handover with `cancel_pending`. Pending handovers expire after 72 hours, and revoking the operator clears the pending operator key (not the pending pauser key). |
 | Two multisigs | The admin multisig (short time lock) and the upgrade multisig (long time lock), with the same members. |
+
+## Registry, products and events
+
+Terms of the layout pass (ADRs 0033–0036, Proposed). See [spec §3](../spec.md#3-accounts) and [§4](../spec.md#4-invariants-and-formulas).
+
+| Term | Meaning |
+|---|---|
+| Reserve index | The number in a reserve's address, `["segment", index]`. Taken from `ProtocolConfig.reserve_count` by `init_reserve`, so indexes are dense, never reused and say nothing about the reserve (no country, product or agency). Reserve 0 is the pilot. |
+| Sandbox | A new reserve's first state (`RESERVE_SANDBOX`): capital and claims run under its caps, but it takes no new cover until the protocol admin's `promote_reserve`. |
+| Product / product version | A guarantee type on-chain (`Product`, `["product", id, version]`): its legs, the claim categories each leg may pay, the adjustment timings, the claims tail, the guarantor notice period and the end reasons. A version is immutable once created; a change is a new version, and a guarantee keeps the version it was registered under. The rental guarantee is product 1, version 1. |
+| `ref_schema` | The format of a product's lease-document commitment (`refs_root`), on the product. Schema 1 is the document leaf and tree below. |
+| Document leaf | One lease document as a leaf of `refs_root`: `sha256("mutav:ref:v1" ‖ doc_type ‖ revision ‖ salt ‖ sha256(document))`. The salt stays with the operator, so a leaf proves a document to whoever holds it and reveals nothing to anyone else. `amend_refs` replaces the root without a cover change. |
+| Contract-signature attestation | The data format `mutav.contract-signature.v1` (129 bytes) that ties a signed contract to a guarantee: the document leaf, the guarantee's address parts, the signer roles (never names or tax ids), the signature method and a salted commitment to the e-signature evidence. The client encodes it; no attestation is issued yet. |
+| Agency book | `AgencyBook`, one per agency per reserve: the agency's guarantee count, remaining cover, provisions, claims filed and claims paid, kept equal to the reserve's totals by the five instructions that write it. Lets an agency prove its list of guarantees complete without trusting the operator. Verification only: it limits nothing. |
+| `agency_key` | 16 bytes that name an agency on-chain: `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]`, computed off-chain from the platform's random agency id. Never a CNPJ or a name. |
+| `agency_seq` | A guarantee's number within its agency's book: 0, 1, 2, … from `next_agency_seq`. A guarantee's address is `["guarantee", reserve, agency_key, agency_seq]`; a number is never reused, so the addresses `0..next_agency_seq` are every guarantee the agency ever had. |
+| `event_seq` / `event_hash` | Every event of a reserve carries the next `event_seq` (gap-free, in emission order), and `VaultState.event_hash` folds each event's bytes into a running hash. A reader that replays the events and reaches the same hash has seen all of them. Protocol-level events carry `config_seq` instead. |
+| Destination delay | A change of the payments account, the treasury account or the rent collector is proposed by the protocol admin and takes effect only after 48 hours (`activate_pending_destination`, permissionless). The pauser or a guardian can veto it meanwhile. |
+| Destination expiry | A pending destination that is not activated within 72 hours after it became ready expires: it can no longer be activated, and a new proposal may replace it. |
+| Rent collector | `ProtocolConfig.rent_collector`, the MUTAV address that receives the rent of reclaimed records. Changed only through the destination delay. Unset means reclaim refuses. |
+| Reclaim | Closing a closed guarantee or a finished claim filing after the reserve's close delay, so its rent returns to the rent collector (`close_guarantee_account`, `close_claim_filing`, `withdraw_excess_rent`). Permissionless; the caller earns nothing. The record stays in events and in `closed_history_root`. Off on every reserve until the event indexer and replay test exist. |
 
 ## Solana terms
 
