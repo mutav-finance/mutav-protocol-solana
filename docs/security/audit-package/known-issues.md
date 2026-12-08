@@ -214,8 +214,8 @@ No Critical finding is known. One High is only partly fixed: PD-F1, where exact 
 | BM-165 | CPI depth: Squads execute reaches height 4 of 5 | benchmarks | — | Open | [#165](https://github.com/mutav-finance/mutav-protocol-solana/issues/165); Draft [#184](https://github.com/mutav-finance/mutav-protocol-solana/pull/184) |
 | BM-166 | Scale audit at 100,000 active guarantees | benchmarks | — | Fixed | [#166](https://github.com/mutav-finance/mutav-protocol-solana/issues/166); Done as audit #4, [#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175) (draft) |
 | BM-177 | SDK: export role and queue ids | SDK issue | — | Open | [#177](https://github.com/mutav-finance/mutav-protocol-solana/issues/177); No PR |
-| LP-REQ | `DepositRequest` and `RedeemRequest` still use the 155 B pilot layout; the 187 B versions in `state::next` are not wired | layout-pass gap | — | Open | **Planned: layout pass step 2.11**, after 4.6 and before the localnet e2e |
-| LP-ROLES | Three role-distinctness checks dropped in step 2.1 when roles moved onto `ProtocolConfig` and `ReserveConfig` | layout-pass gap | — | Open | Awaiting the founder's decision; see the [threat model](threat-model.md) |
+| LP-REQ | `DepositRequest` and `RedeemRequest` still use the 155 B pilot layout; the 187 B versions in `state::next` are not wired | layout-pass gap | — | Open | **Planned: layout pass step 2.11a**, after 4.6 and before the localnet e2e |
+| LP-ROLES | Three role-distinctness checks dropped in step 2.1 when roles moved onto `ProtocolConfig` and `ReserveConfig` | layout-pass gap | — | Open | **Planned: layout pass step 2.11c** (decided 2026-12-08): pauser, admin and guardian changes read every `ReserveConfig` (exactly `reserve_count`, fail closed) and refuse any reserve's operator or pending operator. Bound: `reserve_count` ≤ the transaction account limit (64, more with a lookup table). See the [threat model](threat-model.md) |
 
 ## Sources
 

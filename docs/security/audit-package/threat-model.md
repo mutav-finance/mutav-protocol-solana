@@ -130,9 +130,9 @@ Even with the program live, these stay off-chain:
 
 ## Open questions on authority
 
-These are known and waiting on a founder decision; findings on them are welcome.
+These are known; the role-distinctness fix is decided (layout pass step 2.11c) and the others await a founder decision. Findings on them are welcome.
 
-- **Role distinctness after the layout pass.** Roles moved onto two accounts (pauser and protocol admin on `ProtocolConfig`, the operator on each `ReserveConfig`). Step 2.1 dropped three checks: guardians are not compared with any operator, and the pauser and the protocol admin are not compared with any reserve's operator ([`validate_role_key`, `instructions/admin/mod.rs:69`](https://github.com/mutav-finance/mutav-protocol-solana/blob/aec39e03a9da27187232868f5305fb56cb4938ca/programs/mutav/src/instructions/admin/mod.rs#L69)). The proposal is that `accept_operator` refuses protocol-admin, pauser and guardian keys, and protocol role changes refuse the passed reserve's operator.
+- **Role distinctness after the layout pass.** Roles moved onto two accounts (pauser and protocol admin on `ProtocolConfig`, the operator on each `ReserveConfig`). Step 2.1 dropped three checks: guardians are not compared with any operator, and the pauser and the protocol admin are not compared with any reserve's operator ([`validate_role_key`, `instructions/admin/mod.rs:69`](https://github.com/mutav-finance/mutav-protocol-solana/blob/aec39e03a9da27187232868f5305fb56cb4938ca/programs/mutav/src/instructions/admin/mod.rs#L69)). **Decided (2026-12-08), layout pass step 2.11c:** pauser and admin handovers (at propose and accept) and `set_guardians` take every `ReserveConfig` (exactly `reserve_count`, PDA and owner checked, fail closed) and refuse any reserve's operator or pending operator. Operator changes already refuse protocol-admin, pauser and guardian keys.
 - **`accept_admin` keeps a reserve's pending operator** (a design choice of step 2.1).
 - **No on-chain delay on loosening config** (#108; ADR 0034 decision 7 against ADR 0038 decision 7).
 - **Guardians cannot revoke the operator** (audit #2 NEW-R1-5).
