@@ -367,11 +367,12 @@ fn pda_vectors(rng: &mut Rng) -> Value {
     let reserve_index: u32 = 0;
     let config = pda(&[SEGMENT_SEED, &reserve_index.to_le_bytes()]);
     let c = config.as_ref();
-    let guarantee = pda(&[GUARANTEE_SEED, c, &id]);
     // The layout record's address inputs (ADR 0036), derived, so no vector
-    // after them moves.
+    // after them moves. `id` doubles as the agency id.
     let agency_key = mutav::hashing::agency_key(&id);
     let agency_seq: u32 = 7;
+    let guarantee = pda(&[GUARANTEE_SEED, c, &agency_key, &agency_seq.to_le_bytes()]);
+    let (product_id, product_version): (u16, u16) = (3, 2);
     json!({
         "programAddress": program.to_string(),
         "inputs": {
@@ -383,6 +384,8 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "noticeRefHash": hex(&notice),
             "agencyKey": hex(&agency_key),
             "agencySeq": agency_seq,
+            "productId": product_id,
+            "productVersion": product_version,
             "seq": s(seq),
             "incomeRefHash": hex(&INCOME_REF_HASH),
         },
@@ -399,6 +402,9 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "unsolicited": pda(&[UNSOLICITED_SEED, c]).to_string(),
             "eventAuthority": pda(&[b"__event_authority"]).to_string(),
             "guarantee": guarantee.to_string(),
+            "book": pda(&[BOOK_SEED, c, &agency_key]).to_string(),
+            "product": pda(&[PRODUCT_SEED, &product_id.to_le_bytes(), &product_version.to_le_bytes()]).to_string(),
+            "adjustment": pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]).to_string(),
             "feeReceipt": pda(&[FEE_SEED, c, &invoice]).to_string(),
             "claimFiling": pda(&[FILING_SEED, c, &agency_key, &agency_seq.to_le_bytes(), &notice]).to_string(),
             "depositRequest": pda(&[DEPOSIT_SEED, c, &seq.to_le_bytes()]).to_string(),
@@ -933,11 +939,27 @@ fn record_hash_vectors(rng: &mut Rng) -> Value {
             v
         })
         .collect();
+    // A chain of event folds from the zero hash, as `VaultState` starts
+    // (decision 14b); `data` is the event's self-CPI instruction data.
+    let mut prev = [0u8; 32];
+    let events: Vec<Value> = (1..=8u64)
+        .map(|event_seq| {
+            let len = (rng.next() % 300) as usize;
+            let data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            let next = hashing::fold_event(&prev, event_seq, &data);
+            let v = json!({
+                "prev": hex(&prev), "eventSeq": s(event_seq), "data": hex(&data), "next": hex(&next),
+            });
+            prev = next;
+            v
+        })
+        .collect();
     json!({
         "agencyDigest": agency_key,
         "stateHash": state_hash,
         "filingHash": filing_hash,
         "history": history,
+        "events": events,
     })
 }
 
