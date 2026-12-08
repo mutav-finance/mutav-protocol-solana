@@ -186,7 +186,8 @@ pub const PRODUCT: OffsetTable = &[
     ("guarantor_notice_secs", 177, 8),
     ("terms_hash", 185, 32),
     ("end_reason_rules", 217, 8),
-    ("_reserved", 225, 128),
+    ("ref_schema", 225, 1),
+    ("_reserved", 226, 127),
 ];
 
 /// Offsets within `LegRules`.
@@ -508,7 +509,7 @@ fn offsets_match_plan_section_2() {
         "payment_term_secs" => payment_term_secs,
         "guarantor_notice_secs" => guarantor_notice_secs,
         "terms_hash" => terms_hash, "end_reason_rules" => end_reason_rules,
-        "_reserved" => _reserved,
+        "ref_schema" => ref_schema, "_reserved" => _reserved,
     );
     assert_eq!(account(product), PRODUCT.to_vec());
     let leg_rules = spans!(LegRules;
@@ -687,8 +688,11 @@ fn padding_holds_every_planned_carve() {
     assert!(state_reserved - state_planned >= SINGLETON_FLOOR);
     assert_eq!(VAULT_STATE.last().unwrap(), &("_reserved_tail", 1160, 24));
 
-    // Product: immutable after creation; keeps the singleton floor.
-    assert!(padding_of(PRODUCT) >= SINGLETON_FLOOR);
+    // Product: immutable after creation (a new rule is a new product
+    // version, a new account), so its padding is never carved in place.
+    // `ref_schema` (ADR 0036 decision 15b, "from its reserved bytes") took
+    // one byte of the 128-byte singleton floor.
+    assert_eq!(padding_of(PRODUCT), SINGLETON_FLOOR - 1);
 
     // Closable per-record accounts.
     for (name, t, size) in [
@@ -720,7 +724,7 @@ fn padding_holds_every_planned_carve() {
     assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 185);
     assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 496);
     assert_eq!(zeroed::<VaultState>()._reserved.len(), 564);
-    assert_eq!(zeroed::<Product>()._reserved.len(), 128);
+    assert_eq!(zeroed::<Product>()._reserved.len(), 127);
     assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 194);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 19);
     assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 24);

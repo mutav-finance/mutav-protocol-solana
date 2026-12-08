@@ -40,6 +40,8 @@ pub struct CreateProductArgs {
     pub guarantor_notice_secs: i64,
     pub terms_hash: [u8; 32],
     pub end_reason_rules: [u8; 8],
+    /// ADR 0036 decision 15b: `REF_SCHEMA_V1`.
+    pub ref_schema: u8,
 }
 
 #[event_cpi]
@@ -213,6 +215,8 @@ pub fn validate_product_args(a: &CreateProductArgs) -> Result<()> {
             MutavError::InvalidParameter
         );
     }
+    // ADR 0036 decision 15b: a leaf format this program knows.
+    require!(a.ref_schema == REF_SCHEMA_V1, MutavError::InvalidParameter);
     Ok(())
 }
 
@@ -269,6 +273,7 @@ pub fn handle_create_product(ctx: Context<CreateProduct>, args: CreateProductArg
     product.guarantor_notice_secs = args.guarantor_notice_secs;
     product.terms_hash = args.terms_hash;
     product.end_reason_rules = args.end_reason_rules;
+    product.ref_schema = args.ref_schema;
 
     let product = product.key();
     emit_protocol_event!(

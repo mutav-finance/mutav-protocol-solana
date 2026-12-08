@@ -71,7 +71,8 @@ fn create_writes_a_draft_and_takes_the_next_id() {
     );
     assert_eq!(p.terms_hash, [0; 32]);
     assert_eq!(p.end_reason_rules, a.end_reason_rules);
-    assert_eq!(p._reserved, [0; 128]);
+    assert_eq!(p.ref_schema, REF_SCHEMA_V1);
+    assert_eq!(p._reserved, [0; 127]);
     assert_eq!(f.protocol().product_count, 1);
 
     let ev = events::<ProductCreated>(&meta);
@@ -312,6 +313,17 @@ fn rule8_end_reasons() {
         a.end_reason_rules = [0; 8];
         a.guarantor_notice_secs = 0;
     });
+}
+
+// --- ADR 0036 decision 15b: the leaf format -------------------------------
+
+#[test]
+fn ref_schema_must_be_a_known_leaf_format() {
+    refused(&[
+        |a| a.ref_schema = 0,
+        |a| a.ref_schema = REF_SCHEMA_V1 + 1,
+        |a| a.ref_schema = u8::MAX,
+    ]);
 }
 
 // --- activate and retire ----------------------------------------------------

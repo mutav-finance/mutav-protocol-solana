@@ -47,8 +47,11 @@ pub struct Product {
     pub terms_hash: [u8; 32],
     /// Indexed by end reason: `END_*` bits. Slot 0 is 0.
     pub end_reason_rules: [u8; 8],
+    /// The leaf format of `refs_root` (ADR 0036 decision 15b):
+    /// `REF_SCHEMA_V1`. Carved from `_reserved`.
+    pub ref_schema: u8,
     /// Zeroed. Never read or written by logic.
-    pub _reserved: [u8; 128],
+    pub _reserved: [u8; 127],
 }
 
 const _: () = assert!(8 + Product::INIT_SPACE == PRODUCT_SIZE);

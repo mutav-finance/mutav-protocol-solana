@@ -305,6 +305,18 @@ pub const END_BY_GUARANTOR_NOTICE: u8 = 1 << 1;
 pub const END_DEFINED: u8 = 1 << 7;
 pub const KNOWN_END_BITS: u8 = 0b1000_0011;
 
+/// `Product.ref_schema` (ADR 0036 decision 15b): the leaf format of the
+/// guarantees' `refs_root`. The program never reads leaves; it only refuses
+/// a schema it does not know. Version 1 is frozen before the first mainnet
+/// registration.
+pub const REF_SCHEMA_V1: u8 = 1;
+
+/// `amend_refs` reasons (ADR 0036 decision 15c).
+pub const AMEND_ADDENDUM: u8 = 1;
+pub const AMEND_CORRECTION: u8 = 2;
+pub const AMEND_BENEFICIARY_CHANGE: u8 = 3;
+pub const AMEND_OTHER: u8 = 4;
+
 /// `ReserveConfig.status_flags` bit 0 (ADR 0033): set by `init_reserve`,
 /// cleared by `promote_reserve`.
 pub const RESERVE_SANDBOX: u8 = 1 << 0;

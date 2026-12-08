@@ -79,6 +79,11 @@ enum Op {
         notice: bool,
         back: u32,
     },
+    /// ADR 0036 decision 15c: reads the book (for `GuaranteeState`), never
+    /// writes it.
+    AmendRefs {
+        pick: u8,
+    },
     CloseFiling {
         pick: u8,
     },
@@ -108,10 +113,11 @@ enum Writer {
     Pay,
     Close,
     LiabilityEnd,
+    AmendRefs,
     CloseFiling,
 }
 
-const WRITERS: [Writer; 9] = [
+const WRITERS: [Writer; 10] = [
     Writer::Register,
     Writer::Propose,
     Writer::Finalize,
@@ -120,6 +126,7 @@ const WRITERS: [Writer; 9] = [
     Writer::Pay,
     Writer::Close,
     Writer::LiabilityEnd,
+    Writer::AmendRefs,
     Writer::CloseFiling,
 ];
 
@@ -409,6 +416,14 @@ impl H {
                 };
                 let _ = self.f.record_liability_end(self.keys[r.a], r.s, reason, ts);
             }
+            Op::AmendRefs { pick } => {
+                let Some(r) = self.pick(pick, |g| g.status != GUARANTEE_CLOSED) else {
+                    return;
+                };
+                let _ = self
+                    .f
+                    .amend_refs(self.keys[r.a], r.s, unique_hash(), 1 + pick % 4);
+            }
             Op::CloseFiling { pick } => {
                 if self.filings.is_empty() {
                     return;
@@ -527,6 +542,11 @@ impl H {
                     Writer::Close => self.f.close_guarantee_ix(&op.pubkey(), k, r.s, CLOSE_VOID),
                     Writer::LiabilityEnd => {
                         self.f.record_liability_end_ix(&op.pubkey(), k, r.s, 2, 0)
+                    }
+                    Writer::AmendRefs => {
+                        let root = self.f.record(&k, r.s).refs_root;
+                        self.f
+                            .amend_refs_ix(&op.pubkey(), k, r.s, root, unique_hash(), 1)
                     }
                     _ => unreachable!(),
                 };
@@ -745,6 +765,7 @@ fn writer() -> impl Strategy<Value = Writer> {
         1 => Just(Writer::Pay),
         1 => Just(Writer::Close),
         1 => Just(Writer::LiabilityEnd),
+        1 => Just(Writer::AmendRefs),
         1 => Just(Writer::CloseFiling),
     ]
 }
@@ -766,6 +787,7 @@ fn any_op() -> impl Strategy<Value = Op> {
         2 => any::<u8>().prop_map(|pick| Op::Close { pick }),
         1 => (any::<u8>(), any::<bool>(), any::<u32>())
             .prop_map(|(pick, notice, back)| Op::LiabilityEnd { pick, notice, back }),
+        1 => any::<u8>().prop_map(|pick| Op::AmendRefs { pick }),
         1 => any::<u8>().prop_map(|pick| Op::CloseFiling { pick }),
         1 => any::<u8>().prop_map(|pick| Op::CloseAccount { pick }),
         // Mostly past the 48 h delay and inside the proposal lifetime; the

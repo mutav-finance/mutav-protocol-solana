@@ -731,6 +731,19 @@ pub struct LiabilityEnded {
     pub status: u8,
 }
 
+/// `amend_refs` (ADR 0036 decision 15c): the guarantee's documents changed
+/// with no cover or money effect. `reason`: `AMEND_*`.
+#[event]
+pub struct RefsAmended {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub old_refs_root: [u8; 32],
+    pub new_refs_root: [u8; 32],
+    pub reason: u8,
+}
+
 /// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020); `from_status` the
 /// status it was closed from (ADR 0012).
 #[event]
@@ -1183,6 +1196,7 @@ sequenced!(
     CoverAdjustmentProposed,
     CoverAdjustmentCancelled,
     LiabilityEnded,
+    RefsAmended,
     GuaranteeClosed,
     FeesContributed,
     IncomeSwept,

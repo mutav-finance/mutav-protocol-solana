@@ -6,6 +6,7 @@
 //! `cancel_cover_adjustment` also takes the pauser or a guardian (ADR 0032).
 
 pub mod adjust_cover;
+pub mod amend_refs;
 pub mod close_guarantee;
 pub mod contribute_fees;
 pub mod file_claim;
@@ -18,6 +19,7 @@ pub mod settle_payout;
 pub mod sweep_income;
 
 pub use adjust_cover::*;
+pub use amend_refs::*;
 pub use close_guarantee::*;
 pub use contribute_fees::*;
 pub use file_claim::*;

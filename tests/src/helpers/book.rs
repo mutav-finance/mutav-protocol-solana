@@ -608,6 +608,54 @@ impl Fixture {
         self.send(ix, &op)
     }
 
+    /// `amend_refs(k, s, expected, new, reason)` (ADR 0036 decision 15c).
+    pub fn amend_refs_ix(
+        &self,
+        signer: &Pubkey,
+        k: [u8; 16],
+        s: u32,
+        expected_refs_root: [u8; 32],
+        new_refs_root: [u8; 32],
+        reason: u8,
+    ) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::AmendRefs {
+                agency_key: k,
+                agency_seq: s,
+                expected_refs_root,
+                new_refs_root,
+                reason,
+            }
+            .data(),
+            mutav::accounts::AmendRefs {
+                operator: *signer,
+                reserve_config: config,
+                state: self.pdas.state,
+                book: book_pda(&config, &k),
+                guarantee: record_pda(&config, &k, s),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `amend_refs` signed by the operator, from the record's current root.
+    pub fn amend_refs(
+        &mut self,
+        k: [u8; 16],
+        s: u32,
+        new_refs_root: [u8; 32],
+        reason: u8,
+    ) -> TransactionResult {
+        let op = self.operator.insecure_clone();
+        let expected = self.record(&k, s).refs_root;
+        let ix = self.amend_refs_ix(&op.pubkey(), k, s, expected, new_refs_root, reason);
+        self.send(ix, &op)
+    }
+
     /// Ends `(k, s)` now (product 1 end reason 1, keys returned), runs the
     /// clock past the claims tail and closes it `RELEASED`: the lifecycle
     /// that replaces the pilot's `ACTIVE → RELEASED` (plan D26).
@@ -1063,7 +1111,7 @@ impl Fixture {
     /// funded while building the list), file a claim on it, pay it, settle
     /// the payout, record a late settlement, void another guarantee
     /// (registered while building the list), record the first one's
-    /// liability end.
+    /// liability end, amend its documents.
     /// Fresh ids on every call, so the list can be built many times.
     pub fn book_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
         let op = self.operator.insecure_clone();
@@ -1085,6 +1133,7 @@ impl Fixture {
         let fee = self.contribute_fees_ix(self.fee_accounts(source), unique_hash(), 1_000 * BRL);
         let claim = Claim::at(k, seq, 1_000 * BRL);
         let payments = self.config().payments_account;
+        let refs_root = args.refs_hash;
         let register = self.register_guarantee_ix(&op.pubkey(), args.clone());
         vec![
             ("contribute_fees", fee, op.insecure_clone()),
@@ -1122,6 +1171,11 @@ impl Fixture {
             (
                 "record_liability_end",
                 self.record_liability_end_ix(&op.pubkey(), k, seq, 2, 0),
+                op.insecure_clone(),
+            ),
+            (
+                "amend_refs",
+                self.amend_refs_ix(&op.pubkey(), k, seq, refs_root, unique_hash(), 1),
                 op.insecure_clone(),
             ),
         ]
@@ -1362,6 +1416,14 @@ impl Fixture {
                 let o = op(f);
                 (
                     f.record_liability_end_ix(&o.pubkey(), lc.k, lc.s, 1, now as u32),
+                    o,
+                )
+            }),
+            ("amend_refs", |f, lc| {
+                let expected = f.record(&lc.k, lc.s).refs_root;
+                let o = op(f);
+                (
+                    f.amend_refs_ix(&o.pubkey(), lc.k, lc.s, expected, unique_hash(), 3),
                     o,
                 )
             }),

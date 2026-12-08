@@ -66,6 +66,7 @@ pub fn product_v1() -> CreateProductArgs {
         guarantor_notice_secs: 120 * DAY,
         terms_hash: [0; 32],
         end_reason_rules,
+        ref_schema: REF_SCHEMA_V1,
     }
 }
 

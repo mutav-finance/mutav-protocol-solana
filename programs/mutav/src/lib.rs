@@ -275,6 +275,27 @@ pub mod mutav {
         )
     }
 
+    /// Replace a guarantee's `refs_root` (ADR 0036 decision 15c): an
+    /// addendum, a correction or a beneficiary change. No cover or money
+    /// effect; refused on a closed guarantee or a stale root. Operator.
+    pub fn amend_refs(
+        ctx: Context<AmendRefs>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        expected_refs_root: [u8; 32],
+        new_refs_root: [u8; 32],
+        reason: u8,
+    ) -> Result<()> {
+        instructions::operator::amend_refs::handle_amend_refs(
+            ctx,
+            agency_key,
+            agency_seq,
+            expected_refs_root,
+            new_refs_root,
+            reason,
+        )
+    }
+
     /// Close a guarantee with no open claims, releasing its remaining cover
     /// (ADR 0012): `CLOSE_VOID` from `ACTIVE` with nothing paid,
     /// `CLOSE_RELEASED` from `EXHAUSTED` or after the claims tail. Drops a

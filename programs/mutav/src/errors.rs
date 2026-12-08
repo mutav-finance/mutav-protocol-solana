@@ -168,4 +168,6 @@ pub enum MutavError {
     DestinationNotReady,
     #[msg("The proposed admin may not accept before its delay has passed")]
     HandoverNotReady,
+    #[msg("The guarantee's refs_root is not the expected one")]
+    RefsRootMismatch,
 }
