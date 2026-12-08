@@ -115,3 +115,43 @@ fn frozen_escrow_fails_cancel_deposit_cleanly() {
     f.cancel_deposit(&a, d).expect("after thaw");
     assert_eq!(f.balance(&a.brs), 10_000 * BRL);
 }
+
+/// Layout pass (plan step 4.2): a frozen `reserve` refuses the instructions
+/// that add liability (`register_guarantee`, `adjust_cover`,
+/// `finalize_cover_adjustment`) with `ReserveFrozen`, changing nothing; each
+/// passes after the thaw (`pay_claim`'s case is above).
+#[test]
+fn frozen_reserve_refuses_new_liability_cleanly_and_retry_succeeds_after_thaw() {
+    let gated = [
+        "register_guarantee",
+        "adjust_cover",
+        "finalize_cover_adjustment",
+    ];
+    let mut f = Fixture::new();
+    let mut lc = f.lifecycle();
+    let reserve = f.pdas.reserve;
+    let mut refused = 0;
+    for (name, build) in Fixture::layout_steps() {
+        let (ix, signer) = build(&mut f, &mut lc);
+        if gated.contains(&name) {
+            set_frozen(&mut f, &reserve, true);
+            // Every account but the signers and the fee payer.
+            let fee_payer = f.payer.pubkey();
+            let read = |f: &Fixture| -> Vec<_> {
+                ix.accounts
+                    .iter()
+                    .filter(|m| !m.is_signer && m.pubkey != fee_payer)
+                    .map(|m| f.svm.get_account(&m.pubkey))
+                    .collect()
+            };
+            let before = read(&f);
+            assert_mutav_err(f.send(ix.clone(), &signer), MutavError::ReserveFrozen);
+            assert!(read(&f) == before, "{name} moved an account");
+            refused += 1;
+            set_frozen(&mut f, &reserve, false);
+        }
+        f.send(ix, &signer)
+            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
+    }
+    assert_eq!(refused, 4, "register and two adjustments, one finalize");
+}

@@ -270,6 +270,54 @@ fn file_approve_pay() -> (u64, u64, u64) {
     (file, approve, cu(&f.pay_claim(c).expect("pay_claim")))
 }
 
+/// Every lifecycle step (`Fixture::layout_steps`) on a fresh fixture: CU by
+/// instruction (the larger where a name runs twice). Rent-collector
+/// destinations are kind 3.
+fn layout_steps_cu() -> BTreeMap<String, u64> {
+    let mut f = Fixture::new();
+    let mut lc = f.lifecycle();
+    let mut out: BTreeMap<String, u64> = BTreeMap::new();
+    for (name, build) in Fixture::layout_steps() {
+        let (ix, signer) = build(&mut f, &mut lc);
+        let meta = f
+            .send(ix, &signer)
+            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
+        let key = if name.contains("destination") {
+            format!("{name} (rent collector)")
+        } else {
+            name.to_string()
+        };
+        let cu = out.entry(key).or_default();
+        *cu = (*cu).max(meta.compute_units_consumed);
+    }
+    out
+}
+
+/// `pay_claim` of one claim, with the book clamped on both totals (two
+/// `AgencyBookDrift` events more) or not: the difference over two is what
+/// one sequenced event costs (the `emit_cpi!` self-CPI plus the
+/// `event_hash` fold, ADR 0036 decision 14).
+fn pay_with_and_without_drift() -> (u64, u64) {
+    let run = |drift: bool| {
+        let mut f = Fixture::new();
+        f.fund_reserve(20_000 * BRL);
+        let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
+        let c = Claim::on(&g, 1_000 * BRL);
+        f.file_claim(c).unwrap();
+        if drift {
+            let mut b = f.book(&g.k);
+            (b.remaining_cover_sum, b.provisions_sum) = (0, 0);
+            f.write_book(&b);
+        }
+        cu(&f.pay_claim(c).expect("pay_claim"))
+    };
+    (run(false), run(true))
+}
+
+/// 60% of the 200,000 default (plan step 4.2): the budget of one
+/// instruction.
+const BUDGET: u64 = DEFAULT_LIMIT * 6 / 10;
+
 #[test]
 fn compute_unit_table() {
     // Every instruction once, as the pilot list runs them (max per name).
@@ -333,8 +381,59 @@ fn compute_unit_table() {
         || it.next().unwrap().2,
     );
 
+    // The lifecycle the pilot list does not run, worst of the samples.
+    let runs: Vec<_> = (0..SAMPLES).map(|_| layout_steps_cu()).collect();
+    let mut layout = Table::default();
+    for name in runs[0].keys() {
+        let mut it = runs.iter();
+        layout.sample(name.clone(), SAMPLES, || it.next().unwrap()[name]);
+    }
+    let pays: Vec<_> = (0..SAMPLES).map(|_| pay_with_and_without_drift()).collect();
+    let mut it = pays.iter();
+    t.sample("pay_claim, book in step", SAMPLES, || it.next().unwrap().0);
+    let mut it = pays.iter();
+    t.sample("pay_claim, both book totals clamped", SAMPLES, || {
+        it.next().unwrap().1
+    });
+    let per_event: Vec<u64> = pays.iter().map(|(a, b)| (b - a) / 2).collect();
+    t.0.push((
+        "one sequenced event (self-CPI + event_hash fold), from the two pay_claim rows".into(),
+        *per_event.iter().min().unwrap(),
+        *per_event.iter().max().unwrap(),
+    ));
+
     every.print("Every instruction (pilot list, max per name)");
+    layout.print(&format!(
+        "Layout lifecycle (Fixture::layout_steps, worst of {SAMPLES} fresh fixtures)"
+    ));
     t.print(&format!("Worst cases ({SAMPLES} fresh fixtures each)"));
+
+    // Budget: every instruction under 60% of 200k. Above it, only the
+    // worst cases the composers size explicitly: init_reserve, the 8-fill
+    // batches, set_reserve_config with every field (admin, Squads) and its
+    // refresh bundle.
+    for (what, _, max) in every.0.iter().chain(layout.0.iter()) {
+        assert!(*max < BUDGET, "{what}: {max} CU, budget {BUDGET}");
+    }
+    let over: Vec<_> =
+        t.0.iter()
+            .filter(|r| r.2 >= BUDGET)
+            .map(|r| r.0.as_str())
+            .collect();
+    println!("\nAbove the {BUDGET} CU budget: {over:?}");
+    for what in &over {
+        assert!(
+            [
+                "init_reserve",
+                "fulfil_",
+                "set_reserve_config, every field",
+                "refresh + set_reserve_config",
+            ]
+            .iter()
+            .any(|p| what.starts_with(p)),
+            "{what}: above the budget"
+        );
+    }
 
     // Fall back to opt-level "s" if any call comes within 30% of the max.
     for (what, _, max) in every.0.iter().chain(t.0.iter()) {

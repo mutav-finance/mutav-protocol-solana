@@ -33,7 +33,97 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 
 A Compute Budget instruction must be top-level: it does nothing inside a vault transaction. So the Squads limit goes on the transaction that sends `vault_transaction_execute`, not into the proposal. The deploy scripts write proposals as payloads for members to create in the admin console or the Squads app. Each payload names `executeComputeUnitLimit`, and whoever executes it puts `SetComputeUnitLimit(executeComputeUnitLimit)` first in the execute transaction. The pilot app's relay already accepts Compute Budget instructions.
 
-## Worst cases
+## Layout pass figures (2026-12-08)
+
+Measured at `opt-level = "z"` on `feat/layout-pass` (layout pass step 4.2), after the per-reserve event sequence and hash (ADR 0036 decision 14) and the durable-nonce check (ADR 0034). The `opt-level = 3` column of the earlier tables was not re-measured. Budget: no single instruction above 60% of the 200,000 default (120,000 CU); `compute_unit_table` fails if a typical call or a lifecycle call passes it, and allows only the worst cases listed below.
+
+**Above the 120,000 budget** (all composed with an explicit `SetComputeUnitLimit` or sent through Squads): `init_reserve` (up to 170,711), `fulfil_deposits` and `fulfil_redeems` with 8 fills (141,014 and 158,595), `set_reserve_config` with every field changed (132,812), and `refresh` + `set_reserve_config` (every field) + `refresh` in one transaction (228,609, above the 200,000 default: the 275,000 composer limit still covers it, at 1.2 times instead of 1.5).
+
+`pay_claim`'s worst case is now 96,657 CU (approved, exhausting, both book totals clamped): the composers' 120,000 limit leaves too little headroom and is raised to about 165,000 in stage 4.
+
+### Worst cases (12 fresh fixtures each, min to max)
+
+| Call | opt-level z |
+|---|---:|
+| `initialize_protocol` | 22,097 |
+| `init_reserve` (classic SPL Token reserve mint) | 157,211–170,711 |
+| `open_agency_book` | 35,108–39,608 |
+| `fulfil_deposits`, 8 whole fills | 141,014 |
+| `fulfil_redeems`, 8 whole fills | 158,595 |
+| `refresh`, after the redeem fills | 46,938 |
+| `set_reserve_config`, every field changed | 132,812 |
+| `refresh` + `set_reserve_config` (every field) + `refresh`, one transaction | 228,609 |
+| `file_claim` (creates the filing) | 66,336–81,336 |
+| `approve_claim`, above `max_claim_per_call` | 43,330 |
+| `pay_claim`, approved, exhausting, both book totals clamped | 81,657–96,657 |
+| `pay_claim`, book in step | 71,313–74,383 |
+| `pay_claim`, both book totals clamped (two `AgencyBookDrift` more) | 81,669–92,239 |
+| One sequenced event: `emit_cpi!` self-CPI plus the `event_hash` fold (half the difference of the two rows above) | about 4,400 (4,428–10,428; the spread is bump searches across fixtures) |
+
+### Every instruction
+
+The pilot instruction list on one fixture (typical calls, the larger figure where a name runs twice), then the layout lifecycle (`Fixture::layout_steps`: products, a second book, cover adjustment, liability end, the rent-collector destination, reclaim), worst of 12 fresh fixtures. Destinations of kinds 1–2 (payments, treasury) are in the pilot list; kind 3 (rent collector) in the lifecycle.
+
+| Instruction | opt-level z |
+|---|---:|
+| `accept_admin` | 26,304 |
+| `accept_operator` | 47,025 |
+| `activate_pending_destination` (payments / treasury) | 50,735 |
+| `activate_pending_destination` (rent collector) | 46,439 |
+| `activate_product` | 22,720 |
+| `adjust_cover` | 68,351–74,351 |
+| `advance_queue_head` | 33,643 |
+| `approve_claim` | 43,330 |
+| `cancel_cover_adjustment` | 52,067–52,137 |
+| `cancel_deposit` | 62,228 |
+| `cancel_pending` | 21,330 |
+| `cancel_pending_destination` (payments / treasury) | 44,034 |
+| `cancel_pending_destination` (rent collector) | 43,353 |
+| `cancel_redeem` | 68,336 |
+| `claim_assets` | 60,189 |
+| `claim_shares` | 58,339 |
+| `close_claim_filing` | 54,411–54,426 |
+| `close_guarantee` | 54,629–54,667 |
+| `close_guarantee_account` | 38,725 |
+| `contribute_fees` | 60,568 |
+| `create_product` | 33,208 |
+| `file_claim` | 66,336–70,836 |
+| `finalize_cover_adjustment` | 65,088–65,158 |
+| `fulfil_deposits`, 2 slots (1 cancelled) | 70,168 |
+| `fulfil_redeems`, 2 slots (1 cancelled) | 78,423 |
+| `open_agency_book` | 35,108–42,608 |
+| `pause` | 19,944 |
+| `pay_claim` | 71,316–76,217 |
+| `propose_admin` | 21,772 |
+| `propose_destination` (payments / treasury) | 48,329 |
+| `propose_destination` (rent collector) | 44,310 |
+| `propose_operator` | 41,925 |
+| `propose_role` | 21,724 |
+| `record_late_settlement` | 25,899 |
+| `record_liability_end` | 47,774–47,778 |
+| `refresh` | 46,685 |
+| `register_guarantee` | 64,847–69,347 |
+| `request_deposit` | 58,964 |
+| `request_redeem` | 60,316 |
+| `retire_product` | 22,848 |
+| `revoke_operator` | 40,109 |
+| `revoke_pauser` | 21,217 |
+| `set_allowlist_root` | 41,862 |
+| `set_guardians` | 22,324 |
+| `set_protocol_config` | 16,875 |
+| `set_reserve_config`, 1 field | 42,230 |
+| `settle_payout` | 35,400 |
+| `sweep_income` | 50,767 |
+| `unpause` | 21,657 |
+| `withdraw_excess_rent` | 14,119 |
+
+Instructions that write `VaultState` now pay for the event sequence and the `event_hash` fold on every event they emit, and the admin instructions read the instructions sysvar to refuse durable-nonce transactions: that is most of the growth over the pilot figures below.
+
+## Pilot figures (layout v1, before the layout pass)
+
+The tables below are kept for the `opt-level = 3` comparison and the Squads overhead; they predate the layout pass.
+
+### Worst cases (pilot)
 
 Fresh fixtures for each sample: 12 per row for direct calls, 6 for calls through Squads. Ranges are min to max.
 
@@ -62,7 +152,7 @@ The whole execute transaction, with the vault as the inner instructions' signer:
 | `refresh` + `set_config` (every field) + `refresh` | 130,025–148,025 | 191,548–203,548 | +38% |
 | `approve_claim` | 37,783 | 48,194 | +28% |
 
-## Every instruction
+### Every instruction (pilot)
 
 One call of each instruction, in the order the pilot instruction list runs them on one fixture (the larger figure where a name runs twice). These are typical calls, not worst cases.
 

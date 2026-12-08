@@ -182,3 +182,81 @@ fn income_receipt_padding_is_zero_at_init_and_never_written() {
     assert_eq!(receipt.reserve_config, f.pdas.config);
     assert_eq!(receipt.kind, mutav::constants::INCOME_KIND_ISSUER_STATEMENT);
 }
+
+/// `_reserved` lengths at the tail of the per-record accounts, by
+/// discriminator (plan §2).
+fn record_tail_pad(data: &[u8]) -> Option<usize> {
+    use anchor_lang::Discriminator;
+    use mutav::state::{AgencyBook, ClaimFiling, Guarantee, Product};
+    let d = data.get(..8)?;
+    [
+        (Product::DISCRIMINATOR, 128),
+        (AgencyBook::DISCRIMINATOR, 194),
+        (Guarantee::DISCRIMINATOR, 19),
+        (ClaimFiling::DISCRIMINATOR, 24),
+    ]
+    .into_iter()
+    .find(|(disc, _)| *disc == d)
+    .map(|(_, n)| n)
+}
+
+/// The layout-pass lifecycle (`Fixture::layout_steps`): before each step,
+/// noise in the padding of the three singletons and of every product, book,
+/// guarantee and filing the instruction takes; after it, the noise is where
+/// it was (accounts are updated in place, padding never written).
+#[test]
+fn padding_survives_every_layout_instruction() {
+    let mut f = Fixture::new();
+    let mut lc = f.lifecycle();
+    for (i, (name, build)) in Fixture::layout_steps().into_iter().enumerate() {
+        let (ix, signer) = build(&mut f, &mut lc);
+        let seed = 0x1000 + i as u64 * 16;
+        inject_noise(&mut f, seed);
+        let mut tails = vec![];
+        for (j, m) in ix.accounts.iter().enumerate() {
+            let Some(acc) = f.svm.get_account(&m.pubkey) else {
+                continue;
+            };
+            if acc.owner != mutav::ID {
+                continue;
+            }
+            if let Some(n) = record_tail_pad(&acc.data) {
+                let mut raw = acc.data.clone();
+                let len = raw.len();
+                let pad = noise(seed + 1 + j as u64, n);
+                raw[len - n..].copy_from_slice(&pad);
+                f.write_raw(&m.pubkey, &raw);
+                tails.push((m.pubkey, pad));
+            }
+        }
+        let config_before = config_padding(&f.config());
+        let state_before = (f.state()._reserved, f.state()._reserved_tail);
+        let protocol_before = f.protocol()._reserved;
+        f.send(ix, &signer)
+            .unwrap_or_else(|e| panic!("{name}: {:?}\n{}", e.err, e.meta.logs.join("\n")));
+        assert_eq!(
+            config_padding(&f.config()),
+            config_before,
+            "{name}: ReserveConfig"
+        );
+        assert_eq!(
+            (f.state()._reserved, f.state()._reserved_tail),
+            state_before,
+            "{name}: VaultState"
+        );
+        assert_eq!(
+            f.protocol()._reserved,
+            protocol_before,
+            "{name}: ProtocolConfig"
+        );
+        for (addr, pad) in tails {
+            if let Some(acc) = f.svm.get_account(&addr).filter(|a| !a.data.is_empty()) {
+                assert_eq!(
+                    &acc.data[acc.data.len() - pad.len()..],
+                    pad.as_slice(),
+                    "{name}: {addr}"
+                );
+            }
+        }
+    }
+}

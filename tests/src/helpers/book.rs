@@ -1214,3 +1214,216 @@ impl Fixture {
         )
     }
 }
+
+// ---------------------------------------------------------------------------
+// The layout-pass lifecycle: every instruction the pilot list does not run
+// ---------------------------------------------------------------------------
+
+/// The record the lifecycle steps work on, and its claim.
+#[derive(Clone, Copy, Debug)]
+pub struct Lifecycle {
+    pub k: [u8; 16],
+    pub s: u32,
+    pub claim: Claim,
+}
+
+/// One lifecycle step: its instruction name and a builder that prepares the
+/// fixture (clock, config) and returns the instruction and its signer.
+pub type LayoutStep = (
+    &'static str,
+    fn(&mut Fixture, &mut Lifecycle) -> (Instruction, Keypair),
+);
+
+fn op(f: &Fixture) -> Keypair {
+    f.operator.insecure_clone()
+}
+
+fn payer(f: &Fixture) -> Keypair {
+    f.payer.insecure_clone()
+}
+
+fn admin(f: &Fixture) -> Keypair {
+    f.admin.insecure_clone()
+}
+
+fn adjust(f: &mut Fixture, lc: &mut Lifecycle) -> (Instruction, Keypair) {
+    let covers = f.record(&lc.k, lc.s).legs.map(|l| l.cover * 101 / 100);
+    let args = AdjustCoverArgs {
+        agency_key: lc.k,
+        agency_seq: lc.s,
+        covers,
+        refs_root: unique_hash(),
+    };
+    let o = op(f);
+    (f.adjust_cover_ix(&o.pubkey(), &f.payer.pubkey(), args), o)
+}
+
+fn warp_to(f: &mut Fixture, t: i64) {
+    if super::clock(&f.svm).unix_timestamp < t {
+        super::set_time(&mut f.svm, t);
+    }
+}
+
+impl Fixture {
+    /// A funded reserve with product 1 active and a book open: what the
+    /// lifecycle steps start from. Runs them in order with
+    /// `Fixture::layout_steps`.
+    pub fn lifecycle(&mut self) -> Lifecycle {
+        // Adjustments and liability ends need a non-zero clock.
+        warp_to(self, 1_700_000_000);
+        self.fund_reserve(100_000 * BRL);
+        let k = unique_agency_key();
+        self.ready_to_register(k);
+        Lifecycle {
+            k,
+            s: 0,
+            claim: Claim::at(k, 0, 1_000 * BRL),
+        }
+    }
+
+    /// Every instruction of the layout pass the pilot list does not run
+    /// (products, a second book, the cover adjustment, the liability end,
+    /// the rent-collector destination, reclaim), plus the claim path on an
+    /// adjusted guarantee, in an order where each is valid on one fixture.
+    pub fn layout_steps() -> Vec<LayoutStep> {
+        vec![
+            ("create_product", |f, _| {
+                let mut p = super::product_v1();
+                p.product_id = 2;
+                let a = admin(f);
+                (f.create_product_ix(&a.pubkey(), p), a)
+            }),
+            ("activate_product", |f, _| {
+                let a = admin(f);
+                (f.activate_product_ix(&a.pubkey(), 2, 1), a)
+            }),
+            ("retire_product", |f, _| {
+                let a = admin(f);
+                (f.retire_product_ix(&a.pubkey(), 2, 1), a)
+            }),
+            ("open_agency_book", |f, _| {
+                let o = op(f);
+                let ix = f.open_agency_book_ix(&o.pubkey(), &f.payer.pubkey(), unique_agency_key());
+                (ix, o)
+            }),
+            ("register_guarantee", |f, lc| {
+                lc.s = f.book(&lc.k).next_agency_seq;
+                lc.claim = Claim::at(lc.k, lc.s, 1_000 * BRL);
+                let o = op(f);
+                let ix = f.register_layout_ix(
+                    &o.pubkey(),
+                    layout_args(lc.k, lc.s, [10_000 * BRL, 2_000 * BRL, 0, 0]),
+                );
+                (ix, o)
+            }),
+            ("adjust_cover", |f, lc| {
+                let now = super::clock(&f.svm).unix_timestamp;
+                f.set_config(vec![
+                    mutav::ReserveParam::MaxCoverAdjustBps(450),
+                    mutav::ReserveParam::MaxCoverAdjustUntil(now + MAX_COVER_ADJUST_VALIDITY_SECS),
+                ])
+                .expect("post the cap");
+                adjust(f, lc)
+            }),
+            ("cancel_cover_adjustment", |f, lc| {
+                let o = op(f);
+                (f.cancel_cover_adjustment_ix(&o.pubkey(), lc.k, lc.s), o)
+            }),
+            ("adjust_cover", adjust),
+            ("finalize_cover_adjustment", |f, lc| {
+                let p = f.pending_adjustment(&lc.k, lc.s).expect("pending");
+                let delay = f.product(1, 1).adjust_delay_secs;
+                warp_to(f, p.pending_at as i64 + delay);
+                (f.finalize_cover_adjustment_ix(lc.k, lc.s), payer(f))
+            }),
+            ("file_claim", |f, lc| {
+                let o = op(f);
+                (f.file_claim_ix(&o.pubkey(), lc.claim), o)
+            }),
+            // Filed inside the adjustment's cooldown: approval first.
+            ("approve_claim", |f, lc| {
+                let a = admin(f);
+                (
+                    f.approve_claim_ix(&a.pubkey(), lc.claim, lc.claim.amount),
+                    a,
+                )
+            }),
+            ("pay_claim", |f, lc| {
+                let o = op(f);
+                let payments = f.config().payments_account;
+                (f.pay_claim_ix(&o.pubkey(), lc.claim, &payments), o)
+            }),
+            ("settle_payout", |f, lc| {
+                let o = op(f);
+                (f.settle_payout_ix(&o.pubkey(), lc.claim, unique_hash()), o)
+            }),
+            ("record_liability_end", |f, lc| {
+                let now = super::clock(&f.svm).unix_timestamp;
+                let o = op(f);
+                (
+                    f.record_liability_end_ix(&o.pubkey(), lc.k, lc.s, 1, now as u32),
+                    o,
+                )
+            }),
+            ("close_guarantee", |f, lc| {
+                let g = f.record(&lc.k, lc.s);
+                let tail = f.product(1, 1).claims_tail_secs;
+                warp_to(f, g.liability_end_ts as i64 + tail);
+                let o = op(f);
+                (
+                    f.close_guarantee_ix(&o.pubkey(), lc.k, lc.s, CLOSE_RELEASED),
+                    o,
+                )
+            }),
+            ("propose_destination", |f, _| {
+                let a = admin(f);
+                let to = Pubkey::new_unique();
+                (
+                    f.propose_destination_ix(&a.pubkey(), DEST_RENT_COLLECTOR, &to),
+                    a,
+                )
+            }),
+            ("cancel_pending_destination", |f, _| {
+                let a = admin(f);
+                (f.cancel_destination_ix(&a.pubkey(), DEST_RENT_COLLECTOR), a)
+            }),
+            ("propose_destination", |f, _| {
+                let to = Pubkey::new_unique();
+                f.svm.airdrop(&to, 1_000_000_000).expect("airdrop");
+                let a = admin(f);
+                (
+                    f.propose_destination_ix(&a.pubkey(), DEST_RENT_COLLECTOR, &to),
+                    a,
+                )
+            }),
+            ("activate_pending_destination", |f, _| {
+                let at = f.destination_at(DEST_RENT_COLLECTOR);
+                warp_to(f, at);
+                let to = f.protocol().pending_rent_collector;
+                (
+                    f.activate_destination_ix(DEST_RENT_COLLECTOR, &to),
+                    payer(f),
+                )
+            }),
+            ("close_claim_filing", |f, lc| {
+                let delay = MIN_CLOSE_DELAY_SECS.max(f.config().caps.max_reinstate_age);
+                f.set_config(vec![mutav::ReserveParam::CloseDelaySecs(delay)])
+                    .expect("set close_delay_secs");
+                let closed_at = f.record(&lc.k, lc.s).closed_at as i64;
+                warp_to(f, closed_at + delay + 1);
+                (
+                    f.close_claim_filing_ix(lc.k, lc.s, &lc.claim.notice),
+                    payer(f),
+                )
+            }),
+            ("close_guarantee_account", |f, lc| {
+                (f.close_guarantee_account_ix(lc.k, lc.s), payer(f))
+            }),
+            ("withdraw_excess_rent", |f, lc| {
+                let book = book_pda(&f.pdas.config, &lc.k);
+                f.svm.airdrop(&book, 1_000).expect("airdrop");
+                (f.withdraw_excess_rent_ix(&book), payer(f))
+            }),
+        ]
+    }
+}
