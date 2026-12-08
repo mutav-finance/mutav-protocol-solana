@@ -16,7 +16,8 @@ Every finding we know of, from every review of this repository, in one table. An
 | Outside review of `d196e12` (#139 to #155, index #156) | 0 | 0 | 0 | 17 | 0 | 17 |
 | Internal audit #4, scale (2026-12-06) | 0 | 13 | 5 | 18 | 2 | 38 |
 | Benchmark and SDK issues (#159 to #166, #177) | 1 | 0 | 0 | 8 | 0 | 9 |
-| **Total** | **68** | **13** | **12** | **76** | **11** | **180** |
+| Layout-pass gaps (confirmed by the layout-pass session, 2026-12-08) | 0 | 0 | 0 | 2 | 0 | 2 |
+| **Total** | **68** | **13** | **12** | **78** | **11** | **182** |
 
 No Critical finding is known. One High is only partly fixed: PD-F1, where exact payment shipped and claim amendment and re-filing are open (#56). Open Medium findings: PD-AV-2, A2-NEW-R1-1 (#106), A2-F-R1-2 (#107), DR-P2 (off-chain), and the outside review's #139, #145, #146, #147, #150 and #152. Partly fixed Medium: PD-AV-1, PD-AV-6, PD-F3 and A2-NEW-R1-3 (#108).
 
@@ -154,7 +155,7 @@ No Critical finding is known. One High is only partly fixed: PD-F1, where exact 
 | OR-141 | Inflows into a 1-unit share supply strand money; above R$18,446 brick refresh and fills | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Low | Open | [#141](https://github.com/mutav-finance/mutav-protocol-solana/issues/141); ADR 0038 ([#179](https://github.com/mutav-finance/mutav-protocol-solana/pull/179)) decision 1 (decided 2026-12-06, not built) |
 | OR-142 | `fulfil_deposits` prices at par into an empty reserve whose provisions exceed its balance | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Low | Open | [#142](https://github.com/mutav-finance/mutav-protocol-solana/issues/142); Closed by ADR 0038 ([#179](https://github.com/mutav-finance/mutav-protocol-solana/pull/179)) decision 1 once built |
 | OR-143 | Post-adjustment approval sidestepped by close VOID + register | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Info | Open | [#143](https://github.com/mutav-finance/mutav-protocol-solana/issues/143); ADR 0038 ([#179](https://github.com/mutav-finance/mutav-protocol-solana/pull/179)) decision 6 |
-| OR-144 | Config without seeds in six instructions, `DefaultAccountState`, `shares_for` overflow | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Info | Open | [#144](https://github.com/mutav-finance/mutav-protocol-solana/issues/144); ADR 0038 ([#179](https://github.com/mutav-finance/mutav-protocol-solana/pull/179)) decision 9; `reserve_config` still has no seeds constraint at `aec39e0` |
+| OR-144 | Config without seeds in six instructions, `DefaultAccountState`, `shares_for` overflow | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Info | Open | [#144](https://github.com/mutav-finance/mutav-protocol-solana/issues/144); ADR 0038 ([#179](https://github.com/mutav-finance/mutav-protocol-solana/pull/179)) decision 9; `reserve_config` still has no seeds constraint at `aec39e0` (1 of 38 contexts checks it; defence in depth, since only `init_reserve` creates one). **Planned: layout pass step 2.11** |
 | OR-145 | verify-proposal: program id comes from the intent | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Medium | Open | [#145](https://github.com/mutav-finance/mutav-protocol-solana/issues/145); Fix in draft [#170](https://github.com/mutav-finance/mutav-protocol-solana/pull/170) |
 | OR-146 | verify-proposal: a loader Write beside the Upgrade passes | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Medium | Open | [#146](https://github.com/mutav-finance/mutav-protocol-solana/issues/146); Fix in draft [#170](https://github.com/mutav-finance/mutav-protocol-solana/pull/170) |
 | OR-147 | Governance watch: approved proposals at or below `lastKnownTransactionIndex` never read | outside review ([#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156)) | Medium | Open | [#147](https://github.com/mutav-finance/mutav-protocol-solana/issues/147); Item 1 in draft [#169](https://github.com/mutav-finance/mutav-protocol-solana/pull/169); rest open |
@@ -213,6 +214,8 @@ No Critical finding is known. One High is only partly fixed: PD-F1, where exact 
 | BM-165 | CPI depth: Squads execute reaches height 4 of 5 | benchmarks | — | Open | [#165](https://github.com/mutav-finance/mutav-protocol-solana/issues/165); Draft [#184](https://github.com/mutav-finance/mutav-protocol-solana/pull/184) |
 | BM-166 | Scale audit at 100,000 active guarantees | benchmarks | — | Fixed | [#166](https://github.com/mutav-finance/mutav-protocol-solana/issues/166); Done as audit #4, [#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175) (draft) |
 | BM-177 | SDK: export role and queue ids | SDK issue | — | Open | [#177](https://github.com/mutav-finance/mutav-protocol-solana/issues/177); No PR |
+| LP-REQ | `DepositRequest` and `RedeemRequest` still use the 155 B pilot layout; the 187 B versions in `state::next` are not wired | layout-pass gap | — | Open | **Planned: layout pass step 2.11**, after 4.6 and before the localnet e2e |
+| LP-ROLES | Three role-distinctness checks dropped in step 2.1 when roles moved onto `ProtocolConfig` and `ReserveConfig` | layout-pass gap | — | Open | Awaiting the founder's decision; see the [threat model](threat-model.md) |
 
 ## Sources
 

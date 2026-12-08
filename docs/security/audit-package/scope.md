@@ -45,7 +45,7 @@ How we counted: `git ls-tree -r --name-only origin/feat/layout-pass -- <path>`, 
 | `scripts/governance/` | 5 files, 1,127 lines |
 | `.github/workflows/` | 4 files, 514 lines |
 
-**Note on the request accounts.** At `aec39e0` the capital instructions still create the pilot-layout `DepositRequest` and `RedeemRequest` (`LEGACY_*_REQUEST_SIZE` = 155 B, [`state/request.rs`](../../../programs/mutav/src/state/request.rs)). The 187-byte layout versions sit in `state::next` and are not wired yet. Whether they move up before the freeze is open.
+**Note on the request accounts.** At `aec39e0` the capital instructions still create the pilot-layout `DepositRequest` and `RedeemRequest` (`LEGACY_*_REQUEST_SIZE` = 155 B, [`state/request.rs`](../../../programs/mutav/src/state/request.rs)). The 187-byte layout versions sit in `state::next` and are not wired yet. Wiring them is planned as layout pass step 2.11, after 4.6 and before the localnet e2e.
 
 The 54 instructions by group:
 
