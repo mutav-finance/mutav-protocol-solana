@@ -158,11 +158,10 @@ fn a_money_account_may_not_have_a_delegate_a_close_authority_or_be_frozen() {
     let frozen = f.token_account(&owner.pubkey());
     f.set_frozen(&frozen, true);
 
-    let treasury = f.config().treasury_account;
     for acct in [delegated, closable, frozen] {
-        let ix = f.set_treasury_account_ix(&admin.pubkey(), &acct);
+        let ix = f.propose_destination_ix(&admin.pubkey(), DEST_TREASURY, &acct);
         assert_mutav_err(f.send(ix, &admin), MutavError::InvalidTreasuryAccount);
-        let ix = f.set_payments_account_ix(&admin.pubkey(), &acct, &treasury);
+        let ix = f.propose_destination_ix(&admin.pubkey(), DEST_PAYMENTS, &acct);
         assert_mutav_err(f.send(ix, &admin), MutavError::InvalidPaymentsAccount);
     }
 }
@@ -182,14 +181,13 @@ fn only_the_installed_money_account_must_be_plain() {
         .expect("set_config with both money accounts frozen");
 
     let new_payments = f.token_account(&Pubkey::new_unique());
-    let ix = f.set_payments_account_ix(&admin.pubkey(), &new_payments, &treasury);
-    f.send(ix, &admin)
-        .expect("set_payments_account(fresh) with a frozen treasury");
+    f.install_destination(DEST_PAYMENTS, &new_payments)
+        .expect("payments destination (fresh) with a frozen treasury");
     assert_eq!(f.config().payments_account, new_payments);
 
     let new_treasury = f.token_account(&Pubkey::new_unique());
-    let ix = f.set_treasury_account_ix(&admin.pubkey(), &new_treasury);
-    f.send(ix, &admin).expect("set_treasury_account(fresh)");
+    f.install_destination(DEST_TREASURY, &new_treasury)
+        .expect("treasury destination (fresh)");
     assert_eq!(f.config().treasury_account, new_treasury);
 
     f.set_config(vec![ReserveParam::MaxTvl(f.config().caps.max_tvl - 1)])
@@ -197,7 +195,7 @@ fn only_the_installed_money_account_must_be_plain() {
 
     // The owner rules still apply to the account in place: a new payments
     // account may not be the current treasury.
-    let ix = f.set_payments_account_ix(&admin.pubkey(), &new_treasury, &new_treasury);
+    let ix = f.propose_destination_ix(&admin.pubkey(), DEST_PAYMENTS, &new_treasury);
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
 }
 

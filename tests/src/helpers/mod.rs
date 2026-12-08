@@ -801,7 +801,14 @@ impl Fixture {
         }
         self.ix(
             mutav::instruction::CancelPending { role }.data(),
-            self.admin_role_metas(signer),
+            mutav::accounts::CancelPending {
+                authority: *signer,
+                protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
         )
     }
 
@@ -917,16 +924,28 @@ impl Fixture {
         )
     }
 
-    pub fn set_treasury_account_ix(&self, signer: &Pubkey, treasury: &Pubkey) -> Instruction {
+    /// The current money account `other_account` names for `kind`: the
+    /// treasury for a payments destination, the payments account otherwise
+    /// (not read for the rent collector).
+    fn other_money_account(&self, kind: u8) -> Pubkey {
+        let c = self.config();
+        if kind == DEST_PAYMENTS {
+            c.treasury_account
+        } else {
+            c.payments_account
+        }
+    }
+
+    pub fn propose_destination_ix(&self, signer: &Pubkey, kind: u8, new: &Pubkey) -> Instruction {
         self.ix(
-            mutav::instruction::SetTreasuryAccount {}.data(),
-            mutav::accounts::SetTreasuryAccount {
+            mutav::instruction::ProposeDestination { kind }.data(),
+            mutav::accounts::ProposeDestination {
                 admin: *signer,
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
-                treasury_account: *treasury,
-                payments_account: self.config().payments_account,
+                new_account: *new,
+                other_account: self.other_money_account(kind),
                 instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
@@ -935,27 +954,94 @@ impl Fixture {
         )
     }
 
-    pub fn set_payments_account_ix(
-        &self,
-        signer: &Pubkey,
-        payments: &Pubkey,
-        treasury: &Pubkey,
-    ) -> Instruction {
+    /// `activate_pending_destination(kind)` of `new`; no signer.
+    pub fn activate_destination_ix(&self, kind: u8, new: &Pubkey) -> Instruction {
         self.ix(
-            mutav::instruction::SetPaymentsAccount {}.data(),
-            mutav::accounts::SetPaymentsAccount {
-                admin: *signer,
+            mutav::instruction::ActivatePendingDestination { kind }.data(),
+            mutav::accounts::ActivatePendingDestination {
                 protocol: self.pdas.protocol,
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
-                payments_account: *payments,
-                treasury_account: *treasury,
+                new_account: *new,
+                other_account: self.other_money_account(kind),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn cancel_destination_ix(&self, signer: &Pubkey, kind: u8) -> Instruction {
+        self.ix(
+            mutav::instruction::CancelPendingDestination { kind }.data(),
+            mutav::accounts::CancelPendingDestination {
+                authority: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
             .to_account_metas(None),
         )
+    }
+
+    /// When the pending destination of `kind` may be activated (`0` = none).
+    pub fn destination_at(&self, kind: u8) -> i64 {
+        match kind {
+            DEST_PAYMENTS => self.config().pending_payments_at,
+            DEST_TREASURY => self.config().pending_treasury_at,
+            _ => self.protocol().pending_rent_collector_at,
+        }
+    }
+
+    /// The admin proposes `new` for `kind` (unless it is already the pending
+    /// key), the clock moves to its activation time, and anyone activates
+    /// it. Returns the activation.
+    pub fn install_destination(&mut self, kind: u8, new: &Pubkey) -> TransactionResult {
+        let pending = match kind {
+            DEST_PAYMENTS => self.config().pending_payments_account,
+            DEST_TREASURY => self.config().pending_treasury_account,
+            _ => self.protocol().pending_rent_collector,
+        };
+        if pending != *new {
+            let admin = self.admin.insecure_clone();
+            let ix = self.propose_destination_ix(&admin.pubkey(), kind, new);
+            self.send(ix, &admin)?;
+        }
+        let at = self.destination_at(kind);
+        if clock(&self.svm).unix_timestamp < at {
+            set_time(&mut self.svm, at);
+        }
+        let payer = self.payer.insecure_clone();
+        let ix = self.activate_destination_ix(kind, new);
+        self.send(ix, &payer)
+    }
+
+    /// Moves the clock to the pending admin's `ready_at` (ADR 0034
+    /// decision 7), if it is later.
+    pub fn wait_for_admin_delay(&mut self) {
+        self.pilot_ready("accept_admin");
+    }
+
+    /// Moves the clock to the time a delayed pilot instruction may run:
+    /// `activate_pending_destination` and `accept_admin` (ADR 0034 decision
+    /// 7). Every other name is left alone. Callers of `pilot_instructions`
+    /// call it before sending each entry.
+    pub fn pilot_ready(&mut self, name: &str) {
+        let at = match name {
+            "activate_pending_destination" => [DEST_PAYMENTS, DEST_TREASURY, DEST_RENT_COLLECTOR]
+                .iter()
+                .map(|&k| self.destination_at(k))
+                .max()
+                .unwrap_or(0),
+            "accept_admin" => self.protocol().pending_admin_ready_at,
+            _ => return,
+        };
+        if clock(&self.svm).unix_timestamp < at {
+            set_time(&mut self.svm, at);
+        }
     }
 
     pub fn set_allowlist_root_ix(&self, signer: &Pubkey, root: [u8; 32]) -> Instruction {
@@ -1114,13 +1200,10 @@ impl Fixture {
             vec![ProtocolParam::FeeTakeBps(p.fee_take_bps + 1)],
         );
 
-        // The treasury moves first; the payments move then checks against
-        // the new treasury.
-        let new_treasury = self.token_account(&Pubkey::new_unique());
-        let set_treasury = self.set_treasury_account_ix(&admin.pubkey(), &new_treasury);
+        // A payments proposal is vetoed; a treasury proposal is activated
+        // after its delay (`pilot_ready`), at the end of the list.
         let new_payments = self.token_account(&Pubkey::new_unique());
-        let set_payments =
-            self.set_payments_account_ix(&admin.pubkey(), &new_payments, &new_treasury);
+        let new_treasury = self.token_account(&Pubkey::new_unique());
 
         let (op, pa, ad) = (Keypair::new(), Keypair::new(), Keypair::new());
         for k in [&op, &pa, &ad] {
@@ -1162,8 +1245,21 @@ impl Fixture {
                 self.set_guardians_ix(&a, [guardian, Pubkey::default(), Pubkey::default()]),
                 admin.insecure_clone(),
             ),
-            ("set_treasury_account", set_treasury, admin.insecure_clone()),
-            ("set_payments_account", set_payments, admin.insecure_clone()),
+            (
+                "propose_destination",
+                self.propose_destination_ix(&a, DEST_PAYMENTS, &new_payments),
+                admin.insecure_clone(),
+            ),
+            (
+                "cancel_pending_destination",
+                self.cancel_destination_ix(&a, DEST_PAYMENTS),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_destination",
+                self.propose_destination_ix(&a, DEST_TREASURY, &new_treasury),
+                admin.insecure_clone(),
+            ),
             (
                 "set_allowlist_root",
                 self.set_allowlist_root_ix(&admin.pubkey(), [7; 32]),
@@ -1193,6 +1289,11 @@ impl Fixture {
                 "propose_admin",
                 self.propose_admin_ix(&a, ad.pubkey()),
                 admin.insecure_clone(),
+            ),
+            (
+                "activate_pending_destination",
+                self.activate_destination_ix(DEST_TREASURY, &new_treasury),
+                self.payer.insecure_clone(),
             ),
             ("accept_admin", self.accept_admin_ix(&ad.pubkey()), ad),
         ]

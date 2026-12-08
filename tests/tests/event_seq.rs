@@ -96,6 +96,7 @@ fn mixed_run() -> Fixture {
     let admin_tail = pilot.split_off(admin_at);
     for (name, ix, signer) in pilot {
         step(&mut f, name, |f| {
+            f.pilot_ready(name);
             f.send(ix, &signer)
                 .unwrap_or_else(|e| panic!("{name}: {:?}", e.err))
         });
@@ -192,6 +193,7 @@ fn mixed_run() -> Fixture {
 
     for (name, ix, signer) in admin_tail {
         step(&mut f, name, |f| {
+            f.pilot_ready(name);
             f.send(ix, &signer)
                 .unwrap_or_else(|e| panic!("{name}: {:?}", e.err))
         });

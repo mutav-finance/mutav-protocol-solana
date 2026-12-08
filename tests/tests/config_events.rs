@@ -5,8 +5,8 @@
 use anchor_lang::{prelude::Pubkey, AccountDeserialize, AnchorSerialize, Discriminator};
 use mutav::{
     constants::{
-        field, CONFIG_FIELDS, INSTANT_EXIT, MIN_CLOSE_DELAY_SECS, RESERVE_SANDBOX, ROLE_OPERATOR,
-        ROLE_PAUSER,
+        field, CONFIG_FIELDS, DEST_PAYMENTS, DEST_RENT_COLLECTOR, DEST_TREASURY, INSTANT_EXIT,
+        MIN_CLOSE_DELAY_SECS, RESERVE_SANDBOX, ROLE_OPERATOR, ROLE_PAUSER,
     },
     events::{ConfigUpdated, FieldBytes, ProtocolConfigUpdated},
     state::{ProtocolConfig, ReserveConfig},
@@ -15,16 +15,6 @@ use mutav::{
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
-
-/// Mutable fields whose instruction lands in a later layout-pass step (the
-/// rent-collector handover, ADR 0036; the time-locked money-account
-/// changes): no event path yet.
-const NO_PATH_YET: [u16; 4] = [
-    field::RENT_COLLECTOR,
-    field::PENDING_RENT_COLLECTOR,
-    field::PENDING_PAYMENTS,
-    field::PENDING_TREASURY,
-];
 
 /// `true` for the fields that live on `ProtocolConfig` (ADR 0033): their
 /// `ConfigUpdated.config` is the protocol account.
@@ -211,6 +201,7 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
             let k = fresh(f);
             let ix = f.propose_admin_ix(&a, k.pubkey());
             f.send(ix, &admin).unwrap();
+            f.wait_for_admin_delay();
             let res = f.send(f.accept_admin_ix(&k.pubkey()), &k);
             f.admin = k;
             res
@@ -221,15 +212,31 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
             let ix = f.set_guardians_ix(&a, g);
             f.send(ix, &admin)
         }
-        field::PAYMENTS_ACCOUNT => {
-            let new = f.token_account(&Pubkey::new_unique());
-            let treasury = f.config().treasury_account;
-            let ix = f.set_payments_account_ix(&a, &new, &treasury);
-            f.send(ix, &admin)
+        // A destination: the proposal changes the pending key; the
+        // activation changes the account and clears the pending key. An
+        // earlier row may have left a proposal pending: it is activated.
+        field::PAYMENTS_ACCOUNT | field::TREASURY_ACCOUNT | field::RENT_COLLECTOR => {
+            let kind = match id {
+                field::PAYMENTS_ACCOUNT => DEST_PAYMENTS,
+                field::TREASURY_ACCOUNT => DEST_TREASURY,
+                _ => DEST_RENT_COLLECTOR,
+            };
+            let new = match (kind, f.destination_at(kind)) {
+                (DEST_PAYMENTS, at) if at != 0 => f.config().pending_payments_account,
+                (DEST_TREASURY, at) if at != 0 => f.config().pending_treasury_account,
+                (DEST_RENT_COLLECTOR, at) if at != 0 => f.protocol().pending_rent_collector,
+                (DEST_RENT_COLLECTOR, _) => Pubkey::new_unique(),
+                _ => f.token_account(&Pubkey::new_unique()),
+            };
+            f.install_destination(kind, &new)
         }
-        field::TREASURY_ACCOUNT => {
-            let new = f.token_account(&Pubkey::new_unique());
-            let ix = f.set_treasury_account_ix(&a, &new);
+        field::PENDING_PAYMENTS | field::PENDING_TREASURY | field::PENDING_RENT_COLLECTOR => {
+            let (kind, new) = match id {
+                field::PENDING_PAYMENTS => (DEST_PAYMENTS, f.token_account(&Pubkey::new_unique())),
+                field::PENDING_TREASURY => (DEST_TREASURY, f.token_account(&Pubkey::new_unique())),
+                _ => (DEST_RENT_COLLECTOR, Pubkey::new_unique()),
+            };
+            let ix = f.propose_destination_ix(&a, kind, &new);
             f.send(ix, &admin)
         }
         field::INVESTOR_ALLOWLIST_ROOT => {
@@ -288,7 +295,7 @@ fn every_mutable_config_field_emits_config_updated() {
         let before = (f.protocol(), f.config());
         // Every row maps to a value (catches a table entry with no field).
         let _ = value_bytes(&before.0, &before.1, row.id);
-        if !row.mutable || NO_PATH_YET.contains(&row.id) {
+        if !row.mutable {
             continue;
         }
         let meta = change_field(&mut f, row.id);
@@ -325,7 +332,7 @@ fn every_mutable_config_field_emits_config_updated() {
     }
     assert_eq!(
         covered,
-        CONFIG_FIELDS.iter().filter(|r| r.mutable).count() - NO_PATH_YET.len(),
+        CONFIG_FIELDS.iter().filter(|r| r.mutable).count(),
         "every mutable field with an instruction was exercised"
     );
 }

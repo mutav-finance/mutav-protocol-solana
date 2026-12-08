@@ -635,9 +635,12 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
             mutav::instruction::RevokePauser {}.data(),
         ),
         ix(
-            "setTreasuryAccount",
-            json!({}),
-            mutav::instruction::SetTreasuryAccount {}.data(),
+            "proposeDestination",
+            json!({ "kind": DEST_TREASURY }),
+            mutav::instruction::ProposeDestination {
+                kind: DEST_TREASURY,
+            }
+            .data(),
         ),
         ix(
             "closeGuarantee",

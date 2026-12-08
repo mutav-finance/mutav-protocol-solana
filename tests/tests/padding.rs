@@ -85,6 +85,7 @@ fn padding_survives_every_instruction() {
     let protocol_before = f.protocol()._reserved;
 
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         f.send(ix, &signer)
             .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
         assert_eq!(

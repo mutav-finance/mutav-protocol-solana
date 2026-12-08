@@ -226,6 +226,7 @@ fn a_replaced_admin_cannot_approve() {
     f.svm.airdrop(&new.pubkey(), 1_000_000_000).unwrap();
     let ix = f.propose_admin_ix(&old.pubkey(), new.pubkey());
     f.send(ix, &old).unwrap();
+    f.wait_for_admin_delay();
     let ix = f.accept_admin_ix(&new.pubkey());
     f.send(ix, &new).unwrap();
 

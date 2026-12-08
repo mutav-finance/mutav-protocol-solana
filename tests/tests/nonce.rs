@@ -20,9 +20,10 @@ use solana_signer::Signer;
 use solana_system_interface::instruction::{advance_nonce_account, create_nonce_account};
 use solana_transaction::versioned::VersionedTransaction;
 
-/// Every instruction of plan §3 marked **N** that exists after stage 2
-/// (`set_payments_account` and `set_treasury_account` until step 3.2
-/// replaces them), as `pilot_instructions` names them.
+/// Every instruction of plan §3 marked **N**, as `pilot_instructions`
+/// names them (`cancel_pending` and `cancel_pending_destination` signed by
+/// the admin there; a veto by the pauser or a guardian is checked in
+/// `destinations.rs`).
 const N_IN_PILOT_LIST: [&str; 16] = [
     "set_reserve_config",
     "set_protocol_config",
@@ -30,8 +31,8 @@ const N_IN_PILOT_LIST: [&str; 16] = [
     "propose_role",
     "cancel_pending",
     "set_guardians",
-    "set_treasury_account",
-    "set_payments_account",
+    "propose_destination",
+    "cancel_pending_destination",
     "set_allowlist_root",
     "unpause",
     "revoke_pauser",
@@ -92,6 +93,7 @@ fn every_admin_instruction_refuses_a_durable_nonce_and_the_rest_accept_one() {
     let nonce = nonce_account(&mut f);
     let mut seen = Vec::new();
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         if N_IN_PILOT_LIST.contains(&name) {
             refused(send_nonced(&mut f, &nonce, &[ix.clone()], &signer));
             f.send(ix, &signer)
@@ -314,4 +316,47 @@ fn an_admin_call_by_cpi_sees_the_outer_transaction() {
     assert!(f.protocol().is_paused());
     f.send(ix, &admin).expect("unpause by CPI");
     assert!(!f.protocol().is_paused());
+}
+
+#[test]
+fn a_veto_stays_usable_from_a_durable_nonce_transaction() {
+    // `cancel_pending(ROLE_ADMIN)` and `cancel_pending_destination` check
+    // the nonce only when the admin signs (plan §3.2): the pauser's or a
+    // guardian's veto stays fast.
+    let mut f = Fixture::new();
+    let nonce = nonce_account(&mut f);
+    let admin = f.admin.insecure_clone();
+    let a = admin.pubkey();
+    let guardian = Keypair::new();
+    f.svm.airdrop(&guardian.pubkey(), 1_000_000_000).unwrap();
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&a, [guardian.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    let pauser = f.pauser.insecure_clone();
+    for by in [&pauser, &guardian] {
+        let ix = f.propose_admin_ix(&a, Pubkey::new_unique());
+        f.send(ix, &admin).unwrap();
+        let ix = f.cancel_pending_ix(&by.pubkey(), ROLE_ADMIN);
+        send_nonced(&mut f, &nonce, &[ix], by).expect("admin veto with a nonce");
+
+        let new = f.token_account(&Pubkey::new_unique());
+        let ix = f.propose_destination_ix(&a, DEST_PAYMENTS, &new);
+        f.send(ix, &admin).unwrap();
+        let ix = f.cancel_destination_ix(&by.pubkey(), DEST_PAYMENTS);
+        send_nonced(&mut f, &nonce, &[ix], by).expect("destination veto with a nonce");
+    }
+    // The admin's own cancel of a pending admin is refused with one.
+    let ix = f.propose_admin_ix(&a, Pubkey::new_unique());
+    f.send(ix, &admin).unwrap();
+    let ix = f.cancel_pending_ix(&a, ROLE_ADMIN);
+    refused(send_nonced(&mut f, &nonce, &[ix], &admin));
+    // `activate_pending_destination` is permissionless: a nonce is fine.
+    let new = f.token_account(&Pubkey::new_unique());
+    let ix = f.propose_destination_ix(&a, DEST_PAYMENTS, &new);
+    f.send(ix, &admin).unwrap();
+    let t = f.destination_at(DEST_PAYMENTS);
+    set_time(&mut f.svm, t);
+    let ix = f.activate_destination_ix(DEST_PAYMENTS, &new);
+    let payer = f.payer.insecure_clone();
+    send_nonced(&mut f, &nonce, &[ix], &payer).expect("activation with a nonce");
 }

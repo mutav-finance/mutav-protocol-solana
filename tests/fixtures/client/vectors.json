@@ -4344,9 +4344,11 @@
       "name": "revokePauser"
     },
     {
-      "args": {},
-      "data": "9ebb73cd3661bdd7",
-      "name": "setTreasuryAccount"
+      "args": {
+        "kind": 2
+      },
+      "data": "c6d1030ba9188fed02",
+      "name": "proposeDestination"
     },
     {
       "args": {

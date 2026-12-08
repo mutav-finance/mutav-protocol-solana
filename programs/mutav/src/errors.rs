@@ -160,4 +160,12 @@ pub enum MutavError {
     FilingNotClosable,
     #[msg("An admin instruction may not run in a durable-nonce transaction")]
     DurableNonceRefused,
+    #[msg("A destination of this kind is already pending")]
+    DestinationPending,
+    #[msg("No destination of this kind is pending")]
+    NoPendingDestination,
+    #[msg("The destination delay has not passed")]
+    DestinationNotReady,
+    #[msg("The proposed admin may not accept before its delay has passed")]
+    HandoverNotReady,
 }

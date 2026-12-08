@@ -422,7 +422,9 @@ pub struct RoleProposed {
     pub expires_at: i64,
 }
 
-/// `RoleProposed` for a protocol role (`ROLE_PAUSER`, `ROLE_ADMIN`).
+/// `RoleProposed` for a protocol role (`ROLE_PAUSER`, `ROLE_ADMIN`). `key`
+/// may accept from `ready_at` (`ts` for the pauser, `ts` + 24 h for the
+/// admin, ADR 0034 decision 7) until `expires_at`.
 #[event]
 pub struct ProtocolRoleProposed {
     pub protocol: Pubkey,
@@ -430,6 +432,7 @@ pub struct ProtocolRoleProposed {
     pub ts: i64,
     pub role: u8,
     pub key: Pubkey,
+    pub ready_at: i64,
     pub expires_at: i64,
 }
 
@@ -465,7 +468,8 @@ pub struct HandoverCancelled {
     pub key: Pubkey,
 }
 
-/// `HandoverCancelled` for a protocol role.
+/// `HandoverCancelled` for a protocol role; `by` is the admin, or the
+/// pauser or a guardian vetoing a pending admin.
 #[event]
 pub struct ProtocolHandoverCancelled {
     pub protocol: Pubkey,
@@ -473,6 +477,7 @@ pub struct ProtocolHandoverCancelled {
     pub ts: i64,
     pub role: u8,
     pub key: Pubkey,
+    pub by: Pubkey,
 }
 
 /// The admin set the pause-only guardian keys (ADR 0020). Default = empty
@@ -502,22 +507,73 @@ pub struct PauserRevoked {
     pub by: Pubkey,
 }
 
+/// The admin proposed a new money destination of the reserve (ADR 0034
+/// decision 7): `kind` `DEST_PAYMENTS` or `DEST_TREASURY`. Anyone may
+/// activate it from `effective_at`; the admin, the pauser or a guardian may
+/// cancel it before.
 #[event]
-pub struct PaymentsAccountUpdated {
+pub struct DestinationProposed {
     pub reserve: Pubkey,
     pub event_seq: u64,
     pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub effective_at: i64,
+}
+
+/// A proposed destination took effect: `old` is replaced by `new`.
+#[event]
+pub struct DestinationActivated {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
     pub old: Pubkey,
     pub new: Pubkey,
 }
 
+/// `by` (the admin, the pauser or a guardian) cancelled the proposed `key`.
 #[event]
-pub struct TreasuryAccountUpdated {
+pub struct DestinationCancelled {
     pub reserve: Pubkey,
     pub event_seq: u64,
     pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub by: Pubkey,
+}
+
+/// `DestinationProposed` for a protocol destination (`DEST_RENT_COLLECTOR`).
+#[event]
+pub struct ProtocolDestinationProposed {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub effective_at: i64,
+}
+
+/// `DestinationActivated` for a protocol destination.
+#[event]
+pub struct ProtocolDestinationActivated {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
     pub old: Pubkey,
     pub new: Pubkey,
+}
+
+/// `DestinationCancelled` for a protocol destination.
+#[event]
+pub struct ProtocolDestinationCancelled {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub by: Pubkey,
 }
 
 #[event]
@@ -1112,8 +1168,9 @@ sequenced!(
     RoleAccepted,
     HandoverCancelled,
     OperatorRevoked,
-    PaymentsAccountUpdated,
-    TreasuryAccountUpdated,
+    DestinationProposed,
+    DestinationActivated,
+    DestinationCancelled,
     AllowlistRootUpdated,
     AgencyBookOpened,
     GuaranteeRegistered,
@@ -1166,6 +1223,9 @@ sequenced!(
     PauserRevoked,
     Paused,
     Unpaused,
+    ProtocolDestinationProposed,
+    ProtocolDestinationActivated,
+    ProtocolDestinationCancelled,
 );
 
 #[cfg(test)]

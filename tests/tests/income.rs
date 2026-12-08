@@ -587,6 +587,8 @@ fn no_drift_between_the_reserve_and_brs_balance() {
         x ^= x >> 7;
         x ^= x << 17;
         // Role changes are left out: they would retire the fixture's keys.
+        // So are the destination veto and activation (no money moves; the
+        // activation needs the clock moved), which keeps the seeded draw.
         let mut ixs: Vec<_> = f
             .pilot_instructions()
             .into_iter()
@@ -598,6 +600,8 @@ fn no_drift_between_the_reserve_and_brs_balance() {
                         | "accept_admin"
                         | "revoke_operator"
                         | "revoke_pauser"
+                        | "cancel_pending_destination"
+                        | "activate_pending_destination"
                 )
             })
             .collect();

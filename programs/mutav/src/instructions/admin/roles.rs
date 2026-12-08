@@ -7,8 +7,10 @@
 //! - `propose_role(ROLE_PAUSER, key)` / `accept_role(ROLE_PAUSER)`: the
 //!   pauser, on `ProtocolConfig`.
 //! - `propose_admin(key)` / `accept_admin()`: the admin (the Squads vault),
-//!   on `ProtocolConfig`.
-//! - `cancel_pending(role)`: the admin clears a pending pauser or admin.
+//!   on `ProtocolConfig`. The new admin may accept only 24 h after the
+//!   proposal (ADR 0034 decision 7), so a veto has time to land.
+//! - `cancel_pending(role)`: the admin clears a pending pauser or admin;
+//!   the pauser or a guardian may veto a pending admin (ADR 0034 decision 7).
 //! - `propose_operator(key)` / `accept_operator()` /
 //!   `cancel_pending_operator()`: the operator of one reserve, on its
 //!   `ReserveConfig`.
@@ -22,8 +24,8 @@ use anchor_lang::prelude::*;
 use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{
-        field, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER,
-        SEGMENT_SEED, STATE_SEED,
+        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN,
+        ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -35,9 +37,11 @@ use crate::{
     state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
-/// A pending handover: the key, its expiry and the key's field id.
+/// A pending handover: the key, when it may accept (the admin only), its
+/// expiry and the key's field id.
 struct Pending<'a> {
     key: &'a mut Pubkey,
+    ready_at: Option<&'a mut i64>,
     expires_at: &'a mut i64,
     id: u16,
 }
@@ -46,11 +50,13 @@ fn pending_of(p: &mut ProtocolConfig, role: u8) -> Result<Pending<'_>> {
     match role {
         ROLE_PAUSER => Ok(Pending {
             key: &mut p.pending_pauser,
+            ready_at: None,
             expires_at: &mut p.pending_pauser_expires_at,
             id: field::PENDING_PAUSER,
         }),
         ROLE_ADMIN => Ok(Pending {
             key: &mut p.pending_admin,
+            ready_at: Some(&mut p.pending_admin_ready_at),
             expires_at: &mut p.pending_admin_expires_at,
             id: field::PENDING_ADMIN,
         }),
@@ -61,14 +67,23 @@ fn pending_of(p: &mut ProtocolConfig, role: u8) -> Result<Pending<'_>> {
 fn operator_pending(r: &mut ReserveConfig) -> Pending<'_> {
     Pending {
         key: &mut r.pending_operator,
+        ready_at: None,
         expires_at: &mut r.pending_operator_expires_at,
         id: field::PENDING_OPERATOR,
     }
 }
 
-/// Records `key` as pending for 72 h unless a live proposal is pending.
-fn propose(pending: Pending, key: Pubkey, now: i64, ch: &mut ConfigChanges) -> Result<i64> {
-    let expires_at = now
+/// Records `key` as pending unless a live proposal is pending: it may accept
+/// from `now` (from `now` + 24 h for the admin) for 72 h. Returns
+/// `(ready_at, expires_at)`.
+fn propose(pending: Pending, key: Pubkey, now: i64, ch: &mut ConfigChanges) -> Result<(i64, i64)> {
+    let delay = if pending.ready_at.is_some() {
+        ADMIN_HANDOVER_DELAY_SECS
+    } else {
+        0
+    };
+    let ready_at = now.checked_add(delay).ok_or(MutavError::MathOverflow)?;
+    let expires_at = ready_at
         .checked_add(HANDOVER_WINDOW_SECS)
         .ok_or(MutavError::MathOverflow)?;
     require!(
@@ -76,15 +91,22 @@ fn propose(pending: Pending, key: Pubkey, now: i64, ch: &mut ConfigChanges) -> R
         MutavError::HandoverPending
     );
     ch.set(pending.id, pending.key, key);
+    if let Some(r) = pending.ready_at {
+        *r = ready_at;
+    }
     *pending.expires_at = expires_at;
-    Ok(expires_at)
+    Ok((ready_at, expires_at))
 }
 
-/// The pending key, if `signer` is it and it has not expired.
+/// The pending key, if `signer` is it, its delay has passed and it has not
+/// expired.
 fn pending_key(pending: &Pending, signer: &Pubkey, now: i64) -> Result<Pubkey> {
     let key = *pending.key;
     require_keys_neq!(key, Pubkey::default(), MutavError::NoPendingHandover);
     require_keys_eq!(*signer, key, MutavError::Unauthorized);
+    if let Some(r) = &pending.ready_at {
+        require!(now >= **r, MutavError::HandoverNotReady);
+    }
     require!(now <= *pending.expires_at, MutavError::HandoverExpired);
     Ok(key)
 }
@@ -93,6 +115,9 @@ fn pending_key(pending: &Pending, signer: &Pubkey, now: i64) -> Result<Pubkey> {
 fn clear(pending: Pending, ch: &mut ConfigChanges) -> Pubkey {
     let key = *pending.key;
     ch.set(pending.id, pending.key, Pubkey::default());
+    if let Some(r) = pending.ready_at {
+        *r = 0;
+    }
     *pending.expires_at = 0;
     key
 }
@@ -137,7 +162,7 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
     validate_role_key(protocol, role, &key)?;
     let ts = Clock::get()?.unix_timestamp;
     let mut ch = ConfigChanges::default();
-    let expires_at = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;
+    let (ready_at, expires_at) = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;
     let config = protocol.key();
     emit_config_changes(
         &ctx.accounts.event_authority,
@@ -153,14 +178,46 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
             ts,
             role,
             key,
+            ready_at,
             expires_at,
         }
     );
     Ok(())
 }
 
-pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<()> {
-    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+#[event_cpi]
+#[derive(Accounts)]
+pub struct CancelPending<'info> {
+    /// The admin; for `ROLE_ADMIN` also the pauser or a guardian (a veto).
+    pub authority: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it when the admin signs (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+/// The admin clears a pending pauser or admin. The pauser or a guardian may
+/// veto a pending admin (ADR 0034 decision 7), with no nonce check, so a
+/// veto stays fast; a pauser never cancels its own replacement.
+pub fn handle_cancel_pending(ctx: Context<CancelPending>, role: u8) -> Result<()> {
+    let by = ctx.accounts.authority.key();
+    if by == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    } else {
+        require!(
+            role == ROLE_ADMIN && ctx.accounts.protocol.can_veto(&by),
+            MutavError::Unauthorized
+        );
+    }
     let protocol = &mut ctx.accounts.protocol;
     let pending = pending_of(protocol, role)?;
     require_keys_neq!(
@@ -186,6 +243,7 @@ pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<
             ts,
             role,
             key,
+            by,
         }
     );
     Ok(())
@@ -379,7 +437,7 @@ pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) ->
     let ts = Clock::get()?.unix_timestamp;
     let r = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
-    let expires_at = propose(operator_pending(r), key, ts, &mut ch)?;
+    let (_, expires_at) = propose(operator_pending(r), key, ts, &mut ch)?;
     let config = r.key();
     emit_config_changes(
         &ctx.accounts.event_authority,

@@ -59,8 +59,12 @@ fn all_events() -> Vec<EventRow> {
         GuardiansUpdated,
         OperatorRevoked,
         PauserRevoked,
-        PaymentsAccountUpdated,
-        TreasuryAccountUpdated,
+        DestinationProposed,
+        DestinationActivated,
+        DestinationCancelled,
+        ProtocolDestinationProposed,
+        ProtocolDestinationActivated,
+        ProtocolDestinationCancelled,
         AllowlistRootUpdated,
         Paused,
         Unpaused,
@@ -220,6 +224,7 @@ fn pilot_list_emits_the_golden_events_in_the_cpi_wire_format() {
         got.push((name, event_names(&meta, &keys, &ea)));
     }
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         let (res, keys) = f.send_traced(ix, &signer);
         let meta = res.unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
         got.push((name, event_names(&meta, &keys, &ea)));
@@ -325,12 +330,16 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
             vec!["ProtocolConfigUpdated", "GuardiansUpdated"],
         ),
         (
-            "set_treasury_account",
-            vec!["ConfigUpdated", "TreasuryAccountUpdated"],
+            "propose_destination",
+            vec!["ConfigUpdated", "DestinationProposed"],
         ),
         (
-            "set_payments_account",
-            vec!["ConfigUpdated", "PaymentsAccountUpdated"],
+            "cancel_pending_destination",
+            vec!["ConfigUpdated", "DestinationCancelled"],
+        ),
+        (
+            "propose_destination",
+            vec!["ConfigUpdated", "DestinationProposed"],
         ),
         (
             "set_allowlist_root",
@@ -346,6 +355,10 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         (
             "propose_admin",
             vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
+        ),
+        (
+            "activate_pending_destination",
+            vec!["ConfigUpdated", "ConfigUpdated", "DestinationActivated"],
         ),
         (
             "accept_admin",

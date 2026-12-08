@@ -110,7 +110,8 @@ pub mod mutav {
         instructions::admin::roles::handle_accept_role(ctx, role)
     }
 
-    /// Propose the next admin; it accepts within 72 hours (ADR 0020). Admin.
+    /// Propose the next admin; it accepts from 24 hours later, within 72
+    /// hours (ADR 0020, ADR 0034 decision 7). Admin.
     pub fn propose_admin(ctx: Context<AdminRoleUpdate>, key: Pubkey) -> Result<()> {
         instructions::admin::roles::handle_propose_admin(ctx, key)
     }
@@ -120,9 +121,9 @@ pub mod mutav {
         instructions::admin::roles::handle_accept_admin(ctx)
     }
 
-    /// Clear the pending handover of a role (`ROLE_OPERATOR`, `ROLE_PAUSER`
-    /// or `ROLE_ADMIN`). Admin.
-    pub fn cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<()> {
+    /// Clear the pending handover of the pauser (admin) or the admin
+    /// (admin, or a veto by the pauser or a guardian, ADR 0034 decision 7).
+    pub fn cancel_pending(ctx: Context<CancelPending>, role: u8) -> Result<()> {
         instructions::admin::roles::handle_cancel_pending(ctx, role)
     }
 
@@ -138,14 +139,28 @@ pub mod mutav {
         instructions::admin::revoke_operator::handle_revoke_pauser(ctx)
     }
 
-    /// Whitelist the MUTAV payments token account. Admin.
-    pub fn set_payments_account(ctx: Context<SetPaymentsAccount>) -> Result<()> {
-        instructions::admin::set_payments_account::handle_set_payments_account(ctx)
+    /// Propose a new money destination (`DEST_PAYMENTS`, `DEST_TREASURY`
+    /// or `DEST_RENT_COLLECTOR`); it may be activated 48 hours later
+    /// (ADR 0034 decision 7). Admin.
+    pub fn propose_destination(ctx: Context<ProposeDestination>, kind: u8) -> Result<()> {
+        instructions::admin::destinations::handle_propose_destination(ctx, kind)
     }
 
-    /// Whitelist the MUTAV treasury token account. Admin.
-    pub fn set_treasury_account(ctx: Context<SetTreasuryAccount>) -> Result<()> {
-        instructions::admin::set_treasury_account::handle_set_treasury_account(ctx)
+    /// Install a proposed destination once its delay has passed; its checks
+    /// run again. Permissionless.
+    pub fn activate_pending_destination(
+        ctx: Context<ActivatePendingDestination>,
+        kind: u8,
+    ) -> Result<()> {
+        instructions::admin::destinations::handle_activate_pending_destination(ctx, kind)
+    }
+
+    /// Drop a proposed destination (the veto). Admin, pauser or a guardian.
+    pub fn cancel_pending_destination(
+        ctx: Context<CancelPendingDestination>,
+        kind: u8,
+    ) -> Result<()> {
+        instructions::admin::destinations::handle_cancel_pending_destination(ctx, kind)
     }
 
     /// Set the investor allowlist Merkle root. Admin.

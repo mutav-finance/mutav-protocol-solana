@@ -106,7 +106,6 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
     for signer in [&operator, &pauser, &stranger, &guardian] {
         let k = signer.pubkey();
         let new_account = f.token_account(&Pubkey::new_unique());
-        let treasury = f.config().treasury_account;
         let ixs = [
             f.set_config_ix(&k, vec![ReserveParam::MaxTvl(1)]),
             f.set_protocol_config_ix(&k, vec![ProtocolParam::FeeTakeBps(1)]),
@@ -117,8 +116,9 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
             f.propose_admin_ix(&k, Pubkey::new_unique()),
             f.cancel_pending_ix(&k, ROLE_PAUSER),
             f.set_guardians_ix(&k, [Pubkey::default(); 3]),
-            f.set_payments_account_ix(&k, &new_account, &treasury),
-            f.set_treasury_account_ix(&k, &new_account),
+            f.propose_destination_ix(&k, DEST_PAYMENTS, &new_account),
+            f.propose_destination_ix(&k, DEST_TREASURY, &new_account),
+            f.propose_destination_ix(&k, DEST_RENT_COLLECTOR, &Pubkey::new_unique()),
             f.set_allowlist_root_ix(&k, [1; 32]),
             f.unpause_ix(&k),
             f.clear_fulfil_halt_ix(&k),
@@ -514,6 +514,7 @@ fn accept_re_checks_the_roles_of_now() {
     propose(&mut f, ROLE_OPERATOR, z.pubkey()).unwrap();
     let ix = f.propose_admin_ix(&admin.pubkey(), z.pubkey());
     f.send(ix, &admin).unwrap();
+    f.wait_for_admin_delay();
     f.send(f.accept_admin_ix(&z.pubkey()), &z).unwrap();
     f.admin = z.insecure_clone();
     assert_mutav_err(
@@ -542,10 +543,8 @@ fn a_new_operator_may_not_own_a_money_account() {
     let mut f = Fixture::new();
     let k = funded(&mut f);
     let admin = f.admin.insecure_clone();
-    let treasury = f.config().treasury_account;
     let owned = f.token_account(&k.pubkey());
-    let ix = f.set_payments_account_ix(&admin.pubkey(), &owned, &treasury);
-    f.send(ix, &admin).unwrap();
+    f.install_destination(DEST_PAYMENTS, &owned).unwrap();
     propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
     assert_mutav_err(
         accept(&mut f, ROLE_OPERATOR, &k),
@@ -558,10 +557,8 @@ fn a_new_operator_may_not_own_a_money_account() {
     // The treasury's owner likewise.
     let mut f = Fixture::new();
     let k = funded(&mut f);
-    let admin = f.admin.insecure_clone();
     let owned = f.token_account(&k.pubkey());
-    let ix = f.set_treasury_account_ix(&admin.pubkey(), &owned);
-    f.send(ix, &admin).unwrap();
+    f.install_destination(DEST_TREASURY, &owned).unwrap();
     propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
     assert_mutav_err(
         accept(&mut f, ROLE_OPERATOR, &k),
@@ -667,10 +664,30 @@ fn admin_handover_in_two_steps() {
     let ix = f.propose_admin_ix(&old.pubkey(), new.pubkey());
     let meta = f.send(ix, &old).expect("propose_admin");
     assert_eq!(fields(&meta), vec![field::PENDING_ADMIN]);
-    assert_eq!(events::<ProtocolRoleProposed>(&meta)[0].role, ROLE_ADMIN);
+    let ev = &events::<ProtocolRoleProposed>(&meta)[0];
+    let now = clock(&f.svm).unix_timestamp;
+    assert_eq!(ev.role, ROLE_ADMIN);
+    // The new admin waits 24 h, then has 72 h (ADR 0034 decision 7).
+    assert_eq!(
+        (ev.ready_at, ev.expires_at),
+        (
+            now + ADMIN_HANDOVER_DELAY_SECS,
+            now + ADMIN_HANDOVER_DELAY_SECS + HANDOVER_WINDOW_SECS
+        )
+    );
+    let p = f.protocol();
+    assert_eq!(
+        (p.pending_admin_ready_at, p.pending_admin_expires_at),
+        (ev.ready_at, ev.expires_at)
+    );
     assert_mutav_err(
         f.send(f.accept_admin_ix(&stranger.pubkey()), &stranger),
         MutavError::Unauthorized,
+    );
+    set_time(&mut f.svm, ev.ready_at - 1);
+    assert_mutav_err(
+        f.send(f.accept_admin_ix(&new.pubkey()), &new),
+        MutavError::HandoverNotReady,
     );
     let exp = f.protocol().pending_admin_expires_at;
     set_time(&mut f.svm, exp + 1);
@@ -897,6 +914,7 @@ fn accept_admin_clears_the_old_admins_pending_pauser_only() {
     let admin = f.admin.insecure_clone();
     let ix = f.propose_admin_ix(&admin.pubkey(), new.pubkey());
     f.send(ix, &admin).unwrap();
+    f.wait_for_admin_delay();
     let meta = f
         .send(f.accept_admin_ix(&new.pubkey()), &new)
         .expect("accept_admin");

@@ -276,6 +276,7 @@ fn compute_unit_table() {
     let mut f = Fixture::new();
     let mut each: BTreeMap<&'static str, u64> = BTreeMap::new();
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         let meta = f
             .send(ix, &signer)
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));

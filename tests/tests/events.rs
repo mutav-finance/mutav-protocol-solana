@@ -135,6 +135,7 @@ fn every_token_movement_in_the_pilot_list_is_covered_by_an_event() {
     let mut f = Fixture::new();
     let mut moved = 0;
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         let (res, keys) = f.send_traced(ix, &signer);
         let meta = res.unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
         let moves = token_moves(&meta, &keys);

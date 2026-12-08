@@ -38,9 +38,11 @@ fn refuses_a_newer_layout(target: Target) {
             }
             // Run the earlier instructions so this one is valid (e.g. unpause
             // after pause), then inject the newer version.
-            for (_, ix, signer) in &ixs[..i] {
+            for (n, ix, signer) in &ixs[..i] {
+                f.pilot_ready(n);
                 f.send(ix.clone(), signer).expect("prefix");
             }
+            f.pilot_ready(name);
             match target {
                 Target::Reserve => {
                     let mut c = f.config();
@@ -92,6 +94,7 @@ fn every_pilot_instruction_takes_a_config_account() {
 fn the_current_version_is_accepted() {
     let mut f = Fixture::new();
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         f.send(ix, &signer)
             .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
     }
