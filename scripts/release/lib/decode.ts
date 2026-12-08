@@ -136,27 +136,41 @@ function mutavDataLength(key: string, data: Uint8Array): number {
 
 /** Risk of each MUTAV instruction the admin vault signs; any other MUTAV instruction is flagged as unexpected. */
 const MUTAV_RISK: Record<string, Risk> = {
-  propose_admin: { level: 'critical', note: 'hands the reserve admin to a new key once it accepts' },
-  propose_role: { level: 'high', note: 'appoints a new operator or pauser once it accepts' },
-  cancel_pending: { level: 'caution', note: 'clears a pending role handover' },
-  set_payments_account: { level: 'high', note: 'changes where claim payments are sent' },
-  set_treasury_account: { level: 'high', note: 'changes where the treasury share of guarantee fees is sent' },
-  set_config: { level: 'high', note: 'changes reserve parameters or caps' },
+  initialize_protocol: { level: 'critical', note: 'creates the protocol config: names the admin, the pauser, the fee take and the rent collector' },
+  propose_admin: { level: 'critical', note: 'hands the protocol admin to a new key once it accepts (24 h later)' },
+  accept_admin: { level: 'critical', note: 'accepts the protocol admin: the vault becomes the admin' },
+  propose_role: { level: 'high', note: 'appoints a new pauser once it accepts' },
+  cancel_pending: { level: 'caution', note: 'clears a pending pauser or admin handover' },
+  propose_operator: { level: 'high', note: "appoints a new operator of the reserve once it accepts" },
+  cancel_pending_operator: { level: 'caution', note: 'clears a pending operator handover' },
+  propose_destination: { level: 'high', note: 'starts a change of where claim payments, the treasury share or reclaimed rent go (active after 48 h unless vetoed)' },
+  activate_pending_destination: { level: 'high', note: 'installs a pending destination (anyone may send it once ready)' },
+  cancel_pending_destination: { level: 'caution', note: 'vetoes a pending destination' },
+  set_protocol_config: { level: 'high', note: 'changes protocol-wide parameters (fee take, coverage floor, cover-adjust ceiling)' },
+  set_reserve_config: { level: 'high', note: 'changes reserve parameters, caps or eligibility' },
+  init_reserve: { level: 'high', note: 'creates a reserve (in its sandbox): its operator, money accounts, caps and eligibility' },
+  promote_reserve: { level: 'high', note: 'takes a reserve out of its sandbox: guarantees can be registered' },
+  create_product: { level: 'high', note: 'creates a product version (draft): its legs, categories and timing rules are immutable' },
+  activate_product: { level: 'high', note: 'activates a product version for new guarantees' },
+  retire_product: { level: 'caution', note: 'retires a product version: no new guarantees' },
   set_allowlist_root: { level: 'high', note: 'changes who may request deposits' },
   set_guardians: { level: 'high', note: 'changes the keys that may pause' },
   revoke_operator: { level: 'caution', note: 'removes the operator' },
   revoke_pauser: { level: 'high', note: 'removes the pauser' },
-  pause: { level: 'caution', note: 'pauses the reserve' },
-  unpause: { level: 'high', note: 'resumes the reserve' },
+  pause: { level: 'caution', note: 'pauses the protocol' },
+  unpause: { level: 'high', note: 'resumes the protocol' },
   fulfil_deposits: { level: 'high', note: 'fills deposit requests at NAV within the given bounds' },
   fulfil_redeems: { level: 'high', note: 'fills redemption requests at NAV within the given bounds' },
   clear_fulfil_halt: { level: 'high', note: 'clears a fill halt' },
   approve_claim: { level: 'high', note: 'approves a claim for payment' },
   cancel_deposit: { level: 'caution', note: 'parks a deposit request (ADR 0030)' },
   cancel_redeem: { level: 'caution', note: 'parks a redemption request (ADR 0030)' },
-  accept_admin: { level: 'critical', note: 'accepts the reserve admin: the vault becomes the admin' },
   advance_queue_head: { level: 'caution', note: 'anyone may send it; the admin vault does not normally sign it' },
+  refresh: { level: 'caution', note: 'permissionless; wraps set_reserve_config when a change needs a same-slot refresh' },
 };
+
+/** The instructions sysvar every admin instruction reads for the durable-nonce refusal (ADR 0034 §3). */
+export const INSTRUCTIONS_SYSVAR = address('Sysvar1nstructions1111111111111111111111111');
 
 function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts: Omit<DecodedAccount, 'name'>[]): Body {
   const metas: AccountMeta[] = accounts.map((a) => ({
@@ -171,11 +185,15 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
   const name = snake(key);
   const names = Object.keys(parsed.accounts as Record<string, unknown>);
   const { discriminator: _d, ...args } = (parsed as unknown as { data: Record<string, unknown> }).data;
+  const n = named(accounts, names);
+  const sysvar = n.accounts.find((a) => a.name === 'instructionsSysvar');
   return {
     name,
     args: toJson(args) as Record<string, Json>,
-    ...named(accounts, names),
+    ...n,
     risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }],
+    // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
+    ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),
   };
 }
 

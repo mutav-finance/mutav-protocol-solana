@@ -1,6 +1,18 @@
 import { describe, expect, test } from 'bun:test';
 import { AccountRole, createNoopSigner, getAddressEncoder, type Instruction } from '@solana/kit';
-import { getProposeAdminInstruction, getSetConfigInstruction, MUTAV_PROGRAM_ADDRESS } from '../../clients/js/src';
+import {
+  getCreateProductInstruction,
+  getInitReserveInstruction,
+  getProposeAdminInstruction,
+  getProposeDestinationInstruction,
+  getSetProtocolConfigInstruction,
+  getSetReserveConfigInstruction,
+  MUTAV_PROGRAM_ADDRESS,
+} from '../../clients/js/src';
+import { productV1, sandboxCaps } from '../devnet/lib/compose';
+import { parseConfig } from '../devnet/lib/config';
+import { INSTRUCTIONS_SYSVAR } from '../release/lib/decode';
+import { filled } from './fixtures';
 import { ASSOCIATED_TOKEN_PROGRAM, BPF_LOADER_UPGRADEABLE, SYSTEM_PROGRAM, TOKEN_PROGRAM } from '../devnet/lib/compose';
 import { composeUpgrade } from '../release/upgrade-proposal';
 import { COMPUTE_BUDGET_PROGRAM, decodeInstruction, resolveMessage, TOKEN_2022_PROGRAM, type ResolvedInstruction } from '../release/lib/decode';
@@ -20,10 +32,11 @@ const ws = (address: typeof A) => ({ address, role: AccountRole.WRITABLE_SIGNER 
 const roundTrip = (ix: Instruction, mutavProgramIds?: (typeof A)[]) => decodeInstruction(resolveMessage(compileMessage(VAULT, [ix]))[0]!, mutavProgramIds ? { mutavProgramIds } : {});
 
 describe('MUTAV (Codama client)', () => {
-  test('set_config: named args and accounts, high risk', () => {
-    const ix = getSetConfigInstruction({
+  test('set_reserve_config: named args and accounts, the instructions sysvar, high risk', () => {
+    const ix = getSetReserveConfigInstruction({
       admin: createNoopSigner(VAULT),
-      config: A,
+      protocol: testAddress(9),
+      reserveConfig: A,
       state: B,
       treasuryAccount: C,
       paymentsAccount: testAddress(7),
@@ -33,24 +46,89 @@ describe('MUTAV (Codama client)', () => {
     });
     const d = roundTrip(ix);
     expect(d.family).toBe('mutav');
-    expect(d.name).toBe('set_config');
+    expect(d.name).toBe('set_reserve_config');
     expect(d.args).toEqual({ params: [{ __kind: 'MaxTvl', fields: ['5000000000'] }] });
     expect(d.accounts.map((a) => [a.name, a.address])).toEqual([
       ['admin', VAULT],
-      ['config', A],
+      ['protocol', testAddress(9)],
+      ['reserveConfig', A],
       ['state', B],
       ['treasuryAccount', C],
       ['paymentsAccount', testAddress(7)],
+      ['instructionsSysvar', INSTRUCTIONS_SYSVAR],
       ['eventAuthority', testAddress(8)],
       ['program', MUTAV_PROGRAM_ADDRESS],
     ]);
     expect(d.accounts[0]).toMatchObject({ signer: true });
     expect(d.risks[0]!.level).toBe('high');
+    expect(d.fatal).toBeUndefined();
+  });
+
+  test('a wrong instructions sysvar is fatal', () => {
+    const ix = getSetProtocolConfigInstruction({
+      admin: createNoopSigner(VAULT),
+      protocol: A,
+      instructionsSysvar: B,
+      eventAuthority: testAddress(8),
+      program: MUTAV_PROGRAM_ADDRESS,
+      params: [{ __kind: 'FeeTakeBps', fields: [1_500] }],
+    });
+    expect(roundTrip(ix).fatal).toContain('instructionsSysvar');
+  });
+
+  test('every new admin instruction decodes with its risk', () => {
+    const cfg = parseConfig(filled());
+    const admin = createNoopSigner(VAULT);
+    const base = { protocol: A, eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS };
+    const cases: [Instruction, string, string][] = [
+      [getSetProtocolConfigInstruction({ ...base, admin, params: [{ __kind: 'FeeTakeBps', fields: [1_500] }] }), 'set_protocol_config', 'high'],
+      [getCreateProductInstruction({ ...base, admin, payer: admin, product: B, args: productV1() }), 'create_product', 'high'],
+      [getProposeDestinationInstruction({ ...base, admin, reserveConfig: B, state: C, newAccount: testAddress(11), otherAccount: testAddress(12), kind: 1 }), 'propose_destination', 'high'],
+      [
+        getInitReserveInstruction({
+          ...base,
+          admin,
+          payer: admin,
+          reserveMint: cfg.reserveMint,
+          reserveConfig: B,
+          state: C,
+          vaultAuthority: testAddress(13),
+          shareMint: testAddress(14),
+          reserve: testAddress(15),
+          pendingDeposits: testAddress(16),
+          pendingRedemptions: testAddress(17),
+          claims: testAddress(18),
+          unsolicited: testAddress(19),
+          incomeInbox: testAddress(20),
+          treasuryAccount: cfg.treasuryAccount,
+          paymentsAccount: cfg.paymentsAccount,
+          reserveTokenProgram: TOKEN_PROGRAM,
+          reserveIndex: 0,
+          jurisdiction: new TextEncoder().encode('BR'),
+          operator: cfg.operator,
+          mutavCapitalWallet: cfg.mutavCapitalWallet,
+          coverageRatioBps: 2_500,
+          caps: sandboxCaps(cfg),
+          productMask: 1n,
+          riskBandMin: 0,
+          riskBandMax: 255,
+          settleGraceSecs: cfg.settleGraceSecs,
+        }),
+        'init_reserve',
+        'high',
+      ],
+    ];
+    for (const [ix, name, level] of cases) {
+      const d = roundTrip(ix);
+      expect(d.name).toBe(name);
+      expect(d.risks[0]!.level).toBe(level as never);
+      expect(d.fatal).toBeUndefined();
+    }
   });
 
   test('propose_admin is critical; a deployed program id decodes when named', () => {
     const deployed = testAddress(30);
-    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), config: A, eventAuthority: B, program: deployed, key: C }, { programAddress: deployed });
+    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), protocol: A, eventAuthority: B, program: deployed, key: C }, { programAddress: deployed });
     expect(roundTrip(ix).family).toBe('raw'); // not the declared ID: unknown program
     const d = roundTrip(ix, [deployed]);
     expect(d.name).toBe('propose_admin');
@@ -59,7 +137,7 @@ describe('MUTAV (Codama client)', () => {
   });
 
   test('trailing data or an unknown discriminator is raw and fatal (never pinnable)', () => {
-    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), config: A, eventAuthority: B, program: MUTAV_PROGRAM_ADDRESS, key: C });
+    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), protocol: A, eventAuthority: B, program: MUTAV_PROGRAM_ADDRESS, key: C });
     const extra = roundTrip({ ...ix, data: new Uint8Array([...ix.data, 0]) });
     expect(extra.family).toBe('raw');
     expect(extra.error).toContain('trailing');

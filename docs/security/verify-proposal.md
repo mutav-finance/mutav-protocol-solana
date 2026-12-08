@@ -23,7 +23,7 @@ governance/intents/<cluster>/<first 8 characters of the multisig address>/<index
 
 for example `governance/intents/devnet/5842jNQd/12.json`. The index is the Squads transaction index the proposal will get (the multisig's `transaction_index` + 1 at creation). If another proposal takes the index first, rename the file in a new PR.
 
-The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/release/lib/intent.ts) (the `Intent` type and `parseIntent`). Unknown keys are refused. Examples, not tied to real proposals: [`set-config-max-tvl.json`](../../governance/intents/examples/set-config-max-tvl.json) (a vault transaction) and [`set-time-lock.json`](../../governance/intents/examples/set-time-lock.json) (a Squads config transaction).
+The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/release/lib/intent.ts) (the `Intent` type and `parseIntent`). Unknown keys are refused. Examples, not tied to real proposals: [`set-reserve-config-max-tvl.json`](../../governance/intents/examples/set-reserve-config-max-tvl.json) (a vault transaction) and [`set-time-lock.json`](../../governance/intents/examples/set-time-lock.json) (a Squads config transaction).
 
 | Key | Meaning |
 |---|---|
@@ -41,7 +41,7 @@ The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/relea
 
 Each instruction is `{ "program", "name", "args", "accounts", "remainingAccounts" }`:
 
-- `program` is `mutav`, `loader` (BPF Loader Upgradeable), `system`, `spl-token`, `token-2022`, `ata` or `compute-budget`. MUTAV instructions use program names (`set_config`); native ones use their Rust variant names (`Upgrade`, `TransferChecked`, `SetComputeUnitLimit`).
+- `program` is `mutav`, `loader` (BPF Loader Upgradeable), `system`, `spl-token`, `token-2022`, `ata` or `compute-budget`. MUTAV instructions use program names (`set_reserve_config`); native ones use their Rust variant names (`Upgrade`, `TransferChecked`, `SetComputeUnitLimit`).
 - `args` and `accounts` use the names the report prints (the Codama client's names for MUTAV, e.g. `treasuryAccount`). Write the intent by hand from the change you mean to make, not by copying the report of the proposal you are checking.
 - Values are exact. u64 values may be written as numbers or strings (`"5000000000"`); bytes are hex. Every named account must be listed.
 - Two placeholders: `"$vault"` is the multisig's vault at `vaultIndex` (exact, derived); `"$any"` is allowed only for payer accounts (`ata.Create.payer`, `ata.CreateIdempotent.payer`, `loader.ExtendProgram.payer`, `loader.ExtendProgramChecked.payer`). Any message signer must still be the vault.
