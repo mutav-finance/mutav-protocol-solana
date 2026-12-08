@@ -91,6 +91,8 @@ Two options, for the founders:
 
 **Proposed:** (a) for the pilot, with the field for (b) in the layout from the start. `reserve_admin` zero means the protocol admin, so (b) is a `set_reserve_admin` call later and never a migration. The operator is per reserve in both options. The upgrade authority stays one multisig, separate from the protocol admin (ADR 0020). The pauser and guardians are protocol-level and may act on any reserve: they only tighten (pause, set restrictive status bits), and loosening needs the protocol admin, the one-way ratchet of Kamino, marginfi, Mango and Drift. ADR 0034 may refine who holds which of these roles; this ADR fixes only the level each role sits at.
 
+**Role distinctness (as built, layout pass 2.11c):** a pauser, admin or guardian change reads every `ReserveConfig` (exactly `reserve_count`, index order) and refuses a key that is any reserve's operator or pending operator, at propose and again at accept; bounded by the transaction account limit (64, more with a lookup table).
+
 **Open for counsel:** whether a country's rules, or a per-agency or whitelabel arrangement, require a reserve to be controlled by a separate entity or multisig. If so, option (b) is used for that reserve.
 
 ### 7. A new reserve starts in a sandbox

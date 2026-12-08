@@ -33,7 +33,9 @@ use crate::{
         ProtocolHandoverCancelled, ProtocolRoleAccepted, ProtocolRoleProposed, RoleAccepted,
         RoleProposed,
     },
-    instructions::admin::{load_money_account, require_not_operator_owned, validate_role_key},
+    instructions::admin::{
+        load_money_account, refuse_operator_keys, require_not_operator_owned, validate_role_key,
+    },
     state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -160,6 +162,7 @@ pub fn handle_propose_admin(ctx: Context<AdminRoleUpdate>, key: Pubkey) -> Resul
 fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
     let protocol = &mut ctx.accounts.protocol;
     validate_role_key(protocol, role, &key)?;
+    refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
     let ts = Clock::get()?.unix_timestamp;
     let mut ch = ConfigChanges::default();
     let (ready_at, expires_at) = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;
@@ -249,9 +252,10 @@ pub fn handle_cancel_pending(ctx: Context<CancelPending>, role: u8) -> Result<()
     Ok(())
 }
 
-/// Up to three distinct guardians, none of them the admin or the pauser
-/// (ADR 0020). An operator is per reserve and is not compared here;
-/// `validate_role_key` refuses a guardian as a new operator.
+/// Up to three distinct guardians, none of them the admin, the pauser or any
+/// reserve's operator or pending operator (ADR 0020; remaining accounts: every
+/// `ReserveConfig`, see `refuse_operator_keys`). `validate_role_key` refuses
+/// a guardian as a new operator.
 pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3]) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let protocol = &mut ctx.accounts.protocol;
@@ -264,6 +268,12 @@ pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3
             MutavError::RolesNotDistinct
         );
     }
+    refuse_operator_keys(
+        protocol,
+        &protocol.key(),
+        ctx.remaining_accounts,
+        &guardians,
+    )?;
     let mut ch = ConfigChanges::default();
     let ids = [field::GUARDIAN_0, field::GUARDIAN_1, field::GUARDIAN_2];
     for (i, g) in guardians.iter().enumerate() {
@@ -310,6 +320,8 @@ pub fn handle_accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
     let protocol = &mut ctx.accounts.protocol;
     let key = pending_key(&pending_of(protocol, role)?, &signer, ts)?;
     validate_role_key(protocol, role, &key)?;
+    // Again at accept: a reserve may have been created since the proposal.
+    refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
     let mut ch = ConfigChanges::default();
     clear(pending_of(protocol, role)?, &mut ch);
     let old = protocol.pauser;
@@ -364,6 +376,7 @@ pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
     let protocol = &mut ctx.accounts.protocol;
     let key = pending_key(&pending_of(protocol, ROLE_ADMIN)?, &signer, ts)?;
     validate_role_key(protocol, ROLE_ADMIN, &key)?;
+    refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
     let mut ch = ConfigChanges::default();
     clear(pending_of(protocol, ROLE_ADMIN)?, &mut ch);
     let old = protocol.admin;

@@ -49,7 +49,7 @@ fn accept(f: &mut Fixture, role: u8, key: &Keypair) -> litesvm::types::Transacti
 /// The protocol-role instructions called with `role`, as raw instructions
 /// (the helpers route `ROLE_OPERATOR` to the operator instructions).
 fn raw_role_ixs(f: &Fixture, admin: &Pubkey, new_key: &Pubkey, role: u8) -> Vec<Instruction> {
-    let admin_metas = mutav::accounts::AdminRoleUpdate {
+    let mut admin_metas = mutav::accounts::AdminRoleUpdate {
         admin: *admin,
         protocol: f.pdas.protocol,
         instructions_sysvar: mutav_tests::helpers::IX_SYSVAR,
@@ -57,13 +57,15 @@ fn raw_role_ixs(f: &Fixture, admin: &Pubkey, new_key: &Pubkey, role: u8) -> Vec<
         program: mutav::ID,
     }
     .to_account_metas(None);
-    let accept_metas = mutav::accounts::AcceptRole {
+    admin_metas.extend(f.reserve_config_metas());
+    let mut accept_metas = mutav::accounts::AcceptRole {
         new_key: *new_key,
         protocol: f.pdas.protocol,
         event_authority: f.pdas.event_authority,
         program: mutav::ID,
     }
     .to_account_metas(None);
+    accept_metas.extend(f.reserve_config_metas());
     let ix = |data: Vec<u8>, metas: &Vec<_>| {
         Instruction::new_with_bytes(mutav::ID, &data, metas.clone())
     };
@@ -285,16 +287,15 @@ fn set_guardians_refuses_role_keys_and_repeats() {
 
 #[test]
 fn a_guardian_is_never_proposed_or_accepted_as_operator() {
-    // `set_guardians` compares with the protocol roles only: an operator is
-    // per reserve (ADR 0033 §6). The operator side refuses a guardian.
+    // `set_guardians` refuses any reserve's operator (plan 2.11c); the
+    // operator side refuses a guardian.
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let d = Pubkey::default();
     let op = f.operator.pubkey();
     let ix = f.set_guardians_ix(&admin.pubkey(), [op, d, d]);
-    f.send(ix, &admin)
-        .expect("a reserve operator is not compared");
-    assert_eq!(f.protocol().guardians, [op, d, d]);
+    assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
+    assert_eq!(f.protocol().guardians, [d; 3]);
 
     let g = funded(&mut f);
     let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
@@ -303,15 +304,11 @@ fn a_guardian_is_never_proposed_or_accepted_as_operator() {
         propose(&mut f, ROLE_OPERATOR, g.pubkey()),
         MutavError::RolesNotDistinct,
     );
-    // Made a guardian after its proposal: refused at acceptance.
+    // A pending operator cannot be made a guardian (plan 2.11c).
     let k = funded(&mut f);
     propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
     let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), k.pubkey(), d]);
-    f.send(ix, &admin).unwrap();
-    assert_mutav_err(
-        accept(&mut f, ROLE_OPERATOR, &k),
-        MutavError::RolesNotDistinct,
-    );
+    assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
     assert_eq!(f.config().operator, op);
 }
 
@@ -461,12 +458,12 @@ fn propose_rules() {
         propose(&mut f, ROLE_OPERATOR, c.pauser),
         MutavError::RolesNotDistinct,
     );
-    // A pauser proposal is compared with the admin only: an operator is per
-    // reserve (ADR 0033 §6; the operator side compares with the pauser).
-    propose(&mut f, ROLE_PAUSER, operator).expect("pauser not compared with operators");
-    let admin = f.admin.insecure_clone();
-    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_PAUSER);
-    f.send(ix, &admin).unwrap();
+    // A pauser proposal is compared with every reserve's operator too
+    // (plan 2.11c).
+    assert_mutav_err(
+        propose(&mut f, ROLE_PAUSER, operator),
+        MutavError::RolesNotDistinct,
+    );
 
     // While a handover waits, a new proposal is refused: the admin cancels
     // first (both can be in one proposal). An expired one is replaced.
@@ -496,31 +493,37 @@ fn accept_re_checks_the_roles_of_now() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let x = funded(&mut f);
-    // The same key proposed for both roles: once it is the pauser, the
-    // operator acceptance is refused (the operator is compared with the
-    // protocol roles; the pauser is not compared with reserve operators,
-    // ADR 0033 §6).
-    propose(&mut f, ROLE_OPERATOR, x.pubkey()).unwrap();
+    // The same key proposed for both roles, the pauser first: once the key
+    // is a pending operator, the pauser acceptance is refused (plan 2.11c);
+    // once it is the pauser, the operator acceptance is.
     propose(&mut f, ROLE_PAUSER, x.pubkey()).unwrap();
-    accept(&mut f, ROLE_PAUSER, &x).unwrap();
+    propose(&mut f, ROLE_OPERATOR, x.pubkey()).unwrap();
     assert_mutav_err(
-        accept(&mut f, ROLE_OPERATOR, &x),
+        accept(&mut f, ROLE_PAUSER, &x),
         MutavError::RolesNotDistinct,
     );
-    // Likewise a key that became the admin after its operator proposal.
     let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_OPERATOR);
     f.send(ix, &admin).unwrap();
-    let z = funded(&mut f);
-    propose(&mut f, ROLE_OPERATOR, z.pubkey()).unwrap();
-    let ix = f.propose_admin_ix(&admin.pubkey(), z.pubkey());
-    f.send(ix, &admin).unwrap();
-    f.wait_for_admin_delay();
-    f.send(f.accept_admin_ix(&z.pubkey()), &z).unwrap();
-    f.admin = z.insecure_clone();
+    accept(&mut f, ROLE_PAUSER, &x).unwrap();
     assert_mutav_err(
-        accept(&mut f, ROLE_OPERATOR, &z),
+        propose(&mut f, ROLE_OPERATOR, x.pubkey()),
         MutavError::RolesNotDistinct,
     );
+    // Likewise the admin: proposed first, then as operator; the admin
+    // acceptance is refused while the key is a pending operator.
+    let z = funded(&mut f);
+    let ix = f.propose_admin_ix(&admin.pubkey(), z.pubkey());
+    f.send(ix, &admin).unwrap();
+    propose(&mut f, ROLE_OPERATOR, z.pubkey()).unwrap();
+    f.wait_for_admin_delay();
+    assert_mutav_err(
+        f.send(f.accept_admin_ix(&z.pubkey()), &z),
+        MutavError::RolesNotDistinct,
+    );
+    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_OPERATOR);
+    f.send(ix, &admin).unwrap();
+    f.send(f.accept_admin_ix(&z.pubkey()), &z).unwrap();
+    f.admin = z.insecure_clone();
     let admin = z;
 
     // A key made a guardian after its proposal cannot accept.
@@ -551,6 +554,8 @@ fn a_new_operator_may_not_own_a_money_account() {
         MutavError::InvalidPaymentsAccount,
     );
     // A pauser may own one: the rule is about the operator.
+    let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_OPERATOR);
+    f.send(ix, &admin).unwrap();
     propose(&mut f, ROLE_PAUSER, k.pubkey()).unwrap();
     accept(&mut f, ROLE_PAUSER, &k).expect("pauser");
 
@@ -966,4 +971,119 @@ fn a_pauser_handover_does_not_need_the_money_accounts() {
     assert_mutav_err(f.send(ix, &op), MutavError::InvalidPaymentsAccount);
     accept(&mut f, ROLE_OPERATOR, &op).expect("operator accepts with both accounts");
     assert_eq!(f.config().operator, op.pubkey());
+}
+
+// ===========================================================================
+// Role distinctness across reserves (plan 2.11c; ADR 0020, ADR 0033 §6)
+// ===========================================================================
+
+/// Reserve 0 (the fixture's operator) and reserve 1 operated by `op1`, with
+/// `pending1` pending as reserve 1's next operator.
+fn two_operated_reserves() -> (Fixture, Pubkey, Pubkey) {
+    let mut f = Fixture::new();
+    let (op1, pending1) = (Pubkey::new_unique(), Pubkey::new_unique());
+    f.add_reserve(1, op1).expect("reserve 1");
+    let admin = f.admin.insecure_clone();
+    let mut ix = f.propose_operator_ix(&admin.pubkey(), pending1);
+    ix.accounts[2].pubkey = reserve_pda(1);
+    ix.accounts[3].pubkey = Pdas::new(1).state;
+    f.send(ix, &admin).expect("reserve 1 pending operator");
+    assert_eq!(f.protocol().reserve_count, 2);
+    (f, op1, pending1)
+}
+
+#[test]
+fn protocol_roles_refuse_any_reserves_operator_or_pending_operator() {
+    let (mut f, op1, pending1) = two_operated_reserves();
+    let admin = f.admin.insecure_clone();
+    let op0 = f.operator.pubkey();
+    let d = Pubkey::default();
+    for k in [op0, op1, pending1] {
+        assert_mutav_err(
+            propose(&mut f, ROLE_PAUSER, k),
+            MutavError::RolesNotDistinct,
+        );
+        let ix = f.propose_admin_ix(&admin.pubkey(), k);
+        assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
+        for keys in [[k, d, d], [d, d, k]] {
+            let ix = f.set_guardians_ix(&admin.pubkey(), keys);
+            assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
+        }
+    }
+    // A distinct key passes all three.
+    let g = Pubkey::new_unique();
+    f.send(f.set_guardians_ix(&admin.pubkey(), [g, d, d]), &admin)
+        .expect("distinct guardian");
+    propose(&mut f, ROLE_PAUSER, Pubkey::new_unique()).expect("distinct pauser");
+    let ix = f.propose_admin_ix(&admin.pubkey(), Pubkey::new_unique());
+    f.send(ix, &admin).expect("distinct admin");
+}
+
+#[test]
+fn protocol_roles_need_every_reserve_config_in_index_order() {
+    let (mut f, _, _) = two_operated_reserves();
+    let admin = f.admin.insecure_clone();
+    let key = Pubkey::new_unique();
+    let base = f.propose_role_ix(&admin.pubkey(), ROLE_PAUSER, key);
+    let n = base.accounts.len();
+    let (r0, r1) = (base.accounts[n - 2].clone(), base.accounts[n - 1].clone());
+    let other = |k: Pubkey| anchor_lang::prelude::AccountMeta::new_readonly(k, false);
+    let fixed = base.accounts[..n - 2].to_vec();
+    for (what, tail) in [
+        ("none", vec![]),
+        ("fewer", vec![r0.clone()]),
+        ("extra", vec![r0.clone(), r1.clone(), r1.clone()]),
+        ("duplicate", vec![r0.clone(), r0.clone()]),
+        ("swapped", vec![r1.clone(), r0.clone()]),
+        ("not a config", vec![r0.clone(), other(f.pdas.protocol)]),
+        (
+            "another account",
+            vec![r0.clone(), other(Pdas::new(1).state)],
+        ),
+        ("unknown key", vec![r0.clone(), other(Pubkey::new_unique())]),
+        ("index 2", vec![r0.clone(), other(reserve_pda(2))]),
+    ] {
+        let mut ix = base.clone();
+        ix.accounts = [fixed.clone(), tail].concat();
+        let res = f.send(ix, &admin);
+        assert!(res.is_err(), "{what} passed");
+        assert_mutav_err(res, MutavError::InvalidParameter);
+    }
+    // The same rules hold for set_guardians and accept.
+    let mut ix = f.set_guardians_ix(&admin.pubkey(), [key, Pubkey::default(), Pubkey::default()]);
+    ix.accounts.pop();
+    assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
+    let x = funded(&mut f);
+    propose(&mut f, ROLE_PAUSER, x.pubkey()).unwrap();
+    let mut ix = f.accept_role_ix(&x.pubkey(), ROLE_PAUSER);
+    ix.accounts.pop();
+    assert_mutav_err(f.send(ix, &x), MutavError::InvalidParameter);
+    accept(&mut f, ROLE_PAUSER, &x).expect("all configs");
+}
+
+#[test]
+fn a_reserve_created_between_propose_and_accept_is_caught_at_accept() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let (p, a) = (funded(&mut f), funded(&mut f));
+    propose(&mut f, ROLE_PAUSER, p.pubkey()).unwrap();
+    let ix = f.propose_admin_ix(&admin.pubkey(), a.pubkey());
+    f.send(ix, &admin).unwrap();
+    // Reserve 1 is created with the pending pauser as its operator, then a
+    // reserve 2 with the pending admin.
+    f.add_reserve(1, p.pubkey()).expect("reserve 1");
+    f.add_reserve(2, a.pubkey()).expect("reserve 2");
+    assert_mutav_err(
+        accept(&mut f, ROLE_PAUSER, &p),
+        MutavError::RolesNotDistinct,
+    );
+    f.wait_for_admin_delay();
+    assert_mutav_err(
+        f.send(f.accept_admin_ix(&a.pubkey()), &a),
+        MutavError::RolesNotDistinct,
+    );
+    // The configs as they stood at the proposal (one reserve) are refused.
+    let mut ix = f.accept_admin_ix(&a.pubkey());
+    ix.accounts.truncate(ix.accounts.len() - 2);
+    assert_mutav_err(f.send(ix, &a), MutavError::InvalidParameter);
 }

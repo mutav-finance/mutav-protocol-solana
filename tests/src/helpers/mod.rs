@@ -619,6 +619,36 @@ impl Fixture {
         send_ix(&mut self.svm, ix, &[&payer])
     }
 
+    /// `init_reserve(index)` on a fresh mint and money accounts, operated by
+    /// `operator`; the fixture's admin signs.
+    pub fn add_reserve(&mut self, index: u32, operator: Pubkey) -> TransactionResult {
+        let payer = self.payer.insecure_clone();
+        let mint = create_brs_mint(&mut self.svm, &payer, &Pubkey::new_unique());
+        let mut account = || {
+            create_token_account(
+                &mut self.svm,
+                &payer,
+                &mint,
+                &Pubkey::new_unique(),
+                &TOKEN_PROGRAM,
+            )
+        };
+        let (treasury, payments) = (account(), account());
+        let accts = InitAccounts {
+            payer: payer.pubkey(),
+            upgrade_authority: payer.pubkey(),
+            reserve_mint: mint,
+            reserve_token_program: TOKEN_PROGRAM,
+            treasury,
+            payments,
+        };
+        let admin = self.admin.pubkey();
+        let mut args = self.init_args().reserve_args(index);
+        args.operator = operator;
+        let ix = init_reserve_ix(&accts, &admin, args);
+        self.send_init(ix, &admin)
+    }
+
     /// `init_reserve(0)` alone, with `args`' reserve fields.
     pub fn init_reserve(&mut self, args: &InitializeArgs) -> TransactionResult {
         let ix = init_reserve_ix(&self.init_accounts(), &args.admin, args.reserve_args(0));
@@ -766,15 +796,28 @@ impl Fixture {
         )
     }
 
+    /// Every reserve's `ReserveConfig`, index order, read-only: the remaining
+    /// accounts of the protocol-role instructions (plan 2.11c).
+    pub fn reserve_config_metas(&self) -> Vec<anchor_lang::prelude::AccountMeta> {
+        let count = self.svm.get_account(&self.pdas.protocol).map_or(0, |a| {
+            ProtocolConfig::try_deserialize(&mut a.data.as_slice()).map_or(0, |p| p.reserve_count)
+        });
+        (0..count)
+            .map(|i| anchor_lang::prelude::AccountMeta::new_readonly(reserve_pda(i), false))
+            .collect()
+    }
+
     fn admin_role_metas(&self, signer: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
-        mutav::accounts::AdminRoleUpdate {
+        let mut m = mutav::accounts::AdminRoleUpdate {
             admin: *signer,
             protocol: self.pdas.protocol,
             instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
-        .to_account_metas(None)
+        .to_account_metas(None);
+        m.extend(self.reserve_config_metas());
+        m
     }
 
     /// `propose_role`, or `propose_operator` for `ROLE_OPERATOR`.
@@ -829,13 +872,17 @@ impl Fixture {
         }
         self.ix(
             mutav::instruction::AcceptRole { role }.data(),
-            mutav::accounts::AcceptRole {
-                new_key: *new_key,
-                protocol: self.pdas.protocol,
-                event_authority: self.pdas.event_authority,
-                program: mutav::ID,
-            }
-            .to_account_metas(None),
+            [
+                mutav::accounts::AcceptRole {
+                    new_key: *new_key,
+                    protocol: self.pdas.protocol,
+                    event_authority: self.pdas.event_authority,
+                    program: mutav::ID,
+                }
+                .to_account_metas(None),
+                self.reserve_config_metas(),
+            ]
+            .concat(),
         )
     }
 
@@ -891,14 +938,18 @@ impl Fixture {
     pub fn accept_admin_ix(&self, new_admin: &Pubkey) -> Instruction {
         self.ix(
             mutav::instruction::AcceptAdmin {}.data(),
-            mutav::accounts::AcceptAdmin {
-                new_admin: *new_admin,
-                protocol: self.pdas.protocol,
-                instructions_sysvar: crate::helpers::IX_SYSVAR,
-                event_authority: self.pdas.event_authority,
-                program: mutav::ID,
-            }
-            .to_account_metas(None),
+            [
+                mutav::accounts::AcceptAdmin {
+                    new_admin: *new_admin,
+                    protocol: self.pdas.protocol,
+                    instructions_sysvar: crate::helpers::IX_SYSVAR,
+                    event_authority: self.pdas.event_authority,
+                    program: mutav::ID,
+                }
+                .to_account_metas(None),
+                self.reserve_config_metas(),
+            ]
+            .concat(),
         )
     }
 

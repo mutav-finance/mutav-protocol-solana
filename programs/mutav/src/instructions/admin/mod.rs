@@ -31,7 +31,8 @@ use crate::{
         AUTHORITY_SEED, BPS_DENOMINATOR, KNOWN_DISABLED_OPS, MAX_CLOSE_DELAY_SECS,
         MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS, MAX_COVER_ADJUST_VALIDITY_SECS,
         MAX_FEE_TAKE_BPS, MAX_SETTLE_GRACE_SECS, MIN_CLOSE_DELAY_SECS, MIN_COVERAGE_RATIO_BPS,
-        MIN_SETTLE_GRACE_SECS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SUPPORTED_FEATURES,
+        MIN_SETTLE_GRACE_SECS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED,
+        SUPPORTED_FEATURES,
     },
     errors::MutavError,
     state::{ProtocolConfig, ReserveConfig},
@@ -78,6 +79,48 @@ pub(crate) fn validate_role_key(p: &ProtocolConfig, role: u8, key: &Pubkey) -> R
         !others.contains(key) && !p.is_guardian(key),
         MutavError::RolesNotDistinct
     );
+    Ok(())
+}
+
+/// No `key` is any reserve's operator or pending operator (ADR 0020, ADR 0033
+/// §6; plan 2.11c). `reserves` are the remaining accounts: exactly
+/// `p.reserve_count` `ReserveConfig`s, the one of index `i` at position `i`,
+/// each program-owned and of this protocol. A missing, extra, duplicate or
+/// wrong account is `InvalidParameter`; a match is `RolesNotDistinct`.
+pub(crate) fn refuse_operator_keys(
+    p: &ProtocolConfig,
+    protocol: &Pubkey,
+    reserves: &[AccountInfo],
+    keys: &[Pubkey],
+) -> Result<()> {
+    require!(
+        reserves.len() == p.reserve_count as usize,
+        MutavError::InvalidParameter
+    );
+    for (i, info) in reserves.iter().enumerate() {
+        require_keys_eq!(*info.owner, crate::ID, MutavError::InvalidParameter);
+        let c = ReserveConfig::try_deserialize(&mut &info.try_borrow_data()?[..])
+            .map_err(|_| error!(MutavError::InvalidParameter))?;
+        require!(c.is_supported(), MutavError::UnsupportedVersion);
+        // Position = index, and the address is that index's PDA: no duplicate
+        // or substitute fits (the bump is trusted, the account is ours).
+        require!(
+            c.reserve_index as usize == i && c.protocol == *protocol,
+            MutavError::InvalidParameter
+        );
+        let pda = Pubkey::create_program_address(
+            &[SEGMENT_SEED, &c.reserve_index.to_le_bytes(), &[c.bump]],
+            &crate::ID,
+        )
+        .map_err(|_| error!(MutavError::InvalidParameter))?;
+        require_keys_eq!(*info.key, pda, MutavError::InvalidParameter);
+        for k in keys.iter().filter(|k| **k != Pubkey::default()) {
+            require!(
+                *k != c.operator && *k != c.pending_operator,
+                MutavError::RolesNotDistinct
+            );
+        }
+    }
     Ok(())
 }
 

@@ -770,29 +770,8 @@ fn a_product_mask_names_only_products_that_exist() {
 /// The fixture's reserve 0, promoted, and a reserve 1 on a second mint.
 fn two_reserves() -> Fixture {
     let mut f = Fixture::new();
-    let payer = f.payer.insecure_clone();
-    let mint = create_brs_mint(&mut f.svm, &payer, &Pubkey::new_unique());
-    let mut account = || {
-        create_token_account(
-            &mut f.svm,
-            &payer,
-            &mint,
-            &Pubkey::new_unique(),
-            &TOKEN_PROGRAM,
-        )
-    };
-    let (treasury, payments) = (account(), account());
-    let accts = InitAccounts {
-        payer: payer.pubkey(),
-        upgrade_authority: payer.pubkey(),
-        reserve_mint: mint,
-        reserve_token_program: TOKEN_PROGRAM,
-        treasury,
-        payments,
-    };
-    let admin = f.admin.pubkey();
-    let ix = init_reserve_ix(&accts, &admin, f.init_args().reserve_args(1));
-    f.send_init(ix, &admin).expect("reserve 1");
+    let operator = f.operator.pubkey();
+    f.add_reserve(1, operator).expect("reserve 1");
     f
 }
 

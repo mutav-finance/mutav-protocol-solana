@@ -707,6 +707,8 @@ ADR 0035; plan D10, D11, D14, D15.
 
 Two-step handover of the protocol roles on `P` (ADR 0020, ADR 0034 §7). Never paused.
 
+- **Role distinctness across reserves (plan 2.11c):** `propose_role`, `accept_role`, `propose_admin`, `accept_admin` and `set_guardians` take every `ReserveConfig` as remaining accounts, exactly `P.reserve_count`, the one of index `i` at position `i`, program-owned (missing, extra, duplicate or wrong: `InvalidParameter`), and refuse a new key (each guardian) equal to any reserve's `operator` or `pending_operator` (`RolesNotDistinct`), at propose and again at accept.
+
 - **`propose_role`** **N**: protocol admin; `role == ROLE_PAUSER` (operator handovers use `propose_operator`); `key` checked as in §2; refused while an unexpired proposal waits (`HandoverPending`). Records `pending_pauser`, `expires_at = now + 72 h`. **Events:** `ProtocolConfigUpdated` (field 20), `ProtocolRoleProposed { role, key, ready_at: 0, expires_at }`.
 - **`accept_role`**: signed by the pending pauser; `NoPendingHandover`, `Unauthorized`, `HandoverExpired`; re-checks the key. **Events:** `ProtocolConfigUpdated`, `ProtocolRoleAccepted { role, old, new }`.
 - **`propose_admin`** **N**: protocol admin. `pending_admin`, `ready_at = now + 24 h`, `expires_at = ready_at + 72 h`. **Event:** `ProtocolRoleProposed { role: 3, ready_at, expires_at }`.
