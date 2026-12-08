@@ -9,17 +9,19 @@ It **composes** instructions and **reads** accounts. It holds no keys and never 
 | Module | What |
 |---|---|
 | `generated/` | Codama output from the Anchor IDL: instruction builders, account decoders, events, errors, PDAs with IDL seeds. Do not edit; run `bun run generate:client` at the repo root after `anchor build`. |
-| `pdas.ts` | `findReserveAddresses(reserveMint)` (config, state, vault authority, share mint, the four token accounts, event authority), the PDAs the IDL cannot describe: `findDepositRequestPda`, `findRedeemRequestPda` (seeded by queue `seq`), and `findIncomeInboxAddress` (the vault authority's associated token account for BRS, where Nora pays issuer income; ADR 0017; the token program is required, pass `config.reserveTokenProgram`). |
-| `config.ts` | `capsInputFromConfig(caps, overrides)` builds the `CapsInput` that `initialize` / `set_config` take from a read config, leaving out the padding and the fields carved for later instructions (ADR 0019). |
+| `pdas.ts` | `findReserveAddresses(reserveIndex)` (config, state, vault authority, share mint, the four token accounts, event authority, protocol); short `Address` forms for the layout records: `protocolPda`, `reservePda(index)`, `productPda(id, version)`, `bookPda(reserve, agencyKey)`, `guaranteePda(reserve, agencyKey, agencySeq)`, `filingPda({…})`, `adjustmentPda(guarantee)`, `eventAuthorityPda`; the queue PDAs `findDepositRequestPda`, `findRedeemRequestPda`; `findIncomeInboxAddress` (the vault authority's associated token account for BRS, ADR 0017; the token program is required, pass `config.reserveTokenProgram`). |
+| `config.ts` | `capsInputFromConfig(caps, overrides)` builds the `CapsInput` that `init_reserve` takes from a read config; `configParamsDiff` gives the sparse `set_reserve_config` params between two `SettableConfig`s, in variant order; `configParamsNeedRefresh`; `navBoundsAround`. |
 | `math.ts` | Mirror of the program's `math.rs` and `coverage.rs` (spec §4) in `bigint`: `mulDiv`, `sharesFor`, `assetsFor`, `conversionNav`, `liquidBudget`, `netAssets`, `navPerShare`, `computeCoverage` (BRS only, ADR 0019); the 31-day claim window (`claimWindowPaid`); the fee take split of `contribute_fees` (`takeSplit`) and `isValidIncomePeriod`. Same rounding; throws `MathOverflowError` where the program fails with `MathOverflow`. |
 | `preview.ts` | `coverageFromAccounts`, `previewDepositFulfil`, `previewRedeemFulfil` (whole fills, as the pilot program). |
-| `reads.ts` | `fetchReserve`, `fetchGuaranteesForReserve`, `fetchClaimFilingsForGuarantee` (each filing carries its payment and settlement), `getRedeemQueuePosition`, `getDepositQueuePosition`, `fetchIncomeInbox` (the untracked inbox balance, never in NAV; mint and token program from the reserve's `VaultConfig`) and `fetchIncomeReceiptsForReserve` (one per swept statement or guarantee fee, told apart by `kind`). |
+| `reads.ts` | `fetchReserve(rpc, reserveIndex)`; the agency verifier `verifyAgencyBook` (ADR 0036 §5: book and records by seq in `getMultipleAccounts` chunks of 100, consistent at one `VaultState.event_seq`, the count and Σ assertions) and `listGuaranteesByBook(range)`; `fetchClaimFilingsForGuarantee`; `getRedeemQueuePosition`, `getDepositQueuePosition`; `fetchIncomeInbox` (the untracked inbox balance, never in NAV). No helper scans every account of a type (audit #4 C-1): `fetchGuaranteesForReserve` and `fetchIncomeReceiptsForReserve` are removed; lists at scale come from an indexer checked with `decodeMutavEvents` and `foldEvent`. |
+| `records.ts` | Mirror of `hashing.rs`: `agencyKey(agencyId)`, `stateHash`, `filingHash`, `foldHistory`, `foldEvent` (decision 14b). |
+| `events.ts` | `decodeMutavEvents(tx)`: the MUTAV events of a `getTransaction` result (`json`, `maxSupportedTransactionVersion: 1`), keyed `(signature, outerIndex, innerIndex)`; none for a failed transaction; only self-CPIs to MUTAV signed by the event authority; lookup-table keys resolved. |
 
 Partial fills at the queue head (ADR 0010) are not built in the pilot program, so their sizing is not mirrored yet.
 
 ## Parity with the program
 
-`tests/tests/client_vectors.rs` (Rust) computes math, coverage, PDA, allowlist and instruction-encoding vectors from the program crate into `tests/fixtures/client/vectors.json` and fails if the committed file is stale. `test/*.test.ts` (Bun) checks this package against the same file.
+`tests/tests/client_vectors.rs` (Rust) computes math, coverage, PDA, allowlist, record-hash, event-fold and instruction-encoding vectors from the program crate into `tests/fixtures/client/vectors.json` and fails if the committed file is stale. `test/*.test.ts` (Bun) checks this package against the same file.
 
 ```sh
 bun test                       # in clients/js
@@ -30,11 +32,11 @@ MUTAV_WRITE_VECTORS=1 RUST_TEST_THREADS=4 cargo test -p mutav-tests --test clien
 ## Example
 
 ```ts
-import { createSolanaRpc, address } from '@solana/kit';
+import { createSolanaRpc } from '@solana/kit';
 import { fetchReserve, previewDepositFulfil } from '@mutav-finance/mutav-protocol-solana';
 
 const rpc = createSolanaRpc('https://api.devnet.solana.com');
-const r = await fetchReserve(rpc, address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4'));
+const r = await fetchReserve(rpc, 0); // reserve_index 0
 console.log(r.coverage.freeCapital, r.state.data.navPerShare);
 const [fill] = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n]);
 ```
