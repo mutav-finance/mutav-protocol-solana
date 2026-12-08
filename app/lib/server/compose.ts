@@ -98,6 +98,7 @@ import {
   getSettlePayoutInstruction,
   getSweepIncomeInstruction,
   getUnpauseInstruction,
+  withReserveConfigs,
 } from "@mutav-finance/mutav-protocol-solana";
 import { ALLOWLIST_TEXT, checkAllowlist } from "../allowlist";
 import { allowlistedFillCount } from "../queue";
@@ -713,7 +714,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         const live = p.pendingPauser !== DEFAULT_KEY && r.now <= p.pendingPauserExpiresAt;
         if (live && p.pendingPauser === req.pauser) throw new ComposeError(`the pauser key ${req.pauser} is already proposed, awaiting accept_role`);
         if (live) out.push(getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_PAUSER }, o));
-        out.push(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o));
+        out.push(await withReserveConfigs(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o), p.reserveCount, o));
       }
       if (out.length === 0) throw new ComposeError("operator and pauser already hold these keys");
       return out;
@@ -726,13 +727,13 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (live && p.pendingAdmin === req.key) throw new ComposeError(`${req.key} is already proposed: it accepts from ${p.pendingAdminReadyAt}`);
       const out: Instruction[] = [];
       if (live) out.push(getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_ADMIN }, o));
-      out.push(getProposeAdminInstruction({ ...proto, admin: signer, key: address(req.key) }, o));
+      out.push(await withReserveConfigs(getProposeAdminInstruction({ ...proto, admin: signer, key: address(req.key) }, o), p.reserveCount, o));
       return out;
     }
     case "accept_admin": {
       const refusal = acceptAdminRefusal(r.protocol, signerAddress, r.now);
       if (refusal) throw new ComposeError(refusal);
-      return [getAcceptAdminInstruction({ ...proto, newAdmin: signer }, o)];
+      return [await withReserveConfigs(getAcceptAdminInstruction({ ...proto, newAdmin: signer }, o), r.protocol.reserveCount, o)];
     }
     case "propose_destination": {
       if (!isAddress(req.account)) throw new ComposeError("the destination is not an address");
@@ -948,7 +949,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (p.pendingPauser === DEFAULT_KEY) throw new ComposeError("no pauser handover is pending");
       if (p.pendingPauser !== signerAddress) throw new ComposeError(`the connected wallet is not the proposed pauser key ${p.pendingPauser}`);
       if (r.now > p.pendingPauserExpiresAt) throw new ComposeError("the pauser proposal expired; the admin proposes it again");
-      return [getAcceptRoleInstruction({ ...proto, newKey: signer, role: ROLE_PAUSER }, o)];
+      return [await withReserveConfigs(getAcceptRoleInstruction({ ...proto, newKey: signer, role: ROLE_PAUSER }, o), p.reserveCount, o)];
     }
   }
 }

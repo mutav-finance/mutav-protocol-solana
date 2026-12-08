@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { address, type Address } from "@solana/kit";
-import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { AccountRole, address, type Address } from "@solana/kit";
+import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, reservePda, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { fromHex } from "../serde";
 import { serverEnv } from "../server/env";
 import { acceptAdminRefusal, associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
@@ -418,6 +418,11 @@ describe("compose", () => {
     const [a] = await composeInstructions({ kind: "accept_admin" }, PAYMENTS, { reserve: r });
     expect(identifyMutavInstruction(a!.data!)).toBe(MutavInstruction.AcceptAdmin);
     expect(describeInstructions([a!])[0]!.accounts.filter((x) => x.signer).map((x) => x.address)).toEqual([PAYMENTS]);
+    // Every reserve config rides along, read-only and in index order (plan 2.11c).
+    r.protocol = { ...r.protocol, reserveCount: 2 };
+    const [a2] = await composeInstructions({ kind: "accept_admin" }, PAYMENTS, { reserve: r });
+    const o = { programAddress: address(r.programId) };
+    expect(a2!.accounts!.slice(-2)).toEqual(await Promise.all([0, 1].map(async (i) => ({ address: await reservePda(i, o), role: AccountRole.READONLY }))));
     await expect(composeInstructions({ kind: "accept_admin" }, TREASURY, { reserve: r })).rejects.toThrow(/not the proposed admin/);
     expect(acceptAdminRefusal(r.protocol, PAYMENTS, 201n)).toMatch(/expired/);
   });

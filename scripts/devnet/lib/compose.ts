@@ -43,6 +43,7 @@ import {
   getSetProtocolConfigInstruction,
   getSetReserveConfigInstruction,
   productPda,
+  withReserveConfigs,
   type CapsInput,
   type CreateProductArgs,
   type ProtocolConfig,
@@ -304,7 +305,7 @@ export async function composeRoleChanges(
       pending: r.pendingOperator,
       expiresAt: r.pendingOperatorExpiresAt,
       cancel: () => getCancelPendingOperatorInstruction({ ...onReserve, admin }, opts(cfg)),
-      propose: () => getProposeOperatorInstruction({ ...onReserve, admin, key: cfg.operator }, opts(cfg)),
+      propose: async () => getProposeOperatorInstruction({ ...onReserve, admin, key: cfg.operator }, opts(cfg)),
     },
     {
       name: 'pauser' as const,
@@ -313,7 +314,8 @@ export async function composeRoleChanges(
       pending: p.pendingPauser,
       expiresAt: p.pendingPauserExpiresAt,
       cancel: () => getCancelPendingInstruction({ ...base, authority: admin, role: ROLE_PAUSER }, opts(cfg)),
-      propose: () => getProposeRoleInstruction({ ...base, admin, role: ROLE_PAUSER, key: cfg.pauser }, opts(cfg)),
+      // Every reserve config rides along: the program refuses a pauser that is any reserve's operator (plan 2.11c).
+      propose: () => withReserveConfigs(getProposeRoleInstruction({ ...base, admin, role: ROLE_PAUSER, key: cfg.pauser }, opts(cfg)), p.reserveCount, opts(cfg)),
     },
   ];
   for (const x of roles) {
@@ -332,7 +334,7 @@ export async function composeRoleChanges(
       cancelled.push(x.name);
       out.push(x.cancel());
     }
-    out.push(x.propose());
+    out.push(await x.propose());
   }
   if (p.pendingAdmin !== DEFAULT_ADDRESS && p.pendingAdmin !== cfg.nextAdmin) {
     if (!o.cancelAdmin) {
@@ -376,11 +378,21 @@ export async function composeSetGuardians(cfg: DeployConfig, protocol: ProtocolC
   const want = guardianSlots(cfg);
   if (JSON.stringify(guardianSet(want)) === JSON.stringify(guardianSet(protocol.guardians))) return [];
   const a = await reserveOf(cfg);
-  return [getSetGuardiansInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, guardians: want }, opts(cfg))];
+  const ix = getSetGuardiansInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, guardians: want }, opts(cfg));
+  return [await withReserveConfigs(ix, protocol.reserveCount, opts(cfg))];
 }
 
-/** The accept of a proposed role, signed by the proposed key: `accept_operator` or `accept_role(ROLE_PAUSER)`. */
-export async function composeAcceptRole(cfg: DeployConfig, reserve: ReserveConfig, role: number, newKey: TransactionSigner): Promise<Instruction> {
+/**
+ * The accept of a proposed role, signed by the proposed key: `accept_operator` or `accept_role(ROLE_PAUSER)`.
+ * `reserveCount` (`ProtocolConfig.reserveCount`) sizes the reserve-config list `accept_role` needs (plan 2.11c).
+ */
+export async function composeAcceptRole(
+  cfg: DeployConfig,
+  reserve: ReserveConfig,
+  role: number,
+  newKey: TransactionSigner,
+  reserveCount: number,
+): Promise<Instruction> {
   const a = await reserveOf(cfg);
   if (role === ROLE_OPERATOR) {
     return getAcceptOperatorInstruction(
@@ -399,13 +411,15 @@ export async function composeAcceptRole(cfg: DeployConfig, reserve: ReserveConfi
     );
   }
   if (role !== ROLE_PAUSER) throw new Error(`accept_role takes ROLE_PAUSER only; the admin accepts with accept_admin`);
-  return getAcceptRoleInstruction({ newKey, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, role }, opts(cfg));
+  const ix = getAcceptRoleInstruction({ newKey, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, role }, opts(cfg));
+  return withReserveConfigs(ix, reserveCount, opts(cfg));
 }
 
-/** `propose_admin(key)`: `key` may accept 24 h later, within 72 h after that. Signed by the current admin. */
-export async function composeProposeAdmin(cfg: DeployConfig, key: Address, admin: TransactionSigner): Promise<Instruction> {
+/** `propose_admin(key)`: `key` may accept 24 h later, within 72 h after that. Signed by the current admin. Carries every reserve config (plan 2.11c). */
+export async function composeProposeAdmin(cfg: DeployConfig, key: Address, admin: TransactionSigner, reserveCount: number): Promise<Instruction> {
   const a = await reserveOf(cfg);
-  return getProposeAdminInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, key }, opts(cfg));
+  const ix = getProposeAdminInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, key }, opts(cfg));
+  return withReserveConfigs(ix, reserveCount, opts(cfg));
 }
 
 /** Why `accept_admin` by `key` cannot go through now, or `null` when it can. */
@@ -416,10 +430,11 @@ export function acceptAdminRefusal(p: ProtocolConfig, key: Address, nowSecs: big
   return null;
 }
 
-/** `accept_admin`, signed by the proposed admin. */
-export async function composeAcceptAdmin(cfg: DeployConfig, newAdmin: TransactionSigner): Promise<Instruction> {
+/** `accept_admin`, signed by the proposed admin. Carries every reserve config (plan 2.11c). */
+export async function composeAcceptAdmin(cfg: DeployConfig, newAdmin: TransactionSigner, reserveCount: number): Promise<Instruction> {
   const a = await reserveOf(cfg);
-  return getAcceptAdminInstruction({ newAdmin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId }, opts(cfg));
+  const ix = getAcceptAdminInstruction({ newAdmin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId }, opts(cfg));
+  return withReserveConfigs(ix, reserveCount, opts(cfg));
 }
 
 // ---------------------------------------------------------------- destinations (ADR 0034 §7)

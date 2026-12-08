@@ -7,12 +7,14 @@
  * address.
  */
 import {
+  AccountRole,
   getAddressEncoder,
   getProgramDerivedAddress,
   getU32Encoder,
   getU64Encoder,
   getUtf8Encoder,
   type Address,
+  type Instruction,
   type ProgramDerivedAddress,
   type ReadonlyUint8Array,
 } from '@solana/kit';
@@ -60,6 +62,19 @@ export const protocolPda = (o: ProgramOpt = {}) => first(findProtocolPda(o));
 /** `ReserveConfig` of reserve `index`: `["segment", index u32 LE]` (ADR 0033). */
 export const reservePda = (index: number, o: ProgramOpt = {}) =>
   Promise.resolve().then(() => first(pda(['segment', getU32Encoder().encode(u32(index, 'reserve index'))], o)));
+
+/**
+ * Appends every reserve's `ReserveConfig` (index 0..reserveCount−1, in order,
+ * read-only) to `ix`: the remaining accounts `propose_role`, `accept_role`,
+ * `propose_admin`, `accept_admin` and `set_guardians` need so the program can
+ * refuse a key that is any reserve's operator (plan 2.11c). `reserveCount` is
+ * `ProtocolConfig.reserveCount`; read it close to sending, as a reserve
+ * created in between makes the program refuse the list.
+ */
+export async function withReserveConfigs<T extends Instruction>(ix: T, reserveCount: number, o: ProgramOpt = {}): Promise<T> {
+  const configs = await Promise.all(Array.from({ length: u32(reserveCount, 'reserve count') }, (_, i) => reservePda(i, o)));
+  return { ...ix, accounts: [...(ix.accounts ?? []), ...configs.map((address) => ({ address, role: AccountRole.READONLY }))] };
+}
 
 /** `Product`: `["product", id u16 LE, version u16 LE]`. */
 export const productPda = (productId: number, version: number, o: ProgramOpt = {}) =>

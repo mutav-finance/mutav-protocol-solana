@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { address } from '@solana/kit';
+import { AccountRole, address, type Address } from '@solana/kit';
 import {
   adjustmentPda,
   bookPda,
@@ -16,6 +16,7 @@ import {
   protocolPda,
   reservePda,
   TOKEN_PROGRAM_ADDRESS,
+  withReserveConfigs,
 } from '../src';
 import { unhex, vectors } from './vectors';
 
@@ -94,5 +95,20 @@ describe('PDA derivation matches the program', () => {
     expect(reservePda(2 ** 32)).rejects.toThrow(RangeError);
     expect(bookPda(config, new Uint8Array(15))).rejects.toThrow(RangeError);
     expect(guaranteePda(config, new Uint8Array(16), 1.5)).rejects.toThrow(RangeError);
+  });
+});
+
+describe('withReserveConfigs (plan 2.11c)', () => {
+  test('appends every reserve config read-only, in index order', async () => {
+    const head: { address: Address; role: AccountRole } = { address: address('11111111111111111111111111111112'), role: AccountRole.WRITABLE };
+    const ix = { programAddress: MUTAV_PROGRAM_ADDRESS, accounts: [head] as { address: Address; role: AccountRole }[], data: new Uint8Array([1]) };
+    const out = await withReserveConfigs(ix, 3);
+    expect(out.accounts).toEqual([
+      head,
+      ...(await Promise.all([0, 1, 2].map((i) => reservePda(i)))).map((a) => ({ address: a, role: AccountRole.READONLY })),
+    ]);
+    expect(out.data).toBe(ix.data);
+    expect((await withReserveConfigs(ix, 0)).accounts).toEqual([head]);
+    expect(withReserveConfigs(ix, -1)).rejects.toThrow(RangeError);
   });
 });

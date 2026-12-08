@@ -23,6 +23,7 @@ export function protocol(over: Partial<ProtocolConfig> = {}): ProtocolConfig {
     pendingRentCollector: NONE,
     pendingRentCollectorAt: 0n,
     pendingRentCollectorExpiresAt: 0n,
+    reserveCount: 1,
     ...over,
   } as unknown as ProtocolConfig;
 }

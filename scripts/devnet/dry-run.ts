@@ -196,8 +196,8 @@ export async function dryRun(programKeypair?: string) {
     const before = await fetchChain(rpc, cfg);
     await sendAs(vault!, await composeProposeRoles(rotated, before, vault!));
     for (const s of [op2!, pause2!]) await airdrop(rpc, s.address, 1);
-    await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!)]);
-    await sendAs(pause2!, [await composeAcceptRole(rotated, before.reserve, ROLE_PAUSER, pause2!)]);
+    await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!, before.protocol.reserveCount)]);
+    await sendAs(pause2!, [await composeAcceptRole(rotated, before.reserve, ROLE_PAUSER, pause2!, before.protocol.reserveCount)]);
 
     step('set_reserve_config (sparse: the sandbox caps to the file, max_tvl raised)');
     const raised = { ...cfg, caps: { ...cfg.caps, maxTvl: 100_000n * BRL } };
