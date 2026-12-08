@@ -1,6 +1,6 @@
 # 0036 — Lean generic guarantee registry: closable records and agency books
 
-- **Status:** Proposed (2026-11-30, rewritten the same day after the registry design comparison, and revised after round 1 of protocol testing: decisions 2, 4 and 10), draft for founder review. Decision 14 (event sequence and checkable history) added 2026-12-06 after internal audit #4. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, in the same layout pass as ADR 0033 and ADR 0035, because per-lease seeds and layouts cannot change after mainnet. Would amend ADR 0012 (its rental lifecycle fields become generic, its document hashes become leaves of one commitment), ADR 0019 (on-chain data minimization: history moves to events; decision 3's removal of `AgencyExposure` is partly reversed by the agency book), ADR 0020 (closing is followed by a permissionless account close after the reinstatement window), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its pending fields move to their own account), 0033 — Segmented reserves (Proposed, #126; its layout reset uses this ADR's sizes and seeds) and 0035 — Products: guarantee types on-chain (Proposed, #130).
+- **Status:** Proposed (2026-11-30, rewritten the same day after the registry design comparison, and revised after round 1 of protocol testing: decisions 2, 4 and 10), draft for founder review. Decision 14 (event sequence and checkable history) added 2026-12-06 after internal audit #4. Decision 15 (document layer) added 2026-12-08. Deciders: the founders. Acceptance gate: accepted, or replaced, **before the external audit** and before the mainnet `initialize`, in the same layout pass as ADR 0033 and ADR 0035, because per-lease seeds and layouts cannot change after mainnet. Would amend ADR 0012 (its rental lifecycle fields become generic, its document hashes become leaves of one commitment), ADR 0019 (on-chain data minimization: history moves to events; decision 3's removal of `AgencyExposure` is partly reversed by the agency book), ADR 0020 (closing is followed by a permissionless account close after the reinstatement window), 0032 — The yearly rent adjustment raises a guarantee's cover (Proposed, #129; its pending fields move to their own account), 0033 — Segmented reserves (Proposed, #126; its layout reset uses this ADR's sizes and seeds) and 0035 — Products: guarantee types on-chain (Proposed, #130).
 - **Supersedes:** ADR 0035's **decision 4 sizes** (the `Leg` struct of 4a, the byte budget of 4b, rule R9 as written in 4c and the rent paragraph of 4e), and the **earlier draft of this ADR** (a 512-byte guarantee shrunk to a 48-byte tombstone). ADR 0035 keeps the product model, the claim vocabulary, the four-leg array, the `extensions` bitmask and the reserved `"extension"` seed (re-keyed here, decision 3). Builds on ADR 0031 (authority vocabulary) and 0034 — Role split hardening (Proposed, #127; destination delay, tighten-only set).
 - **Spec:** this ADR does not change [`spec.md`](../spec.md). When accepted, the implementing PR updates spec §3.1 (config fields), §3.2 (`VaultState`), §3.5 and §3.5.1 (`Guarantee`, its seeds, the lifecycle; "never closed, TBD" is resolved), §3.6 (`ClaimFiling`), a new section for `AgencyBook` and `PendingAdjustment`, §4 (invariants), §5.2 to §5.4 (instructions), §8 (bounds), §9 and §10 (events, errors) and §14.2 (sizes, rule R9, the rent rate) together with the code.
 
@@ -423,6 +423,8 @@ Listed in [Open questions](../meta/open-questions.md#lean-guarantee-registry-adr
 - **D10 (founders, tech lead).** A per-book hash chain on top of decision 14: lets an agency check its own event list against its book, but costs 32 of the book's 202 reserved bytes and only covers the six book writers.
 - **D11 (founders).** R9 for write-once never-closed records (audit #4 L-1, #174): keep at most 32 bytes reserved on `IncomeReceipt` (367 → 143 bytes), or make fee receipts closable, or one receipt per reserve and period.
 - **D12 (tech lead).** Decision 14a: make `VaultState` writable in `settle_payout`, `approve_claim`, `claim_shares`, `adjust_cover` and `cancel_cover_adjustment` (recommended), or give their events a record-local sequence.
+- **D13 (founders, counsel).** Decision 15d: when to add Solana Attestation Service attestations, after its audit status, rent at volume and an LGPD review are checked.
+- **D14 (founders).** Decision 15c: whether a beneficiary change should wait a delay with a veto, as destinations do, despite moving no money on chain (proposed: no; watch alert instead).
 
 Two verified pilot defects in mutav-app sit outside this ADR but block the first activation: the health and capacity gate leaves out provisions and the R$19k floor (P1), and the public reserve doc overstates what phase 1 puts on-chain (P2). They are tracked in the report.
 
@@ -453,6 +455,39 @@ event_hash = sha256("mutav:events:v1" ‖ event_hash ‖ event_seq_le ‖ sha256
 **What it gives.** The indexer becomes replaceable: its tables are checked on ingest (contiguous `event_seq`, post-state that adds up), by reconciliation (`event_seq` and `event_hash` against chain, Σ books against `VaultState`) and by anyone holding an archive. The coverage figure still reads live from chain.
 
 **Acceptance.** Added to decision 10's criteria: a property test that every instruction emitting a reserve event advances `event_seq` by exactly the number of events; a replay test that folds the emitted events of a full test run and equals `VaultState.event_hash`; compute units of the hash updates measured with Mollusk.
+
+### 15. The document layer: a versioned leaf format, document amendments, attestations later (amendment, 2026-12-08)
+
+*Proposed with the rest of this ADR. Julia chose options A and C on 2026-12-08.*
+
+**Why.** `refs_root` (decision 1) commits to a guarantee's documents, but two things are missing. First, the leaf format: an agency or beneficiary can open a document only if the verifier and the platform build leaves byte for byte the same way, and nothing specifies how. Second, a document update: today only `adjust_cover` rotates `refs_root`, and it needs the anniversary window and a cover change. An addendum that keeps the cover, a corrected document, or a new beneficiary mandate after a sale has no path.
+
+**15a. The program stays document-agnostic.** It stores one opaque 32-byte `refs_root` per guarantee and the rules for when it may change. It never reads leaves, document types or salts. The document layer is a separate, versioned specification that the client library and the platform share.
+
+**15b. The leaf format is versioned on the product.** `Product` gains `ref_schema: u8` (from its reserved bytes) naming the leaf format its guarantees use. Version 1:
+
+```text
+leaf      = sha256("mutav:ref:v1" ‖ doc_type_u8 ‖ revision_u16_le ‖ salt_32 ‖ sha256(document bytes))
+node      = sha256("mutav:ref-node:v1" ‖ min(left, right) ‖ max(left, right))   (sorted pairs)
+odd level = the last node is carried up unchanged
+order     = leaves sorted by (doc_type, revision); only the documents in force
+salt      = 32 random bytes per leaf, generated by the platform, never derived from the document
+```
+
+`doc_type` codes for the rental product: 1 lease, 2 signed instrument, 3 cap schedule, 4 beneficiary mandate; a product lists its required types in its rules. One Rust and one TypeScript implementation with golden vectors, as for `state_hash`. A new format is a new `ref_schema` value carried by a new product version; guarantees keep the schema of the product version they were registered under. Version 1 is frozen before the first mainnet registration, because the first committed root fixes it.
+
+**15c. Document amendments.** A new operator instruction `amend_refs(agency_key, agency_seq, expected_refs_root, new_refs_root, reason)`:
+
+- refused unless the guarantee is not `CLOSED` and `refs_root == expected_refs_root` (the staleness guard decision 1 planned, so two amendments cannot race);
+- moves no money and changes no cover; covers change only through `adjust_cover`;
+- emits `RefsAmended { reserve, event_seq, agency_key, agency_seq, old_refs_root, new_refs_root, reason }` and `GuaranteeState`; `reason` codes: 1 addendum, 2 correction, 3 beneficiary change, 4 other;
+- no delay or veto: the program pays the payments account, never the beneficiary, so a new mandate does not move money on chain. The governance watch alerts on a rate of beneficiary changes per agency.
+
+The tree holds only the documents in force: a revision replaces its leaf. Earlier versions stay provable from the events (`old_refs_root`) and the salts the parties keep.
+
+**15d. Attestations later (option C).** Once the program is audited, a second, optional layer can publish document attestations through the Solana Attestation Service: one schema per `doc_type`, issued by MUTAV (and optionally co-signed by the agency), each attestation carrying only the leaf hash and the guarantee's `(reserve, agency_key, agency_seq)`. It adds interoperability (wallets and other programs can read a standard attestation) without changing `refs_root`, which stays the source of truth. No CPI from MUTAV's program into the attestation program; attestations are issued off the money path. To decide before starting: the service's current audit status, rent per attestation at the guarantee volume, and LGPD review of what an attestation reveals.
+
+**Acceptance.** Golden vectors for leaves and roots (Rust and TypeScript agree); `amend_refs` tests: stale root refused, closed guarantee refused, non-operator refused, event and `GuaranteeState` emitted, `event_seq` advanced; the client verifier opens a document against `refs_root` with a Merkle proof.
 
 ## Alternatives considered
 
