@@ -28,11 +28,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { address, createSolanaRpc, type Address, type KeyPairSigner } from "@solana/kit";
 import {
+  agencyKey,
   buildAllowlist,
-  findGuaranteePda,
   findIncomeInboxAddress,
   findReserveAddresses,
-  getProposeRoleInstruction,
+  getProposeOperatorInstruction,
   MUTAV_PROGRAM_ADDRESS,
   TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
@@ -40,7 +40,7 @@ import { readReserve } from "../lib/server/chain";
 import { composeInstructions, withComputeUnitLimit } from "../lib/server/compose";
 import { serverEnv } from "../lib/server/env";
 import { randomRef, REF } from "../lib/refs";
-import { fromHex } from "../lib/serde";
+import { bytesToHex, fromHex } from "../lib/serde";
 import type { TxRequest } from "../lib/tx-kinds";
 import { assertLocal, defaultKeysDir, localKeys, protocolLib, signAndSend, type Role } from "./lib/local";
 
@@ -127,6 +127,13 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     // so localnet mirrors devnet.
     coverageRatioBps: 1_000,
     feeTakeBps: 2_000,
+    // The protocol floors (plan D12) and a rent collector (D29; reclaim stays off).
+    minCoverageRatioBps: 1_000,
+    maxCoverAdjustBpsCeiling: 5_000,
+    rentCollector: s("treasuryOwner").address,
+    reserveIndex: 0,
+    jurisdiction: "BR",
+    settleGraceSecs: "2592000",
     caps: {
       maxTvl: "300000000000",
       maxCoverPerGuarantee: "40000000000",
@@ -138,17 +145,21 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     },
     allowlist,
   });
-  await p.send(rpc, s("admin"), [
-    p.setComputeUnitLimitInstruction(p.INITIALIZE_COMPUTE_UNIT_LIMIT),
-    await p.composeInitialize(cfg, { upgradeAuthority: s("admin"), payer: s("admin") }),
-  ]);
+  // Localnet: the admin key is also the upgrade authority (localnet.ts deploys with it).
+  await p.send(rpc, s("admin"), [await p.composeInitializeProtocol(cfg, { upgradeAuthority: s("admin"), payer: s("admin") })]);
+  await p.send(rpc, s("admin"), await p.composeCreateProduct(cfg, s("admin")));
+  await p.send(rpc, s("admin"), [p.setComputeUnitLimitInstruction(p.INIT_RESERVE_COMPUTE_UNIT_LIMIT), await p.composeInitReserve(cfg, s("admin"))]);
+  await p.send(rpc, s("admin"), [await p.composePromoteReserve(cfg, s("admin"))]);
   const tree = await buildAllowlist(allowlist);
   await p.send(rpc, s("admin"), [await p.composeSetAllowlistRoot(cfg, tree.root, s("admin"))]);
-  const config = (await findReserveAddresses(mint)).config;
-  log(`VaultConfig ${config}`);
+  const reserveAddrs = await findReserveAddresses(0);
+  const config = reserveAddrs.config;
+  log(`ProtocolConfig ${reserveAddrs.protocol}, reserve 0 ReserveConfig ${config}, product 1 v1 active`);
 
   console.log("\n== seed: MUTAV capital in (request → fulfil → claim shares)");
   const go = (who: Role, req: TxRequest, label: string) => act(url, config, allowlist, s(who), req, label);
+  // init_reserve starts in the sandbox (plan D6: max TVL R$10k, max request R$1k); raise them to the file's caps.
+  await go("admin", { kind: "set_reserve_config", caps: { maxTvl: 300_000n * BRL, maxRequest: 100_000n * BRL } }, "set_reserve_config: the caps out of the sandbox");
   await go("capital", { kind: "request_deposit", assets: 30_000n * BRL }, "request_deposit R$30,000 from the capital wallet");
   await go("admin", { kind: "fulfil_deposits", count: 1 }, "fulfil_deposits (admin)");
   await go("capital", { kind: "claim_shares", seq: 0n }, "claim_shares");
@@ -185,7 +196,6 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
 
   console.log("\n== seed: one month of issuer income (ADR 0017)");
   // Nora pays the income inbox (here: the local mint authority mints into it).
-  const reserveAddrs = await findReserveAddresses(mint);
   // The seeded reserve mint is classic SPL Token, so the inbox is derived under it.
   const inbox = await findIncomeInboxAddress({ vaultAuthority: reserveAddrs.vaultAuthority, reserveMint: mint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
   spl(["mint", mint, "1500", inbox]);
@@ -193,11 +203,12 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   await go("operator", { kind: "sweep_income", incomeRefHash: await REF.income("NORA-202609-01"), period: 202_609, amount: 1_200n * BRL }, "sweep_income R$1,200 (statement 2026-09); R$300 stays in the inbox");
 
   console.log("\n== seed: one settled claim (timeline history)");
-  const [guarantee] = await findGuaranteePda({ config, id: fromHex(await REF.guaranteeId("lease-sp-001")) });
+  // lease-sp-001 is seq 0 of its agency's book (ADR 0036).
+  const guarantee = { agencyKey: bytesToHex(await agencyKey(fromHex(agencyId("Imobiliária Paulista")))), agencySeq: 0 };
   const notice = await REF.notice("notice-sp-001-2026-09");
-  await go("operator", { kind: "file_claim", guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "file_claim R$2,500 (default leg)");
-  await go("operator", { kind: "pay_claim", guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "pay_claim R$2,500");
-  await go("operator", { kind: "settle_payout", guarantee, noticeRefHash: notice, pixE2eHash: await REF.pixE2e("E1234567820261006120000demo0001") }, "settle_payout (PIX E2E hash)");
+  await go("operator", { kind: "file_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "file_claim R$2,500 (default leg)");
+  await go("operator", { kind: "pay_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "pay_claim R$2,500");
+  await go("operator", { kind: "settle_payout", ...guarantee, noticeRefHash: notice, pixE2eHash: await REF.pixE2e("E1234567820261006120000demo0001") }, "settle_payout (PIX E2E hash)");
 
   const operator = s("operator").address as string;
   if (opts.operator) {
@@ -205,13 +216,13 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     const op = address(opts.operator);
     await p.airdrop(rpc, op, 10);
     spl(["mint", mint, "10000", await ata(op)]);
-    const a = await findReserveAddresses(mint);
-    // Two-step handover (ADR 0020): the admin proposes; the wallet accepts
-    // with `accept_role(1)` within 72 hours (it holds its own key).
+    const a = reserveAddrs;
+    // Two-step handover (ADR 0020, ADR 0033): the admin proposes; the wallet
+    // accepts with `accept_operator` within 72 hours (it holds its own key).
     await signAndSend(rpc, s("admin").address, [s("admin")], [
-      getProposeRoleInstruction({ admin: s("admin"), config, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, role: 1, key: op }),
+      getProposeOperatorInstruction({ admin: s("admin"), protocol: a.protocol, reserveConfig: config, state: a.state, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, key: op }),
     ]);
-    log(`propose_role: operator = ${op} (funded with 10 SOL and R$10,000 BRS); sign accept_role(1) from that wallet to take the role`);
+    log(`propose_operator: operator = ${op} (funded with 10 SOL and R$10,000 BRS); sign accept_operator from that wallet to take the role`);
   }
 
   await go("pauser", { kind: "refresh" }, "refresh (publish NAV, coverage and mode)");
@@ -231,7 +242,7 @@ export async function setScenario(url: string, keysDir: string, scenario: "under
   const k = await localKeys(keysDir, p.run);
   // Restores the seeded c = 0.10 (ADR 0016).
   const ratio = scenario === "under-covered" ? 10_000 : 1_000;
-  await act(url, config, [], k.admin.signer, { kind: "set_config", coverageRatioBps: ratio }, `set_config coverage_ratio_bps = ${ratio}`);
+  await act(url, config, [], k.admin.signer, { kind: "set_reserve_config", coverageRatioBps: ratio }, `set_reserve_config coverage_ratio_bps = ${ratio}`);
   await act(url, config, [], k.pauser.signer, { kind: "refresh" }, "refresh");
 }
 
