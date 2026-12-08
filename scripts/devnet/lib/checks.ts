@@ -3,7 +3,7 @@
  * they run the same against a local validator, a fork or devnet.
  */
 import { address, getAddressDecoder, type Address } from '@solana/kit';
-import type { VaultConfig, VaultState } from '../../../clients/js/src';
+import type { ProtocolConfig, ReserveConfig } from '../../../clients/js/src';
 import { programDataHash } from './hash';
 
 const DEFAULT_ADDRESS = address('11111111111111111111111111111111');
@@ -82,43 +82,63 @@ export type Expected = {
   allowlistRoot?: Uint8Array;
   /** The guardians the config names (none when empty); the on-chain set must match. */
   guardians?: Address[];
+  /** Whether the reserve should still be in its sandbox (before `promote_reserve`). Unchecked when absent. */
+  sandboxed?: boolean;
 };
+
+/** `ReserveConfig.status_flags` bit set by `init_reserve`, cleared by `promote_reserve` (ADR 0033 §7). */
+export const RESERVE_SANDBOX = 1;
 
 /** Returns the failed checks; empty means all pass. */
 export function postDeployChecks(
   programData: Uint8Array,
-  config: VaultConfig,
-  state: VaultState,
+  chain: { protocol: ProtocolConfig; reserve: ReserveConfig },
   e: Expected,
 ): string[] {
+  const { protocol: p, reserve: r } = chain;
   const out: string[] = [];
   const ua = programDataUpgradeAuthority(programData);
   if (ua !== e.upgradeAuthority) out.push(`upgrade authority is ${ua ?? 'none (immutable)'}, expected ${e.upgradeAuthority}`);
-  if (config.featureFlags !== 0n) out.push(`feature_flags is ${config.featureFlags}, expected 0`);
-  if (config.admin !== e.admin) out.push(`admin is ${config.admin}, expected ${e.admin}`);
-  if (e.operator && config.operator !== e.operator) out.push(`operator is ${config.operator}, expected ${e.operator}`);
-  if (e.pauser && config.pauser !== e.pauser) out.push(`pauser is ${config.pauser}, expected ${e.pauser}`);
+  if (r.featureFlags !== 0n) out.push(`feature_flags is ${r.featureFlags}, expected 0`);
+  if (p.admin !== e.admin) out.push(`admin is ${p.admin}, expected ${e.admin}`);
+  if (r.reserveAdmin !== DEFAULT_ADDRESS) {
+    out.push(`reserve_admin is ${r.reserveAdmin}, expected unset (plan D5)`);
+  }
+  if (e.operator && r.operator !== e.operator) out.push(`operator is ${r.operator}, expected ${e.operator}`);
+  if (e.pauser && p.pauser !== e.pauser) out.push(`pauser is ${p.pauser}, expected ${e.pauser}`);
   if (e.allowlistRoot) {
-    const got = Buffer.from(config.investorAllowlistRoot as Uint8Array).toString('hex');
+    const got = Buffer.from(r.investorAllowlistRoot as Uint8Array).toString('hex');
     const want = Buffer.from(e.allowlistRoot).toString('hex');
     if (got !== want) out.push(`allowlist root is ${got}, expected ${want}`);
   }
-  // A pending handover could hand a role over after the checks pass.
+  // A pending handover or destination could change a role or a money account after the checks pass.
   for (const [role, key] of [
-    ['operator', config.pendingOperator],
-    ['pauser', config.pendingPauser],
-    ['admin', config.pendingAdmin],
+    ['operator', r.pendingOperator],
+    ['pauser', p.pendingPauser],
+    ['admin', p.pendingAdmin],
   ] as const) {
     if (key !== DEFAULT_ADDRESS) out.push(`pending ${role} handover to ${key}: accept or cancel_pending it first`);
   }
+  for (const [name, key, at] of [
+    ['payments', r.pendingPaymentsAccount, r.pendingPaymentsAt],
+    ['treasury', r.pendingTreasuryAccount, r.pendingTreasuryAt],
+    ['rent collector', p.pendingRentCollector, p.pendingRentCollectorAt],
+  ] as const) {
+    if (at !== 0n) out.push(`pending ${name} destination ${key}: activate or cancel_pending_destination it first`);
+  }
   if (e.guardians) {
     const set = (xs: readonly Address[]) => xs.filter((x) => x !== DEFAULT_ADDRESS).sort();
-    const got = set(config.guardians);
+    const got = set(p.guardians);
     const want = set(e.guardians);
     if (JSON.stringify(got) !== JSON.stringify(want)) {
       out.push(`guardians are [${got.join(', ')}], expected [${want.join(', ')}]`);
     }
   }
-  if (config.paused) out.push('reserve is paused');
+  if (p.paused) out.push('protocol is paused');
+  if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);
+  if (e.sandboxed !== undefined) {
+    const sandboxed = (r.statusFlags & RESERVE_SANDBOX) !== 0;
+    if (sandboxed !== e.sandboxed) out.push(e.sandboxed ? 'reserve is out of its sandbox, expected sandboxed' : 'reserve is still in its sandbox: promote_reserve first');
+  }
   return out;
 }

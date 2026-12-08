@@ -1,26 +1,69 @@
 import { describe, expect, test } from 'bun:test';
-import { address, createNoopSigner, type Address, type Instruction } from '@solana/kit';
+import { address, createNoopSigner, type Address, type Instruction, type ReadonlyUint8Array } from '@solana/kit';
 import {
+  ACCEPT_OPERATOR_DISCRIMINATOR,
+  ACCEPT_ROLE_DISCRIMINATOR,
+  CANCEL_PENDING_OPERATOR_DISCRIMINATOR,
   getCancelPendingInstructionDataDecoder,
+  getProposeOperatorInstructionDataDecoder,
   getSetGuardiansInstructionDataDecoder,
+  getSetProtocolConfigInstructionDataDecoder,
+  getProposeDestinationInstructionDataDecoder,
+  getActivatePendingDestinationInstructionDataDecoder,
+  CANCEL_PENDING_DESTINATION_DISCRIMINATOR,
+  PROPOSE_OPERATOR_DISCRIMINATOR,
   REFRESH_DISCRIMINATOR,
-  SET_CONFIG_DISCRIMINATOR,
+  SET_PROTOCOL_CONFIG_DISCRIMINATOR,
+  SET_RESERVE_CONFIG_DISCRIMINATOR,
   getProposeRoleInstructionDataDecoder,
-  type VaultConfig,
+  type ProtocolConfig,
+  type ReserveConfig,
 } from '../../clients/js/src';
-import { composeAcceptRole, composeProposeRoles, composeRoleChanges, composeSetCaps, composeSetGuardians, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER } from '../devnet/lib/compose';
+import { blankConfig } from '../../clients/js/test/fakes';
+import {
+  composeAcceptRole,
+  composeProposeRoles,
+  composeRoleChanges,
+  composeSetCaps,
+  composeSetGuardians,
+  acceptAdminRefusal,
+  composeActivateDestinations,
+  composeDestinationChanges,
+  DEST_PAYMENTS,
+  DEST_RENT_COLLECTOR,
+  sandboxCaps,
+  ROLE_ADMIN,
+  ROLE_OPERATOR,
+  ROLE_PAUSER,
+  SANDBOX_MAX_REQUEST,
+  SANDBOX_MAX_TVL,
+  type Chain,
+} from '../devnet/lib/compose';
 import { parseConfig } from '../devnet/lib/config';
 import { rolesTitle } from '../devnet/roles';
-import { filled, testAddress } from './fixtures';
+import { blankProtocol, filled, testAddress } from './fixtures';
 
 const DEFAULT = address('11111111111111111111111111111111');
 const cfg = parseConfig(filled());
 const admin = createNoopSigner(cfg.admin);
 const NOW = 1_000_000n;
 
+type Flat = Partial<{
+  admin: Address;
+  pendingAdmin: Address;
+  pendingAdminExpiresAt: bigint;
+  operator: Address;
+  pauser: Address;
+  pendingOperator: Address;
+  pendingOperatorExpiresAt: bigint;
+  pendingPauser: Address;
+  pendingPauserExpiresAt: bigint;
+  guardians: Address[];
+}>;
+
 /** The chain with other operator / pauser keys than the file, nothing pending. */
-const chain = (o: Partial<VaultConfig> = {}): VaultConfig =>
-  ({
+const chain = (o: Flat = {}): Chain => {
+  const f = {
     admin: cfg.admin,
     pendingAdmin: DEFAULT,
     pendingAdminExpiresAt: 0n,
@@ -30,13 +73,37 @@ const chain = (o: Partial<VaultConfig> = {}): VaultConfig =>
     pendingOperatorExpiresAt: 0n,
     pendingPauser: DEFAULT,
     pendingPauserExpiresAt: 0n,
+    guardians: [DEFAULT, DEFAULT, DEFAULT],
+    ...o,
+  };
+  const protocol: ProtocolConfig = {
+    ...blankProtocol(),
+    admin: f.admin,
+    pendingAdmin: f.pendingAdmin,
+    pendingAdminExpiresAt: f.pendingAdminExpiresAt,
+    pauser: f.pauser,
+    pendingPauser: f.pendingPauser,
+    pendingPauserExpiresAt: f.pendingPauserExpiresAt,
+    guardians: f.guardians,
+  };
+  const reserve: ReserveConfig = {
+    ...blankConfig(),
+    operator: f.operator,
+    pendingOperator: f.pendingOperator,
+    pendingOperatorExpiresAt: f.pendingOperatorExpiresAt,
     treasuryAccount: testAddress(202),
     paymentsAccount: testAddress(203),
-    ...o,
-  }) as VaultConfig;
+  };
+  return { protocol, reserve };
+};
+
+const disc = (ix: Instruction) => Buffer.from(ix.data!.subarray(0, 8)).toString('hex');
+const is = (ix: Instruction, d: ReadonlyUint8Array) => disc(ix) === Buffer.from(d).toString('hex');
 
 const kinds = (ixs: readonly Instruction[]) =>
   ixs.map((ix) => {
+    if (is(ix, PROPOSE_OPERATOR_DISCRIMINATOR)) return `propose:${ROLE_OPERATOR}:${getProposeOperatorInstructionDataDecoder().decode(ix.data!).key}`;
+    if (is(ix, CANCEL_PENDING_OPERATOR_DISCRIMINATOR)) return `cancel:${ROLE_OPERATOR}`;
     try {
       const d = getProposeRoleInstructionDataDecoder().decode(ix.data!);
       return `propose:${d.role}:${d.key}`;
@@ -53,7 +120,7 @@ describe('composeProposeRoles', () => {
 
   test('the requested key already pending is refused', async () => {
     const c = chain({ pendingOperator: cfg.operator as Address, pendingOperatorExpiresAt: NOW + 10n });
-    await expect(composeProposeRoles(cfg, c, admin, NOW)).rejects.toThrow('awaiting accept_role');
+    await expect(composeProposeRoles(cfg, c, admin, NOW)).rejects.toThrow('awaiting its accept');
   });
 
   test('another unexpired pending key is cancelled first, in the same proposal', async () => {
@@ -79,7 +146,7 @@ describe('composeProposeRoles', () => {
 });
 
 describe('composeProposeRoles: stray pending handovers', () => {
-  const matching = (o: Partial<VaultConfig> = {}) => chain({ operator: cfg.operator, pauser: cfg.pauser, ...o });
+  const matching = (o: Flat = {}) => chain({ operator: cfg.operator, pauser: cfg.pauser, ...o });
 
   test('roles that match with nothing pending: empty', async () => {
     expect(await composeProposeRoles(cfg, matching(), admin, NOW)).toEqual([]);
@@ -123,7 +190,7 @@ describe('composeProposeRoles: stray pending handovers', () => {
 });
 
 describe('guardians', () => {
-  const onChain = (guardians: Address[]) => chain({ guardians } as Partial<VaultConfig>);
+  const onChain = (guardians: Address[]) => chain({ guardians }).protocol;
   test('the same set on-chain (any slot order): nothing to propose', async () => {
     const g = [testAddress(220), testAddress(221)];
     expect(await composeSetGuardians({ ...cfg, guardians: g }, onChain([DEFAULT, g[1]!, g[0]!]), admin)).toEqual([]);
@@ -160,58 +227,136 @@ describe('nextAdmin in the config', () => {
 });
 
 describe('composeAcceptRole', () => {
-  test('passes the money accounts for the operator only', async () => {
-    const op = await composeAcceptRole(cfg, chain(), ROLE_OPERATOR, createNoopSigner(cfg.operator));
-    expect(op.accounts![2].address).toBe(testAddress(202));
-    expect(op.accounts![3].address).toBe(testAddress(203));
-    const pa = await composeAcceptRole(cfg, chain(), ROLE_PAUSER, createNoopSigner(cfg.pauser));
-    expect(pa.accounts![2].address).toBe(cfg.programId);
-    expect(pa.accounts![3].address).toBe(cfg.programId);
+  test('the operator accepts with accept_operator, checked against the money accounts; the pauser with accept_role', async () => {
+    const op = await composeAcceptRole(cfg, chain().reserve, ROLE_OPERATOR, createNoopSigner(cfg.operator));
+    expect(is(op, ACCEPT_OPERATOR_DISCRIMINATOR)).toBe(true);
+    const names = op.accounts!.map((m) => m.address);
+    expect(names).toContain(testAddress(202));
+    expect(names).toContain(testAddress(203));
+    const pa = await composeAcceptRole(cfg, chain().reserve, ROLE_PAUSER, createNoopSigner(cfg.pauser));
+    expect(is(pa, ACCEPT_ROLE_DISCRIMINATOR)).toBe(true);
+    await expect(composeAcceptRole(cfg, chain().reserve, ROLE_ADMIN, createNoopSigner(cfg.pauser))).rejects.toThrow('accept_admin');
   });
 });
 
 describe('composeSetCaps', () => {
+  /** The chain a correct deploy from `f` leaves. */
+  const onChain = (f = cfg): Chain => {
+    const c = chain();
+    c.protocol = { ...c.protocol, feeTakeBps: f.feeTakeBps, minCoverageRatioBps: f.minCoverageRatioBps, maxCoverAdjustBpsCeiling: f.maxCoverAdjustBpsCeiling };
+    c.reserve = {
+      ...c.reserve,
+      coverageRatioBps: f.coverageRatioBps,
+      settleGraceSecs: f.settleGraceSecs,
+      mutavCapitalWallet: f.mutavCapitalWallet,
+      caps: { ...c.reserve.caps, ...f.caps, stressBuffer: f.caps.stressBuffer ?? 0n, maxQueueWaitSecs: f.caps.maxQueueWaitSecs ?? 0n, maxReinstateAge: f.caps.maxReinstateAge ?? 0n },
+    };
+    return c;
+  };
+  const names = (ixs: readonly Instruction[]) =>
+    ixs.map((ix) =>
+      is(ix, SET_RESERVE_CONFIG_DISCRIMINATOR) ? 'set_reserve_config' : is(ix, REFRESH_DISCRIMINATOR) ? 'refresh' : is(ix, SET_PROTOCOL_CONFIG_DISCRIMINATOR) ? 'set_protocol_config' : disc(ix),
+    );
+
+  test('a chain that matches: nothing', async () => {
+    expect(await composeSetCaps(cfg, onChain(), admin)).toEqual([]);
+  });
+
   test('a carve missing from the file keeps the chain value', async () => {
     const raw = filled();
     delete raw.caps.stressBuffer;
     delete raw.caps.maxQueueWaitSecs;
     delete raw.caps.maxReinstateAge;
     const f = parseConfig(raw);
-    const onChain = {
-      ...chain(),
-      coverageRatioBps: f.coverageRatioBps,
-      feeTakeBps: f.feeTakeBps,
-      featureFlags: 0n,
-      mutavCapitalWallet: f.mutavCapitalWallet,
-      caps: { ...f.caps, stressBuffer: 7n, maxQueueWaitSecs: 8n, maxReinstateAge: 9n },
-    } as unknown as VaultConfig;
-    expect(await composeSetCaps(f, onChain, admin)).toEqual([]);
+    const c = onChain(f);
+    c.reserve.caps = { ...c.reserve.caps, stressBuffer: 7n, maxQueueWaitSecs: 8n, maxReinstateAge: 9n };
+    expect(await composeSetCaps(f, c, admin)).toEqual([]);
   });
 
-  const onChain = (f = cfg) =>
-    ({
-      ...chain(),
-      coverageRatioBps: f.coverageRatioBps,
-      feeTakeBps: f.feeTakeBps,
-      featureFlags: 0n,
-      mutavCapitalWallet: f.mutavCapitalWallet,
-      caps: { ...f.caps, stressBuffer: f.caps.stressBuffer ?? 0n, maxQueueWaitSecs: f.caps.maxQueueWaitSecs ?? 0n, maxReinstateAge: f.caps.maxReinstateAge ?? 0n },
-    }) as unknown as VaultConfig;
-  const names = (ixs: readonly Instruction[]) =>
-    ixs.map((ix) => {
-      const d = Buffer.from(ix.data!.subarray(0, 8)).toString('hex');
-      if (d === Buffer.from(SET_CONFIG_DISCRIMINATOR).toString('hex')) return 'set_config';
-      if (d === Buffer.from(REFRESH_DISCRIMINATOR).toString('hex')) return 'refresh';
-      return d;
-    });
-
-  test('a change that needs a refresh is wrapped: refresh, set_config, refresh', async () => {
+  test('a change that needs a refresh is wrapped: refresh, set_reserve_config, refresh', async () => {
     const ixs = await composeSetCaps({ ...cfg, coverageRatioBps: cfg.coverageRatioBps + 100 }, onChain(), admin);
-    expect(names(ixs)).toEqual(['refresh', 'set_config', 'refresh']);
+    expect(names(ixs)).toEqual(['refresh', 'set_reserve_config', 'refresh']);
   });
 
-  test('a change that needs none is set_config alone', async () => {
+  test('a change that needs none is set_reserve_config alone', async () => {
     const ixs = await composeSetCaps({ ...cfg, caps: { ...cfg.caps, maxTvl: cfg.caps.maxTvl + 1n } }, onChain(), admin);
-    expect(names(ixs)).toEqual(['set_config']);
+    expect(names(ixs)).toEqual(['set_reserve_config']);
+  });
+
+  test('the fee take, floor and ceiling go to set_protocol_config first', async () => {
+    const ixs = await composeSetCaps({ ...cfg, feeTakeBps: 1_500, maxCoverAdjustBpsCeiling: 4_000, settleGraceSecs: cfg.settleGraceSecs + 1n }, onChain(), admin);
+    expect(names(ixs)).toEqual(['set_protocol_config', 'set_reserve_config']);
+    expect(getSetProtocolConfigInstructionDataDecoder().decode(ixs[0]!.data!).params).toEqual([
+      { __kind: 'FeeTakeBps', fields: [1_500] },
+      { __kind: 'MaxCoverAdjustBpsCeiling', fields: [4_000] },
+    ]);
+  });
+
+  test('out of the sandbox: every sandbox cap is raised to the file in one bundle', async () => {
+    const c = onChain();
+    c.reserve.caps = { ...c.reserve.caps, ...sandboxCaps(cfg) };
+    const ixs = await composeSetCaps(cfg, c, admin);
+    expect(names(ixs)).toEqual(['refresh', 'set_reserve_config', 'refresh']);
+  });
+});
+
+describe('sandboxCaps (plan D6)', () => {
+  test('caps max_tvl, max_request and the stress buffer at the sandbox limits, keeps the rest', () => {
+    const s = sandboxCaps(cfg);
+    expect(s.maxTvl).toBe(SANDBOX_MAX_TVL);
+    expect(s.maxRequest).toBe(SANDBOX_MAX_REQUEST);
+    expect(s.minRequest <= s.maxRequest).toBe(true);
+    expect(s.stressBuffer <= s.maxTvl).toBe(true);
+    expect(s.maxCoverPerGuarantee).toBe(cfg.caps.maxCoverPerGuarantee);
+    expect(s.maxQueueWaitSecs).toBe(0n);
+  });
+});
+
+describe('destinations (ADR 0034 §7)', () => {
+  /** The chain holding the file's destinations. */
+  const at = (): Chain => {
+    const c = chain();
+    c.reserve = { ...c.reserve, paymentsAccount: cfg.paymentsAccount, treasuryAccount: cfg.treasuryAccount };
+    c.protocol = { ...c.protocol, rentCollector: cfg.rentCollector };
+    return c;
+  };
+  test('the file matches: nothing to propose', async () => {
+    expect((await composeDestinationChanges(cfg, at(), admin, NOW)).instructions).toEqual([]);
+  });
+  test('a different account is proposed; one already pending for it waits', async () => {
+    const c = at();
+    c.reserve.paymentsAccount = testAddress(240);
+    const r = await composeDestinationChanges(cfg, c, admin, NOW);
+    expect(r.instructions.map((ix) => getProposeDestinationInstructionDataDecoder().decode(ix.data!).kind)).toEqual([DEST_PAYMENTS]);
+    expect(r.instructions[0]!.accounts!.map((m) => m.address)).toContain(cfg.paymentsAccount);
+    c.reserve = { ...c.reserve, pendingPaymentsAccount: cfg.paymentsAccount, pendingPaymentsAt: NOW + 10n, pendingPaymentsExpiresAt: NOW + 100n };
+    const w = await composeDestinationChanges(cfg, c, admin, NOW);
+    expect(w.instructions).toEqual([]);
+    expect(w.waiting.map((d) => d.name)).toEqual(['payments']);
+  });
+  test('a live pending one for another account is cancelled first; a stray one on a matching destination is cancelled', async () => {
+    const c = at();
+    c.protocol = { ...c.protocol, rentCollector: testAddress(241), pendingRentCollector: testAddress(242), pendingRentCollectorAt: NOW, pendingRentCollectorExpiresAt: NOW + 1n };
+    c.reserve = { ...c.reserve, pendingTreasuryAccount: testAddress(243), pendingTreasuryAt: NOW, pendingTreasuryExpiresAt: NOW + 1n };
+    const ixs = (await composeDestinationChanges(cfg, c, admin, NOW)).instructions;
+    expect(ixs.map((ix) => (is(ix, CANCEL_PENDING_DESTINATION_DISCRIMINATOR) ? 'cancel' : 'propose'))).toEqual(['cancel', 'cancel', 'propose']);
+  });
+  test('activation: only the file\'s pending account, ready and not expired', async () => {
+    const c = at();
+    c.protocol = { ...c.protocol, rentCollector: testAddress(241), pendingRentCollector: cfg.rentCollector, pendingRentCollectorAt: NOW, pendingRentCollectorExpiresAt: NOW + 5n };
+    const ok = await composeActivateDestinations(cfg, c, NOW);
+    expect(ok.map((ix) => getActivatePendingDestinationInstructionDataDecoder().decode(ix.data!).kind)).toEqual([DEST_RENT_COLLECTOR]);
+    expect(await composeActivateDestinations(cfg, c, NOW - 1n)).toEqual([]);
+    expect(await composeActivateDestinations(cfg, c, NOW + 6n)).toEqual([]);
+  });
+});
+
+describe('acceptAdminRefusal (24 h delay)', () => {
+  const p = { ...chain().protocol, pendingAdmin: testAddress(250), pendingAdminReadyAt: NOW, pendingAdminExpiresAt: NOW + 10n };
+  test('only the pending key, inside its window', () => {
+    expect(acceptAdminRefusal(p, testAddress(250), NOW)).toBeNull();
+    expect(acceptAdminRefusal(p, testAddress(251), NOW)).toContain('pending admin is');
+    expect(acceptAdminRefusal(p, testAddress(250), NOW - 1n)).toContain('opens at');
+    expect(acceptAdminRefusal(p, testAddress(250), NOW + 11n)).toContain('expired');
   });
 });

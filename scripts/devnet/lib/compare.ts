@@ -1,46 +1,63 @@
 /**
- * verify.ts: the on-chain `VaultConfig` against the deploy config, field by
- * field, and on devnet against the locked devnet values. Table-driven so
- * fields can be added or removed with the program's layout (PR 2 adds
- * `stress_buffer`, the unsolicited dust threshold and guardians to the
- * config interface). Pure over decoded data.
+ * verify.ts: the on-chain `ProtocolConfig` and `ReserveConfig` against the
+ * deploy config, field by field, and on devnet against the locked devnet
+ * values. Table-driven so fields can be added or removed with the program's
+ * layout. Pure over decoded data.
  */
 import { getAddressDecoder, type Address } from '@solana/kit';
-import type { VaultConfig } from '../../../clients/js/src';
+import type { ProtocolConfig, ReserveConfig } from '../../../clients/js/src';
+import { PILOT_PRODUCT_MASK, PILOT_RISK_BANDS } from './compose';
 import { RESERVE_DECIMALS } from './checks';
 import type { DeployConfig } from './config';
 
 type Value = bigint | string;
 const v = (x: number | bigint | string): Value => (typeof x === 'string' ? x : BigInt(x));
 
+/** The two config accounts verify.ts reads. */
+export type OnChain = { protocol: ProtocolConfig; reserve: ReserveConfig };
+
 export type FieldCheck = {
   /** Program field name, as FAIL messages print it. */
   field: string;
-  onChain: (c: VaultConfig) => Value;
+  onChain: (c: OnChain) => Value;
   expected: (cfg: DeployConfig) => Value;
 };
 
+const P = (f: (p: ProtocolConfig) => Value) => (c: OnChain) => f(c.protocol);
+const R = (f: (r: ReserveConfig) => Value) => (c: OnChain) => f(c.reserve);
+
 /** Every config field `initialize` / `set_config` writes, plus the immutable ones. */
 export const CONFIG_FIELDS: FieldCheck[] = [
-  { field: 'coverage_ratio_bps', onChain: (c) => v(c.coverageRatioBps), expected: (f) => v(f.coverageRatioBps) },
-  { field: 'fee_take_bps', onChain: (c) => v(c.feeTakeBps), expected: (f) => v(f.feeTakeBps) },
-  { field: 'caps.max_tvl', onChain: (c) => v(c.caps.maxTvl), expected: (f) => v(f.caps.maxTvl) },
-  { field: 'caps.max_cover_per_guarantee', onChain: (c) => v(c.caps.maxCoverPerGuarantee), expected: (f) => v(f.caps.maxCoverPerGuarantee) },
-  { field: 'caps.max_claim_per_call', onChain: (c) => v(c.caps.maxClaimPerCall), expected: (f) => v(f.caps.maxClaimPerCall) },
-  { field: 'caps.max_claim_per_period', onChain: (c) => v(c.caps.maxClaimPerPeriod), expected: (f) => v(f.caps.maxClaimPerPeriod) },
-  { field: 'caps.min_request', onChain: (c) => v(c.caps.minRequest), expected: (f) => v(f.caps.minRequest) },
-  { field: 'caps.max_request', onChain: (c) => v(c.caps.maxRequest), expected: (f) => v(f.caps.maxRequest) },
-  { field: 'caps.max_nav_move_bps', onChain: (c) => v(c.caps.maxNavMoveBps), expected: (f) => v(f.caps.maxNavMoveBps) },
-  { field: 'reserve_decimals', onChain: (c) => v(c.reserveDecimals), expected: () => v(RESERVE_DECIMALS) },
-  { field: 'reserve_mint', onChain: (c) => c.reserveMint, expected: (f) => f.reserveMint },
-  { field: 'reserve_token_program', onChain: (c) => c.reserveTokenProgram, expected: (f) => f.reserveTokenProgram },
-  { field: 'treasury_account', onChain: (c) => c.treasuryAccount, expected: (f) => f.treasuryAccount },
-  { field: 'payments_account', onChain: (c) => c.paymentsAccount, expected: (f) => f.paymentsAccount },
-  { field: 'mutav_capital_wallet', onChain: (c) => c.mutavCapitalWallet, expected: (f) => f.mutavCapitalWallet },
+  { field: 'fee_take_bps', onChain: P((p) => v(p.feeTakeBps)), expected: (f) => v(f.feeTakeBps) },
+  { field: 'min_coverage_ratio_bps', onChain: P((p) => v(p.minCoverageRatioBps)), expected: (f) => v(f.minCoverageRatioBps) },
+  { field: 'max_cover_adjust_bps_ceiling', onChain: P((p) => v(p.maxCoverAdjustBpsCeiling)), expected: (f) => v(f.maxCoverAdjustBpsCeiling) },
+  { field: 'rent_collector', onChain: P((p) => p.rentCollector), expected: (f) => f.rentCollector },
+  { field: 'reserve_index', onChain: R((c) => v(c.reserveIndex)), expected: (f) => v(f.reserveIndex) },
+  { field: 'jurisdiction', onChain: R((c) => new TextDecoder().decode(c.jurisdiction as Uint8Array)), expected: (f) => f.jurisdiction },
+  { field: 'coverage_ratio_bps', onChain: R((c) => v(c.coverageRatioBps)), expected: (f) => v(f.coverageRatioBps) },
+  { field: 'caps.max_tvl', onChain: R((c) => v(c.caps.maxTvl)), expected: (f) => v(f.caps.maxTvl) },
+  { field: 'caps.max_cover_per_guarantee', onChain: R((c) => v(c.caps.maxCoverPerGuarantee)), expected: (f) => v(f.caps.maxCoverPerGuarantee) },
+  { field: 'caps.max_claim_per_call', onChain: R((c) => v(c.caps.maxClaimPerCall)), expected: (f) => v(f.caps.maxClaimPerCall) },
+  { field: 'caps.max_claim_per_period', onChain: R((c) => v(c.caps.maxClaimPerPeriod)), expected: (f) => v(f.caps.maxClaimPerPeriod) },
+  { field: 'caps.min_request', onChain: R((c) => v(c.caps.minRequest)), expected: (f) => v(f.caps.minRequest) },
+  { field: 'caps.max_request', onChain: R((c) => v(c.caps.maxRequest)), expected: (f) => v(f.caps.maxRequest) },
+  { field: 'caps.max_nav_move_bps', onChain: R((c) => v(c.caps.maxNavMoveBps)), expected: (f) => v(f.caps.maxNavMoveBps) },
+  { field: 'product_mask', onChain: R((c) => v(c.productMask)), expected: () => PILOT_PRODUCT_MASK },
+  { field: 'risk_band_min', onChain: R((c) => v(c.riskBandMin)), expected: () => v(PILOT_RISK_BANDS.min) },
+  { field: 'risk_band_max', onChain: R((c) => v(c.riskBandMax)), expected: () => v(PILOT_RISK_BANDS.max) },
+  { field: 'settle_grace_secs', onChain: R((c) => v(c.settleGraceSecs)), expected: (f) => v(f.settleGraceSecs) },
+  // Reclaim stays off until the 0036 §6 gate (plan D7).
+  { field: 'close_delay_secs', onChain: R((c) => v(c.closeDelaySecs)), expected: () => 0n },
+  { field: 'reserve_decimals', onChain: R((c) => v(c.reserveDecimals)), expected: () => v(RESERVE_DECIMALS) },
+  { field: 'reserve_mint', onChain: R((c) => c.reserveMint), expected: (f) => f.reserveMint },
+  { field: 'reserve_token_program', onChain: R((c) => c.reserveTokenProgram), expected: (f) => f.reserveTokenProgram },
+  { field: 'treasury_account', onChain: R((c) => c.treasuryAccount), expected: (f) => f.treasuryAccount },
+  { field: 'payments_account', onChain: R((c) => c.paymentsAccount), expected: (f) => f.paymentsAccount },
+  { field: 'mutav_capital_wallet', onChain: R((c) => c.mutavCapitalWallet), expected: (f) => f.mutavCapitalWallet },
 ];
 
 /** Each failure starts with the field name. */
-export function compareConfig(onChain: VaultConfig, cfg: DeployConfig): string[] {
+export function compareConfig(onChain: OnChain, cfg: DeployConfig): string[] {
   const out: string[] = [];
   for (const f of CONFIG_FIELDS) {
     const got = f.onChain(onChain);
@@ -54,7 +71,7 @@ const BRL = 1_000_000n;
 
 export type LockedValue = {
   field: string;
-  onChain: (c: VaultConfig) => Value;
+  onChain: (c: OnChain) => Value;
   value: Value;
   /** Printed when the on-chain value is above the locked one. */
   whenRaised?: string;
@@ -66,28 +83,31 @@ export type LockedValue = {
  * hold every one of them.
  * The claim window is the program constant `CLAIM_WINDOW_DAYS` (31), so it
  * is not a config value. TODO: add the unsolicited dust threshold (R$10) once
- * `initialize` / `set_config` set it.
+ * `init_reserve` / `set_reserve_config` set it.
  */
 export const DEVNET_LOCKED: LockedValue[] = [
-  { field: 'coverage_ratio_bps', onChain: (c) => v(c.coverageRatioBps), value: 2_500n },
-  { field: 'fee_take_bps', onChain: (c) => v(c.feeTakeBps), value: 2_000n },
-  { field: 'caps.max_tvl', onChain: (c) => v(c.caps.maxTvl), value: 1_000_000n * BRL },
-  { field: 'caps.max_cover_per_guarantee', onChain: (c) => v(c.caps.maxCoverPerGuarantee), value: 120_000n * BRL },
-  { field: 'caps.max_claim_per_call', onChain: (c) => v(c.caps.maxClaimPerCall), value: 15_000n * BRL },
+  { field: 'coverage_ratio_bps', onChain: R((c) => v(c.coverageRatioBps)), value: 2_500n },
+  { field: 'fee_take_bps', onChain: P((p) => v(p.feeTakeBps)), value: 2_000n },
+  { field: 'min_coverage_ratio_bps', onChain: P((p) => v(p.minCoverageRatioBps)), value: 1_000n },
+  { field: 'max_cover_adjust_bps_ceiling', onChain: P((p) => v(p.maxCoverAdjustBpsCeiling)), value: 5_000n },
+  { field: 'settle_grace_secs', onChain: R((c) => v(c.settleGraceSecs)), value: 30n * 86_400n },
+  { field: 'caps.max_tvl', onChain: R((c) => v(c.caps.maxTvl)), value: 1_000_000n * BRL },
+  { field: 'caps.max_cover_per_guarantee', onChain: R((c) => v(c.caps.maxCoverPerGuarantee)), value: 120_000n * BRL },
+  { field: 'caps.max_claim_per_call', onChain: R((c) => v(c.caps.maxClaimPerCall)), value: 15_000n * BRL },
   {
     field: 'caps.max_claim_per_period',
-    onChain: (c) => v(c.caps.maxClaimPerPeriod),
+    onChain: R((c) => v(c.caps.maxClaimPerPeriod)),
     value: 20_000n * BRL,
-    whenRaised: 'the cap is raised (e.g. for a large claim payment); lower it back to the locked value with set_config once that payment is made',
+    whenRaised: 'the cap is raised (e.g. for a large claim payment); lower it back to the locked value with set_reserve_config once that payment is made',
   },
-  { field: 'caps.min_request', onChain: (c) => v(c.caps.minRequest), value: 1_000n * BRL },
-  { field: 'caps.max_request', onChain: (c) => v(c.caps.maxRequest), value: 100_000n * BRL },
-  { field: 'caps.max_nav_move_bps', onChain: (c) => v(c.caps.maxNavMoveBps), value: 10_000n },
-  { field: 'caps.stress_buffer', onChain: (c) => v(c.caps.stressBuffer), value: 19_000n * BRL },
-  { field: 'reserve_decimals', onChain: (c) => v(c.reserveDecimals), value: v(RESERVE_DECIMALS) },
+  { field: 'caps.min_request', onChain: R((c) => v(c.caps.minRequest)), value: 1_000n * BRL },
+  { field: 'caps.max_request', onChain: R((c) => v(c.caps.maxRequest)), value: 100_000n * BRL },
+  { field: 'caps.max_nav_move_bps', onChain: R((c) => v(c.caps.maxNavMoveBps)), value: 10_000n },
+  { field: 'caps.stress_buffer', onChain: R((c) => v(c.caps.stressBuffer)), value: 19_000n * BRL },
+  { field: 'reserve_decimals', onChain: R((c) => v(c.reserveDecimals)), value: v(RESERVE_DECIMALS) },
 ];
 
-export function checkDevnetLocked(onChain: VaultConfig): string[] {
+export function checkDevnetLocked(onChain: OnChain): string[] {
   const out: string[] = [];
   for (const l of DEVNET_LOCKED) {
     const got = l.onChain(onChain);

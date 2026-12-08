@@ -1,26 +1,39 @@
 /**
- * Task 12, step 2: `initialize` as an unsigned Squads proposal.
+ * The init sequence of the layout pass (plan §7.2), one unsigned Squads
+ * proposal per step:
  *
  *   bun scripts/devnet/init.ts --config <deploy.json> --url <rpc> [--confirm-cluster devnet] \
- *     --out <proposal.json>
+ *     --step protocol|product|reserve|promote --out <proposal.json>
  *
- * `initialize` must be signed by the program's upgrade authority, which
- * deploy.ts hands to the upgrade multisig's vault (`upgradeSquads`), so that
- * vault both signs and pays (fund it with ~0.1 SOL for rent first). The
- * proposal is for the upgrade multisig; it sets `VaultConfig.admin` to the
- * admin multisig's vault (`squads`).
+ * - `protocol`: `initialize_protocol`, for the UPGRADE multisig. It must be
+ *   signed by the program's upgrade authority, which deploy.ts hands to the
+ *   upgrade multisig's vault (`upgradeSquads`), so that vault both signs and
+ *   pays (fund it with ~0.05 SOL first). It names the admin multisig's vault
+ *   (`squads`) as `ProtocolConfig.admin`, the pauser, the fee take, the
+ *   coverage floor, the cover-adjust ceiling and the rent collector.
+ * - `product`: `create_product(1, 1)` + `activate_product` (plan D10), admin.
+ * - `reserve`: `init_reserve(reserveIndex)` in its sandbox, with the sandbox
+ *   caps (plan D6), admin. The admin vault pays the rent (~0.1 SOL).
+ * - `promote`: `promote_reserve`, admin, once verify.ts --sandbox passes.
+ *   Then caps.ts raises the caps to the file, roles.ts sets the guardians.
  *
- * Writes caps and params from the config file. Reads the chain first: the
- * reserve mint (owned by `reserveTokenProgram`, 6 decimals) and ProgramData
- * (the upgrade authority). Signs nothing.
+ * Reads the chain first and refuses a step out of order. Signs nothing.
  */
-import { createNoopSigner, type Address } from '@solana/kit';
+import { createNoopSigner, fetchEncodedAccount, type Address, type Instruction } from '@solana/kit';
+import { fetchMaybeProduct, fetchMaybeProtocolConfig, fetchMaybeReserveConfig, productPda, protocolPda, reservePda } from '../../clients/js/src';
 import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } from './lib/cli';
-import { composeInitialize, programDataAddress } from './lib/compose';
+import {
+  composeCreateProduct,
+  composeInitializeProtocol,
+  composeInitReserve,
+  composePromoteReserve,
+  programDataAddress,
+  productV1,
+} from './lib/compose';
 import { loadConfig, type DeployConfig } from './lib/config';
-import { checkReserveMint, programDataUpgradeAuthority } from './lib/checks';
+import { checkReserveMint, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
 import { toPayload, writePayload } from './lib/proposal';
-import { accountData, accountInfo, rpcFor } from './lib/rpc';
+import { accountData, accountInfo, rpcFor, type ReadRpc } from './lib/rpc';
 import { squadsVaultAddress } from './lib/squads';
 
 export async function assertAdminIsVault(cfg: DeployConfig) {
@@ -36,28 +49,64 @@ export async function assertUpgradeAuthorityIsVault(cfg: DeployConfig): Promise<
   return vault;
 }
 
+export const INIT_STEPS = ['protocol', 'product', 'reserve', 'promote'] as const;
+export type InitStep = (typeof INIT_STEPS)[number];
+
+/** The step's instructions after its order checks against the chain; throws when out of order. */
+export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitStep): Promise<{ title: string; ixs: Instruction[] }> {
+  const o = { programAddress: cfg.programId };
+  const protocol = await fetchMaybeProtocolConfig(rpc, await protocolPda(o));
+  if (step === 'protocol') {
+    if (protocol.exists) throw new Error(`ProtocolConfig ${protocol.address} already exists`);
+    const pd = await accountData(rpc, await programDataAddress(cfg.programId));
+    if (!pd) throw new Error(`program ${cfg.programId} is not deployed`);
+    const ua = programDataUpgradeAuthority(pd);
+    if (ua !== cfg.upgradeAuthority) throw new Error(`upgrade authority is ${ua}, expected ${cfg.upgradeAuthority}; run deploy.ts first`);
+    const vault = createNoopSigner(cfg.upgradeAuthority);
+    return { title: 'MUTAV: initialize_protocol', ixs: [await composeInitializeProtocol(cfg, { upgradeAuthority: vault, payer: vault })] };
+  }
+  if (!protocol.exists) throw new Error('ProtocolConfig not found: run --step protocol first');
+  if (protocol.data.admin !== cfg.admin) throw new Error(`the protocol admin is ${protocol.data.admin}, the config says ${cfg.admin}`);
+  const admin = createNoopSigner(cfg.admin);
+  const args = productV1();
+  const product = await fetchMaybeProduct(rpc, await productPda(args.productId, args.version, o));
+  if (step === 'product') {
+    if (product.exists) throw new Error(`product ${args.productId} v${args.version} already exists (${product.address})`);
+    return { title: `MUTAV: create_product(${args.productId}, ${args.version}) + activate_product`, ixs: await composeCreateProduct(cfg, admin, args) };
+  }
+  // ProductStatus ACTIVE = 1.
+  if (!product.exists || product.data.status !== 1) throw new Error(`product ${args.productId} v${args.version} is not active: run --step product first`);
+  const reserve = await fetchMaybeReserveConfig(rpc, await reservePda(cfg.reserveIndex, o));
+  if (step === 'reserve') {
+    if (reserve.exists) throw new Error(`reserve ${cfg.reserveIndex} already exists (${reserve.address})`);
+    if (protocol.data.reserveCount !== cfg.reserveIndex) {
+      throw new Error(`the next reserve index is ${protocol.data.reserveCount}, the config says ${cfg.reserveIndex}`);
+    }
+    const mintFailures = checkReserveMint(await accountInfo(rpc, cfg.reserveMint), cfg);
+    if (mintFailures.length) throw new Error(`refusing to init the reserve:\n  ${mintFailures.join('\n  ')}`);
+    return { title: `MUTAV: init_reserve(${cfg.reserveIndex}) for ${cfg.reserveMint} (sandbox)`, ixs: [await composeInitReserve(cfg, admin)] };
+  }
+  if (!reserve.exists) throw new Error(`reserve ${cfg.reserveIndex} not found: run --step reserve first`);
+  if ((reserve.data.statusFlags & RESERVE_SANDBOX) === 0) throw new Error(`reserve ${cfg.reserveIndex} is already out of its sandbox`);
+  return { title: `MUTAV: promote_reserve(${cfg.reserveIndex})`, ixs: [await composePromoteReserve(cfg, admin)] };
+}
+
 export async function main(args: Args) {
   const cfg = loadConfig(req(args, 'config'));
+  const step = req(args, 'step') as InitStep;
+  if (!INIT_STEPS.includes(step)) throw new Error(`--step must be one of ${INIT_STEPS.join(', ')}`);
   const guarded = await guardCluster(opt(args, 'url'), opt(args, 'confirm-cluster'));
   assertConfigCluster(guarded, cfg.cluster);
-  const { url } = guarded;
   await assertAdminIsVault(cfg);
-  const vault = await assertUpgradeAuthorityIsVault(cfg);
-  const multisig = cfg.upgradeSquads.multisig;
-  const rpc = rpcFor(url);
-  const mintFailures = checkReserveMint(await accountInfo(rpc, cfg.reserveMint), cfg);
-  if (mintFailures.length) throw new Error(`refusing to initialize:\n  ${mintFailures.join('\n  ')}`);
-  const pd = await accountData(rpc, await programDataAddress(cfg.programId));
-  if (!pd) throw new Error(`program ${cfg.programId} is not deployed at ${url}`);
-  const ua = programDataUpgradeAuthority(pd);
-  if (ua !== cfg.upgradeAuthority) throw new Error(`upgrade authority is ${ua}, expected ${cfg.upgradeAuthority}; run deploy.ts first`);
-
-  const signer = createNoopSigner(vault);
-  const ix = await composeInitialize(cfg, { upgradeAuthority: signer, payer: signer });
-  writePayload(
-    req(args, 'out'),
-    toPayload({ title: `MUTAV: initialize reserve for ${cfg.reserveMint}`, cluster: cfg.cluster, multisig, vaultIndex: cfg.upgradeSquads.vaultIndex, vault }, [ix]),
-  );
+  const upgradeVault = await assertUpgradeAuthorityIsVault(cfg);
+  const rpc = rpcFor(guarded.url);
+  if (!(await fetchEncodedAccount(rpc, cfg.programId)).exists) throw new Error(`program ${cfg.programId} is not deployed at ${guarded.url}`);
+  const { title, ixs } = await composeStep(rpc, cfg, step);
+  const [multisig, vaultIndex, vault] =
+    step === 'protocol'
+      ? [cfg.upgradeSquads.multisig, cfg.upgradeSquads.vaultIndex, upgradeVault]
+      : [cfg.squads.multisig, cfg.squads.vaultIndex, cfg.admin];
+  writePayload(req(args, 'out'), toPayload({ title, cluster: cfg.cluster, multisig, vaultIndex, vault }, ixs));
 }
 
 if (import.meta.main) await main(parseArgs());

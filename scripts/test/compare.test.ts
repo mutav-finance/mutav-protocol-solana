@@ -1,30 +1,44 @@
 import { describe, expect, test } from 'bun:test';
 import { getAddressEncoder, type Address } from '@solana/kit';
-import type { VaultConfig } from '../../clients/js/src';
 import { blankConfig } from '../../clients/js/test/fakes';
-import { checkDevnetLocked, checkMoneyAccounts, compareConfig, CONFIG_FIELDS, DEVNET_LOCKED } from '../devnet/lib/compare';
+import { checkDevnetLocked, checkMoneyAccounts, compareConfig, CONFIG_FIELDS, DEVNET_LOCKED, type OnChain } from '../devnet/lib/compare';
+import { PILOT_PRODUCT_MASK } from '../devnet/lib/compose';
 import { parseConfig, type DeployConfig } from '../devnet/lib/config';
-import { filled, testAddress } from './fixtures';
+import { blankProtocol, filled, testAddress } from './fixtures';
 
 const BRL = 1_000_000n;
 
-/** The on-chain VaultConfig a correct initialize from `cfg` would leave. */
-function onChainFrom(cfg: DeployConfig): VaultConfig {
+/** The on-chain configs a correct init sequence from `cfg` would leave. */
+function onChainFrom(cfg: DeployConfig): OnChain {
   const b = blankConfig();
   return {
-    ...b,
-    admin: cfg.admin,
-    operator: cfg.operator,
-    pauser: cfg.pauser,
-    reserveMint: cfg.reserveMint,
-    reserveTokenProgram: cfg.reserveTokenProgram,
-    reserveDecimals: 6,
-    coverageRatioBps: cfg.coverageRatioBps,
-    feeTakeBps: cfg.feeTakeBps,
-    paymentsAccount: cfg.paymentsAccount,
-    treasuryAccount: cfg.treasuryAccount,
-    mutavCapitalWallet: cfg.mutavCapitalWallet,
-    caps: { ...b.caps, ...cfg.caps },
+    protocol: {
+      ...blankProtocol(),
+      admin: cfg.admin,
+      pauser: cfg.pauser,
+      feeTakeBps: cfg.feeTakeBps,
+      minCoverageRatioBps: cfg.minCoverageRatioBps,
+      maxCoverAdjustBpsCeiling: cfg.maxCoverAdjustBpsCeiling,
+      rentCollector: cfg.rentCollector,
+    },
+    reserve: {
+      ...b,
+      reserveIndex: cfg.reserveIndex,
+      jurisdiction: new TextEncoder().encode(cfg.jurisdiction),
+      operator: cfg.operator,
+      reserveMint: cfg.reserveMint,
+      reserveTokenProgram: cfg.reserveTokenProgram,
+      reserveDecimals: 6,
+      coverageRatioBps: cfg.coverageRatioBps,
+      paymentsAccount: cfg.paymentsAccount,
+      treasuryAccount: cfg.treasuryAccount,
+      mutavCapitalWallet: cfg.mutavCapitalWallet,
+      productMask: PILOT_PRODUCT_MASK,
+      riskBandMin: 0,
+      riskBandMax: 255,
+      settleGraceSecs: cfg.settleGraceSecs,
+      caps: { ...b.caps, ...cfg.caps },
+    },
   };
 }
 
@@ -36,22 +50,32 @@ describe('compareConfig (on-chain vs the deploy config)', () => {
     expect(compareConfig(onChainFrom(cfg), cfg)).toEqual([]);
   });
 
-  test.each<[string, (c: VaultConfig) => void]>([
-    ['coverage_ratio_bps', (c) => (c.coverageRatioBps = 2_000)],
-    ['fee_take_bps', (c) => (c.feeTakeBps = 1_000)],
-    ['caps.max_tvl', (c) => (c.caps.maxTvl += 1n)],
-    ['caps.max_cover_per_guarantee', (c) => (c.caps.maxCoverPerGuarantee += 1n)],
-    ['caps.max_claim_per_call', (c) => (c.caps.maxClaimPerCall += 1n)],
-    ['caps.max_claim_per_period', (c) => (c.caps.maxClaimPerPeriod += 1n)],
-    ['caps.min_request', (c) => (c.caps.minRequest += 1n)],
-    ['caps.max_request', (c) => (c.caps.maxRequest += 1n)],
-    ['caps.max_nav_move_bps', (c) => (c.caps.maxNavMoveBps = 100)],
-    ['reserve_decimals', (c) => (c.reserveDecimals = 9)],
-    ['reserve_mint', (c) => (c.reserveMint = testAddress(50))],
-    ['reserve_token_program', (c) => (c.reserveTokenProgram = testAddress(51))],
-    ['treasury_account', (c) => (c.treasuryAccount = testAddress(52))],
-    ['payments_account', (c) => (c.paymentsAccount = testAddress(53))],
-    ['mutav_capital_wallet', (c) => (c.mutavCapitalWallet = testAddress(54))],
+  test.each<[string, (c: OnChain) => void]>([
+    ['fee_take_bps', (c) => (c.protocol.feeTakeBps = 1_000)],
+    ['min_coverage_ratio_bps', (c) => (c.protocol.minCoverageRatioBps = 2_000)],
+    ['max_cover_adjust_bps_ceiling', (c) => (c.protocol.maxCoverAdjustBpsCeiling = 1)],
+    ['rent_collector', (c) => (c.protocol.rentCollector = testAddress(55))],
+    ['reserve_index', (c) => (c.reserve.reserveIndex = 1)],
+    ['jurisdiction', (c) => (c.reserve.jurisdiction = new TextEncoder().encode('PT'))],
+    ['coverage_ratio_bps', (c) => (c.reserve.coverageRatioBps = 2_000)],
+    ['caps.max_tvl', (c) => (c.reserve.caps.maxTvl += 1n)],
+    ['caps.max_cover_per_guarantee', (c) => (c.reserve.caps.maxCoverPerGuarantee += 1n)],
+    ['caps.max_claim_per_call', (c) => (c.reserve.caps.maxClaimPerCall += 1n)],
+    ['caps.max_claim_per_period', (c) => (c.reserve.caps.maxClaimPerPeriod += 1n)],
+    ['caps.min_request', (c) => (c.reserve.caps.minRequest += 1n)],
+    ['caps.max_request', (c) => (c.reserve.caps.maxRequest += 1n)],
+    ['caps.max_nav_move_bps', (c) => (c.reserve.caps.maxNavMoveBps = 100)],
+    ['product_mask', (c) => (c.reserve.productMask = 3n)],
+    ['risk_band_min', (c) => (c.reserve.riskBandMin = 1)],
+    ['risk_band_max', (c) => (c.reserve.riskBandMax = 9)],
+    ['settle_grace_secs', (c) => (c.reserve.settleGraceSecs += 1n)],
+    ['close_delay_secs', (c) => (c.reserve.closeDelaySecs = 1n)],
+    ['reserve_decimals', (c) => (c.reserve.reserveDecimals = 9)],
+    ['reserve_mint', (c) => (c.reserve.reserveMint = testAddress(50))],
+    ['reserve_token_program', (c) => (c.reserve.reserveTokenProgram = testAddress(51))],
+    ['treasury_account', (c) => (c.reserve.treasuryAccount = testAddress(52))],
+    ['payments_account', (c) => (c.reserve.paymentsAccount = testAddress(53))],
+    ['mutav_capital_wallet', (c) => (c.reserve.mutavCapitalWallet = testAddress(54))],
   ])('a different %s fails and is named', (field, mutate) => {
     const cfg = devnetCfg();
     const c = onChainFrom(cfg);
@@ -77,6 +101,9 @@ describe('checkDevnetLocked', () => {
     expect(v).toEqual({
       coverage_ratio_bps: 2_500n,
       fee_take_bps: 2_000n,
+      min_coverage_ratio_bps: 1_000n,
+      max_cover_adjust_bps_ceiling: 5_000n,
+      settle_grace_secs: 30n * 86_400n,
       'caps.max_tvl': 1_000_000n * BRL,
       'caps.max_cover_per_guarantee': 120_000n * BRL,
       'caps.max_claim_per_call': 15_000n * BRL,
@@ -91,8 +118,8 @@ describe('checkDevnetLocked', () => {
 
   test('a drifted value fails, naming the field', () => {
     const c = onChainFrom(devnetCfg());
-    c.caps.maxTvl = 1_500_000n * BRL;
-    c.caps.maxNavMoveBps = 1;
+    c.reserve.caps.maxTvl = 1_500_000n * BRL;
+    c.reserve.caps.maxNavMoveBps = 1;
     const f = checkDevnetLocked(c);
     expect(f).toHaveLength(2);
     expect(f[0]).toStartWith('caps.max_tvl:');
@@ -101,7 +128,7 @@ describe('checkDevnetLocked', () => {
 
   test('a raised claim cap per period says it must be lowered after the large payment', () => {
     const c = onChainFrom(devnetCfg());
-    c.caps.maxClaimPerPeriod = 60_000n * BRL;
+    c.reserve.caps.maxClaimPerPeriod = 60_000n * BRL;
     const f = checkDevnetLocked(c).join('\n');
     expect(f).toContain('caps.max_claim_per_period');
     expect(f).toContain('raised');
@@ -110,7 +137,7 @@ describe('checkDevnetLocked', () => {
 
   test('a claim cap per period below the locked value is a plain mismatch', () => {
     const c = onChainFrom(devnetCfg());
-    c.caps.maxClaimPerPeriod = 5_000n * BRL;
+    c.reserve.caps.maxClaimPerPeriod = 5_000n * BRL;
     expect(checkDevnetLocked(c).join('\n')).not.toContain('raised');
   });
 });

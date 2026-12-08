@@ -3,7 +3,9 @@ import { address, type Address } from '@solana/kit';
 import { programData } from './fixtures';
 import { checkProgramHash, postDeployChecks, programDataUpgradeAuthority } from '../devnet/lib/checks';
 import { executableHash, programDataHash } from '../devnet/lib/hash';
-import { blankConfig, blankState } from '../../clients/js/test/fakes';
+import { blankConfig } from '../../clients/js/test/fakes';
+import { blankProtocol } from './fixtures';
+import type { ProtocolConfig, ReserveConfig } from '../../clients/js/src';
 
 const VAULT: Address = address('9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM');
 const OTHER: Address = address('2JgjeWXmFMtYhbqFrBy4xR4yLTeRKt9Qs5MvVr9ZJmKz');
@@ -21,37 +23,60 @@ describe('programDataUpgradeAuthority', () => {
 });
 
 describe('postDeployChecks', () => {
-  const config = () => ({ ...blankConfig(), admin: VAULT });
-  test('a fresh reserve under the vault passes', () => {
-    expect(postDeployChecks(programData(VAULT), config(), blankState(), { upgradeAuthority: VAULT, admin: VAULT })).toEqual([]);
+  const D = address('11111111111111111111111111111111');
+  const chain = (p: Partial<ProtocolConfig> = {}, r: Partial<ReserveConfig> = {}) => ({
+    protocol: { ...blankProtocol(), admin: VAULT, ...p },
+    reserve: { ...blankConfig(), ...r },
   });
+  const e = { upgradeAuthority: VAULT, admin: VAULT };
+
+  test('a fresh reserve under the vault passes', () => {
+    expect(postDeployChecks(programData(VAULT), chain(), e)).toEqual([]);
+  });
+
   test('each failure is reported', () => {
     const f = postDeployChecks(
       programData(OTHER),
-      { ...config(), featureFlags: 1n, paused: true },
-      blankState(),
-      { upgradeAuthority: VAULT, admin: VAULT, allowlistRoot: new Uint8Array(32).fill(1) },
+      chain({ paused: 1 }, { featureFlags: 1n, disabledOps: 4, reserveAdmin: OTHER }),
+      { ...e, allowlistRoot: new Uint8Array(32).fill(1) },
     ).join('\n');
-    for (const s of ['upgrade authority', 'feature_flags', 'allowlist root', 'paused']) expect(f).toContain(s);
+    for (const s of ['upgrade authority', 'feature_flags', 'allowlist root', 'paused', 'disabled_ops', 'reserve_admin']) expect(f).toContain(s);
   });
+
   test('guardians must equal the config set (slot order ignored; none when empty)', () => {
-    const D = address('11111111111111111111111111111111');
-    const e = { upgradeAuthority: VAULT, admin: VAULT };
-    const c = (guardians: Address[]) => ({ ...config(), guardians });
-    expect(postDeployChecks(programData(VAULT), c([D, OTHER, D]), blankState(), { ...e, guardians: [OTHER] })).toEqual([]);
-    expect(postDeployChecks(programData(VAULT), c([D, D, D]), blankState(), { ...e, guardians: [] })).toEqual([]);
-    expect(postDeployChecks(programData(VAULT), c([OTHER, D, D]), blankState(), { ...e, guardians: [] })[0]).toContain('guardians are');
-    expect(postDeployChecks(programData(VAULT), c([D, D, D]), blankState(), { ...e, guardians: [OTHER] })[0]).toContain(`expected [${OTHER}]`);
+    const c = (guardians: Address[]) => chain({ guardians });
+    expect(postDeployChecks(programData(VAULT), c([D, OTHER, D]), { ...e, guardians: [OTHER] })).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, guardians: [] })).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), c([OTHER, D, D]), { ...e, guardians: [] })[0]).toContain('guardians are');
+    expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, guardians: [OTHER] })[0]).toContain(`expected [${OTHER}]`);
   });
+
   test('any pending handover fails, live or expired', () => {
-    for (const [field, label] of [
-      ['pendingOperator', 'pending operator'],
-      ['pendingPauser', 'pending pauser'],
-      ['pendingAdmin', 'pending admin'],
+    for (const [c, label] of [
+      [chain({}, { pendingOperator: OTHER }), 'pending operator'],
+      [chain({ pendingPauser: OTHER }), 'pending pauser'],
+      [chain({ pendingAdmin: OTHER }), 'pending admin'],
     ] as const) {
-      const f = postDeployChecks(programData(VAULT), { ...config(), [field]: OTHER }, blankState(), { upgradeAuthority: VAULT, admin: VAULT });
-      expect(f).toEqual([`${label} handover to ${OTHER}: accept or cancel_pending it first`]);
+      expect(postDeployChecks(programData(VAULT), c, e)).toEqual([`${label} handover to ${OTHER}: accept or cancel_pending it first`]);
     }
+  });
+
+  test('any pending destination fails', () => {
+    for (const [c, label] of [
+      [chain({}, { pendingPaymentsAccount: OTHER, pendingPaymentsAt: 5n }), 'payments'],
+      [chain({}, { pendingTreasuryAccount: OTHER, pendingTreasuryAt: 5n }), 'treasury'],
+      [chain({ pendingRentCollector: OTHER, pendingRentCollectorAt: 5n }), 'rent collector'],
+    ] as const) {
+      expect(postDeployChecks(programData(VAULT), c, e)).toEqual([`pending ${label} destination ${OTHER}: activate or cancel_pending_destination it first`]);
+    }
+  });
+
+  test('the sandbox flag is checked only when asked', () => {
+    const sandboxed = chain({}, { statusFlags: 1 });
+    expect(postDeployChecks(programData(VAULT), sandboxed, e)).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), sandboxed, { ...e, sandboxed: true })).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), sandboxed, { ...e, sandboxed: false })[0]).toContain('promote_reserve first');
+    expect(postDeployChecks(programData(VAULT), chain(), { ...e, sandboxed: true })[0]).toContain('expected sandboxed');
   });
 });
 
