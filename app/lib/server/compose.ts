@@ -23,12 +23,22 @@ import {
   type Instruction,
 } from "@solana/kit";
 import {
+  adjustmentPda,
+  agencyKey as deriveAgencyKey,
+  bookPda,
   buildAllowlist,
   capsInputFromConfig,
   configParamsDiff,
   configParamsNeedRefresh,
   conversionNav,
+  fetchMaybeAgencyBook,
+  fetchPendingAdjustment,
+  filingPda,
+  getAcceptAdminInstruction,
+  getAcceptOperatorInstruction,
   getAcceptRoleInstruction,
+  getActivatePendingDestinationInstruction,
+  getActivateProductInstruction,
   getAdvanceQueueHeadInstruction,
   getApproveClaimInstruction,
   fetchClaimFiling,
@@ -36,22 +46,36 @@ import {
   fetchRedeemRequest,
   isQueued,
   type ClaimFiling,
+  getCancelPendingDestinationInstruction,
   getCancelPendingInstruction,
-  getCancelCoverAdjustmentInstructionAsync,
+  getCancelPendingOperatorInstruction,
+  getCancelCoverAdjustmentInstruction,
+  getCreateProductInstruction,
+  getOpenAgencyBookInstruction,
+  getProposeAdminInstruction,
+  getProposeDestinationInstruction,
+  getProposeOperatorInstruction,
   getProposeRoleInstruction,
+  getRecordLiabilityEndInstruction,
+  getRetireProductInstruction,
+  getSetProtocolConfigInstruction,
+  getSetReserveConfigInstruction,
+  guaranteePda,
   publishedNav,
   navBoundsAround,
   coverageFromAccounts,
+  productPda,
   type NavBounds,
+  type Product,
+  type ProtocolParam,
+  type ReserveConfig,
   fetchGuarantee,
   getCancelDepositInstruction,
   getCancelRedeemInstruction,
   getClaimAssetsInstruction,
   getRequestRedeemInstruction,
-  findClaimFilingPda,
   findDepositRequestPda,
   findFeeReceiptPda,
-  findGuaranteePda,
   findIncomeInboxAddress,
   findIncomeReceiptPda,
   isValidIncomePeriod,
@@ -69,21 +93,17 @@ import {
   getRegisterGuaranteeInstruction,
   getRequestDepositInstruction,
   getSetAllowlistRootInstruction,
-  getSetPaymentsAccountInstruction,
   getRevokeOperatorInstruction,
-  getSetConfigInstruction,
   getSettlePayoutInstruction,
   getSweepIncomeInstruction,
   getUnpauseInstruction,
-  identifyMutavInstruction,
-  MutavInstruction,
-  type VaultConfig,
 } from "@mutav-finance/mutav-protocol-solana";
 import { ALLOWLIST_TEXT, checkAllowlist } from "../allowlist";
 import { allowlistedFillCount } from "../queue";
 import { capsError, generalConfigError, rolesError } from "../admin";
-import { pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange } from "../config-diff";
+import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
+import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
 import type { TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS } from "../tx-kinds";
 import type { Ledger, ReserveView } from "../view";
@@ -95,18 +115,25 @@ export const SYSTEM_PROGRAM = address("11111111111111111111111111111111");
 export const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 export const ASSOCIATED_TOKEN_PROGRAM = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 
-/** `ClaimFiling.status` FILED: the only status `approve_claim` accepts. */
-const CLAIM_FILED = 0;
 /** `advance_queue_head` queue ids (`QUEUE_DEPOSIT`, `QUEUE_REDEEM`). */
 export const QUEUE_ID = { deposit: 1, redeem: 2 } as const;
 /** Request accounts an `advance_queue_head` reads by default, and at most. */
 export const ADVANCE_DEFAULT_MAX = 16;
 export const ADVANCE_MAX = 24;
 
-/** `close_guarantee` reason RELEASED and the role ids of `propose_role` (ADR 0020). */
+/** `close_guarantee` reasons and the role ids (ADR 0020). */
 const CLOSE_RELEASED = 1;
 const ROLE_OPERATOR = 1;
 const ROLE_PAUSER = 2;
+const ROLE_ADMIN = 3;
+/** `Guarantee.flags`: a `PendingAdjustment` exists. */
+const G_FLAG_PENDING_ADJ = 2;
+/** `Product.status` ACTIVE. */
+const PRODUCT_ACTIVE = 1;
+/** `ClaimFiling.category` 1, the unpaid obligation (ADR 0035). */
+const CAT_UNPAID_OBLIGATION = 1;
+/** The default (unset) key. */
+const DEFAULT_KEY = SYSTEM_PROGRAM;
 /** Default NAV tolerance of a fill or halt-clear proposal: ±1%. */
 export const DEFAULT_NAV_TOLERANCE_BPS = 100;
 
@@ -188,6 +215,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
   const o = { programAddress };
   const config = address(r.addresses.config);
   const a = {
+    protocol: address(r.addresses.protocol),
     state: address(r.addresses.state),
     reserve: address(r.addresses.reserve),
     pendingDeposits: address(r.addresses.pendingDeposits),
@@ -200,10 +228,16 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
   const mint = r.config.reserveMint;
   const tokenProgram = r.config.reserveTokenProgram;
   const signer = createNoopSigner(signerAddress);
-  const common = { config, eventAuthority: a.eventAuthority, program: programAddress };
+  const ev = { eventAuthority: a.eventAuthority, program: programAddress };
+  /** Accounts of a reserve-level instruction. */
+  const reserveAcc = { reserveConfig: config, state: a.state, ...ev };
+  /** Accounts of a protocol-and-reserve instruction. */
+  const both = { protocol: a.protocol, ...reserveAcc };
+  /** Accounts of a protocol-level instruction. */
+  const proto = { protocol: a.protocol, ...ev };
   const refreshIx = () =>
     getRefreshInstruction(
-      { ...common, state: a.state, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims },
+      { ...both, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims },
       o,
     );
   // The NAV the admin sees now, ± a tolerance (ADR 0023): a proposal that
@@ -218,6 +252,24 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     const sol = coverageFromAccounts(r.config, r.state);
     const nav = published ? publishedNav(sol.netAssets, r.state.sharesOutstanding) : conversionNav(r.state.sharesOutstanding, sol.netAssets);
     return navBoundsAround(nav, DEFAULT_NAV_TOLERANCE_BPS);
+  };
+  /** A guarantee named by its book and seq: the PDAs the instructions take. */
+  const keyed = async (k: { agencyKey: string; agencySeq: number }) => {
+    const agencyKey = agencyKeyBytes(k.agencyKey);
+    if (!Number.isInteger(k.agencySeq) || k.agencySeq < 0 || k.agencySeq > 0xffff_ffff) throw new ComposeError("agencySeq must be a u32");
+    return {
+      agencyKey,
+      agencySeq: k.agencySeq,
+      book: await bookPda(config, agencyKey, o),
+      guarantee: await guaranteePda(config, agencyKey, k.agencySeq, o),
+    };
+  };
+  /** The guarantee and its product, re-read from the chain (never from the browser). */
+  const guaranteeAndProduct = async (k: { agencyKey: string; agencySeq: number }) => {
+    const g = await keyed(k);
+    const acc = await fetchGuarantee(rpcFor(ctx.env ?? serverEnv()), g.guarantee, READ);
+    const product = await productPda(acc.data.productId, acc.data.productVersion, o);
+    return { ...g, data: acc.data, product, rules: productRules(r, acc.data.productId, acc.data.productVersion) };
   };
 
   switch (req.kind) {
@@ -237,48 +289,99 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const seqs = queueSeqs(head, next, max);
       if (seqs.length === 0) throw new ComposeError(`the ${req.queue} queue is empty: its head is already at the tail`);
       const pdas = await Promise.all(seqs.map(async (seq) => (deposit ? await findDepositRequestPda({ config, seq }, o) : await findRedeemRequestPda({ config, seq }, o))[0]));
-      const ix = getAdvanceQueueHeadInstruction({ config, state: a.state, eventAuthority: a.eventAuthority, program: programAddress, queue: QUEUE_ID[req.queue], max: seqs.length }, o);
+      const ix = getAdvanceQueueHeadInstruction({ ...reserveAcc, queue: QUEUE_ID[req.queue], max: seqs.length }, o);
       return [withRemaining(ix, pdas.map((p) => ({ address: p, role: AccountRole.READONLY })))];
+    }
+    case "activate_destination": {
+      // Permissionless once ready (ADR 0034 §7); the program re-runs the checks.
+      const d = destinationState(r, req.destination);
+      if (d.readyAt === 0n) throw new ComposeError(`no ${d.name} change is pending`);
+      if (r.now < d.readyAt) throw new ComposeError(`the ${d.name} change is ready at ${d.readyAt} (now ${r.now})`);
+      if (r.now > d.expiresAt) throw new ComposeError(`the ${d.name} change expired at ${d.expiresAt}; the admin proposes it again`);
+      return [getActivatePendingDestinationInstruction({ ...both, newAccount: d.pending, otherAccount: d.other, kind: req.destination }, o)];
     }
 
     // ── operator ────────────────────────────────────────────────────────────
     case "register_guarantee": {
-      const id = bytes32(req.id, "id");
-      const agencyId = bytes32(req.agencyId, "agencyId");
-      const [guarantee] = await findGuaranteePda({ config, id }, o);
-      return [
+      // ADR 0036 decision 2: the agency key from the agency id; the book is
+      // opened first when missing, and the seq is the book's next.
+      const agencyKey = await deriveAgencyKey(bytes32(req.agencyId, "agencyId"));
+      const book = await bookPda(config, agencyKey, o);
+      const existing = await fetchMaybeAgencyBook(rpcFor(ctx.env ?? serverEnv()), book, READ);
+      const agencySeq = existing.exists ? existing.data.nextAgencySeq : 0;
+      const p = pickProduct(r, req.productId, req.productVersion);
+      const covers = [req.defaultCover, req.exitCover, 0n, 0n];
+      if (covers.some((c) => c < 0n)) throw new ComposeError("covers must be ≥ 0");
+      const out: Instruction[] = [];
+      if (!existing.exists) out.push(getOpenAgencyBookInstruction({ operator: signer, payer: signer, reserveConfig: config, state: a.state, book, ...ev, agencyKey }, o));
+      out.push(
         getRegisterGuaranteeInstruction(
           {
-            ...common,
+            ...both,
             operator: signer,
-            state: a.state,
-            guarantee,
-            reserve: a.reserve,
             payer: signer,
-            systemProgram: SYSTEM_PROGRAM,
-            id,
-            agencyId,
-            refsHash: bytes32(req.refsHash, "refsHash"),
-            defaultCover: req.defaultCover,
-            exitCover: req.exitCover,
+            book,
+            product: address(p.address),
+            guarantee: await guaranteePda(config, agencyKey, agencySeq, o),
+            reserve: a.reserve,
+            agencyKey,
+            agencySeq,
+            guaranteeId: bytes32(req.id, "id"),
+            productId: p.data.productId,
+            productVersion: p.data.productVersion,
+            riskBand: req.riskBand ?? r.config.riskBandMin,
+            refsRoot: bytes32(req.refsHash, "refsHash"),
+            covers,
           },
+          o,
+        ),
+      );
+      return out;
+    }
+    case "record_liability_end": {
+      const g = await guaranteeAndProduct(req);
+      if (![GUARANTEE_ACTIVE, GUARANTEE_ENDING, GUARANTEE_ENDED].includes(g.data.status)) throw new ComposeError("only an active, ending or ended guarantee takes a liability end");
+      const rules = g.rules?.endReasonRules[req.reason] ?? 0;
+      if (!Number.isInteger(req.reason) || req.reason < 1 || req.reason > 7 || (rules & END_DEFINED) === 0) {
+        throw new ComposeError(`reason ${req.reason} is not an end reason of product ${g.data.productId} v${g.data.productVersion}`);
+      }
+      const byNotice = (rules & END_BY_GUARANTOR_NOTICE) !== 0;
+      const ts = byNotice ? 0 : (req.ts ?? Number(r.now));
+      if (!byNotice && (ts <= 0 || BigInt(ts) > r.now)) throw new ComposeError("the end date must be in the past (now or earlier)");
+      return [
+        getRecordLiabilityEndInstruction(
+          { ...reserveAcc, operator: signer, book: g.book, guarantee: g.guarantee, product: g.product, agencyKey: g.agencyKey, agencySeq: g.agencySeq, reason: req.reason, ts },
           o,
         ),
       ];
     }
     case "close_guarantee": {
-      const g = await guaranteeAccount(ctx, req.guarantee);
-      return [getCloseGuaranteeInstruction({ ...common, operator: signer, state: a.state, guarantee: g.address, id: g.data.id, reason: req.reason ?? CLOSE_RELEASED }, o)];
+      const g = await guaranteeAndProduct(req);
+      const reason = req.reason ?? CLOSE_RELEASED;
+      const refusal = closeRefusal(g.data, reason, g.rules, r.now);
+      if (refusal) throw new ComposeError(refusal);
+      // A pending cover adjustment is closed with the guarantee, its rent back to its payer.
+      let pending: { pending?: Address; payer?: Address } = {};
+      if (g.data.flags & G_FLAG_PENDING_ADJ) {
+        const at = await adjustmentPda(g.guarantee, o);
+        const adj = await fetchPendingAdjustment(rpcFor(ctx.env ?? serverEnv()), at, READ);
+        pending = { pending: at, payer: adj.data.payer };
+      }
+      return [
+        getCloseGuaranteeInstruction(
+          { ...both, operator: signer, book: g.book, guarantee: g.guarantee, product: g.product, ...pending, agencyKey: g.agencyKey, agencySeq: g.agencySeq, reason },
+          o,
+        ),
+      ];
     }
     case "contribute_fees": {
       const invoiceRefHash = bytes32(req.invoiceRefHash, "invoiceRefHash");
-      const [feeReceipt] = await findFeeReceiptPda({ config, invoiceRefHash }, o);
+      const [feeReceipt] = await findFeeReceiptPda({ reserveConfig: config, invoiceRefHash }, o);
       return [
         getContributeFeesInstruction(
           {
-            ...common,
+            ...both,
             operator: signer,
-            state: a.state,
             feeReceipt,
             source: await associatedTokenAddress(signerAddress, mint, tokenProgram),
             reserve: a.reserve,
@@ -299,13 +402,12 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       // income inbox into the reserve; the operator signs the instruction.
       if (!isValidIncomePeriod(req.period)) throw new ComposeError("period must be a YYYYMM month");
       const incomeRefHash = bytes32(req.incomeRefHash, "incomeRefHash");
-      const [incomeReceipt] = await findIncomeReceiptPda({ config, incomeRefHash }, o);
+      const [incomeReceipt] = await findIncomeReceiptPda({ reserveConfig: config, incomeRefHash }, o);
       return [
         getSweepIncomeInstruction(
           {
-            ...common,
+            ...reserveAcc,
             operator: signer,
-            state: a.state,
             incomeReceipt,
             incomeInbox: await findIncomeInboxAddress({ vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram }),
             reserve: a.reserve,
@@ -323,33 +425,53 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       ];
     }
     case "file_claim": {
-      const guarantee = address(req.guarantee);
+      const g = await guaranteeAndProduct(req);
       const noticeRefHash = bytes32(req.noticeRefHash, "noticeRefHash");
-      const [claimFiling] = await findClaimFilingPda({ guarantee, noticeRefHash }, o);
+      const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
+      const now = Number(r.now);
       return [
         getFileClaimInstruction(
-          { ...common, operator: signer, state: a.state, guarantee, claimFiling, payer: signer, systemProgram: SYSTEM_PROGRAM, leg: req.leg, amount: req.amount, noticeRefHash },
+          {
+            ...both,
+            operator: signer,
+            payer: signer,
+            book: g.book,
+            guarantee: g.guarantee,
+            product: g.product,
+            claimFiling,
+            agencyKey: g.agencyKey,
+            agencySeq: g.agencySeq,
+            leg: req.leg,
+            category: req.category ?? CAT_UNPAID_OBLIGATION,
+            amount: req.amount,
+            noticeRefHash,
+            accruedUntilTs: req.accruedUntilTs ?? now,
+            requestCompleteTs: now,
+            // The debt calculation commits to the notice unless the operator sends its own hash.
+            debtCalcHash: req.debtCalcHash ? bytes32(req.debtCalcHash, "debtCalcHash") : noticeRefHash,
+          },
           o,
         ),
       ];
     }
     case "pay_claim": {
-      const g = await guaranteeAccount(ctx, req.guarantee);
+      const g = await keyed(req);
       const noticeRefHash = bytes32(req.noticeRefHash, "noticeRefHash");
-      const [claimFiling] = await findClaimFilingPda({ guarantee: g.address, noticeRefHash }, o);
       return [
         getPayClaimInstruction(
           {
-            ...common,
+            ...both,
             operator: signer,
-            state: a.state,
-            guarantee: g.address,
-            claimFiling,
+            book: g.book,
+            guarantee: g.guarantee,
+            claimFiling: await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o),
             reserve: a.reserve,
             paymentsAccount: r.config.paymentsAccount,
             vaultAuthority: a.vaultAuthority,
             reserveMint: mint,
             tokenProgram,
+            agencyKey: g.agencyKey,
+            agencySeq: g.agencySeq,
             noticeRefHash,
             expectedAmount: req.amount,
           },
@@ -358,12 +480,20 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       ];
     }
     case "settle_payout": {
-      const guarantee = address(req.guarantee);
+      const g = await keyed(req);
       const noticeRefHash = bytes32(req.noticeRefHash, "noticeRefHash");
-      const [claimFiling] = await findClaimFilingPda({ guarantee, noticeRefHash }, o);
       return [
         getSettlePayoutInstruction(
-          { ...common, operator: signer, guarantee, claimFiling, noticeRefHash, pixE2eHash: bytes32(req.pixE2eHash, "pixE2eHash") },
+          {
+            ...reserveAcc,
+            operator: signer,
+            guarantee: g.guarantee,
+            claimFiling: await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o),
+            agencyKey: g.agencyKey,
+            agencySeq: g.agencySeq,
+            noticeRefHash,
+            settlementHash: bytes32(req.pixE2eHash, "pixE2eHash"),
+          },
           o,
         ),
       ];
@@ -376,9 +506,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getRequestDepositInstruction(
           {
-            ...common,
+            ...both,
             owner: signer,
-            state: a.state,
             depositRequest: (await findDepositRequestPda({ config, seq }, o))[0],
             source: await associatedTokenAddress(signerAddress, mint, tokenProgram),
             pendingDeposits: a.pendingDeposits,
@@ -397,10 +526,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getCancelDepositInstruction(
           {
-            ...common,
+            ...both,
             signer,
             owner: signerAddress,
-            state: a.state,
             depositRequest: (await findDepositRequestPda({ config, seq: req.seq }, o))[0],
             destination: await associatedTokenAddress(signerAddress, mint, tokenProgram),
             pendingDeposits: a.pendingDeposits,
@@ -424,9 +552,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getRequestRedeemInstruction(
           {
-            ...common,
+            ...both,
             owner: signer,
-            state: a.state,
             redeemRequest: (await findRedeemRequestPda({ config, seq }, o))[0],
             ownerShares,
             pendingRedemptions: a.pendingRedemptions,
@@ -445,11 +572,10 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getCancelRedeemInstruction(
           {
-            ...common,
+            ...both,
             // The investor cancels its own request (the admin parks it instead: park_redeem).
             signer,
             owner: signerAddress,
-            state: a.state,
             redeemRequest: (await findRedeemRequestPda({ config, seq: req.seq }, o))[0],
             ownerShares: await associatedTokenAddress(signerAddress, a.shareMint),
             pendingRedemptions: a.pendingRedemptions,
@@ -466,9 +592,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getClaimAssetsInstruction(
           {
-            ...common,
+            ...reserveAcc,
             owner: signer,
-            state: a.state,
             redeemRequest: (await findRedeemRequestPda({ config, seq: req.seq }, o))[0],
             destination: await associatedTokenAddress(signerAddress, mint, tokenProgram),
             claims: a.claims,
@@ -484,7 +609,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getClaimSharesInstruction(
           {
-            ...common,
+            ...reserveAcc,
             owner: signer,
             depositRequest: (await findDepositRequestPda({ config, seq: req.seq }, o))[0],
             shareMint: a.shareMint,
@@ -505,7 +630,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const { count, end } = await allowlistedDepositFill(ctx, req.count);
       const seqs = queueSeqs(r.state.depositHead, end, count === 0 ? 0 : req.count);
       const ix = getFulfilDepositsInstruction(
-        { ...common, admin: signer, state: a.state, pendingDeposits: a.pendingDeposits, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, count, navBounds: navBounds(req.navBounds) },
+        { ...both, admin: signer, pendingDeposits: a.pendingDeposits, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, count, navBounds: navBounds(req.navBounds) },
         o,
       );
       const pdas = await Promise.all(seqs.map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0]));
@@ -515,9 +640,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const seqs = queueSeqs(r.state.redeemHead, r.state.nextRedeemSeq, req.count);
       const ix = getFulfilRedeemsInstruction(
         {
-          ...common,
+          ...both,
           admin: signer,
-          state: a.state,
           reserve: a.reserve,
           claims: a.claims,
           pendingRedemptions: a.pendingRedemptions,
@@ -536,55 +660,127 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [withRemaining(ix, pdas.map((p) => ({ address: p, role: AccountRole.WRITABLE })))];
     }
     case "pause":
-      return [getPauseInstruction({ ...common, signer }, o)];
+      return [getPauseInstruction({ ...proto, signer }, o)];
     case "revoke_operator":
-      return [getRevokeOperatorInstruction({ ...common, signer }, o)];
+      return [getRevokeOperatorInstruction({ ...both, signer }, o)];
     case "set_roles": {
-      const bad = rolesError(req, r.config.admin);
+      const bad = rolesError(req, r.protocol.admin);
       if (bad) throw new ComposeError(bad);
-      // Two-step handover (ADR 0020): propose each changed key; the new key
-      // signs `accept_role` itself. A key already pending is refused; another
-      // unexpired pending key is cancelled first, in the same proposal
-      // (`propose_role` refuses while one waits).
+      // Two-step handovers (ADR 0020, ADR 0033): the operator is the
+      // reserve's (`propose_operator`), the pauser the protocol's
+      // (`propose_role`); the new key signs its accept itself. A key already
+      // pending is refused; another unexpired pending key is cancelled first,
+      // in the same proposal (a propose refuses while one waits).
       const out: Instruction[] = [];
       const c = r.config;
-      for (const [role, name, key, now, pending, expiresAt] of [
-        [ROLE_OPERATOR, "operator", req.operator, c.operator, c.pendingOperator, c.pendingOperatorExpiresAt],
-        [ROLE_PAUSER, "pauser", req.pauser, c.pauser, c.pendingPauser, c.pendingPauserExpiresAt],
-      ] as const) {
-        if (key === now) continue;
-        const live = pending !== SYSTEM_PROGRAM /* the default key */ && r.now <= expiresAt;
-        if (live && pending === key) throw new ComposeError(`the ${name} key ${key} is already proposed, awaiting accept_role`);
-        if (live) out.push(getCancelPendingInstruction({ ...common, admin: signer, role }, o));
-        out.push(getProposeRoleInstruction({ ...common, admin: signer, role, key: address(key) }, o));
+      const p = r.protocol;
+      if (req.operator !== c.operator) {
+        const live = c.pendingOperator !== DEFAULT_KEY && r.now <= c.pendingOperatorExpiresAt;
+        if (live && c.pendingOperator === req.operator) throw new ComposeError(`the operator key ${req.operator} is already proposed, awaiting accept_operator`);
+        if (live) out.push(getCancelPendingOperatorInstruction({ ...both, admin: signer }, o));
+        out.push(getProposeOperatorInstruction({ ...both, admin: signer, key: address(req.operator) }, o));
+      }
+      if (req.pauser !== p.pauser) {
+        const live = p.pendingPauser !== DEFAULT_KEY && r.now <= p.pendingPauserExpiresAt;
+        if (live && p.pendingPauser === req.pauser) throw new ComposeError(`the pauser key ${req.pauser} is already proposed, awaiting accept_role`);
+        if (live) out.push(getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_PAUSER }, o));
+        out.push(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o));
       }
       if (out.length === 0) throw new ComposeError("operator and pauser already hold these keys");
       return out;
     }
-    case "set_payments_account": {
-      if (!isAddress(req.paymentsAccount)) throw new ComposeError("payments account is not an address");
-      if (req.paymentsAccount === r.config.treasuryAccount) throw new ComposeError("the payments account must differ from the treasury account (spec §2.1)");
-      return [getSetPaymentsAccountInstruction({ ...common, admin: signer, paymentsAccount: address(req.paymentsAccount), treasuryAccount: r.config.treasuryAccount }, o)];
+    case "propose_admin": {
+      if (!isAddress(req.key)) throw new ComposeError("the new admin is not an address");
+      if (req.key === r.protocol.admin) throw new ComposeError("this key is already the admin");
+      const p = r.protocol;
+      const live = p.pendingAdmin !== DEFAULT_KEY && r.now <= p.pendingAdminExpiresAt;
+      if (live && p.pendingAdmin === req.key) throw new ComposeError(`${req.key} is already proposed: it accepts from ${p.pendingAdminReadyAt}`);
+      const out: Instruction[] = [];
+      if (live) out.push(getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_ADMIN }, o));
+      out.push(getProposeAdminInstruction({ ...proto, admin: signer, key: address(req.key) }, o));
+      return out;
+    }
+    case "accept_admin": {
+      const refusal = acceptAdminRefusal(r.protocol, signerAddress, r.now);
+      if (refusal) throw new ComposeError(refusal);
+      return [getAcceptAdminInstruction({ ...proto, newAdmin: signer }, o)];
+    }
+    case "propose_destination": {
+      if (!isAddress(req.account)) throw new ComposeError("the destination is not an address");
+      const d = destinationState(r, req.destination);
+      if (req.account === d.current) throw new ComposeError(`${req.account} is already the ${d.name} account`);
+      if (req.destination !== 3 && req.account === d.other) throw new ComposeError("the payments account must differ from the treasury account (spec §2.1)");
+      const live = d.readyAt !== 0n && r.now <= d.expiresAt;
+      if (live && d.pending === req.account) throw new ComposeError(`${req.account} is already proposed as the ${d.name} account: anyone activates it from ${d.readyAt}`);
+      const out: Instruction[] = [];
+      if (live) out.push(getCancelPendingDestinationInstruction({ ...both, authority: signer, kind: req.destination }, o));
+      out.push(getProposeDestinationInstruction({ ...both, admin: signer, newAccount: address(req.account), otherAccount: d.other, kind: req.destination }, o));
+      return out;
+    }
+    case "cancel_destination": {
+      const d = destinationState(r, req.destination);
+      if (d.readyAt === 0n) throw new ComposeError(`no ${d.name} change is pending`);
+      return [getCancelPendingDestinationInstruction({ ...both, authority: signer, kind: req.destination }, o)];
+    }
+    case "create_product": {
+      const prev = r.products.find((x) => x.data.productId === req.productId && x.data.productVersion === req.version - 1);
+      if (!prev) throw new ComposeError(`product ${req.productId} v${req.version - 1} is not read here: a new version copies the one before (a new product id comes from the deploy scripts)`);
+      const p = prev.data;
+      return [
+        getCreateProductInstruction(
+          {
+            ...proto,
+            admin: signer,
+            payer: signer,
+            product: await productPda(req.productId, req.version, o),
+            previous: address(prev.address),
+            args: {
+              productId: req.productId,
+              version: req.version,
+              kind: p.kind,
+              legs: p.legs.map((l) => ({ meaning: l.meaning, categoryMask: l.categoryMask })),
+              categoryRules: p.categoryRules,
+              adjustEnabled: p.adjustEnabled,
+              adjustIntervalSecs: p.adjustIntervalSecs,
+              adjustWindowSecs: p.adjustWindowSecs,
+              adjustDelaySecs: p.adjustDelaySecs,
+              adjustProposalLifetimeSecs: p.adjustProposalLifetimeSecs,
+              claimsTailSecs: req.claimsTailSecs ?? p.claimsTailSecs,
+              paymentTermSecs: p.paymentTermSecs,
+              guarantorNoticeSecs: req.guarantorNoticeSecs ?? p.guarantorNoticeSecs,
+              termsHash: req.termsHash ? bytes32(req.termsHash, "termsHash") : p.termsHash,
+              endReasonRules: p.endReasonRules,
+            },
+          },
+          o,
+        ),
+      ];
+    }
+    case "activate_product":
+    case "retire_product": {
+      const product = await productPda(req.productId, req.version, o);
+      const input = { ...proto, authority: signer, product, productId: req.productId, version: req.version };
+      return [req.kind === "activate_product" ? getActivateProductInstruction(input, o) : getRetireProductInstruction(input, o)];
     }
     case "unpause":
-      return [getUnpauseInstruction({ ...common, admin: signer }, o)];
+      return [getUnpauseInstruction({ ...proto, admin: signer }, o)];
     case "approve_claim": {
       // ADR 0021: the admin approves the exact amount (the filing's
       // provision) of the revision it read. Both come from the chain, not the
-      // browser; `noticeRefHash` is the filing's own, re-derived to its PDA as
-      // pay_claim derives it.
+      // browser; the filing must be the PDA of the named guarantee and its notice.
+      const g = await keyed(req);
       const filing = await claimFilingAccount(ctx, req.filing);
       const f = filing.data;
-      if (f.guarantee !== req.guarantee) throw new ComposeError(`filing ${req.filing} belongs to guarantee ${f.guarantee}, not ${req.guarantee}`);
+      if (f.guarantee !== g.guarantee) throw new ComposeError(`filing ${req.filing} belongs to guarantee ${f.guarantee}, not ${g.guarantee}`);
       const noticeRefHash = Uint8Array.from(f.noticeRefHash);
-      const [claimFiling] = await findClaimFilingPda({ guarantee: address(f.guarantee), noticeRefHash }, o);
+      const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
       if (claimFiling !== req.filing) throw new ComposeError(`${req.filing} is not the claim filing PDA of its guarantee and notice`);
       if (f.status !== CLAIM_FILED) throw new ComposeError("only a filed, unpaid claim takes an approval");
       if (f.provision <= r.config.caps.maxClaimPerCall) throw new ComposeError("this claim is within the operator's limit per payment: pay_claim pays it without an approval");
       if (f.approvedAmount === f.provision) throw new ComposeError("this claim is already approved for its provision");
       return [
         getApproveClaimInstruction(
-          { admin: signer, config, guarantee: address(f.guarantee), claimFiling, eventAuthority: a.eventAuthority, program: programAddress, noticeRefHash, amount: f.provision, expectedRevision: f.revision },
+          { ...both, admin: signer, guarantee: g.guarantee, claimFiling, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash, amount: f.provision, expectedRevision: f.revision },
           o,
         ),
       ];
@@ -599,10 +795,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getCancelDepositInstruction(
           {
-            ...common,
+            ...both,
             signer,
             owner,
-            state: a.state,
             depositRequest,
             destination: await associatedTokenAddress(owner, mint, tokenProgram),
             pendingDeposits: a.pendingDeposits,
@@ -622,10 +817,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return [
         getCancelRedeemInstruction(
           {
-            ...common,
+            ...both,
             signer,
             owner,
-            state: a.state,
             redeemRequest,
             ownerShares: await associatedTokenAddress(owner, a.shareMint),
             pendingRedemptions: a.pendingRedemptions,
@@ -638,34 +832,45 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       ];
     }
     case "clear_fulfil_halt":
-      return [getClearFulfilHaltInstruction({ ...common, admin: signer, state: a.state, reserve: a.reserve, navBounds: navBounds(req.navBounds, true) }, o)];
-    case "set_config": {
+      return [getClearFulfilHaltInstruction({ ...both, admin: signer, reserve: a.reserve, navBounds: navBounds(req.navBounds, true) }, o)];
+    case "set_protocol_config": {
+      const bad = generalConfigError(req);
+      if (bad) throw new ComposeError(bad);
+      // Sparse: one param per field that differs from on-chain.
+      const p = r.protocol;
+      const params: ProtocolParam[] = [];
+      if (req.feeTakeBps !== undefined && req.feeTakeBps !== p.feeTakeBps) params.push({ __kind: "FeeTakeBps", fields: [req.feeTakeBps] });
+      if (req.minCoverageRatioBps !== undefined && req.minCoverageRatioBps !== p.minCoverageRatioBps) params.push({ __kind: "MinCoverageRatioBps", fields: [req.minCoverageRatioBps] });
+      if (req.maxCoverAdjustBpsCeiling !== undefined && req.maxCoverAdjustBpsCeiling !== p.maxCoverAdjustBpsCeiling) {
+        params.push({ __kind: "MaxCoverAdjustBpsCeiling", fields: [req.maxCoverAdjustBpsCeiling] });
+      }
+      if (params.length === 0) throw new ComposeError("nothing to change: every field already has this value");
+      return [getSetProtocolConfigInstruction({ ...proto, admin: signer, params }, o)];
+    }
+    case "set_reserve_config": {
       // Write only what changed; carry every other field over as it is on-chain.
       const c = r.config;
-      const caps = capsInputFromConfig(c.caps);
+      const caps = settable(c).caps;
       // A-R3-10: only the editable caps; a locked carve sent in the body is refused.
       const locked = Object.keys(req.caps ?? {}).filter((k) => !(EDITABLE_CAPS as readonly string[]).includes(k));
       if (locked.length) throw new ComposeError(`caps.${locked.join(", caps.")}: not editable from the app`);
       const bad = generalConfigError(req) ?? capsError({ ...caps, ...(req.caps ?? {}) });
       if (bad) throw new ComposeError(bad);
+      if (req.coverageRatioBps !== undefined && req.coverageRatioBps < r.protocol.minCoverageRatioBps) {
+        throw new ComposeError(`coverage_ratio_bps must be ≥ the protocol floor ${r.protocol.minCoverageRatioBps}`);
+      }
       // Sparse (ADR 0026): one param per field that differs from on-chain.
-      const params = configParamsDiff(c, {
+      const params = configParamsDiff(settable(c), {
+        ...settable(c),
         coverageRatioBps: req.coverageRatioBps ?? c.coverageRatioBps,
-        feeTakeBps: req.feeTakeBps ?? c.feeTakeBps,
-        featureFlags: c.featureFlags,
-        mutavCapitalWallet: c.mutavCapitalWallet,
-        maxCoverAdjustUntil: c.maxCoverAdjustUntil,
         // `req.caps` holds only EDITABLE_CAPS (checked above); the cover adjustment cap is carried (CONFIG_FIELD_NOT_EDITED).
-        caps: { ...caps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}), maxCoverAdjustBps: c.caps.maxCoverAdjustBps },
+        caps: { ...caps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}) },
       });
       if (params.length === 0) throw new ComposeError("nothing to change: every field already has this value");
-      const setConfig = getSetConfigInstruction(
-        { ...common, admin: signer, state: a.state, treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount, params },
-        o,
-      );
+      const setConfig = getSetReserveConfigInstruction({ ...both, admin: signer, treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount, params }, o);
       // c, the NAV-move bound and the stress buffer need a refresh in the same
-      // slot before set_config, and one after it so the mode reflects the new
-      // values at once.
+      // slot before set_reserve_config, and one after it so the mode reflects
+      // the new values at once.
       return configParamsNeedRefresh(params) ? [refreshIx(), setConfig, refreshIx()] : [setConfig];
     }
     case "set_allowlist_root": {
@@ -677,38 +882,109 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         throw new ComposeError("the wallets sent differ from the server's ALLOWLIST: proofs are built from ALLOWLIST, so change ALLOWLIST and redeploy, then propose its root");
       }
       const tree = await buildAllowlist(listed.map((x) => address(x)));
-      return [getSetAllowlistRootInstruction({ ...common, admin: signer, root: tree.root }, o)];
+      return [getSetAllowlistRootInstruction({ ...both, admin: signer, root: tree.root }, o)];
     }
     case "cancel_pending":
-      return [getCancelPendingInstruction({ ...common, admin: signer, role: req.role }, o)];
+      return req.role === ROLE_OPERATOR
+        ? [getCancelPendingOperatorInstruction({ ...both, admin: signer }, o)]
+        : [getCancelPendingInstruction({ ...proto, authority: signer, role: req.role }, o)];
     case "cancel_cover_adjustment": {
       // The veto (ADR 0032; audit #3 NEW-R3-6). The program also refuses when nothing is pending.
-      const c = r.config;
-      if (![c.operator, c.pauser, ...c.guardians].filter((k) => k !== SYSTEM_PROGRAM).includes(signerAddress)) {
+      const p = r.protocol;
+      if (![r.config.operator, p.pauser, ...p.guardians].filter((k) => k !== DEFAULT_KEY).includes(signerAddress)) {
         throw new ComposeError("only the operator, the pauser or a guardian may cancel a cover adjustment: connect that wallet");
       }
-      return [await getCancelCoverAdjustmentInstructionAsync({ authority: signer, config, eventAuthority: a.eventAuthority, program: programAddress, id: bytes32(req.id, "id") }, o)];
-    }
-    case "accept_role": {
-      const c = r.config;
-      const [pending, expiresAt, name] = req.role === ROLE_OPERATOR ? [c.pendingOperator, c.pendingOperatorExpiresAt, "operator"] : [c.pendingPauser, c.pendingPauserExpiresAt, "pauser"];
-      if (pending === SYSTEM_PROGRAM) throw new ComposeError(`no ${name} handover is pending`);
-      if (pending !== signerAddress) throw new ComposeError(`the connected wallet is not the proposed ${name} key ${pending}`);
-      if (r.now > expiresAt) throw new ComposeError(`the ${name} proposal expired; the admin proposes it again`);
+      const g = await keyed(req);
+      const pending = await adjustmentPda(g.guarantee, o);
+      const adj = await fetchPendingAdjustment(rpcFor(ctx.env ?? serverEnv()), pending, READ);
       return [
-        getAcceptRoleInstruction(
-          {
-            ...common,
-            newKey: signer,
-            // The operator check needs the money accounts (the new operator owns neither, ADR 0020).
-            ...(req.role === ROLE_OPERATOR ? { treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount } : {}),
-            role: req.role,
-          },
+        getCancelCoverAdjustmentInstruction(
+          { ...both, authority: signer, book: g.book, guarantee: g.guarantee, pending, payer: adj.data.payer, agencyKey: g.agencyKey, agencySeq: g.agencySeq },
           o,
         ),
       ];
     }
+    case "accept_role": {
+      if (req.role === ROLE_OPERATOR) {
+        const c = r.config;
+        if (c.pendingOperator === DEFAULT_KEY) throw new ComposeError("no operator handover is pending");
+        if (c.pendingOperator !== signerAddress) throw new ComposeError(`the connected wallet is not the proposed operator key ${c.pendingOperator}`);
+        if (r.now > c.pendingOperatorExpiresAt) throw new ComposeError("the operator proposal expired; the admin proposes it again");
+        // The operator check needs the money accounts (the new operator owns neither, ADR 0020).
+        return [getAcceptOperatorInstruction({ ...both, newOperator: signer, treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount }, o)];
+      }
+      const p = r.protocol;
+      if (p.pendingPauser === DEFAULT_KEY) throw new ComposeError("no pauser handover is pending");
+      if (p.pendingPauser !== signerAddress) throw new ComposeError(`the connected wallet is not the proposed pauser key ${p.pendingPauser}`);
+      if (r.now > p.pendingPauserExpiresAt) throw new ComposeError("the pauser proposal expired; the admin proposes it again");
+      return [getAcceptRoleInstruction({ ...proto, newKey: signer, role: ROLE_PAUSER }, o)];
+    }
   }
+}
+
+/** A 16-byte agency key from hex. */
+function agencyKeyBytes(hex: string): Uint8Array {
+  const b = fromHex(hex);
+  if (b.length !== 16) throw new ComposeError("agencyKey must be 16 bytes of hex");
+  return b;
+}
+
+/** `Product.end_reason_rules` bits (ADR 0036). */
+const END_BY_GUARANTOR_NOTICE = 1 << 1;
+const END_DEFINED = 1 << 7;
+
+/** The reserve's product `id` v`version` as read with the reserve, or null. */
+function productRules(r: ReserveView, id: number, version: number): Product | null {
+  return r.products.find((p) => p.data.productId === id && p.data.productVersion === version)?.data ?? null;
+}
+
+/** The product a registration uses: the one named, else the newest active one. */
+function pickProduct(r: ReserveView, id?: number, version?: number) {
+  const active = r.products.filter((p) => p.data.status === PRODUCT_ACTIVE);
+  const p =
+    id !== undefined
+      ? active.find((x) => x.data.productId === id && (version === undefined || x.data.productVersion === version))
+      : [...active].sort((a, b) => b.data.productVersion - a.data.productVersion)[0];
+  if (!p) throw new ComposeError(id !== undefined ? `product ${id}${version ? ` v${version}` : ""} is not active on this reserve` : "no active product on this reserve");
+  return p;
+}
+
+/** Why `accept_admin` by `key` cannot go through now, or null when it can (24 h after the proposal, within its expiry). */
+export function acceptAdminRefusal(p: Pick<ReserveView["protocol"], "pendingAdmin" | "pendingAdminReadyAt" | "pendingAdminExpiresAt">, key: Address, now: bigint): string | null {
+  if (p.pendingAdmin === DEFAULT_KEY) return "no admin handover is pending";
+  if (p.pendingAdmin !== key) return `the connected wallet is not the proposed admin ${p.pendingAdmin}`;
+  if (now < p.pendingAdminReadyAt) return `accept_admin opens at ${p.pendingAdminReadyAt} (24 h after propose_admin); now ${now}`;
+  if (now > p.pendingAdminExpiresAt) return `the admin handover expired at ${p.pendingAdminExpiresAt}; the admin proposes it again`;
+  return null;
+}
+
+export type Destination = { kind: 1 | 2 | 3; name: "payments" | "treasury" | "rent collector"; current: Address; pending: Address; readyAt: bigint; expiresAt: bigint; other: Address };
+
+/** One destination's state (ADR 0034 §7): payments and treasury on the reserve, the rent collector on the protocol. */
+export function destinationState(r: Pick<ReserveView, "config" | "protocol" | "programId">, kind: 1 | 2 | 3): Destination {
+  const c = r.config;
+  const p = r.protocol;
+  if (kind === 1) return { kind, name: "payments", current: c.paymentsAccount, pending: c.pendingPaymentsAccount, readyAt: c.pendingPaymentsAt, expiresAt: c.pendingPaymentsExpiresAt, other: c.treasuryAccount };
+  if (kind === 2) return { kind, name: "treasury", current: c.treasuryAccount, pending: c.pendingTreasuryAccount, readyAt: c.pendingTreasuryAt, expiresAt: c.pendingTreasuryExpiresAt, other: c.paymentsAccount };
+  if (kind === 3) return { kind, name: "rent collector", current: p.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: address(r.programId) };
+  throw new ComposeError("destination must be 1 (payments), 2 (treasury) or 3 (rent collector)");
+}
+
+/** The `set_reserve_config` fields as stored (the shape `configParamsDiff` compares). */
+function settable(c: ReserveConfig) {
+  return {
+    coverageRatioBps: c.coverageRatioBps,
+    featureFlags: c.featureFlags,
+    mutavCapitalWallet: c.mutavCapitalWallet,
+    maxCoverAdjustUntil: c.maxCoverAdjustUntil,
+    productMask: c.productMask,
+    riskBandMin: c.riskBandMin,
+    riskBandMax: c.riskBandMax,
+    closeDelaySecs: c.closeDelaySecs,
+    settleGraceSecs: c.settleGraceSecs,
+    disabledOps: c.disabledOps,
+    caps: { ...capsInputFromConfig(c.caps), maxCoverAdjustBps: c.caps.maxCoverAdjustBps },
+  };
 }
 
 /**
@@ -784,10 +1060,6 @@ async function requestAccount(ctx: ComposeContext, side: "deposit" | "redeem", a
   return (side === "deposit" ? await fetchDepositRequest(rpc, at, READ) : await fetchRedeemRequest(rpc, at, READ)).data;
 }
 
-/** Re-read the guarantee so its id and agency come from the chain, not from the browser. */
-async function guaranteeAccount(ctx: ComposeContext, guarantee: string) {
-  return fetchGuarantee(rpcFor(ctx.env ?? serverEnv()), address(guarantee), READ);
-}
 
 // ── Compute-unit limits ─────────────────────────────────────────────────────
 //
@@ -808,11 +1080,13 @@ export const COMPUTE_UNIT_LIMITS: Partial<Record<TxRequest["kind"], number>> = {
   fulfil_redeems: 250_000,
   // 49,753 CU.
   refresh: 75_000,
-  // refresh + set_config (every field) + refresh: 181,665 CU.
-  set_config: 275_000,
-  // 60,779 CU. Twice the worst case, not 1.5x: running out of compute must
-  // never act as a refusal of a claim payment.
-  pay_claim: 120_000,
+  // refresh + set_reserve_config (every field) + refresh: 228,609 CU
+  // (CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT in scripts/devnet/lib/compute.ts).
+  set_reserve_config: 345_000,
+  // Worst case 96,657 CU (approved, exhausting, both book totals clamped).
+  // About 1.7x, not 1.5x: running out of compute must never act as a
+  // refusal of a claim payment (PAY_CLAIM_COMPUTE_UNIT_LIMIT).
+  pay_claim: 165_000,
 };
 
 /**
@@ -822,6 +1096,9 @@ export const COMPUTE_UNIT_LIMITS: Partial<Record<TxRequest["kind"], number>> = {
  * upgrade multisig 210,469.
  */
 export const SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT = 320_000;
+
+/** A proposal holding the refresh, `set_reserve_config`, refresh bundle: 345,000 + Squads overhead 60,000. */
+export const SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT = 405_000;
 
 /** Compute Budget `SetComputeUnitLimit` (instruction 2, `u32` units). */
 export function setComputeUnitLimitInstruction(units: number): Instruction {
@@ -858,7 +1135,7 @@ export function unsignedTransaction(feePayer: Address, ixs: Instruction[], lifet
 }
 
 /** For the UI: which accounts an instruction touches, and how. */
-export function describeInstructions(ixs: Instruction[], config?: VaultConfig) {
+export function describeInstructions(ixs: Instruction[], snapshot?: ConfigSnapshot) {
   return ixs.map((ix) => {
     const accounts = (ix.accounts ?? []).map((m) => ({
       address: m.address as string,
@@ -867,9 +1144,9 @@ export function describeInstructions(ixs: Instruction[], config?: VaultConfig) {
     }));
     let changes: ConfigChange[] | undefined;
     // Callers pass only MUTAV instructions with a config (the build route's composed set).
-    if (config && ix.data && ix.data.length >= 8) {
+    if (snapshot && ix.data && ix.data.length >= 8) {
       try {
-        if (identifyMutavInstruction(ix.data) === MutavInstruction.SetConfig) changes = setConfigChanges(new Uint8Array(ix.data), config);
+        if (isConfigWrite(new Uint8Array(ix.data))) changes = setConfigChanges(new Uint8Array(ix.data), snapshot);
       } catch {
         changes = undefined;
       }
@@ -879,7 +1156,7 @@ export function describeInstructions(ixs: Instruction[], config?: VaultConfig) {
 }
 
 /**
- * Refuses a second set_config while one is live in the multisig: both were
+ * Refuses a second config write while one is live in the multisig: both were
  * composed against the same on-chain values, so the later one could undo a
  * field the earlier one changes when both run.
  */

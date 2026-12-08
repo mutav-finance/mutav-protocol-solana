@@ -1,12 +1,26 @@
 /**
- * What a `set_config` changes. `set_config` is sparse (ADR 0026), but two
- * live proposals can still set the same field, and the later one wins; the
- * server refuses an overlapping proposal and approvers see the diff.
+ * What a `set_protocol_config` or `set_reserve_config` changes (ADR 0033:
+ * the fee take and the protocol floors are protocol-wide, the rest per
+ * reserve). Both are sparse (ADR 0026), but two live proposals can still
+ * set the same field, and the later one wins; the server refuses an
+ * overlapping proposal and approvers see the diff.
  */
-import { getSetConfigInstructionDataDecoder, type ConfigParam, type VaultConfig } from "@mutav-finance/mutav-protocol-solana";
+import {
+  getSetProtocolConfigInstructionDataDecoder,
+  getSetReserveConfigInstructionDataDecoder,
+  identifyMutavInstruction,
+  MutavInstruction,
+  type ProtocolConfig,
+  type ProtocolParam,
+  type ReserveConfig,
+  type ReserveParam,
+} from "@mutav-finance/mutav-protocol-solana";
 import { bytesToHex } from "./serde";
 
 export type ConfigChange = { field: string; from: string; to: string };
+
+/** The two config accounts a config write is diffed against. */
+export type ConfigSnapshot = { protocol: ProtocolConfig; config: ReserveConfig };
 
 const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
 
@@ -28,9 +42,16 @@ function leaves(o: Record<string, unknown>, prefix = ""): [string, unknown][] {
   return out;
 }
 
-const FIELD: Record<ConfigParam["__kind"], string> = {
-  CoverageRatioBps: "coverage_ratio_bps",
+/** `set_protocol_config` params, in program field names (`ProtocolConfig`). */
+const PROTOCOL_FIELD: Record<ProtocolParam["__kind"], string> = {
   FeeTakeBps: "fee_take_bps",
+  MinCoverageRatioBps: "min_coverage_ratio_bps",
+  MaxCoverAdjustBpsCeiling: "max_cover_adjust_bps_ceiling",
+};
+
+/** `set_reserve_config` params, in program field names (`ReserveConfig`). */
+const RESERVE_FIELD: Record<ReserveParam["__kind"], string> = {
+  CoverageRatioBps: "coverage_ratio_bps",
   FeatureFlags: "feature_flags",
   MutavCapitalWallet: "mutav_capital_wallet",
   MaxTvl: "caps.max_tvl",
@@ -45,42 +66,59 @@ const FIELD: Record<ConfigParam["__kind"], string> = {
   MaxReinstateAge: "caps.max_reinstate_age",
   MaxCoverAdjustBps: "caps.max_cover_adjust_bps",
   MaxCoverAdjustUntil: "max_cover_adjust_until",
+  ProductMask: "product_mask",
+  RiskBandMin: "risk_band_min",
+  RiskBandMax: "risk_band_max",
+  CloseDelaySecs: "close_delay_secs",
+  SettleGraceSecs: "settle_grace_secs",
+  DisabledOps: "disabled_ops",
 };
 
 /**
- * The fields a sparse `set_config` instruction's params would change against
- * `config`, in program field names (`caps.max_tvl`). A param equal to the
- * on-chain value changes nothing and is left out.
+ * Every config field a diff can show, in program names: the reserve's leaves
+ * (`caps.max_tvl`) and the protocol's three settable fields.
  */
-/** Every config leaf field, in program names, as shown in a diff. */
-export const configFieldValues = (config: VaultConfig): Record<string, string> =>
-  Object.fromEntries(leaves(config as unknown as Record<string, unknown>).map(([k, v]) => [k, show(v)]));
-
-/** The program field names a sparse `set_config` writes, in order. */
-export function setConfigFields(data: Uint8Array): string[] {
-  return getSetConfigInstructionDataDecoder().decode(data).params.map((p) => FIELD[p.__kind]);
+export function configFieldValues(s: ConfigSnapshot): Record<string, string> {
+  const out = Object.fromEntries(leaves(s.config as unknown as Record<string, unknown>).map(([k, v]) => [k, show(v)]));
+  out.fee_take_bps = show(s.protocol.feeTakeBps);
+  out.min_coverage_ratio_bps = show(s.protocol.minCoverageRatioBps);
+  out.max_cover_adjust_bps_ceiling = show(s.protocol.maxCoverAdjustBpsCeiling);
+  return out;
 }
 
-export function setConfigChanges(data: Uint8Array, config: VaultConfig): ConfigChange[] {
-  return setConfigWrites(data, config)
+/** Is this MUTAV instruction data a config write (`set_protocol_config` or `set_reserve_config`)? */
+export function isConfigWrite(data: Uint8Array): boolean {
+  if (data.length < 8) return false;
+  try {
+    const k = identifyMutavInstruction(data);
+    return k === MutavInstruction.SetProtocolConfig || k === MutavInstruction.SetReserveConfig;
+  } catch {
+    return false;
+  }
+}
+
+/** The values a sparse config write writes, in program field names, without the on-chain values. */
+export function setConfigValues(data: Uint8Array): { field: string; to: string }[] {
+  if (identifyMutavInstruction(data) === MutavInstruction.SetProtocolConfig) {
+    return getSetProtocolConfigInstructionDataDecoder().decode(data).params.map((p) => ({ field: PROTOCOL_FIELD[p.__kind], to: show(p.fields[0]) }));
+  }
+  return getSetReserveConfigInstructionDataDecoder().decode(data).params.map((p) => ({ field: RESERVE_FIELD[p.__kind], to: show(p.fields[0]) }));
+}
+
+/** The program field names a sparse config write writes, in order. */
+export const setConfigFields = (data: Uint8Array): string[] => setConfigValues(data).map((x) => x.field);
+
+/** Every field a sparse config write writes, against the snapshot, including those equal to the on-chain value (`same`). */
+export function setConfigWrites(data: Uint8Array, s: ConfigSnapshot): (ConfigChange & { same: boolean })[] {
+  const now = configFieldValues(s);
+  return setConfigValues(data).map(({ field, to }) => ({ field, from: now[field] ?? "—", to, same: now[field] === to }));
+}
+
+/** The fields a sparse config write would change against the snapshot. A param equal to the on-chain value changes nothing and is left out. */
+export function setConfigChanges(data: Uint8Array, s: ConfigSnapshot): ConfigChange[] {
+  return setConfigWrites(data, s)
     .filter((c) => !c.same)
     .map(({ field, from, to }) => ({ field, from, to }));
-}
-
-/** Every field a sparse `set_config` writes, against `config`, including those equal to the on-chain value (`same`). */
-export function setConfigWrites(data: Uint8Array, config: VaultConfig): (ConfigChange & { same: boolean })[] {
-  const { params } = getSetConfigInstructionDataDecoder().decode(data);
-  const now = configFieldValues(config);
-  return params.map((p) => {
-    const field = FIELD[p.__kind];
-    const to = show(p.fields[0]);
-    return { field, from: now[field] ?? "—", to, same: now[field] === to };
-  });
-}
-
-/** The values a sparse `set_config` writes, in program field names, without the on-chain values. */
-export function setConfigValues(data: Uint8Array): { field: string; to: string }[] {
-  return getSetConfigInstructionDataDecoder().decode(data).params.map((p) => ({ field: FIELD[p.__kind], to: show(p.fields[0]) }));
 }
 
 /**
@@ -88,9 +126,9 @@ export function setConfigValues(data: Uint8Array): { field: string; to: string }
  * more of each guarantee fee out of the reserve to the treasury
  * (`contribute_fees`). `caps.max_request`: larger single requests.
  */
-const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until"]);
+const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "max_cover_adjust_bps_ceiling", "risk_band_max", "close_delay_secs", "settle_grace_secs", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until"]);
 /** Risk settings a cut loosens (A-R3-3). `caps.min_request`: smaller requests, more of them in the queue. */
-const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "caps.stress_buffer", "caps.min_request"]);
+const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "min_coverage_ratio_bps", "caps.stress_buffer", "caps.min_request"]);
 /**
  * Fields flagged on any change: a wallet, the feature switches, and the carved
  * fields whose `0` means off (a change from 0 turns on the exit fallback,
@@ -102,6 +140,9 @@ const FLAG_ANY_CHANGE: Record<string, string> = {
   "caps.max_queue_wait_secs": "changes the exit fallback wait (0 = off)",
   "caps.max_reinstate_age": "changes the reinstatement window (0 = never)",
   "caps.max_cover_adjust_bps": "changes the cover adjustment cap, the posted index (0 = adjustments off)",
+  product_mask: "changes which products this reserve accepts",
+  disabled_ops: "changes which operations are switched off",
+  risk_band_min: "changes the lowest risk band accepted",
 };
 
 const big = (v: string): bigint | null => {
@@ -165,7 +206,7 @@ export function isLiveProposal(p: Pick<ProposalLike, "status" | "stale">): boole
  * first changes.
  */
 export function pendingSetConfig(proposals: readonly ProposalLike[]): bigint | null {
-  const p = proposals.find((x) => isLiveProposal(x) && x.instructions.includes("SetConfig"));
+  const p = proposals.find((x) => isLiveProposal(x) && (x.instructions.includes("SetReserveConfig") || x.instructions.includes("SetProtocolConfig")));
   return p ? p.index : null;
 }
 
@@ -189,8 +230,8 @@ export const MAX_BASELINE_MEMO = 240;
  * baseline would not fit (the caller refuses to build such a proposal: its
  * execute could never pass the stale-carry check).
  */
-export function baselineMemo(fields: string[], config: VaultConfig): string | null {
-  const now = configFieldValues(config);
+export function baselineMemo(fields: string[], snapshot: ConfigSnapshot): string | null {
+  const now = configFieldValues(snapshot);
   const memo = MEMO_PREFIX + fields.map((f) => `${f}=${now[f] ?? ""}`).join(";");
   return memo.length <= MAX_BASELINE_MEMO ? memo : null;
 }
@@ -214,8 +255,8 @@ export function parseBaselineMemo(memo: string | null | undefined): Record<strin
 }
 
 /** Fields whose on-chain value moved since the baseline was recorded. */
-export function staleCarry(baseline: Record<string, string>, config: VaultConfig): ConfigChange[] {
-  const now = configFieldValues(config);
+export function staleCarry(baseline: Record<string, string>, snapshot: ConfigSnapshot): ConfigChange[] {
+  const now = configFieldValues(snapshot);
   return Object.entries(baseline)
     .filter(([f, v]) => (now[f] ?? "") !== v)
     .map(([field, from]) => ({ field, from, to: now[field] ?? "—" }));
@@ -225,4 +266,4 @@ export const staleCarryText = (index: bigint, moved: ConfigChange[]) =>
   `proposal #${index} was built against older values: ${moved.map((m) => `${m.field} was ${m.from}, is ${m.to} now`).join("; ")}. Executing it would overwrite that change: reject or cancel #${index} and propose again`;
 
 export const pendingSetConfigText = (index: bigint) =>
-  `execute, reject or cancel proposal #${index} first: it also writes set_config, and a second proposal built now is diffed against the values before #${index} runs, so it could undo a field #${index} changes`;
+  `execute, reject or cancel proposal #${index} first: it also writes a config (set_protocol_config or set_reserve_config), and a second proposal built now is diffed against the values before #${index} runs, so it could undo a field #${index} changes`;

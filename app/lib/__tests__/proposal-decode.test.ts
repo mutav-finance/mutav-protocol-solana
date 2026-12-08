@@ -11,28 +11,35 @@ import {
   getClearFulfilHaltInstruction,
   getFulfilDepositsInstruction,
   getFulfilRedeemsInstruction,
+  getActivateProductInstruction,
+  getCancelPendingDestinationInstruction,
+  getCancelPendingOperatorInstruction,
+  getCreateProductInstruction,
   getProposeAdminInstruction,
+  getProposeDestinationInstruction,
+  getProposeOperatorInstruction,
   getProposeRoleInstruction,
+  getRefreshInstruction,
   getRevokePauserInstruction,
   getSetAllowlistRootInstruction,
-  getSetConfigInstruction,
   getSetGuardiansInstruction,
-  getSetPaymentsAccountInstruction,
-  getSetTreasuryAccountInstruction,
+  getSetProtocolConfigInstruction,
+  getSetReserveConfigInstruction as getSetConfigInstruction,
   getUnpauseInstruction,
   MUTAV_PROGRAM_ADDRESS,
   NAV_SCALE,
-  REFRESH_DISCRIMINATOR,
-  type VaultConfig,
+  PAY_CLAIM_DISCRIMINATOR,
+  type ReserveConfig,
 } from "@mutav-finance/mutav-protocol-solana";
 import { COMPUTE_BUDGET_PROGRAM, contextForProposal, decodeInstruction, squadsConfigChange, squadsPermissions, SQUADS_CONFIG_CHANGE, type SquadsConfigAction, foreignPrograms, newMoneyAccount, tokenAccountFacts, type DecodeContext, type RawInstruction, type TokenAccountFacts } from "../proposal-decode";
 import { bytesToHex } from "../serde";
-import { config as baseConfig } from "./fixtures";
+import { config as baseConfig, protocol } from "./fixtures";
 
 const a = (s: string) => address(s);
 const PROGRAM = MUTAV_PROGRAM_ADDRESS as Address;
 const CONFIG = a("HnDdop5PFqvVKZNujsuakwm2K5GskAUk1GxzbDSdGuMo");
 const OTHER_CONFIG = a("9b4N73CtqN6PWE9tvocRvGjJnSfiy94oev4wbR31xMeU");
+const PROTOCOL = a("Config1111111111111111111111111111111111111");
 const VAULT = a("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
 const MINT = a("BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4");
 const TOKEN = a("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -45,12 +52,14 @@ const NEW_ACCOUNT = a("Stake11111111111111111111111111111111111111");
 const ANY = a("11111111111111111111111111111111");
 const SQUADS = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 
-const config = { ...baseConfig(), reserveMint: MINT, reserveTokenProgram: TOKEN, operator: OPERATOR, treasuryAccount: TREASURY, paymentsAccount: PAYMENTS } as unknown as VaultConfig;
+const config = { ...baseConfig(), reserveMint: MINT, reserveTokenProgram: TOKEN, operator: OPERATOR, treasuryAccount: TREASURY, paymentsAccount: PAYMENTS } as unknown as ReserveConfig;
+/** The two configs a diff reads (ADR 0033). */
+const snap = { protocol: protocol(), config };
 const admin = createNoopSigner(VAULT);
-const common = { config: CONFIG, eventAuthority: ANY, program: PROGRAM };
+const common = { protocol: PROTOCOL, reserveConfig: CONFIG, state: ANY, eventAuthority: ANY, program: PROGRAM };
 const o = { programAddress: PROGRAM };
 const raw = (ix: Instruction): RawInstruction => ({ programId: ix.programAddress, accounts: (ix.accounts ?? []).map((m) => m.address), data: new Uint8Array(ix.data ?? []) });
-const ctx = (over: Partial<DecodeContext> = {}): DecodeContext => ({ programId: PROGRAM, configAddress: CONFIG, config, ...over });
+const ctx = (over: Partial<DecodeContext> = {}): DecodeContext => ({ programId: PROGRAM, configAddress: CONFIG, protocolAddress: PROTOCOL, config: snap, ...over });
 const detail = (d: ReturnType<typeof decodeInstruction>, label: string) => d.details.find((x) => x.label === label);
 const warns = (d: ReturnType<typeof decodeInstruction>) => d.details.filter((x) => x.warn).map((x) => x.label);
 
@@ -84,8 +93,8 @@ describe("A3 proposal decoding: roles", () => {
     expect(warns(d)).toEqual(["new key"]);
   });
   it("cancel_pending shows the role", () => {
-    const d = decodeInstruction(raw(getCancelPendingInstruction({ ...common, admin, role: 1 }, o)), ctx());
-    expect(detail(d, "role")?.value).toBe("operator");
+    const d = decodeInstruction(raw(getCancelPendingInstruction({ ...common, authority: admin, role: 2 }, o)), ctx());
+    expect(detail(d, "role")?.value).toBe("pauser");
   });
   it("propose_admin shows the new admin key as a red flag", () => {
     const d = decodeInstruction(raw(getProposeAdminInstruction({ ...common, admin, key: NEW_KEY }, o)), ctx());
@@ -96,15 +105,23 @@ describe("A3 proposal decoding: roles", () => {
     const d = decodeInstruction(raw(getSetGuardiansInstruction({ ...common, admin, guardians: [NEW_KEY, OWNER, ANY] }, o)), ctx());
     expect(detail(d, "guardians")).toEqual({ label: "guardians", value: `${NEW_KEY}, ${OWNER}, ${ANY}`, warn: true });
   });
-  it("flags an instruction aimed at another reserve's config", () => {
-    const d = decodeInstruction(raw(getCancelPendingInstruction({ ...common, config: OTHER_CONFIG, admin, role: 1 }, o)), ctx());
-    expect(warns(d)).toContain("config");
+  it("propose_operator is the reserve's: the new key flagged", () => {
+    const d = decodeInstruction(raw(getProposeOperatorInstruction({ ...common, admin, key: NEW_KEY }, o)), ctx());
+    expect(d.name).toBe("ProposeOperator");
+    expect(warns(d)).toEqual(["new key"]);
+  });
+  it("flags an instruction aimed at another reserve or another protocol config", () => {
+    const d = decodeInstruction(raw(getCancelPendingOperatorInstruction({ ...common, reserveConfig: OTHER_CONFIG, admin }, o)), ctx());
+    expect(warns(d)).toContain("reserve");
+    const p = decodeInstruction(raw(getCancelPendingInstruction({ ...common, protocol: OTHER_CONFIG, authority: admin, role: 2 }, o)), ctx());
+    expect(warns(p)).toContain("protocol");
+    expect(warns(decodeInstruction(raw(getCancelPendingInstruction({ ...common, authority: admin, role: 2 }, o)), ctx()))).toEqual([]);
   });
 });
 
-describe("A3 proposal decoding: payments and treasury accounts", () => {
-  const payments = raw(getSetPaymentsAccountInstruction({ ...common, admin, paymentsAccount: NEW_ACCOUNT, treasuryAccount: TREASURY }, o));
-  const treasury = raw(getSetTreasuryAccountInstruction({ ...common, admin, treasuryAccount: NEW_ACCOUNT, paymentsAccount: PAYMENTS }, o));
+describe("A3 proposal decoding: destinations (propose_destination, ADR 0034)", () => {
+  const payments = raw(getProposeDestinationInstruction({ ...common, admin, newAccount: NEW_ACCOUNT, otherAccount: TREASURY, kind: 1 }, o));
+  const treasury = raw(getProposeDestinationInstruction({ ...common, admin, newAccount: NEW_ACCOUNT, otherAccount: PAYMENTS, kind: 2 }, o));
   const facts = (f: Parameters<typeof splAccount>[0], programOwner: string = TOKEN): Record<string, TokenAccountFacts> => ({
     [NEW_ACCOUNT]: tokenAccountFacts({ owner: programOwner, data: splAccount(f) }),
   });
@@ -112,11 +129,13 @@ describe("A3 proposal decoding: payments and treasury accounts", () => {
   it("names the account to read for both instructions", () => {
     expect(newMoneyAccount(payments, PROGRAM)).toBe(NEW_ACCOUNT);
     expect(newMoneyAccount(treasury, PROGRAM)).toBe(NEW_ACCOUNT);
-    expect(newMoneyAccount(raw(getCancelPendingInstruction({ ...common, admin, role: 1 }, o)), PROGRAM)).toBeNull();
+    expect(newMoneyAccount(raw(getCancelPendingInstruction({ ...common, authority: admin, role: 2 }, o)), PROGRAM)).toBeNull();
+    // The rent collector is not a token account.
+    expect(newMoneyAccount(raw(getProposeDestinationInstruction({ ...common, admin, newAccount: NEW_ACCOUNT, otherAccount: PROGRAM, kind: 3 }, o)), PROGRAM)).toBeNull();
   });
   it("shows the SPL owner, mint and delegate of a clean account; only the account change itself is flagged (A-R3-3)", () => {
     const d = decodeInstruction(payments, ctx({ tokenAccounts: facts({ mint: MINT, owner: OWNER }), paymentsOwner: OWNER }));
-    expect(d.name).toBe("SetPaymentsAccount");
+    expect(d.name).toBe("ProposeDestination");
     expect(detail(d, "new payments account")?.value).toBe(NEW_ACCOUNT);
     expect(detail(d, "SPL owner")?.value).toBe(OWNER);
     expect(detail(d, "mint")?.value).toBe(MINT);
@@ -125,7 +144,7 @@ describe("A3 proposal decoding: payments and treasury accounts", () => {
   });
   it("flags a delegate, a close authority, a foreign mint, an operator owner and a freeze", () => {
     const d = decodeInstruction(treasury, ctx({ tokenAccounts: facts({ mint: ANY, owner: OPERATOR, delegate: NEW_KEY, closeAuthority: NEW_KEY, frozen: true }) }));
-    expect(d.name).toBe("SetTreasuryAccount");
+    expect(d.name).toBe("ProposeDestination");
     expect(warns(d)).toEqual(expect.arrayContaining(["SPL owner", "mint", "delegate", "close authority", "state"]));
   });
   it("flags an owner other than PAYMENTS_OWNER, a missing account and the wrong token program", () => {
@@ -134,8 +153,14 @@ describe("A3 proposal decoding: payments and treasury accounts", () => {
     expect(warns(decodeInstruction(payments, ctx({ tokenAccounts: facts({ mint: MINT, owner: OWNER }, ANY) })))).toContain("token program");
   });
   it("flags payments set to the treasury account", () => {
-    const same = raw(getSetPaymentsAccountInstruction({ ...common, admin, paymentsAccount: TREASURY, treasuryAccount: TREASURY }, o));
+    const same = raw(getProposeDestinationInstruction({ ...common, admin, newAccount: TREASURY, otherAccount: TREASURY, kind: 1 }, o));
     expect(warns(decodeInstruction(same, ctx()))).toContain("same account");
+  });
+  it("the rent collector, the veto and the permissionless activation", () => {
+    const rent = decodeInstruction(raw(getProposeDestinationInstruction({ ...common, admin, newAccount: NEW_ACCOUNT, otherAccount: PROGRAM, kind: 3 }, o)), ctx());
+    expect(detail(rent, "new rent collector")).toEqual({ label: "new rent collector", value: NEW_ACCOUNT, warn: true });
+    const veto = decodeInstruction(raw(getCancelPendingDestinationInstruction({ ...common, authority: admin, kind: 2 }, o)), ctx());
+    expect(detail(veto, "vetoes")?.value).toBe("the pending treasury change");
   });
 });
 
@@ -188,16 +213,20 @@ describe("A3 proposal decoding: fills", () => {
   });
 });
 
-describe("A3 proposal decoding: set_config", () => {
-  it("lists each changed field old → new", () => {
-    const ix = raw(getSetConfigInstruction({ ...common, admin, state: ANY, treasuryAccount: TREASURY, paymentsAccount: PAYMENTS, params: [{ __kind: "FeeTakeBps", fields: [1_500] }] }, o));
-    const d = decodeInstruction(ix, ctx());
-    expect(d.name).toBe("SetConfig");
+describe("A3 proposal decoding: set_protocol_config and set_reserve_config", () => {
+  const setProtocol = (params: Parameters<typeof getSetProtocolConfigInstruction>[0]["params"]) => raw(getSetProtocolConfigInstruction({ ...common, admin, params }, o));
+  it("lists each changed field old → new, protocol fields against ProtocolConfig", () => {
+    const d = decodeInstruction(setProtocol([{ __kind: "FeeTakeBps", fields: [1_500] }]), ctx());
+    expect(d.name).toBe("SetProtocolConfig");
     expect(detail(d, "fee_take_bps")?.value).toBe("2000 → 1500");
     expect(warns(d)).toEqual([]);
+    const r = decodeInstruction(setConfig([{ __kind: "MaxClaimPerCall", fields: [config.caps.maxClaimPerCall / 2n] }]), ctx());
+    expect(r.name).toBe("SetReserveConfig");
+    // Lowering the protocol floor loosens every reserve's coverage ratio.
+    expect(warns(decodeInstruction(setProtocol([{ __kind: "MinCoverageRatioBps", fields: [500] }]), ctx()))).toEqual(["min_coverage_ratio_bps"]);
   });
   const setConfig = (params: Parameters<typeof getSetConfigInstruction>[0]["params"]) =>
-    raw(getSetConfigInstruction({ ...common, admin, state: ANY, treasuryAccount: TREASURY, paymentsAccount: PAYMENTS, params }, o));
+    raw(getSetConfigInstruction({ ...common, admin, treasuryAccount: TREASURY, paymentsAccount: PAYMENTS, params }, o));
   it("flags a raised risk cap and a lowered coverage ratio, not a tightening (A-R3-3)", () => {
     const c = config.caps.maxClaimPerCall;
     const raised = decodeInstruction(setConfig([{ __kind: "MaxClaimPerCall", fields: [c * 1000n] }]), ctx());
@@ -211,15 +240,17 @@ describe("A3 proposal decoding: set_config", () => {
     expect(warns(tvl)).toEqual(["caps.max_tvl"]);
   });
   it("without the on-chain config, shows every value open and flags the risk fields", () => {
-    const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [1_500] }, { __kind: "MaxClaimPerPeriod", fields: [5n] }]), ctx({ config: undefined }));
-    expect(detail(d, "fee_take_bps")).toEqual({ label: "fee_take_bps", value: "→ 1500 (on-chain value not read): risk cap: on-chain value not compared", warn: true });
+    const p = decodeInstruction(setProtocol([{ __kind: "FeeTakeBps", fields: [1_500] }]), ctx({ config: undefined }));
+    expect(detail(p, "fee_take_bps")).toEqual({ label: "fee_take_bps", value: "→ 1500 (on-chain value not read): risk cap: on-chain value not compared", warn: true });
+    const d = decodeInstruction(setConfig([{ __kind: "MaxClaimPerPeriod", fields: [5n] }]), ctx({ config: undefined }));
     expect(detail(d, "caps.max_claim_per_period")?.warn).toBe(true);
     expect(detail(d, "caps.max_claim_per_period")?.value).toContain("→ 5");
   });
   it("flags a raised fee take: more of each guarantee fee leaves the reserve for the treasury", () => {
-    const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [config.feeTakeBps + 500] }]), ctx());
+    const take = snap.protocol.feeTakeBps;
+    const d = decodeInstruction(setProtocol([{ __kind: "FeeTakeBps", fields: [take + 500] }]), ctx());
     expect(warns(d)).toEqual(["fee_take_bps"]);
-    expect(detail(d, "fee_take_bps")?.value).toMatch(new RegExp(`^${config.feeTakeBps} → ${config.feeTakeBps + 500} \\(raises MUTAV's take: .*treasury, less to the reserve\\)$`));
+    expect(detail(d, "fee_take_bps")?.value).toMatch(new RegExp(`^${take} → ${take + 500} \\(raises MUTAV's take: .*treasury, less to the reserve\\)$`));
   });
   it("flags a raised max_request and a lowered min_request, not the reverse", () => {
     const { minRequest, maxRequest } = config.caps;
@@ -238,14 +269,14 @@ describe("A3 proposal decoding: set_config", () => {
     const on = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [450] }]), ctx());
     expect(warns(on)).toEqual(["caps.max_cover_adjust_bps"]);
     expect(detail(on, "caps.max_cover_adjust_bps")?.value).toMatch(/^0 → 450 \(changes the cover adjustment cap.*\(0 = adjustments off\)\)$/);
-    const off = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [0] }]), { ...ctx(), config: { ...config, caps: { ...config.caps, maxCoverAdjustBps: 450 } } });
+    const off = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustBps", fields: [0] }]), { ...ctx(), config: { ...snap, config: { ...config, caps: { ...config.caps, maxCoverAdjustBps: 450 } } } });
     expect(warns(off)).toEqual(["caps.max_cover_adjust_bps"]);
   });
   it("flags dating the cap (field 114, 0 → a date) and lengthening it, not shortening it", () => {
     const on = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_000n] }]), ctx());
     expect(warns(on)).toEqual(["max_cover_adjust_until"]);
     expect(detail(on, "max_cover_adjust_until")?.value).toMatch(/turns adjustments on/);
-    const dated = { ...ctx(), config: { ...config, maxCoverAdjustUntil: 1_900_000_000n } };
+    const dated = { ...ctx(), config: { ...snap, config: { ...config, maxCoverAdjustUntil: 1_900_000_000n } } };
     const longer = decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_900_000_001n] }]), dated);
     expect(detail(longer, "max_cover_adjust_until")?.value).toMatch(/lengthens/);
     expect(warns(decodeInstruction(setConfig([{ __kind: "MaxCoverAdjustUntil", fields: [1_800_000_000n] }]), dated))).toEqual([]);
@@ -258,8 +289,8 @@ describe("A3 proposal decoding: set_config", () => {
     expect(configChangeRisk("max_cover_adjust_until", "0", "1900000000", 1_850_000_000)).toMatch(/turns adjustments on/);
   });
   it("lists a written field equal to on-chain now, labelled, not hidden", () => {
-    const d = decodeInstruction(setConfig([{ __kind: "FeeTakeBps", fields: [config.feeTakeBps] }, { __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }]), ctx());
-    expect(detail(d, "fee_take_bps")).toEqual({ label: "fee_take_bps", value: `${config.feeTakeBps} (same as on-chain now)` });
+    const d = decodeInstruction(setConfig([{ __kind: "CoverageRatioBps", fields: [config.coverageRatioBps] }, { __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }]), ctx());
+    expect(detail(d, "coverage_ratio_bps")).toEqual({ label: "coverage_ratio_bps", value: `${config.coverageRatioBps} (same as on-chain now)` });
     expect(warns(d)).toEqual(["caps.max_tvl"]);
   });
 });
@@ -305,9 +336,13 @@ describe("A3 proposal decoding: foreign instructions", () => {
 
 describe("A3 proposal decoding: outside the admin set", () => {
   it("flags a MUTAV instruction the admin vault does not normally sign", () => {
-    const d = decodeInstruction({ programId: PROGRAM, accounts: [CONFIG], data: new Uint8Array(REFRESH_DISCRIMINATOR) }, ctx());
-    expect(d.name).toBe("Refresh");
+    const d = decodeInstruction({ programId: PROGRAM, accounts: [CONFIG], data: new Uint8Array(PAY_CLAIM_DISCRIMINATOR) }, ctx());
+    expect(d.name).toBe("PayClaim");
     expect(warns(d)).toContain("instruction");
+  });
+  it("accepts the refresh of a set_reserve_config bundle, aimed at this reserve", () => {
+    const d = decodeInstruction(raw(getRefreshInstruction({ ...common, reserve: ANY, pendingDeposits: ANY, pendingRedemptions: ANY, claims: ANY }, o)), ctx());
+    expect(warns(d)).toEqual([]);
   });
   it("flags an unknown Compute Budget instruction", () => {
     const d = decodeInstruction({ programId: COMPUTE_BUDGET_PROGRAM, accounts: [], data: new Uint8Array([9]) }, ctx());
@@ -327,29 +362,41 @@ describe("A3 proposal decoding: claims and the capital queue (ADR 0021, ADR 0030
   const GUARANTEE = a("Vote111111111111111111111111111111111111111");
   const REQUEST = a("SysvarRent111111111111111111111111111111111");
   it("approve_claim is an admin instruction: amount, revision and filing shown, nothing flagged", () => {
-    const ix = getApproveClaimInstruction({ ...common, admin, guarantee: GUARANTEE, claimFiling: FILING, noticeRefHash: new Uint8Array(32).fill(7), amount: 20_000_000_000n, expectedRevision: 3 }, o);
+    const ix = getApproveClaimInstruction({ ...common, admin, guarantee: GUARANTEE, claimFiling: FILING, agencyKey: new Uint8Array(16).fill(1), agencySeq: 5, noticeRefHash: new Uint8Array(32).fill(7), amount: 20_000_000_000n, expectedRevision: 3 }, o);
     const d = decodeInstruction(raw(ix), ctx());
     expect(d).toMatchObject({ program: "mutav", name: "ApproveClaim" });
     expect(warns(d)).toEqual([]);
     expect(detail(d, "claim filing")?.value).toBe(FILING);
     expect(detail(d, "expected revision")?.value).toBe("3");
     expect(detail(d, "notice ref hash")?.value).toBe("07".repeat(32));
+    expect(detail(d, "guarantee")?.value).toBe(`${"01".repeat(16)}#5`);
   });
-  it("the admin's cancel_deposit / cancel_redeem park the request: owner shown, config checked at index 2", () => {
-    const acc = { ...common, signer: admin, owner: OWNER, state: ANY, pendingDeposits: ANY, pendingRedemptions: ANY, vaultAuthority: ANY, reserveMint: MINT, tokenProgram: TOKEN, destination: ANY, ownerShares: ANY, shareMint: ANY, shareTokenProgram: TOKEN };
+  it("the admin's cancel_deposit / cancel_redeem park the request: owner shown, reserve checked at index 3", () => {
+    const acc = { ...common, signer: admin, owner: OWNER, pendingDeposits: ANY, pendingRedemptions: ANY, vaultAuthority: ANY, reserveMint: MINT, tokenProgram: TOKEN, destination: ANY, ownerShares: ANY, shareMint: ANY, shareTokenProgram: TOKEN };
     for (const ix of [getCancelDepositInstruction({ ...acc, depositRequest: REQUEST }, o), getCancelRedeemInstruction({ ...acc, redeemRequest: REQUEST }, o)]) {
       const d = decodeInstruction(raw(ix), ctx());
       expect(warns(d)).toEqual([]);
       expect(detail(d, "owner")?.value).toBe(OWNER);
       expect(detail(d, "request")?.value).toBe(REQUEST);
-      const other = decodeInstruction(raw({ ...ix, accounts: ix.accounts.map((m, i) => (i === 2 ? { ...m, address: OTHER_CONFIG } : m)) } as Instruction), ctx());
-      expect(warns(other)).toContain("config");
+      const other = decodeInstruction(raw({ ...ix, accounts: ix.accounts.map((m, i) => (i === 3 ? { ...m, address: OTHER_CONFIG } : m)) } as Instruction), ctx());
+      expect(warns(other)).toContain("reserve");
     }
   });
   it("advance_queue_head is accepted with its config at index 0", () => {
-    const d = decodeInstruction(raw(getAdvanceQueueHeadInstruction({ ...common, state: ANY, queue: 2, max: 4 }, o)), ctx());
+    const d = decodeInstruction(raw(getAdvanceQueueHeadInstruction({ ...common, queue: 2, max: 4 }, o)), ctx());
     expect(warns(d)).toEqual([]);
     expect(detail(d, "queue")?.value).toBe("2");
+  });
+});
+
+describe("products (ADR 0035)", () => {
+  it("create_product shows the product and its timings; activate_product is flagged", () => {
+    const args = { productId: 1, version: 2, kind: 1, legs: [0, 1, 2, 3].map(() => ({ meaning: 0, categoryMask: 0 })), categoryRules: new Uint8Array(32), adjustEnabled: 0, adjustIntervalSecs: 0n, adjustWindowSecs: 0n, adjustDelaySecs: 0n, adjustProposalLifetimeSecs: 0n, claimsTailSecs: 86_400n, paymentTermSecs: 0n, guarantorNoticeSecs: 0n, termsHash: new Uint8Array(32), endReasonRules: new Uint8Array(8) };
+    const c = decodeInstruction(raw(getCreateProductInstruction({ ...common, admin, payer: admin, product: ANY, previous: ANY, args }, o)), ctx());
+    expect(detail(c, "product")?.value).toBe("1 v2 (created as DRAFT)");
+    expect(warns(c)).toEqual([]);
+    const act = decodeInstruction(raw(getActivateProductInstruction({ ...common, authority: admin, product: ANY, productId: 1, version: 2 }, o)), ctx());
+    expect(warns(act)).toEqual(["product"]);
   });
 });
 

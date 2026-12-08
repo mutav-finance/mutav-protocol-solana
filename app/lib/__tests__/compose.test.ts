@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { address, type Address } from "@solana/kit";
-import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { fromHex } from "../serde";
 import { serverEnv } from "../server/env";
-import { associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
+import { acceptAdminRefusal, associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
 import { assertRelayable, COMPUTE_BUDGET_PROGRAM, invokedPrograms, isFullySigned, RelayRefusedError } from "../server/relay";
 import type { ReserveView } from "../view";
-import { config, state } from "./fixtures";
+import { config, protocol, state } from "./fixtures";
 
 // No RPC in unit tests, except where a test sets `chain.shares`: then the
 // share-account reads (request_redeem's holder check) answer from that map.
@@ -40,12 +40,14 @@ const TREASURY = address("HnDdop5PFqvVKZNujsuakwm2K5GskAUk1GxzbDSdGuMo");
 const PAYMENTS = address("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
 
 async function reserve(): Promise<ReserveView> {
-  const addresses = await findReserveAddresses(MINT);
+  const addresses = await findReserveAddresses(0);
   return {
     cluster: "localnet",
     programId: MUTAV_PROGRAM_ADDRESS,
     explorerRpc: "http://127.0.0.1:8899",
     addresses,
+    protocol: protocol(),
+    products: [],
     config: {
       ...config(),
       reserveMint: MINT,
@@ -76,8 +78,8 @@ describe("compose", () => {
   it("refresh takes no remaining accounts (no settlement deadline, ADR 0019)", async () => {
     const r = await reserve();
     const [ix] = await composeInstructions({ kind: "refresh" }, WALLET, { reserve: r });
-    // config, state, the four token accounts, event authority, program.
-    expect(ix!.accounts!.length).toBe(8);
+    // protocol, reserve config, state, the four token accounts, event authority, program.
+    expect(ix!.accounts!.length).toBe(9);
   });
 
   it("fulfil_deposits appends the request PDAs from the head, writable", async () => {
@@ -90,13 +92,15 @@ describe("compose", () => {
 
   it("set_config is sparse: one param per changed field, a refresh before and after when c changes", async () => {
     const r = await reserve();
-    const ixs = await composeInstructions({ kind: "set_config", coverageRatioBps: 5_000 }, WALLET, { reserve: r });
-    expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.Refresh, MutavInstruction.SetConfig, MutavInstruction.Refresh]);
+    const ixs = await composeInstructions({ kind: "set_reserve_config", coverageRatioBps: 5_000 }, WALLET, { reserve: r });
+    expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.Refresh, MutavInstruction.SetReserveConfig, MutavInstruction.Refresh]);
     const d = getSetConfigInstructionDataDecoder().decode(ixs[1]!.data!);
     expect(d.params).toEqual([{ __kind: "CoverageRatioBps", fields: [5_000] }]);
-    // A change that needs no refresh is set_config alone.
-    const only = await composeInstructions({ kind: "set_config", feeTakeBps: 1_500 }, WALLET, { reserve: r });
-    expect(only.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.SetConfig]);
+    // A change that needs no refresh is set_reserve_config alone.
+    const only = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: 1n } }, WALLET, { reserve: r });
+    expect(only.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.SetReserveConfig]);
+    // Below the protocol floor: refused before the program does.
+    await expect(composeInstructions({ kind: "set_reserve_config", coverageRatioBps: 1_500 }, WALLET, { reserve: { ...r, protocol: protocol({ minCoverageRatioBps: 2_000 }) } })).rejects.toThrow(/protocol floor/);
   });
 
   it("set_roles handles a pending handover: refuses the same key, cancels another one first", async () => {
@@ -108,14 +112,18 @@ describe("compose", () => {
     const pendingFor = (key: Address, expiresAt: bigint): ReserveView => ({
       ...r,
       now: 100n,
-      config: { ...r.config, admin: WALLET, pauser: pa, pendingOperator: key, pendingOperatorExpiresAt: expiresAt, pendingPauser: address("11111111111111111111111111111111"), pendingPauserExpiresAt: 0n },
+      protocol: protocol({ admin: WALLET, pauser: pa }),
+      config: { ...r.config, pendingOperator: key, pendingOperatorExpiresAt: expiresAt },
     });
-    await expect(composeInstructions(req, WALLET, { reserve: pendingFor(op, 200n) })).rejects.toThrow(/awaiting accept_role/);
+    await expect(composeInstructions(req, WALLET, { reserve: pendingFor(op, 200n) })).rejects.toThrow(/awaiting accept_operator/);
     const kinds = async (v: ReserveView) => (await composeInstructions(req, WALLET, { reserve: v })).map((ix) => identifyMutavInstruction(ix.data!));
-    expect(await kinds(pendingFor(other, 200n))).toEqual([MutavInstruction.CancelPending, MutavInstruction.ProposeRole]);
+    // The operator is the reserve's (ADR 0033): propose_operator, cancel_pending_operator.
+    expect(await kinds(pendingFor(other, 200n))).toEqual([MutavInstruction.CancelPendingOperator, MutavInstruction.ProposeOperator]);
     // Expired: simply replaced.
-    expect(await kinds(pendingFor(other, 99n))).toEqual([MutavInstruction.ProposeRole]);
-    expect(await kinds(pendingFor(op, 99n))).toEqual([MutavInstruction.ProposeRole]);
+    expect(await kinds(pendingFor(other, 99n))).toEqual([MutavInstruction.ProposeOperator]);
+    expect(await kinds(pendingFor(op, 99n))).toEqual([MutavInstruction.ProposeOperator]);
+    // The pauser is the protocol's: propose_role.
+    expect(await kinds({ ...pendingFor(op, 99n), protocol: protocol({ admin: WALLET, pauser: other }) })).toEqual([MutavInstruction.ProposeOperator, MutavInstruction.ProposeRole]);
   });
 
   it("clear_fulfil_halt defaults to bounds around the published NAV, fills around the conversion NAV", async () => {
@@ -140,14 +148,14 @@ describe("compose", () => {
 
   it("set_config writes the NAV-move bound, after a refresh", async () => {
     const r = await reserve();
-    const ixs = await composeInstructions({ kind: "set_config", maxNavMoveBps: 500 }, WALLET, { reserve: r });
-    expect(ixs.map((x) => identifyMutavInstruction(x.data!))).toEqual([MutavInstruction.Refresh, MutavInstruction.SetConfig, MutavInstruction.Refresh]);
+    const ixs = await composeInstructions({ kind: "set_reserve_config", maxNavMoveBps: 500 }, WALLET, { reserve: r });
+    expect(ixs.map((x) => identifyMutavInstruction(x.data!))).toEqual([MutavInstruction.Refresh, MutavInstruction.SetReserveConfig, MutavInstruction.Refresh]);
     const ix = ixs[1]!;
     const d = getSetConfigInstructionDataDecoder().decode(ix.data!);
     expect(d.params).toEqual([{ __kind: "MaxNavMoveBps", fields: [500] }]);
-    // set_config takes the state account, for the cached coverage_required (#29).
-    expect(ix.accounts![2]!.address).toBe((await findReserveAddresses(MINT)).state);
-    await expect(composeInstructions({ kind: "set_config", maxNavMoveBps: 10_001 }, WALLET, { reserve: r })).rejects.toThrow(/max_nav_move_bps/);
+    // set_reserve_config takes the state account, for the cached coverage_required (#29).
+    expect(ix.accounts![3]!.address).toBe((await findReserveAddresses(0)).state);
+    await expect(composeInstructions({ kind: "set_reserve_config", maxNavMoveBps: 10_001 }, WALLET, { reserve: r })).rejects.toThrow(/max_nav_move_bps/);
   });
 
   it("composes the general admin instructions, each signed by the right key", async () => {
@@ -156,7 +164,8 @@ describe("compose", () => {
     const pa = "BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4";
     for (const req of [
       { kind: "set_roles", operator: op, pauser: pa },
-      { kind: "set_payments_account", paymentsAccount: pa },
+      { kind: "propose_destination", destination: 1, account: pa },
+      { kind: "propose_admin", key: pa },
       { kind: "revoke_operator" },
     ] as const) {
       const [ix] = await composeInstructions(req, WALLET, { reserve: r });
@@ -164,67 +173,67 @@ describe("compose", () => {
       expect([req.kind, d.accounts.filter((a) => a.signer).map((a) => a.address)]).toEqual([req.kind, [WALLET]]);
     }
     await expect(composeInstructions({ kind: "set_roles", operator: op, pauser: op }, WALLET, { reserve: r })).rejects.toThrow(/distinct/);
-    await expect(composeInstructions({ kind: "set_payments_account", paymentsAccount: r.config.treasuryAccount }, WALLET, { reserve: r })).rejects.toThrow(/treasury/);
+    await expect(composeInstructions({ kind: "propose_destination", destination: 1, account: r.config.treasuryAccount }, WALLET, { reserve: r })).rejects.toThrow(/treasury/);
   });
 
-  it("set_config writes each flow's own fields and refuses merged caps out of bound", async () => {
+  it("set_reserve_config writes each flow's own fields and refuses merged caps out of bound; the fee take is protocol-wide", async () => {
     const r = await reserve();
-    const [ix] = await composeInstructions({ kind: "set_config", feeTakeBps: 1_500, caps: { maxClaimPerPeriod: 30_000_000_000n } }, WALLET, { reserve: r });
+    const [ix] = await composeInstructions({ kind: "set_reserve_config", caps: { maxClaimPerPeriod: 30_000_000_000n } }, WALLET, { reserve: r });
     const d = getSetConfigInstructionDataDecoder().decode(ix!.data!);
-    expect(d.params).toEqual([
-      { __kind: "FeeTakeBps", fields: [1_500] },
-      { __kind: "MaxClaimPerPeriod", fields: [30_000_000_000n] },
-    ]);
-    await expect(composeInstructions({ kind: "set_config", feeTakeBps: 3_001 }, WALLET, { reserve: r })).rejects.toThrow(/fee_take_bps/);
-    await expect(composeInstructions({ kind: "set_config", caps: { minRequest: r.config.caps.maxRequest + 1n } }, WALLET, { reserve: r })).rejects.toThrow(/min_request/);
+    expect(d.params).toEqual([{ __kind: "MaxClaimPerPeriod", fields: [30_000_000_000n] }]);
+    const [p] = await composeInstructions({ kind: "set_protocol_config", feeTakeBps: 1_500, minCoverageRatioBps: 1_000 }, WALLET, { reserve: r });
+    expect(identifyMutavInstruction(p!.data!)).toBe(MutavInstruction.SetProtocolConfig);
+    // Sparse: the floor already holds 1_000, so only the take is written.
+    expect(getSetProtocolConfigInstructionDataDecoder().decode(p!.data!).params).toEqual([{ __kind: "FeeTakeBps", fields: [1_500] }]);
+    await expect(composeInstructions({ kind: "set_protocol_config", feeTakeBps: 3_001 }, WALLET, { reserve: r })).rejects.toThrow(/fee_take_bps/);
+    await expect(composeInstructions({ kind: "set_protocol_config", feeTakeBps: 2_000 }, WALLET, { reserve: r })).rejects.toThrow(/nothing to change/);
+    await expect(composeInstructions({ kind: "set_reserve_config", caps: { minRequest: r.config.caps.maxRequest + 1n } }, WALLET, { reserve: r })).rejects.toThrow(/min_request/);
   });
 
   it("set_config refuses a locked cap from the request: no param 113 (A-R3-10)", async () => {
     const r = await reserve();
     for (const caps of [{ maxCoverAdjustBps: 450 }, { stressBuffer: 1n }, { maxQueueWaitSecs: 1n }, { maxReinstateAge: 1n }]) {
-      await expect(composeInstructions({ kind: "set_config", feeTakeBps: 1_500, caps } as never, WALLET, { reserve: r })).rejects.toThrow(/not editable from the app/);
+      await expect(composeInstructions({ kind: "set_reserve_config", caps } as never, WALLET, { reserve: r })).rejects.toThrow(/not editable from the app/);
     }
-    const [ix] = await composeInstructions({ kind: "set_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
+    const [ix] = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
     expect(getSetConfigInstructionDataDecoder().decode(ix!.data!).params.map((p) => p.__kind)).toEqual(["MaxTvl"]);
   });
 
   it("cancel_cover_adjustment: the operator, the pauser or a guardian signs it directly (NEW-R3-6)", async () => {
-    const { findGuaranteePda, getCancelCoverAdjustmentInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
     const r = await reserve();
     const pauser = TREASURY;
-    const none = address("11111111111111111111111111111111");
-    r.config = { ...r.config, operator: PAYMENTS, pauser, guardians: [none, none, none] } as never;
-    const id = "07".repeat(32);
-    const [ix] = await composeInstructions({ kind: "cancel_cover_adjustment", id }, pauser, { reserve: r });
-    expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.CancelCoverAdjustment);
-    expect(Uint8Array.from(getCancelCoverAdjustmentInstructionDataDecoder().decode(ix!.data!).id)).toEqual(new Uint8Array(32).fill(7));
-    const [g] = await findGuaranteePda({ config: address(r.addresses.config), id: new Uint8Array(32).fill(7) });
-    const acc = describeInstructions([ix!])[0]!.accounts;
-    expect(acc.filter((a) => a.signer).map((a) => a.address)).toEqual([pauser]);
-    expect(acc.find((a) => a.address === g)?.writable).toBe(true);
-    await expect(composeInstructions({ kind: "cancel_cover_adjustment", id }, WALLET, { reserve: r })).rejects.toThrow(/operator, the pauser or a guardian/);
-    await expect(composeInstructions({ kind: "cancel_cover_adjustment", id: "07" }, pauser, { reserve: r })).rejects.toThrow(/32 bytes/);
+    r.config = { ...r.config, operator: PAYMENTS } as never;
+    r.protocol = protocol({ pauser });
+    const key = { agencyKey: "07".repeat(16), agencySeq: 3 };
+    // Only the signer check runs before the PendingAdjustment read (no RPC here).
+    await expect(composeInstructions({ kind: "cancel_cover_adjustment", ...key }, WALLET, { reserve: r })).rejects.toThrow(/operator, the pauser or a guardian/);
+    await expect(composeInstructions({ kind: "cancel_cover_adjustment", agencyKey: "07", agencySeq: 3 }, pauser, { reserve: r })).rejects.toThrow(/16 bytes/);
+    await expect(composeInstructions({ kind: "cancel_cover_adjustment", ...key }, pauser, { reserve: r })).rejects.toThrow(/no rpc in unit tests/);
   });
 
   it("set_config shows approvers exactly which fields differ from on-chain", async () => {
     const r = await reserve();
-    const ixs = await composeInstructions({ kind: "set_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
-    const [d] = describeInstructions(ixs, r.config);
+    const ixs = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
+    const [d] = describeInstructions(ixs, r);
     expect(d!.changes).toEqual([{ field: "caps.max_tvl", from: String(r.config.caps.maxTvl), to: String(r.config.caps.maxTvl + 1n) }]);
     // Nothing to change: refused, so no empty proposal is made.
-    await expect(composeInstructions({ kind: "set_config" }, WALLET, { reserve: r })).rejects.toThrow(/nothing to change/);
+    await expect(composeInstructions({ kind: "set_reserve_config" }, WALLET, { reserve: r })).rejects.toThrow(/nothing to change/);
     // Other instructions carry no diff.
-    expect(describeInstructions(await composeInstructions({ kind: "unpause" }, WALLET, { reserve: r }), r.config)[0]!.changes).toBeUndefined();
+    expect(describeInstructions(await composeInstructions({ kind: "unpause" }, WALLET, { reserve: r }), r)[0]!.changes).toBeUndefined();
+    // A protocol write diffs against ProtocolConfig.
+    const [p] = describeInstructions(await composeInstructions({ kind: "set_protocol_config", feeTakeBps: 1_500 }, WALLET, { reserve: r }), r);
+    expect(p!.changes).toEqual([{ field: "fee_take_bps", from: "2000", to: "1500" }]);
   });
 
   it("refuses a second set_config while one is live in the multisig", () => {
     const p = (index: bigint, status: string, instructions: string[]) => ({ index, status, instructions });
-    expect(() => refuseOverlappingSetConfig([p(4n, "Executed", ["SetConfig"]), p(3n, "Active", ["SetConfig"])])).toThrow(/execute, reject or cancel proposal #3 first/);
-    expect(() => refuseOverlappingSetConfig([p(5n, "Approved", ["Unpause", "SetConfig"])])).toThrow(/#5/);
-    expect(() => refuseOverlappingSetConfig([p(3n, "Executed", ["SetConfig"]), p(2n, "Cancelled", ["SetConfig"]), p(1n, "Active", ["FulfilDeposits"])])).not.toThrow();
+    expect(() => refuseOverlappingSetConfig([p(4n, "Executed", ["SetReserveConfig"]), p(3n, "Active", ["SetReserveConfig"])])).toThrow(/execute, reject or cancel proposal #3 first/);
+    expect(() => refuseOverlappingSetConfig([p(5n, "Approved", ["Unpause", "SetReserveConfig"])])).toThrow(/#5/);
+    expect(() => refuseOverlappingSetConfig([p(6n, "Active", ["SetProtocolConfig"])])).toThrow(/#6/);
+    expect(() => refuseOverlappingSetConfig([p(3n, "Executed", ["SetReserveConfig"]), p(2n, "Cancelled", ["SetReserveConfig"]), p(1n, "Active", ["FulfilDeposits"])])).not.toThrow();
     // A3: a stale Active one can no longer pass; a stale Approved one still executes.
-    expect(() => refuseOverlappingSetConfig([{ ...p(2n, "Active", ["SetConfig"]), stale: true }])).not.toThrow();
-    expect(() => refuseOverlappingSetConfig([{ ...p(2n, "Approved", ["SetConfig"]), stale: true }])).toThrow(/#2/);
+    expect(() => refuseOverlappingSetConfig([{ ...p(2n, "Active", ["SetReserveConfig"]), stale: true }])).not.toThrow();
+    expect(() => refuseOverlappingSetConfig([{ ...p(2n, "Approved", ["SetReserveConfig"]), stale: true }])).toThrow(/#2/);
   });
 
   it("sweep_income moves the statement from the income inbox, signed by the operator only", async () => {
@@ -235,7 +244,7 @@ describe("compose", () => {
     // The operator signs (and pays rent for the receipt); nobody else does.
     expect(new Set(d.accounts.filter((a) => a.signer).map((a) => a.address))).toEqual(new Set([WALLET]));
     const addrs = d.accounts.map((a) => a.address);
-    const [receipt] = await findIncomeReceiptPda({ config: r.addresses.config as never, incomeRefHash: fromHex(incomeRefHash) });
+    const [receipt] = await findIncomeReceiptPda({ reserveConfig: r.addresses.config as never, incomeRefHash: fromHex(incomeRefHash) });
     expect(addrs).toContain(receipt);
     expect(addrs).toContain(r.incomeInbox.address);
     expect(addrs).toContain(r.addresses.reserve);
@@ -340,9 +349,12 @@ describe("compose", () => {
     // Kinds well under the default go unchanged.
     const claim = await composeInstructions({ kind: "claim_shares", seq: 3n }, WALLET, { reserve: r });
     expect(withComputeUnitLimit({ kind: "claim_shares", seq: 3n }, claim)).toBe(claim);
-    for (const k of ["fulfil_deposits", "fulfil_redeems", "refresh", "set_config", "pay_claim"] as const) {
+    for (const k of ["fulfil_deposits", "fulfil_redeems", "refresh", "set_reserve_config", "pay_claim"] as const) {
       expect(COMPUTE_UNIT_LIMITS[k]).toBeGreaterThan(0);
     }
+    // The measured limits (scripts/devnet/lib/compute.ts): pay_claim 96,657 CU worst → 165k; the refresh bundle 228,609 → 345k.
+    expect(COMPUTE_UNIT_LIMITS.pay_claim).toBe(165_000);
+    expect(COMPUTE_UNIT_LIMITS.set_reserve_config).toBe(345_000);
     for (const units of [...Object.values(COMPUTE_UNIT_LIMITS), SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT]) {
       expect(units).toBeLessThanOrEqual(MAX_COMPUTE_UNIT_LIMIT);
     }
@@ -367,11 +379,10 @@ describe("compose", () => {
 
   it("accept_role is signed by the proposed key itself, before it expires", async () => {
     const r = await reserve();
-    const { getAcceptRoleInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
     r.now = 100n;
-    r.config = { ...r.config, pendingOperator: WALLET, pendingOperatorExpiresAt: 200n, pendingPauser: address("11111111111111111111111111111111"), pendingPauserExpiresAt: 0n } as never;
+    r.config = { ...r.config, pendingOperator: WALLET, pendingOperatorExpiresAt: 200n } as never;
     const [ix] = await composeInstructions({ kind: "accept_role", role: 1 }, WALLET, { reserve: r });
-    expect(getAcceptRoleInstructionDataDecoder().decode(ix!.data!).role).toBe(1);
+    expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.AcceptOperator);
     const d = describeInstructions([ix!])[0]!;
     expect(d.accounts.filter((a) => a.signer).map((a) => a.address)).toEqual([WALLET]);
     // The operator acceptance carries both money accounts for the ownership check.
@@ -382,10 +393,95 @@ describe("compose", () => {
     await expect(composeInstructions({ kind: "accept_role", role: 1 }, WALLET, { reserve: r })).rejects.toThrow(/expired/);
   });
 
-  it("cancel_pending is an admin instruction", async () => {
+  it("cancel_pending is an admin instruction (the operator's is the reserve's own)", async () => {
     const r = await reserve();
     const [ix] = await composeInstructions({ kind: "cancel_pending", role: 3 }, WALLET, { reserve: r });
     expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.CancelPending);
+    const [op] = await composeInstructions({ kind: "cancel_pending", role: 1 }, WALLET, { reserve: r });
+    expect(identifyMutavInstruction(op!.data!)).toBe(MutavInstruction.CancelPendingOperator);
+  });
+
+  it("the admin handover: propose_admin, then accept_admin by the new key from 24 h later, until it expires", async () => {
+    const r = await reserve();
+    r.protocol = protocol({ admin: WALLET });
+    const [p] = await composeInstructions({ kind: "propose_admin", key: PAYMENTS }, WALLET, { reserve: r });
+    expect(identifyMutavInstruction(p!.data!)).toBe(MutavInstruction.ProposeAdmin);
+    await expect(composeInstructions({ kind: "propose_admin", key: WALLET }, WALLET, { reserve: r })).rejects.toThrow(/already the admin/);
+    r.protocol = protocol({ admin: WALLET, pendingAdmin: PAYMENTS, pendingAdminReadyAt: 100n, pendingAdminExpiresAt: 200n });
+    // A live pending admin for another key is cancelled first, in the same proposal.
+    r.now = 50n;
+    expect((await composeInstructions({ kind: "propose_admin", key: TREASURY }, WALLET, { reserve: r })).map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.CancelPending, MutavInstruction.ProposeAdmin]);
+    await expect(composeInstructions({ kind: "accept_admin" }, PAYMENTS, { reserve: r })).rejects.toThrow(/opens at 100/);
+    r.now = 100n;
+    const [a] = await composeInstructions({ kind: "accept_admin" }, PAYMENTS, { reserve: r });
+    expect(identifyMutavInstruction(a!.data!)).toBe(MutavInstruction.AcceptAdmin);
+    expect(describeInstructions([a!])[0]!.accounts.filter((x) => x.signer).map((x) => x.address)).toEqual([PAYMENTS]);
+    await expect(composeInstructions({ kind: "accept_admin" }, TREASURY, { reserve: r })).rejects.toThrow(/not the proposed admin/);
+    expect(acceptAdminRefusal(r.protocol, PAYMENTS, 201n)).toMatch(/expired/);
+  });
+
+  it("destinations: propose (admin), activate (anyone, between ready and expiry), veto", async () => {
+    const r = await reserve();
+    const NEW = address("7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs");
+    await expect(composeInstructions({ kind: "activate_destination", destination: 1 }, WALLET, { reserve: r })).rejects.toThrow(/no payments change is pending/);
+    r.config = { ...r.config, pendingPaymentsAccount: NEW, pendingPaymentsAt: 100n, pendingPaymentsExpiresAt: 100n + 72n * 3_600n } as never;
+    r.now = 99n;
+    await expect(composeInstructions({ kind: "activate_destination", destination: 1 }, WALLET, { reserve: r })).rejects.toThrow(/ready at 100/);
+    r.now = 100n;
+    const [act] = await composeInstructions({ kind: "activate_destination", destination: 1 }, WALLET, { reserve: r });
+    expect(identifyMutavInstruction(act!.data!)).toBe(MutavInstruction.ActivatePendingDestination);
+    // Permissionless: no signer.
+    expect(describeInstructions([act!])[0]!.accounts.some((a) => a.signer)).toBe(false);
+    expect(describeInstructions([act!])[0]!.accounts.map((a) => a.address)).toEqual(expect.arrayContaining([NEW, TREASURY]));
+    r.now = 100n + 72n * 3_600n + 1n;
+    await expect(composeInstructions({ kind: "activate_destination", destination: 1 }, WALLET, { reserve: r })).rejects.toThrow(/expired/);
+    const [veto] = await composeInstructions({ kind: "cancel_destination", destination: 1 }, TREASURY, { reserve: r });
+    expect(identifyMutavInstruction(veto!.data!)).toBe(MutavInstruction.CancelPendingDestination);
+    // A live pending one for another account is cancelled first by a new proposal.
+    r.now = 100n;
+    expect((await composeInstructions({ kind: "propose_destination", destination: 1, account: WALLET }, WALLET, { reserve: r })).map((ix) => identifyMutavInstruction(ix.data!))).toEqual([
+      MutavInstruction.CancelPendingDestination,
+      MutavInstruction.ProposeDestination,
+    ]);
+    await expect(composeInstructions({ kind: "propose_destination", destination: 1, account: NEW }, WALLET, { reserve: r })).rejects.toThrow(/already proposed/);
+  });
+
+  it("pay_claim and settle_payout name the guarantee by agency key and seq (no chain read)", async () => {
+    const { filingPda, guaranteePda, bookPda, getPayClaimInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const agencyKey = "0a".repeat(16);
+    const notice = "05".repeat(32);
+    const [pay] = await composeInstructions({ kind: "pay_claim", agencyKey, agencySeq: 4, amount: 7n, noticeRefHash: notice }, WALLET, { reserve: r });
+    const d = getPayClaimInstructionDataDecoder().decode(pay!.data!);
+    expect(d).toMatchObject({ agencySeq: 4, expectedAmount: 7n });
+    const config = address(r.addresses.config);
+    const key = fromHex(agencyKey);
+    const addrs = describeInstructions([pay!])[0]!.accounts.map((a) => a.address);
+    expect(addrs).toEqual(
+      expect.arrayContaining([await bookPda(config, key), await guaranteePda(config, key, 4), await filingPda({ reserveConfig: config, agencyKey: key, agencySeq: 4, noticeRefHash: fromHex(notice) }), PAYMENTS]),
+    );
+    expect(withComputeUnitLimit({ kind: "pay_claim", agencyKey, agencySeq: 4, amount: 7n, noticeRefHash: notice }, [pay!])[0]!.data).toEqual(setComputeUnitLimitInstruction(165_000).data);
+    const [settle] = await composeInstructions({ kind: "settle_payout", agencyKey, agencySeq: 4, noticeRefHash: notice, pixE2eHash: "06".repeat(32) }, WALLET, { reserve: r });
+    expect(identifyMutavInstruction(settle!.data!)).toBe(MutavInstruction.SettlePayout);
+    await expect(composeInstructions({ kind: "pay_claim", agencyKey, agencySeq: -1, amount: 7n, noticeRefHash: notice }, WALLET, { reserve: r })).rejects.toThrow(/u32/);
+  });
+
+  it("register_guarantee opens the agency book first when it is missing, at seq 0, with the newest active product", async () => {
+    const { agencyKey, getRegisterGuaranteeInstructionDataDecoder, productPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const req = { kind: "register_guarantee", id: "01".repeat(32), agencyId: "02".repeat(32), refsHash: "03".repeat(32), defaultCover: 10n, exitCover: 5n } as const;
+    await expect(composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}) })).rejects.toThrow(/no rpc|no active product/);
+    r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1 } as never }];
+    try {
+      chain.shares = new Map();
+      const ixs = await composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}) });
+      expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.OpenAgencyBook, MutavInstruction.RegisterGuarantee]);
+      const d = getRegisterGuaranteeInstructionDataDecoder().decode(ixs[1]!.data!);
+      expect(d).toMatchObject({ agencySeq: 0, productId: 1, productVersion: 1, covers: [10n, 5n, 0n, 0n] });
+      expect(Uint8Array.from(d.agencyKey)).toEqual(await agencyKey(fromHex("02".repeat(32))));
+    } finally {
+      chain.shares = undefined;
+    }
   });
 
   it("A9: set_allowlist_root composes the server's ALLOWLIST and refuses a different list", async () => {
@@ -416,43 +512,50 @@ describe("compose", () => {
 });
 
 describe("compose: approve_claim (ADR 0021)", () => {
-  const G = address("Vote111111111111111111111111111111111111111");
+  const KEY = "0b".repeat(16);
+  const SEQ = 2;
   const NOTICE = new Uint8Array(32).fill(9);
+  async function ids() {
+    const { filingPda, guaranteePda } = await import("@mutav-finance/mutav-protocol-solana");
+    const config = (await findReserveAddresses(0)).config;
+    const g = await guaranteePda(config, fromHex(KEY), SEQ);
+    return { g, filing: await filingPda({ reserveConfig: config, agencyKey: fromHex(KEY), agencySeq: SEQ, noticeRefHash: NOTICE }) };
+  }
   async function filingRow(over: Record<string, unknown> = {}) {
-    const { findClaimFilingPda } = await import("@mutav-finance/mutav-protocol-solana");
-    const [at] = await findClaimFilingPda({ guarantee: G, noticeRefHash: NOTICE });
-    return { address: at as string, data: { guarantee: G, noticeRefHash: NOTICE, leg: 1, status: 0, provision: 15_000n * 1_000_000n, approvedAmount: 0n, revision: 2, ...over } as never };
+    const { g, filing } = await ids();
+    return { address: filing as string, data: { guarantee: g, noticeRefHash: NOTICE, leg: 1, status: 0, provision: 15_000n * 1_000_000n, approvedAmount: 0n, revision: 2, ...over } as never };
   }
 
   it("binds the amount to the filing's provision and the revision to its revision; the admin signs", async () => {
     const { getApproveClaimInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
     const r = await reserve();
     const f = await filingRow();
-    const [ix] = await composeInstructions({ kind: "approve_claim", guarantee: G, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } });
+    const { g } = await ids();
+    const [ix] = await composeInstructions({ kind: "approve_claim", agencyKey: KEY, agencySeq: SEQ, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } });
     expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.ApproveClaim);
     const d = getApproveClaimInstructionDataDecoder().decode(ix!.data!);
     expect(d.amount).toBe(15_000n * 1_000_000n);
     expect(d.expectedRevision).toBe(2);
     expect(Uint8Array.from(d.noticeRefHash)).toEqual(NOTICE);
     const acc = describeInstructions([ix!])[0]!.accounts;
-    expect(acc.map((a) => a.address).slice(0, 4)).toEqual([PAYMENTS, r.addresses.config, G, f.address]);
+    expect(acc.map((a) => a.address).slice(0, 6)).toEqual([PAYMENTS, r.addresses.protocol, r.addresses.config, r.addresses.state, g, f.address]);
     expect(acc.filter((a) => a.signer).map((a) => a.address)).toEqual([PAYMENTS]);
-    expect(acc[3]!.writable).toBe(true);
+    expect(acc[5]!.writable).toBe(true);
   });
 
   it("refuses a claim within the per-call cap, already approved, paid, or under another guarantee", async () => {
     const r = await reserve();
-    const run = async (over: Record<string, unknown>, guarantee: string = G) => {
+    const run = async (over: Record<string, unknown>, agencySeq = SEQ) => {
       const f = await filingRow(over);
-      return composeInstructions({ kind: "approve_claim", guarantee, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } });
+      return composeInstructions({ kind: "approve_claim", agencyKey: KEY, agencySeq, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } });
     };
     await expect(run({ provision: 10_000n * 1_000_000n })).rejects.toThrow(/within the operator's limit/);
     await expect(run({ approvedAmount: 15_000n * 1_000_000n })).rejects.toThrow(/already approved/);
     await expect(run({ status: 1 })).rejects.toThrow(/only a filed, unpaid claim/);
-    await expect(run({}, WALLET)).rejects.toThrow(/belongs to guarantee/);
+    await expect(run({}, SEQ + 1)).rejects.toThrow(/belongs to guarantee/);
     // A row whose notice does not derive to its address.
     const f = await filingRow({ noticeRefHash: new Uint8Array(32).fill(1) });
-    await expect(composeInstructions({ kind: "approve_claim", guarantee: G, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } })).rejects.toThrow(/not the claim filing PDA/);
+    await expect(composeInstructions({ kind: "approve_claim", agencyKey: KEY, agencySeq: SEQ, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } })).rejects.toThrow(/not the claim filing PDA/);
   });
 });
 
@@ -474,15 +577,15 @@ describe("compose: the admin parks a request (ADR 0030) and anyone advances the 
     const da = describeInstructions([d!])[0]!.accounts;
     expect(da.filter((a) => a.signer).map((a) => a.address)).toEqual([VAULT]);
     expect(da[1]!.address).toBe(OWNER);
-    expect(da[4]!.address).toBe(dep);
-    expect(da[5]!.address).toBe(await associatedTokenAddress(OWNER, MINT));
+    expect(da[5]!.address).toBe(dep);
+    expect(da[6]!.address).toBe(await associatedTokenAddress(OWNER, MINT));
 
     const [x] = await composeInstructions({ kind: "park_redeem", seq: 1n }, VAULT, { reserve: r, ledger });
     expect(identifyMutavInstruction(x!.data!)).toBe(MutavInstruction.CancelRedeem);
     const xa = describeInstructions([x!])[0]!.accounts;
     expect(xa.filter((a) => a.signer).map((a) => a.address)).toEqual([VAULT]);
     expect(xa[1]!.address).toBe(OWNER);
-    expect(xa[5]!.address).toBe(await associatedTokenAddress(OWNER, address(r.addresses.shareMint)));
+    expect(xa[6]!.address).toBe(await associatedTokenAddress(OWNER, address(r.addresses.shareMint)));
 
     const parked = { ...ledger, deposits: [{ ...ledger.deposits[0]!, data: { owner: OWNER, status: 2, seq: 3n } as never }] };
     await expect(composeInstructions({ kind: "park_deposit", seq: 3n }, VAULT, { reserve: r, ledger: parked })).rejects.toThrow(/not pending/);

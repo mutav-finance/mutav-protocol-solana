@@ -84,7 +84,10 @@ const binary = () => [...readFileSync(join(REPO, "programs/mutav/src/lib.rs"), "
 
 describe("planned reserve-allocation instructions", () => {
   it("are the spec's admin instructions that lib.rs does not have", () => {
-    const missing = specRole("Admin").filter((ix) => !binary().includes(ix));
+    // The layout pass renamed or removed these (ADR 0033, ADR 0034); docs/spec.md catches up in layout pass 4.6.
+    // TODO(spec: layout pass 4.6) drop this list once the spec's Admin row names the new instructions.
+    const renamed = ["initialize", "set_config", "set_payments_account", "set_treasury_account"];
+    const missing = specRole("Admin").filter((ix) => !binary().includes(ix) && !renamed.includes(ix));
     expect(missing.sort()).toEqual(PLANNED_RESERVE_INSTRUCTIONS.map((p) => p.ix).sort());
   });
 

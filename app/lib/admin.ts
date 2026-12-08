@@ -17,11 +17,13 @@ export const ADMIN_SECTIONS = [
 export const ALLOCATION_ALIAS = "reserve-assets";
 
 /**
- * Where each `set_config` field is edited on /admin: every parameter lives
- * with what it governs, in exactly one card.
+ * Where each `set_protocol_config` / `set_reserve_config` field is edited on
+ * /admin: every parameter lives with what it governs, in exactly one card.
  */
 export const CONFIG_FIELD_HOME = {
   coverageRatioBps: "general-coverage",
+  minCoverageRatioBps: "general-coverage",
+  maxCoverAdjustBpsCeiling: "general-coverage",
   maxTvl: "general-coverage",
   maxCoverPerGuarantee: "general-coverage",
   minRequest: "money-deposits",
@@ -33,8 +35,8 @@ export const CONFIG_FIELD_HOME = {
 } as const;
 
 /**
- * set_config fields the pilot app deliberately does not edit, and why. With
- * CONFIG_FIELD_HOME this covers every field set_config writes; a test derives
+ * Config fields the pilot app deliberately does not edit, and why. With
+ * CONFIG_FIELD_HOME this covers every field the two config writes take; a test derives
  * that list from the program, so a field cannot drop out of /admin unnoticed.
  */
 export const CONFIG_FIELD_NOT_EDITED: Record<string, string> = {
@@ -45,6 +47,12 @@ export const CONFIG_FIELD_NOT_EDITED: Record<string, string> = {
   maxReinstateAge: "edited with reinstate_guarantee, a later upgrade (ADR 0020)",
   maxCoverAdjustBps: "the cover adjustment cap stays off (0) in the pilot until counsel confirms the guarantee contract's readjustment clause (ADR 0032)",
   maxCoverAdjustUntil: "the cap's date, posted with the cap (ADR 0032); 0 keeps adjustments off",
+  productMask: "the pilot reserve accepts product 1 only; a new product id comes with the deploy scripts",
+  riskBandMin: "risk bands are event-only in the pilot (0–255 accepted)",
+  riskBandMax: "risk bands are event-only in the pilot (0–255 accepted)",
+  closeDelaySecs: "record reclaim stays off (0) until the reclaim replay test lands (ADR 0036 §6)",
+  settleGraceSecs: "the late-settlement grace is set at init_reserve; not tuned from the app",
+  disabledOps: "operation switches are an incident tool for the deploy scripts, not the pilot console",
 };
 
 // ── General controls ────────────────────────────────────────────────────────

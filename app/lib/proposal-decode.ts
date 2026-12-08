@@ -7,9 +7,16 @@
  */
 import { getAddressDecoder } from "@solana/kit";
 import {
+  getActivatePendingDestinationInstructionDataDecoder,
+  getActivateProductInstructionDataDecoder,
   getAdvanceQueueHeadInstructionDataDecoder,
   getApproveClaimInstructionDataDecoder,
+  getCancelPendingDestinationInstructionDataDecoder,
   getCancelPendingInstructionDataDecoder,
+  getCreateProductInstructionDataDecoder,
+  getProposeDestinationInstructionDataDecoder,
+  getProposeOperatorInstructionDataDecoder,
+  getRetireProductInstructionDataDecoder,
   getClearFulfilHaltInstructionDataDecoder,
   getFulfilDepositsInstructionDataDecoder,
   getFulfilRedeemsInstructionDataDecoder,
@@ -20,9 +27,8 @@ import {
   identifyMutavInstruction,
   MutavInstruction,
   type NavBounds,
-  type VaultConfig,
 } from "@mutav-finance/mutav-protocol-solana";
-import { configChangeNote, configChangeRisk, setConfigValues, setConfigWrites } from "./config-diff";
+import { configChangeNote, configChangeRisk, setConfigValues, setConfigWrites, type ConfigSnapshot } from "./config-diff";
 import { fmtBrs, fmtDuration, fmtNav } from "./format";
 import { bytesToHex } from "./serde";
 
@@ -74,15 +80,17 @@ export function tokenAccountFacts(info: { owner: string; data: Uint8Array } | nu
 
 export type DecodeContext = {
   programId: string;
-  /** The reserve's VaultConfig PDA: an instruction aimed at another config is flagged. */
+  /** The reserve's ReserveConfig PDA: an instruction aimed at another reserve is flagged. */
   configAddress?: string | null;
-  /** On-chain config now (set_config diffs, token account checks). */
-  config?: VaultConfig;
+  /** The ProtocolConfig PDA: a protocol-level instruction aimed at another is flagged. */
+  protocolAddress?: string | null;
+  /** On-chain configs now (config-write diffs, token account checks). */
+  config?: ConfigSnapshot;
   /** NAV per share now (NAV_SCALE): fills check `conversion`, clear_fulfil_halt `published`. */
   nav?: { conversion: bigint; published: bigint };
   /** Hex root of the server's ALLOWLIST (null: ALLOWLIST is empty). Undefined: not computed. */
   allowlistRoot?: string | null;
-  /** Token accounts named by set_payments_account / set_treasury_account, by address. */
+  /** Token accounts named by a payments / treasury `propose_destination`, by address. */
   tokenAccounts?: Record<string, TokenAccountFacts>;
   /** PAYMENTS_OWNER, when set. */
   paymentsOwner?: string | null;
@@ -109,44 +117,59 @@ const roleName = (r: number) => ROLE_NAMES[r] ?? `unknown role ${r}`;
 const COMPUTE_BUDGET_NAMES = ["RequestUnits", "RequestHeapFrame", "SetComputeUnitLimit", "SetComputeUnitPrice", "SetLoadedAccountsDataSizeLimit"];
 
 /**
- * The MUTAV instructions the admin vault signs, with the index of their
- * `config` account (1; 2 for the admin's park, cancel_deposit /
- * cancel_redeem, ADR 0030; 0 for advance_queue_head). Any other MUTAV
- * instruction in a proposal is flagged.
+ * The MUTAV instructions the admin vault signs, with where their reserve
+ * (`ReserveConfig`) or, for protocol-level ones, their `ProtocolConfig`
+ * account sits (ADR 0033 account order). Any other MUTAV instruction in a
+ * proposal is flagged.
  */
-const CONFIG_AT = new Map<MutavInstruction, number>([
-  [MutavInstruction.AcceptAdmin, 1],
-  [MutavInstruction.ProposeRole, 1],
-  [MutavInstruction.CancelPending, 1],
-  [MutavInstruction.ProposeAdmin, 1],
-  [MutavInstruction.SetPaymentsAccount, 1],
-  [MutavInstruction.SetTreasuryAccount, 1],
-  [MutavInstruction.SetAllowlistRoot, 1],
-  [MutavInstruction.SetConfig, 1],
-  [MutavInstruction.SetGuardians, 1],
-  [MutavInstruction.FulfilDeposits, 1],
-  [MutavInstruction.FulfilRedeems, 1],
-  [MutavInstruction.ClearFulfilHalt, 1],
-  [MutavInstruction.Pause, 1],
-  [MutavInstruction.Unpause, 1],
-  [MutavInstruction.RevokeOperator, 1],
-  [MutavInstruction.RevokePauser, 1],
-  [MutavInstruction.ApproveClaim, 1],
-  [MutavInstruction.CancelDeposit, 2],
-  [MutavInstruction.CancelRedeem, 2],
-  [MutavInstruction.AdvanceQueueHead, 0],
+type Target = { reserve: number } | { protocol: number };
+const CONFIG_AT = new Map<MutavInstruction, Target>([
+  [MutavInstruction.AcceptAdmin, { protocol: 1 }],
+  [MutavInstruction.ProposeRole, { protocol: 1 }],
+  [MutavInstruction.CancelPending, { protocol: 1 }],
+  [MutavInstruction.ProposeAdmin, { protocol: 1 }],
+  [MutavInstruction.SetGuardians, { protocol: 1 }],
+  [MutavInstruction.SetProtocolConfig, { protocol: 1 }],
+  [MutavInstruction.Pause, { protocol: 1 }],
+  [MutavInstruction.Unpause, { protocol: 1 }],
+  [MutavInstruction.RevokePauser, { protocol: 1 }],
+  [MutavInstruction.ActivateProduct, { protocol: 1 }],
+  [MutavInstruction.RetireProduct, { protocol: 1 }],
+  [MutavInstruction.CreateProduct, { protocol: 2 }],
+  [MutavInstruction.ProposeOperator, { reserve: 2 }],
+  [MutavInstruction.CancelPendingOperator, { reserve: 2 }],
+  [MutavInstruction.ProposeDestination, { reserve: 2 }],
+  [MutavInstruction.CancelPendingDestination, { reserve: 2 }],
+  [MutavInstruction.ActivatePendingDestination, { reserve: 1 }],
+  [MutavInstruction.SetAllowlistRoot, { reserve: 2 }],
+  [MutavInstruction.SetReserveConfig, { reserve: 2 }],
+  [MutavInstruction.PromoteReserve, { reserve: 2 }],
+  [MutavInstruction.FulfilDeposits, { reserve: 2 }],
+  [MutavInstruction.FulfilRedeems, { reserve: 2 }],
+  [MutavInstruction.ClearFulfilHalt, { reserve: 2 }],
+  [MutavInstruction.RevokeOperator, { reserve: 2 }],
+  [MutavInstruction.ApproveClaim, { reserve: 2 }],
+  [MutavInstruction.CancelDeposit, { reserve: 3 }],
+  [MutavInstruction.CancelRedeem, { reserve: 3 }],
+  [MutavInstruction.Refresh, { reserve: 1 }],
+  [MutavInstruction.AdvanceQueueHead, { reserve: 0 }],
 ]);
 
-/** The token account a set_payments_account / set_treasury_account points at (accounts[2]), or null. */
+/** `propose_destination` kinds (ADR 0034 §7). */
+const DESTINATION: Record<number, "payments" | "treasury" | "rent collector"> = { 1: "payments", 2: "treasury", 3: "rent collector" };
+const destinationName = (k: number) => DESTINATION[k] ?? `unknown destination ${k}`;
+
+/** The token account a payments / treasury `propose_destination` points at (`new_account`, accounts[4]), or null. */
 export function newMoneyAccount(ix: RawInstruction, programId: string): string | null {
   if (ix.programId !== programId) return null;
   try {
-    const k = identifyMutavInstruction(ix.data);
-    if (k !== MutavInstruction.SetPaymentsAccount && k !== MutavInstruction.SetTreasuryAccount) return null;
+    if (identifyMutavInstruction(ix.data) !== MutavInstruction.ProposeDestination) return null;
+    const kind = getProposeDestinationInstructionDataDecoder().decode(ix.data).kind;
+    if (kind !== 1 && kind !== 2) return null;
   } catch {
     return null;
   }
-  return ix.accounts[2] ?? null;
+  return ix.accounts[4] ?? null;
 }
 
 function navCheck(bounds: NavBounds, nav: bigint | undefined, which: string): ProposalDetail[] {
@@ -161,7 +184,7 @@ function moneyAccountDetails(account: string | null, side: "payments" | "treasur
   if (!account) return [{ label: `new ${side} account`, value: "not resolvable", warn: true }];
   // Where money goes: always a red flag to check (A-R3-3).
   const out: ProposalDetail[] = [{ label: `new ${side} account`, value: account, warn: true }];
-  const c = ctx.config;
+  const c = ctx.config?.config;
   const other = side === "payments" ? c?.treasuryAccount : c?.paymentsAccount;
   if (other && account === other) out.push({ label: "same account", value: `it is also the ${side === "payments" ? "treasury" : "payments"} account`, warn: true });
   const f = ctx.tokenAccounts?.[account];
@@ -198,10 +221,38 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
         { label: "role", value: "admin" },
         { label: "new key", value: getProposeAdminInstructionDataDecoder().decode(d).key, warn: true },
       ];
-    case MutavInstruction.SetPaymentsAccount:
-      return moneyAccountDetails(ix.accounts[2] ?? null, "payments", ctx);
-    case MutavInstruction.SetTreasuryAccount:
-      return moneyAccountDetails(ix.accounts[2] ?? null, "treasury", ctx);
+    case MutavInstruction.ProposeOperator:
+      return [
+        { label: "role", value: "operator (this reserve)" },
+        { label: "new key", value: getProposeOperatorInstructionDataDecoder().decode(d).key, warn: true },
+      ];
+    case MutavInstruction.ProposeDestination: {
+      const kind = getProposeDestinationInstructionDataDecoder().decode(d).kind;
+      const delay = [{ label: "takes effect", value: "after the destination delay, when anyone activates it, within 72 h after it is ready; the pauser or a guardian may veto it" }];
+      if (kind === 1 || kind === 2) return [...moneyAccountDetails(ix.accounts[4] ?? null, kind === 1 ? "payments" : "treasury", ctx), ...delay];
+      return [{ label: `new ${destinationName(kind)}`, value: ix.accounts[4] ?? "not resolvable", warn: true }, ...delay];
+    }
+    case MutavInstruction.CancelPendingDestination:
+      return [{ label: "vetoes", value: `the pending ${destinationName(getCancelPendingDestinationInstructionDataDecoder().decode(d).kind)} change` }];
+    case MutavInstruction.ActivatePendingDestination:
+      return [{ label: "installs", value: `the pending ${destinationName(getActivatePendingDestinationInstructionDataDecoder().decode(d).kind)} account ${ix.accounts[3] ?? ""}`.trim(), warn: true }];
+    case MutavInstruction.CreateProduct: {
+      const a = getCreateProductInstructionDataDecoder().decode(d).args;
+      return [
+        { label: "product", value: `${a.productId} v${a.version} (created as DRAFT)` },
+        { label: "claims tail", value: fmtDuration(a.claimsTailSecs) },
+        { label: "guarantor notice", value: fmtDuration(a.guarantorNoticeSecs) },
+        { label: "terms hash", value: bytesToHex(Uint8Array.from(a.termsHash)) },
+      ];
+    }
+    case MutavInstruction.ActivateProduct: {
+      const a = getActivateProductInstructionDataDecoder().decode(d);
+      return [{ label: "product", value: `${a.productId} v${a.version} → ACTIVE: new guarantees may use it`, warn: true }];
+    }
+    case MutavInstruction.RetireProduct: {
+      const a = getRetireProductInstructionDataDecoder().decode(d);
+      return [{ label: "product", value: `${a.productId} v${a.version} → RETIRED: no new guarantee may use it` }];
+    }
     case MutavInstruction.SetAllowlistRoot: {
       const root = bytesToHex(Uint8Array.from(getSetAllowlistRootInstructionDataDecoder().decode(d).root));
       const out: ProposalDetail[] = [{ label: "root", value: root }];
@@ -218,7 +269,8 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       const a = getFulfilDepositsInstructionDataDecoder().decode(d);
       return [
         { label: "count", value: String(a.count) },
-        { label: "queue accounts", value: String(Math.max(0, ix.accounts.length - 10)) },
+        // 12 fixed accounts (layout pass: protocol, instructions sysvar), then the queue.
+        { label: "queue accounts", value: String(Math.max(0, ix.accounts.length - 12)) },
         ...navCheck(a.navBounds, ctx.nav?.conversion, "conversion"),
       ];
     }
@@ -227,13 +279,15 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       return [
         { label: "count", value: String(a.count) },
         { label: "max assets", value: fmtBrs(a.maxAssets) },
-        { label: "queue accounts", value: String(Math.max(0, ix.accounts.length - 13)) },
+        // 15 fixed accounts, then the queue.
+        { label: "queue accounts", value: String(Math.max(0, ix.accounts.length - 15)) },
         ...navCheck(a.navBounds, ctx.nav?.conversion, "conversion"),
       ];
     }
     case MutavInstruction.ClearFulfilHalt:
       return navCheck(getClearFulfilHaltInstructionDataDecoder().decode(d).navBounds, ctx.nav?.published, "published");
-    case MutavInstruction.SetConfig: {
+    case MutavInstruction.SetProtocolConfig:
+    case MutavInstruction.SetReserveConfig: {
       // Every value open; loosening a risk cap is a red flag (A-R3-3).
       if (!ctx.config) {
         return setConfigValues(d).map((c) => {
@@ -262,7 +316,8 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
     case MutavInstruction.ApproveClaim: {
       const a = getApproveClaimInstructionDataDecoder().decode(d);
       return [
-        { label: "claim filing", value: ix.accounts[3] ?? "not resolvable", warn: !ix.accounts[3] },
+        { label: "claim filing", value: ix.accounts[5] ?? "not resolvable", warn: !ix.accounts[5] },
+        { label: "guarantee", value: `${bytesToHex(Uint8Array.from(a.agencyKey))}#${a.agencySeq}` },
         { label: "notice ref hash", value: bytesToHex(Uint8Array.from(a.noticeRefHash)) },
         { label: "amount", value: `${fmtBrs(a.amount)} (must equal the filing's provision)` },
         { label: "expected revision", value: String(a.expectedRevision) },
@@ -272,7 +327,7 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
     case MutavInstruction.CancelRedeem: {
       // The vault signs as admin, so the program parks the request (ADR 0030).
       return [
-        { label: "request", value: ix.accounts[4] ?? "not resolvable", warn: !ix.accounts[4] },
+        { label: "request", value: ix.accounts[5] ?? "not resolvable", warn: !ix.accounts[5] },
         { label: "owner", value: ix.accounts[1] ?? "not resolvable", warn: !ix.accounts[1] },
         { label: "effect", value: "parks the request: nothing moves; only the owner collects the escrow" },
       ];
@@ -316,8 +371,11 @@ export function decodeInstruction(ix: RawInstruction, ctx: DecodeContext): Decod
   const details: ProposalDetail[] = [];
   const at = CONFIG_AT.get(kind);
   if (at === undefined) details.push({ label: "instruction", value: "not an admin instruction: the reserve admin vault does not normally sign it", warn: true });
-  if (ctx.configAddress && at !== undefined && ix.accounts[at] !== ctx.configAddress) {
-    details.push({ label: "config", value: `${ix.accounts[at] ?? "not resolvable"}, not this reserve's ${ctx.configAddress}`, warn: true });
+  if (at && "reserve" in at && ctx.configAddress && ix.accounts[at.reserve] !== ctx.configAddress) {
+    details.push({ label: "reserve", value: `${ix.accounts[at.reserve] ?? "not resolvable"}, not this reserve's ${ctx.configAddress}`, warn: true });
+  }
+  if (at && "protocol" in at && ctx.protocolAddress && ix.accounts[at.protocol] !== ctx.protocolAddress) {
+    details.push({ label: "protocol", value: `${ix.accounts[at.protocol] ?? "not resolvable"}, not this protocol's ${ctx.protocolAddress}`, warn: true });
   }
   if (ix.accounts.some((a) => a === null)) details.push({ label: "accounts", value: "some are not resolvable (address lookup table)", warn: true });
   try {

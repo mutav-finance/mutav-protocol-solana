@@ -26,12 +26,11 @@ import {
   MUTAV_PROGRAM_ADDRESS,
   publishedNav,
   coverageFromAccounts,
-  type VaultConfig,
 } from "@mutav-finance/mutav-protocol-solana";
 import type { ServerEnv } from "./env";
 import { IN_APP_APPROVAL } from "../flags";
-import { SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT } from "./compose";
-import { baselineCovers, isLiveProposal, parseBaselineMemo, setConfigFields, staleCarry, staleCarryText } from "../config-diff";
+import { SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT } from "./compose";
+import { baselineCovers, isConfigWrite, isLiveProposal, parseBaselineMemo, setConfigFields, staleCarry, staleCarryText, type ConfigSnapshot } from "../config-diff";
 import { contextForProposal, decodeInstruction, emptyVaultTransaction, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
 import { bytesToHex } from "../serde";
 import type { ReserveView } from "../view";
@@ -145,14 +144,16 @@ async function decodeProposals<P extends Omit<ProposalView, "decoded" | "foreign
   env: ServerEnv,
   c: Connection,
   shown: P[],
-  reserve?: Pick<ReserveView, "config" | "state">,
+  reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses">,
   msNow?: MultisigNow,
 ): Promise<ProposalView[]> {
   const flat = shown.flatMap((p) => (p.account?.kind === "vault" ? p.account.raw : []));
   const ctx: DecodeContext = { programId: env.programId, configAddress: env.configAddress };
   if (reserve) {
     const sol = coverageFromAccounts(reserve.config, reserve.state);
-    ctx.config = reserve.config;
+    ctx.config = { protocol: reserve.protocol, config: reserve.config };
+    ctx.configAddress = reserve.addresses.config;
+    ctx.protocolAddress = reserve.addresses.protocol;
     ctx.nav = { conversion: conversionNav(reserve.state.sharesOutstanding, sol.netAssets), published: publishedNav(sol.netAssets, reserve.state.sharesOutstanding) };
     ctx.paymentsOwner = env.paymentsOwner;
     const money = flat.map((ix) => newMoneyAccount(ix, env.programId)).filter((a): a is string => a !== null);
@@ -248,7 +249,7 @@ export function scanIndices(txIndex: bigint, max = MAX_PROPOSAL_SCAN): bigint[] 
  * set_config waiting on the time lock is never missed), plus the last few
  * finished ones for context.
  */
-export async function readMultisig(env: ServerEnv, now: bigint, reserve?: Pick<ReserveView, "config" | "state">): Promise<MultisigView> {
+export async function readMultisig(env: ServerEnv, now: bigint, reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses">): Promise<MultisigView> {
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
   const c = conn(env);
   const msPda = pk(env.squadsMultisig);
@@ -386,7 +387,7 @@ export type ProposalAction = "approve" | "reject" | "cancel" | "execute";
  * `env.cluster` both: on devnet members vote and execute in the Squads app,
  * after `bun run verify-proposal` (NEW-R3-1). The route also refuses.
  */
-export async function composeProposalAction(env: ServerEnv, member: string, index: bigint, action: ProposalAction, config?: VaultConfig): Promise<string> {
+export async function composeProposalAction(env: ServerEnv, member: string, index: bigint, action: ProposalAction, config?: ConfigSnapshot): Promise<string> {
   if (!IN_APP_APPROVAL || env.cluster !== "localnet") throw new ProposalRefusedError(`${action} is not offered on ${env.cluster}: approve, reject, cancel and execute in the Squads app`);
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
   const args = { multisigPda: pk(env.squadsMultisig), transactionIndex: index, member: pk(member) };
@@ -403,11 +404,13 @@ export async function composeProposalAction(env: ServerEnv, member: string, inde
       // Cheap reads first: only a member may ask, only for an Approved
       // proposal, before any history read (the stale-carry memo lookup).
       await assertExecutable(env, member, index);
-      if (config) await assertNoStaleCarry(env, index, config);
+      const writesConfig = config ? await assertNoStaleCarry(env, index, config) : false;
       const { instruction } = await multisig.instructions.vaultTransactionExecute({ connection: conn(env), ...args });
       // The inner instructions run inside this transaction: at opt-level "z"
-      // the larger ones pass the 200,000-CU default (compose.ts).
-      return unsigned(env, member, [ComputeBudgetProgram.setComputeUnitLimit({ units: SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT }), instruction]);
+      // the larger ones pass the 200,000-CU default (compose.ts); the
+      // refresh + set_reserve_config + refresh bundle needs the most.
+      const units = writesConfig ? SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT : SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT;
+      return unsigned(env, member, [ComputeBudgetProgram.setComputeUnitLimit({ units }), instruction]);
     }
   }
 }
@@ -569,21 +572,22 @@ async function lookupCreateMemo(c: Connection, multisigAddress: string, txPda: P
  * Stale-carry check before executing a set_config proposal (A3): every field
  * it writes must still hold the value it had when the proposal was made.
  */
-async function assertNoStaleCarry(env: ServerEnv, index: bigint, config: VaultConfig) {
+async function assertNoStaleCarry(env: ServerEnv, index: bigint, config: ConfigSnapshot): Promise<boolean> {
   const [txPda] = multisig.getTransactionPda({ multisigPda: pk(env.squadsMultisig!), index });
   const info = await conn(env).getAccountInfo(txPda, "confirmed");
-  if (!info) return;
+  if (!info) return false;
   const account = decodeTransactionAccount(info);
   if (account.kind !== "vault") throw new ProposalRefusedError(`proposal #${index} is not a vault transaction${account.kind === "unknown" ? ` (${account.reason})` : ""}: nothing to execute here`);
   const [vt] = multisig.generated.VaultTransaction.deserialize(info.data);
   const fields = setConfigFieldsOf(vt, env.programId);
-  if (fields === null) return;
+  if (fields === null) return false;
   const baseline = parseBaselineMemo(await readCreateMemo(env, index, vt.creator.toBase58()));
   if (!baseline || !baselineCovers(baseline, fields)) {
-    throw new StaleCarryError(`proposal #${index} writes set_config but its memo does not record the values of exactly the fields it writes (made outside this app, or its creation is not in this RPC's history): reject or cancel it and propose again`);
+    throw new StaleCarryError(`proposal #${index} writes a config but its memo does not record the values of exactly the fields it writes (made outside this app, or its creation is not in this RPC's history): reject or cancel it and propose again`);
   }
   const moved = staleCarry(baseline, config);
   if (moved.length > 0) throw new StaleCarryError(staleCarryText(index, moved));
+  return true;
 }
 
 /** The fields the vault transaction's set_config writes, or null when it has none. */
@@ -593,13 +597,7 @@ function setConfigFieldsOf(tx: multisig.generated.VaultTransaction, programId: s
   for (const ix of tx.message.instructions) {
     if (keys[ix.programIdIndex] !== programId) continue;
     const data = new Uint8Array(ix.data);
-    let isSetConfig = false;
-    try {
-      isSetConfig = identifyMutavInstruction(data) === MutavInstruction.SetConfig;
-    } catch {
-      isSetConfig = false;
-    }
-    if (isSetConfig) out = [...(out ?? []), ...setConfigFields(data)];
+    if (isConfigWrite(data)) out = [...(out ?? []), ...setConfigFields(data)];
   }
   return out;
 }
