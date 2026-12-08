@@ -131,7 +131,7 @@ Offsets include the 8-byte discriminator.
 
 The agency key lives only in the seeds; storing it as well (224 bytes) would buy a `memcmp` filter the book makes unnecessary. `u32` times are safe through 2106; every write is a checked `u32::try_from(now)`.
 
-**`ClaimFiling`: 160 bytes, closable.** Seeds `["claim", reserve_config, agency_key, agency_seq_le, notice_ref_hash]`.
+**`ClaimFiling`: 160 bytes, closable.** Seeds `["filing", reserve_config, agency_key, agency_seq_le, notice_ref_hash]`. (`"filing"`, not `"claim"`, because `"claim"` is a prefix of the live `"claims"` token-account seed; the layout pass checks every pair of seeds, D23.)
 
 | Offset | Field | Type | Bytes |
 |---|---|---|---|
@@ -150,7 +150,7 @@ The agency key lives only in the seeds; storing it as well (224 bytes) would buy
 
 `approved_amount` stays a `u64` because ADR 0021's approval check is audited. `settlement_hash` is a candidate for event-only (−32 bytes); left to the layout pass.
 
-**`PendingAdjustment`: 110 bytes, transient** (≤ 30 days). Seeds `["pending", guarantee]`.
+**`PendingAdjustment`: 110 bytes, transient** (≤ 30 days). Seeds `["adjustment", guarantee]`. (`"adjustment"`, not `"pending"`, because `"pending"` is a prefix of `"pending_deposits"` and `"pending_redemptions"`, D23.)
 
 | Offset | Field | Type | Bytes |
 |---|---|---|---|
@@ -393,8 +393,8 @@ A failure is a finding with its minimal sequence; no property is weakened to pas
 
 1. **The ids.** The opaque `guarantee_id` derivation (ADR 0019 names it; on mutav-app `main` it is only a type comment), and the index `(agency_key, agency_seq)`.
 2. **The 16-byte static `agency_key`** per agency, `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]` over the full 32-byte agency id (decision 2), with golden vectors: the same key in the bridge leaf, the book seed and the guarantee seed, unique-indexed in the platform's agency table. Leaf order is shuffled per post for unlinkability; no per-post salt (it would break cutover reconciliation).
-3. **Leaf schema v1:** `state_hash = sha256("mutav:guarantee:v1" ‖ reserve ‖ agency_key ‖ agency_seq ‖ canonical_record_bytes)`, mirroring the 192-byte record, with `guarantees_created` bound in the preimage; one Rust and one TS implementation with golden vectors. The same function is `final_state_hash`, so a closed guarantee hashes the same whether it lived in an account, a leaf or a slot.
-4. **Child seeds on `(agency_key, agency_seq)`**, not on the guarantee's address: `["claim", reserve_config, agency_key, agency_seq_le, notice_ref_hash]` and `["extension", reserve_config, agency_key, agency_seq_le, k]`. A compressed leaf or a slab slot has no PDA, so this keeps options C and E open.
+3. **Leaf schema v1:** `state_hash = sha256("mutav:guarantee:v1" ‖ reserve ‖ agency_key ‖ agency_seq ‖ canonical_record_bytes)`, mirroring the 192-byte record; one Rust and one TS implementation with golden vectors. The per-reserve creation index (`guarantees_created` at registration) is **not** in the preimage: the record does not store it, so the account close could not recompute it. It is carried by `GuaranteeRegistered.creation_index` and bound in a future compressed leaf (layout pass D24). The same function is `final_state_hash`, so a closed guarantee hashes the same whether it lived in an account, a leaf or a slot.
+4. **Child seeds on `(agency_key, agency_seq)`**, not on the guarantee's address: `["filing", reserve_config, agency_key, agency_seq_le, notice_ref_hash]` and `["extension", reserve_config, agency_key, agency_seq_le, k]`. A compressed leaf or a slab slot has no PDA, so this keeps options C and E open.
 5. **Reserved names:** the seed prefixes `registry_tree` and `hot`, and spare `VaultState` padding for a future `tree_registry` and `registry_root`.
 
 ### 12. No compression for active guarantees in v1
