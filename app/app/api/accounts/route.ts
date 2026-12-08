@@ -1,4 +1,4 @@
-import { guardedEnv, readAccountsCached } from "@/lib/server/chain";
+import { guardedEnv, readAccountsCached, readLedgerAccounts, readReserveShared } from "@/lib/server/chain";
 import { errorResponse, readResponse } from "@/lib/server/respond";
 import { isFresh } from "@/lib/server/read-cache";
 import { jsonResponse } from "@/lib/serde";
@@ -9,12 +9,23 @@ import type { LedgerAccounts } from "@/lib/view";
  * The ledger's account reads: guarantees, claim filings and the queue's
  * requests. What /reserve's coverage, claims and queue panels and /capital
  * need, without the history read (/api/history) they never wait on.
+ *
+ * `?agency=<agency key, 32 hex>&from=<seq>`: one page (at most BOOK_PAGE
+ * records) of one agency book, by `agency_seq` (audit #4 A-1).
  */
 export async function GET(req: Request) {
   try {
     if (mockEnabled()) {
-      const { guarantees, filings, deposits, redeems } = (await mockLedger()).ledger;
-      return jsonResponse({ guarantees, filings, deposits, redeems } satisfies LedgerAccounts);
+      const { books, guarantees, filings, deposits, redeems, listing } = (await mockLedger()).ledger;
+      return jsonResponse({ books, guarantees, filings, deposits, redeems, listing } satisfies LedgerAccounts);
+    }
+    const q = new URL(req.url).searchParams;
+    const agency = q.get("agency");
+    if (agency !== null) {
+      const from = Number(q.get("from") ?? "0");
+      if (!/^[0-9a-f]{32}$/.test(agency) || !Number.isInteger(from) || from < 0) return jsonResponse({ error: "agency must be 32 hex digits and from a seq ≥ 0" }, { status: 400 });
+      const env = await guardedEnv();
+      return jsonResponse(await readLedgerAccounts(env, await readReserveShared(env), { agency, from }));
     }
     return readResponse(await readAccountsCached(await guardedEnv(), { fresh: isFresh(req) }));
   } catch (e) {

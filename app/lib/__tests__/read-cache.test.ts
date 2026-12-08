@@ -74,3 +74,16 @@ describe("investor ?owner= validation", () => {
     for (const bad of ["x", "0".repeat(44), `${wallet}x`, "not an address at all"]) expect(parseOwner(bad)).toBeUndefined();
   });
 });
+
+describe("?fresh only after a transaction route ran (audit #4 A-3)", async () => {
+  const { isFresh, noteTransaction, clearReadCache, FRESH_WINDOW_MS } = await import("../server/read-cache");
+  const req = new Request("http://x/api/reserve?fresh=1");
+  it("ignores ?fresh until a transaction route opens the window, and closes it after", () => {
+    clearReadCache();
+    expect(isFresh(req, 1_000)).toBe(false);
+    noteTransaction(1_000);
+    expect(isFresh(req, 1_000 + FRESH_WINDOW_MS - 1)).toBe(true);
+    expect(isFresh(new Request("http://x/api/reserve"), 1_001)).toBe(false);
+    expect(isFresh(req, 1_000 + FRESH_WINDOW_MS)).toBe(false);
+  });
+});

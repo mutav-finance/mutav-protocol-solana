@@ -128,10 +128,26 @@ export function cachedInvestorRead<T>(owner: string | null, read: () => Promise<
   return lruRead(investors, MAX_INVESTOR_KEYS, owner ?? "", read, opts);
 }
 
-/** Whether the request asked for a fresh read (`?fresh=`). */
-export const isFresh = (req: Request) => new URL(req.url).searchParams.has("fresh");
+/** How long after a transaction route saw a transaction this instance honours `?fresh`. */
+export const FRESH_WINDOW_MS = 30_000;
+let lastTxAt = -Infinity;
+
+/** Called by the transaction routes (relay, status): opens the `?fresh` window on this instance. */
+export const noteTransaction = (now = Date.now()) => {
+  lastTxAt = now;
+};
+
+/**
+ * Whether the request asked for a fresh read (`?fresh=`) and may have one
+ * (audit #4 A-3): only within FRESH_WINDOW_MS after a transaction route ran
+ * on this instance, so a loop of `?fresh` GETs cannot force a read a second.
+ * shortcut: per instance, not per client; another instance answers from its
+ * cache (≤ READ_TTL_MS old). A signed short-lived token would fix that.
+ */
+export const isFresh = (req: Request, now = Date.now()) => new URL(req.url).searchParams.has("fresh") && now - lastTxAt < FRESH_WINDOW_MS;
 
 export const clearReadCache = () => {
+  lastTxAt = -Infinity;
   fixed.clear();
   investors.clear();
 };

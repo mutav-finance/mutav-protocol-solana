@@ -1,81 +1,121 @@
 import { describe, expect, it } from "vitest";
-import type { ClaimFiling, DepositRequest, IncomeReceipt, Guarantee, RedeemRequest } from "@mutav-finance/mutav-protocol-solana";
+import type { AgencyBook, ClaimFiling, DepositRequest, IncomeReceipt, Guarantee, RedeemRequest } from "@mutav-finance/mutav-protocol-solana";
 import { assetsFor } from "@mutav-finance/mutav-protocol-solana";
-import { activeRemainingCover, agencyRows, capitalQueue, claimStage, claimsTimeline, coverageRows, investorRequests, isUnpaid, moneyFlows, redeemSizeCheck, type Row } from "../view";
+import { activeRemainingCover, agencyRows, capitalQueue, claimStage, claimsTimeline, closeRefusal, coverageRows, investorRequests, isUnpaid, moneyFlows, reconcileListing, redeemSizeCheck, type GuaranteeRow, type Row } from "../view";
 import { BRL } from "./fixtures";
 
 const b32 = (n: number) => new Uint8Array(32).fill(n);
+const KEY = "09".repeat(16);
 
-const guarantee = (address: string, over: Partial<Guarantee>): Row<Guarantee> => ({
+const leg = (cover: bigint, paid = 0n, provision = 0n) => ({ cover, paid, provision });
+const guarantee = (address: string, over: Partial<Guarantee> = {}, agencyKey = KEY): GuaranteeRow => ({
   address,
+  agencyKey,
   data: {
-    id: b32(1), agencyId: b32(9), refsHash: b32(0),
-    defaultCover: 9_000n * BRL, exitCover: 3_000n * BRL, defaultPaid: 0n, exitPaid: 0n, provisionDefault: 0n, provisionExit: 0n,
-    openClaims: 0, status: 0, registeredAt: 100n, closedAt: 0n, ...over,
+    status: 0, openClaims: 0, liveFilings: 0, productId: 1, productVersion: 1, agencySeq: 0, liabilityEndTs: 0, closedAt: 0,
+    legs: [leg(9_000n * BRL), leg(3_000n * BRL), leg(0n), leg(0n)],
+    ...over,
   } as unknown as Guarantee,
+});
+const book = (agencyKey: number, over: Partial<AgencyBook>): Row<AgencyBook> => ({
+  address: `B${agencyKey}`,
+  data: { agencyKey: new Uint8Array(16).fill(agencyKey), guaranteeCount: 0, nextAgencySeq: 0, remainingCoverSum: 0n, provisionsSum: 0n, claimsFiledCount: 0, claimsPaidSum: 0n, ...over } as unknown as AgencyBook,
 });
 
 describe("coverage", () => {
-  it("computes remaining cover per leg and sums active guarantees only", () => {
+  it("computes remaining cover per leg from the leg array and sums live guarantees only", () => {
     const rows = coverageRows([
-      guarantee("G1", { defaultPaid: 2_000n * BRL, provisionExit: 500n * BRL }),
-      guarantee("G2", { status: 1, registeredAt: 50n }),
+      guarantee("G1", { legs: [leg(9_000n * BRL, 2_000n * BRL), leg(3_000n * BRL, 0n, 500n * BRL), leg(0n), leg(0n)] }),
+      guarantee("G2", { status: 1, agencySeq: 1 }),
     ]);
-    expect(rows[0]).toMatchObject({ address: "G1", defaultRemaining: 7_000n * BRL, exitRemaining: 3_000n * BRL, provision: 500n * BRL, active: true });
+    expect(rows[0]).toMatchObject({ address: "G1", defaultRemaining: 7_000n * BRL, exitRemaining: 3_000n * BRL, provision: 500n * BRL, active: true, productId: 1, productVersion: 1, id: `${KEY.slice(0, 8)}#0` });
     expect(rows[1]!.active).toBe(false);
     expect(activeRemainingCover(rows)).toBe(10_000n * BRL);
+    // ENDING / ENDED / EXHAUSTED still count (their book counts them); only CLOSED does not.
+    expect(coverageRows([guarantee("G3", { status: 3 })])[0]!.active).toBe(true);
   });
 
-  it("derives per-agency figures from the guarantees, largest exposure first (ADR 0019)", () => {
+  it("takes per-agency figures from the agency books, largest exposure first (ADR 0036)", () => {
     const rows = agencyRows([
-      guarantee("G1", { agencyId: b32(1) }),
-      guarantee("G2", { agencyId: b32(2) }),
-      guarantee("G3", { agencyId: b32(2), defaultPaid: 1_000n * BRL }),
-      guarantee("G4", { agencyId: b32(2), status: 1, defaultPaid: 500n * BRL }),
+      book(1, { remainingCoverSum: 12_000n * BRL, guaranteeCount: 1, nextAgencySeq: 1 }),
+      book(2, { remainingCoverSum: 23_000n * BRL, guaranteeCount: 2, nextAgencySeq: 3, claimsPaidSum: 1_500n * BRL }),
     ]);
-    expect(rows.map((r) => r.agencyId)).toEqual(["02".repeat(32), "01".repeat(32)]);
-    expect(rows[0]).toMatchObject({ outstandingCover: 23_000n * BRL, activeGuarantees: 2, claimsPaidTotal: 1_500n * BRL });
-    expect(rows[1]).toMatchObject({ outstandingCover: 12_000n * BRL, activeGuarantees: 1, claimsPaidTotal: 0n });
+    expect(rows.map((r) => r.agencyId)).toEqual(["02".repeat(16), "01".repeat(16)]);
+    expect(rows[0]).toMatchObject({ outstandingCover: 23_000n * BRL, activeGuarantees: 2, claimsPaidTotal: 1_500n * BRL, registered: 3 });
+  });
+
+  it("reconciles the lists with the books and the books with VaultState (audit #4 A-7)", () => {
+    const g = [guarantee("G1"), guarantee("G2", { status: 1, agencySeq: 1 })];
+    const b = [book(9, { guaranteeCount: 1, nextAgencySeq: 2, remainingCoverSum: 12_000n * BRL })];
+    const state = { activeGuarantees: 1, remainingCoverTotal: 12_000n * BRL, provisions: 0n, booksOpened: 1 };
+    expect(reconcileListing(state, b, g)).toEqual({ complete: true, problems: [] });
+    // A book the scan missed, a short list, a truncation: each says so.
+    expect(reconcileListing({ ...state, booksOpened: 2 }, b, g).problems).toEqual(["1 agency books read, 2 opened on-chain"]);
+    const short = reconcileListing(state, b, [g[1]!]);
+    expect(short.complete).toBe(false);
+    expect(short.problems[0]).toMatch(/0 of 1 live guarantees listed/);
+    expect(reconcileListing({ ...state, remainingCoverTotal: 1n }, b, g).problems[0]).toMatch(/the books sum/);
+    expect(reconcileListing(state, b, g, ["list capped at 500 guarantees"]).complete).toBe(false);
+  });
+
+  it("closeRefusal mirrors D26: no ACTIVE → RELEASED; VOID only active with nothing paid; RELEASED after the claims tail", () => {
+    const p = { claimsTailSecs: 100n };
+    const g = (status: number, over: { openClaims?: number; paid?: bigint; liabilityEndTs?: number } = {}) => ({
+      status,
+      openClaims: over.openClaims ?? 0,
+      legs: [{ paid: over.paid ?? 0n }],
+      liabilityEndTs: over.liabilityEndTs ?? 0,
+    });
+    expect(closeRefusal(g(0), 1, p, 1_000n)).toMatch(/never released directly/);
+    expect(closeRefusal(g(0), 2, p, 1_000n)).toBeNull();
+    expect(closeRefusal(g(0, { paid: 1n }), 2, p, 1_000n)).toMatch(/nothing paid/);
+    expect(closeRefusal(g(3), 2, p, 1_000n)).toMatch(/VOID only/);
+    expect(closeRefusal(g(4), 1, p, 1_000n)).toBeNull();
+    expect(closeRefusal(g(3, { liabilityEndTs: 950 }), 1, p, 1_000n)).toMatch(/claims tail runs until 1050/);
+    expect(closeRefusal(g(3, { liabilityEndTs: 899 }), 1, p, 1_000n)).toBeNull();
+    expect(closeRefusal(g(2, { liabilityEndTs: 899, openClaims: 1 }), 1, p, 1_000n)).toMatch(/open claim/);
+    expect(closeRefusal(g(1), 1, p, 1_000n)).toMatch(/closed already/);
   });
 });
 
 describe("claims timeline", () => {
-  const filing = (address: string, hash: number, filedAt: bigint, over: Partial<ClaimFiling> = {}): Row<ClaimFiling> => ({
+  const filing = (address: string, hash: number, filedAt: number, over: Partial<ClaimFiling> = {}): Row<ClaimFiling> => ({
     address,
     data: {
-      guarantee: "G1", leg: 1, noticeRefHash: b32(hash), provision: 1_000n * BRL, filedAt, status: 0,
-      paidAmount: 0n, paidAt: 0n, pixE2eHash: b32(0), settledAt: 0n, approvedAmount: 0n, revision: 0, ...over,
+      guarantee: "G1", leg: 1, category: 1, flags: 0, noticeRefHash: b32(hash), provision: 1_000n * BRL, filedAt, status: 0,
+      settlementHash: b32(0), approvedAmount: 0n, revision: 0, ...over,
     } as unknown as ClaimFiling,
   });
 
-  it("reads each stage from the filing, which carries its payment and settlement (ADR 0019)", () => {
+  it("reads each stage from the filing; payment times come from ClaimPaid events (ADR 0019, ADR 0036)", () => {
     const rows = claimsTimeline({
-      guarantees: [guarantee("G1", {})],
+      guarantees: [guarantee("G1", { agencySeq: 4 })],
       filings: [
-        filing("F1", 1, 400n, { status: 3, paidAmount: 1_000n * BRL, paidAt: 1_000n, settledAt: 4_600n, pixE2eHash: b32(7) }),
-        filing("F2", 2, 900n, { status: 1, paidAmount: 1_000n * BRL, paidAt: 1_000n }),
-        filing("F3", 3, 950n),
+        filing("F1", 1, 400, { status: 3, settlementHash: b32(7), flags: 1 }),
+        filing("F2", 2, 900, { status: 1 }),
+        filing("F3", 3, 950),
       ],
+      claimPayments: [{ signature: "S", ts: 1_000n, agencyKey: KEY, agencySeq: 4, leg: 1, amount: 1_000n * BRL, noticeRefHash: "02".repeat(32) }],
     });
     expect(rows.map((r) => r.filing)).toEqual(["F3", "F2", "F1"]);
     const [f3, f2, f1] = rows;
-    expect(f3).toMatchObject({ stage: "filed", amount: null, fileToPay: null });
-    expect(f2).toMatchObject({ stage: "paid", fileToPay: 100n, payToSettle: null, pixE2eHash: null });
-    expect(f1).toMatchObject({ stage: "settled", fileToPay: 600n, payToSettle: 3_600n });
+    expect(f3).toMatchObject({ stage: "filed", amount: null, fileToPay: null, agencyKey: KEY, agencySeq: 4 });
+    expect(f2).toMatchObject({ stage: "paid", amount: 1_000n * BRL, paidAt: 1_000n, fileToPay: 100n, pixE2eHash: null });
+    expect(f1).toMatchObject({ stage: "settled", paidAt: null, adminPath: true });
     expect(f1!.pixE2eHash).toBe("07".repeat(32));
-    expect(f1!.guaranteeId).toBe("01".repeat(32));
+    expect(f1!.guaranteeId).toBe(`${KEY.slice(0, 8)}#4`);
   });
 
   it("tells the filings above max_claim_per_call that need the admin's approval, and the approved ones (ADR 0021)", () => {
     const cap = 15_000n * BRL;
     const rows = claimsTimeline(
       {
-        guarantees: [guarantee("G1", {})],
+        guarantees: [guarantee("G1")],
         filings: [
-          filing("UNDER", 1, 100n, { provision: cap }),
-          filing("OVER", 2, 200n, { provision: cap + 1n }),
-          filing("APPROVED", 3, 300n, { provision: 20_000n * BRL, approvedAmount: 20_000n * BRL }),
-          filing("PAID", 4, 400n, { provision: 20_000n * BRL, approvedAmount: 20_000n * BRL, status: 1, paidAmount: 20_000n * BRL, paidAt: 500n }),
+          filing("UNDER", 1, 100, { provision: cap }),
+          filing("OVER", 2, 200, { provision: cap + 1n }),
+          filing("APPROVED", 3, 300, { provision: 20_000n * BRL, approvedAmount: 20_000n * BRL }),
+          filing("PAID", 4, 400, { provision: 20_000n * BRL, approvedAmount: 20_000n * BRL, status: 1 }),
         ],
       },
       cap,
@@ -130,7 +170,7 @@ describe("money flows and queue", () => {
     const ev = (side: "deposit" | "redemption", ts: bigint, assets: bigint) => ({ side, signature: `S${ts}`, ts, fromSeq: 0n, toSeq: 0n, assets, shares: 1_000_000n, nav: 1_000_000_000n });
     const { totals, rows } = moneyFlows(
       { feesInTotal: 800n, feeTakeTotal: 200n, claimsPaidTotal: 0n, incomeTotal: 1_500n },
-      { fees: [fee], income: [income], filings: [], capitalEvents: [ev("redemption", 30n, 300n), ev("deposit", 20n, 5_000n)] },
+      { fees: [fee], income: [income], claimPayments: [], capitalEvents: [ev("redemption", 30n, 300n), ev("deposit", 20n, 5_000n)] },
     );
     expect(totals).toEqual({ feesNetToReserve: 800n, feeTakeToTreasury: 200n, incomeNetToReserve: 1_500n, claimsPaid: 0n, depositsIn: 5_000n, redemptionsOut: 300n });
     expect(rows.map((r) => [r.kind, r.reserveDelta])).toEqual([["income", 1_500n], ["fee", 800n], ["redemption", -300n], ["deposit", 5_000n]]);
