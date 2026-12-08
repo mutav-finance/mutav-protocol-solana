@@ -199,14 +199,14 @@ async function build() {
   const deposits = [
     {
       address: await addressOf("deposit:1"),
-      data: { discriminator: disc, version: 1, bump: 255, owner: keys.capital, seq: 2n, assets: 10_000n * BRL, sharesOut: 0n, navAtFulfil: 0n, requestedAt: now - 1n * DAY, fulfilledAt: 0n, status: 0, minSharesOut: 0n, reserved: zeros(32) },
+      data: { discriminator: disc, version: 1, bump: 255, reserveConfig: addresses.config, owner: keys.capital, seq: 2n, assets: 10_000n * BRL, sharesOut: 0n, navAtFulfil: 0n, requestedAt: now - 1n * DAY, fulfilledAt: 0n, status: 0, minSharesOut: 0n, reserved: zeros(32) },
     },
   ];
   const redeems = [
     {
       address: await addressOf("redeem:0"),
       data: {
-        discriminator: disc, version: 1, bump: 255, owner: keys.capital, seq: 0n, shares: 5_000n * BRL, assetsOut: 0n, navAtFill: 0n,
+        discriminator: disc, version: 1, bump: 255, reserveConfig: addresses.config, owner: keys.capital, seq: 0n, shares: 5_000n * BRL, assetsOut: 0n, navAtFill: 0n,
         requestedAt: now - 3n * DAY, filledAt: 0n, status: 0, sharesFilled: 0n, minAssetsOut: 0n, reserved: zeros(32),
       },
     },
@@ -214,7 +214,7 @@ async function build() {
       // Parked by the Reserve Admin (ADR 0030): out of the queue, the shares still owed to the owner.
       address: await addressOf("redeem:1"),
       data: {
-        discriminator: disc, version: 1, bump: 255, owner: keys.capital, seq: 1n, shares: 2_000n * BRL, assetsOut: 0n, navAtFill: 0n,
+        discriminator: disc, version: 1, bump: 255, reserveConfig: addresses.config, owner: keys.capital, seq: 1n, shares: 2_000n * BRL, assetsOut: 0n, navAtFill: 0n,
         requestedAt: now - 2n * DAY, filledAt: 0n, status: 2, sharesFilled: 0n, minAssetsOut: 0n, reserved: zeros(32),
       },
     },

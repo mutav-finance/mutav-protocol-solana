@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { address, type Address } from '@solana/kit';
+import { address, getAddressEncoder, type Address } from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
   bookPda,
@@ -246,6 +246,20 @@ describe('claim filings', () => {
     expect(ps.map((p) => p.address)).toEqual([p1]);
     expect(ps[0]!.data.approvedAmount).toBe(42n);
     expect(await fetchClaimFilingsForGuarantee(rpc as never, g2)).toEqual([]);
+  });
+});
+
+describe('request layout (187 B, reserve_config after bump)', () => {
+  test('both requests are 187 bytes with reserveConfig at offset 10', () => {
+    const rc = address('11111111111111111111111111111112');
+    const rcBytes = Array.from(getAddressEncoder().encode(rc));
+    const d = blank(getDepositRequestSize(), DEPOSIT_REQUEST_DISCRIMINATOR as Uint8Array, (b) => getDepositRequestDecoder().decode(b));
+    const r = blank(getRedeemRequestSize(), REDEEM_REQUEST_DISCRIMINATOR as Uint8Array, (b) => getRedeemRequestDecoder().decode(b));
+    const dBytes = getDepositRequestEncoder().encode({ ...d, reserveConfig: rc });
+    const rBytes = getRedeemRequestEncoder().encode({ ...r, reserveConfig: rc });
+    expect([getDepositRequestSize(), getRedeemRequestSize(), dBytes.length, rBytes.length]).toEqual([187, 187, 187, 187]);
+    expect(Array.from(dBytes.slice(10, 42))).toEqual(rcBytes);
+    expect(Array.from(rBytes.slice(10, 42))).toEqual(rcBytes);
   });
 });
 
