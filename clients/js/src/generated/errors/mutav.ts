@@ -170,6 +170,8 @@ export const MUTAV_ERROR__NO_PENDING_DESTINATION = 0x17bb; // 6075
 export const MUTAV_ERROR__DESTINATION_NOT_READY = 0x17bc; // 6076
 /** HandoverNotReady: The proposed admin may not accept before its delay has passed */
 export const MUTAV_ERROR__HANDOVER_NOT_READY = 0x17bd; // 6077
+/** RefsRootMismatch: The guarantee's refs_root is not the expected one */
+export const MUTAV_ERROR__REFS_ROOT_MISMATCH = 0x17be; // 6078
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -238,6 +240,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__QUEUE_ORDER_VIOLATION
   | typeof MUTAV_ERROR__RECLAIM_DISABLED
   | typeof MUTAV_ERROR__REFRESH_REQUIRED
+  | typeof MUTAV_ERROR__REFS_ROOT_MISMATCH
   | typeof MUTAV_ERROR__RENT_COLLECTOR_NOT_SET
   | typeof MUTAV_ERROR__REQUEST_TOO_LARGE
   | typeof MUTAV_ERROR__REQUEST_TOO_SMALL
@@ -320,6 +323,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__QUEUE_ORDER_VIOLATION]: `Queue order violation`,
     [MUTAV_ERROR__RECLAIM_DISABLED]: `Record reclaim is off on this reserve`,
     [MUTAV_ERROR__REFRESH_REQUIRED]: `Refresh the reserve in the same slot first`,
+    [MUTAV_ERROR__REFS_ROOT_MISMATCH]: `The guarantee's refs_root is not the expected one`,
     [MUTAV_ERROR__RENT_COLLECTOR_NOT_SET]: `The rent collector is not set`,
     [MUTAV_ERROR__REQUEST_TOO_LARGE]: `Request is above the maximum`,
     [MUTAV_ERROR__REQUEST_TOO_SMALL]: `Request is below the minimum`,

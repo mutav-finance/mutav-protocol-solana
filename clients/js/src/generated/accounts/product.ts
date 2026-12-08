@@ -81,6 +81,11 @@ export type Product = {
   termsHash: ReadonlyUint8Array;
   /** Indexed by end reason: `END_*` bits. Slot 0 is 0. */
   endReasonRules: ReadonlyUint8Array;
+  /**
+   * The leaf format of `refs_root` (ADR 0036 decision 15b):
+   * `REF_SCHEMA_V1`. Carved from `_reserved`.
+   */
+  refSchema: number;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -110,6 +115,11 @@ export type ProductArgs = {
   termsHash: ReadonlyUint8Array;
   /** Indexed by end reason: `END_*` bits. Slot 0 is 0. */
   endReasonRules: ReadonlyUint8Array;
+  /**
+   * The leaf format of `refs_root` (ADR 0036 decision 15b):
+   * `REF_SCHEMA_V1`. Carved from `_reserved`.
+   */
+  refSchema: number;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -139,7 +149,8 @@ export function getProductEncoder(): FixedSizeEncoder<ProductArgs> {
       ["guarantorNoticeSecs", getI64Encoder()],
       ["termsHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["endReasonRules", fixEncoderSize(getBytesEncoder(), 8)],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 128)],
+      ["refSchema", getU8Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 127)],
     ]),
     (value) => ({ ...value, discriminator: PRODUCT_DISCRIMINATOR }),
   );
@@ -169,7 +180,8 @@ export function getProductDecoder(): FixedSizeDecoder<Product> {
     ["guarantorNoticeSecs", getI64Decoder()],
     ["termsHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["endReasonRules", fixDecoderSize(getBytesDecoder(), 8)],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 128)],
+    ["refSchema", getU8Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 127)],
   ]);
 }
 

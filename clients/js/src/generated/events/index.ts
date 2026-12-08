@@ -59,6 +59,7 @@ export * from "./redeemFilled";
 export * from "./redeemParked";
 export * from "./redeemRequested";
 export * from "./redeemsFulfilled";
+export * from "./refsAmended";
 export * from "./rentWithdrawn";
 export * from "./reserveFrozenDetected";
 export * from "./reserveInitialized";

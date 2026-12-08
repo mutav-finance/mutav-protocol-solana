@@ -13,6 +13,7 @@ export * from "./activatePendingDestination";
 export * from "./activateProduct";
 export * from "./adjustCover";
 export * from "./advanceQueueHead";
+export * from "./amendRefs";
 export * from "./approveClaim";
 export * from "./cancelCoverAdjustment";
 export * from "./cancelDeposit";

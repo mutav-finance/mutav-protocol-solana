@@ -77,6 +77,7 @@ import {
   getActivateProductInstructionAsync,
   getAdjustCoverInstructionAsync,
   getAdvanceQueueHeadInstructionAsync,
+  getAmendRefsInstructionAsync,
   getApproveClaimInstructionAsync,
   getCancelCoverAdjustmentInstructionAsync,
   getCancelDepositInstructionAsync,
@@ -130,6 +131,7 @@ import {
   parseActivateProductInstruction,
   parseAdjustCoverInstruction,
   parseAdvanceQueueHeadInstruction,
+  parseAmendRefsInstruction,
   parseApproveClaimInstruction,
   parseCancelCoverAdjustmentInstruction,
   parseCancelDepositInstruction,
@@ -183,6 +185,7 @@ import {
   type ActivateProductAsyncInput,
   type AdjustCoverAsyncInput,
   type AdvanceQueueHeadAsyncInput,
+  type AmendRefsAsyncInput,
   type ApproveClaimAsyncInput,
   type CancelCoverAdjustmentAsyncInput,
   type CancelDepositAsyncInput,
@@ -212,6 +215,7 @@ import {
   type ParsedActivateProductInstruction,
   type ParsedAdjustCoverInstruction,
   type ParsedAdvanceQueueHeadInstruction,
+  type ParsedAmendRefsInstruction,
   type ParsedApproveClaimInstruction,
   type ParsedCancelCoverAdjustmentInstruction,
   type ParsedCancelDepositInstruction,
@@ -504,6 +508,7 @@ export enum MutavEvent {
   RedeemParked,
   RedeemRequested,
   RedeemsFulfilled,
+  RefsAmended,
   RentWithdrawn,
   ReserveFrozenDetected,
   ReserveInitialized,
@@ -1106,6 +1111,17 @@ export function identifyMutavEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([208, 2, 66, 77, 185, 4, 172, 17]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.RefsAmended;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([6, 196, 23, 154, 130, 106, 76, 2]),
       ),
       0,
@@ -1214,6 +1230,7 @@ export enum MutavInstruction {
   ActivateProduct,
   AdjustCover,
   AdvanceQueueHead,
+  AmendRefs,
   ApproveClaim,
   CancelCoverAdjustment,
   CancelDeposit,
@@ -1342,6 +1359,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.AdvanceQueueHead;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([207, 159, 145, 195, 30, 92, 95, 191]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.AmendRefs;
   }
   if (
     containsBytes(
@@ -1880,6 +1908,9 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.AdvanceQueueHead;
     } & ParsedAdvanceQueueHeadInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.AmendRefs;
+    } & ParsedAmendRefsInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.ApproveClaim;
     } & ParsedApproveClaimInstruction<TProgram>)
   | ({
@@ -2070,6 +2101,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.AdvanceQueueHead,
         ...parseAdvanceQueueHeadInstruction(instruction),
+      };
+    }
+    case MutavInstruction.AmendRefs: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.AmendRefs,
+        ...parseAmendRefsInstruction(instruction),
       };
     }
     case MutavInstruction.ApproveClaim: {
@@ -2465,6 +2503,10 @@ export type MutavPluginInstructions = {
     input: AdvanceQueueHeadAsyncInput,
   ) => ReturnType<typeof getAdvanceQueueHeadInstructionAsync> &
     SelfPlanAndSendFunctions;
+  amendRefs: (
+    input: AmendRefsAsyncInput,
+  ) => ReturnType<typeof getAmendRefsInstructionAsync> &
+    SelfPlanAndSendFunctions;
   approveClaim: (
     input: ApproveClaimAsyncInput,
   ) => ReturnType<typeof getApproveClaimInstructionAsync> &
@@ -2654,9 +2696,9 @@ export type MutavPluginPdas = {
   product: typeof findProductPda;
   pending: typeof findPendingPda;
   reserve: typeof findReservePda;
+  book: typeof findBookPda;
   guarantee: typeof findGuaranteePda;
   claimFiling: typeof findClaimFilingPda;
-  book: typeof findBookPda;
   pendingDeposits: typeof findPendingDepositsPda;
   vaultAuthority: typeof findVaultAuthorityPda;
   pendingRedemptions: typeof findPendingRedemptionsPda;
@@ -2740,6 +2782,11 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getAdvanceQueueHeadInstructionAsync(input),
+            ),
+          amendRefs: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getAmendRefsInstructionAsync(input),
             ),
           approveClaim: (input) =>
             addSelfPlanAndSendFunctions(
@@ -3008,9 +3055,9 @@ export function mutavProgram() {
           product: findProductPda,
           pending: findPendingPda,
           reserve: findReservePda,
+          book: findBookPda,
           guarantee: findGuaranteePda,
           claimFiling: findClaimFilingPda,
-          book: findBookPda,
           pendingDeposits: findPendingDepositsPda,
           vaultAuthority: findVaultAuthorityPda,
           pendingRedemptions: findPendingRedemptionsPda,

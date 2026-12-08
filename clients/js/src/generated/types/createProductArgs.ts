@@ -50,6 +50,8 @@ export type CreateProductArgs = {
   guarantorNoticeSecs: bigint;
   termsHash: ReadonlyUint8Array;
   endReasonRules: ReadonlyUint8Array;
+  /** ADR 0036 decision 15b: `REF_SCHEMA_V1`. */
+  refSchema: number;
 };
 
 export type CreateProductArgsArgs = {
@@ -68,6 +70,8 @@ export type CreateProductArgsArgs = {
   guarantorNoticeSecs: number | bigint;
   termsHash: ReadonlyUint8Array;
   endReasonRules: ReadonlyUint8Array;
+  /** ADR 0036 decision 15b: `REF_SCHEMA_V1`. */
+  refSchema: number;
 };
 
 export function getCreateProductArgsEncoder(): FixedSizeEncoder<CreateProductArgsArgs> {
@@ -87,6 +91,7 @@ export function getCreateProductArgsEncoder(): FixedSizeEncoder<CreateProductArg
     ["guarantorNoticeSecs", getI64Encoder()],
     ["termsHash", fixEncoderSize(getBytesEncoder(), 32)],
     ["endReasonRules", fixEncoderSize(getBytesEncoder(), 8)],
+    ["refSchema", getU8Encoder()],
   ]);
 }
 
@@ -107,6 +112,7 @@ export function getCreateProductArgsDecoder(): FixedSizeDecoder<CreateProductArg
     ["guarantorNoticeSecs", getI64Decoder()],
     ["termsHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["endReasonRules", fixDecoderSize(getBytesDecoder(), 8)],
+    ["refSchema", getU8Decoder()],
   ]);
 }
 
