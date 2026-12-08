@@ -1847,6 +1847,7 @@ dependencies = [
  "solana-keypair",
  "solana-message",
  "solana-program-pack",
+ "solana-sha256-hasher",
  "solana-signer",
  "solana-system-interface 3.2.0",
  "solana-transaction",

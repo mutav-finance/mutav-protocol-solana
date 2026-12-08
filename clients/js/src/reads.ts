@@ -192,8 +192,9 @@ export const VERIFY_MAX_ATTEMPTS = 5;
  * unchanged `event_seq` proves the reads are one consistent state. If it
  * moved, the whole read is retried (at most `VERIFY_MAX_ATTEMPTS` times).
  *
- * Not done here: opening `refs_root` with the agency's salts (the leaf
- * format is off-chain and not frozen yet). TODO(spec: refs_root leaf format)
+ * Documents: open each one against its record's `refsRoot` with
+ * `openDocument` (leaf format v1, ADR 0036 decision 15b) and the salts and
+ * proofs the platform hands the agency.
  */
 export async function verifyAgencyBook(
   rpc: ReadRpc,

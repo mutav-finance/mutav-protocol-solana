@@ -874,7 +874,98 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
             }
             .data(),
         ),
+        // ADR 0036 decision 15c: appended, fixed roots, so nothing above moves.
+        ix(
+            "amendRefs",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "expectedRefsRoot": hex(&[0x15; 32]),
+                "newRefsRoot": hex(&[0x16; 32]),
+                "reason": AMEND_BENEFICIARY_CHANGE,
+            }),
+            mutav::instruction::AmendRefs {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+                expected_refs_root: [0x15; 32],
+                new_refs_root: [0x16; 32],
+                reason: AMEND_BENEFICIARY_CHANGE,
+            }
+            .data(),
+        ),
     ])
+}
+
+// ---------------------------------------------------------------------------
+// The document layer (ADR 0036 decision 15)
+// ---------------------------------------------------------------------------
+
+/// Leaf format v1 (15b): trees of 1 to 7 documents given out of order, each
+/// with its root and every document's proof; and the 15e attestation data
+/// and envelope commitment.
+fn document_vectors(rng: &mut Rng) -> Value {
+    use mutav_tests::helpers::refs::*;
+    let trees: Vec<Value> = [1usize, 2, 3, 4, 5, 7]
+        .iter()
+        .map(|&n| {
+            let docs: Vec<(u8, u16, [u8; 32], [u8; 32])> = (0..n)
+                .rev()
+                .map(|i| {
+                    // Two revisions of doc_type 1 in the larger trees.
+                    let doc_type = (i % 4) as u8 + 1;
+                    let revision = (i / 4) as u16 * 0x0102 + (rng.next() % 3) as u16;
+                    let doc = rng.bytes32();
+                    (doc_type, revision, rng.bytes32(), sha256(&doc))
+                })
+                .collect();
+            let entries: Vec<RefEntry> = docs
+                .iter()
+                .map(|(t, r, salt, h)| RefEntry {
+                    doc_type: *t,
+                    revision: *r,
+                    leaf: ref_leaf(*t, *r, salt, h),
+                })
+                .collect();
+            let root = refs_root(&entries);
+            json!({
+                "docs": docs.iter().zip(&entries).map(|((t, r, salt, h), e)| json!({
+                    "docType": t, "revision": r, "salt": hex(salt), "docHash": hex(h),
+                    "leaf": hex(&e.leaf),
+                    "proof": ref_proof(&entries, *t, *r).iter().map(|p| hex(p)).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "root": hex(&root),
+            })
+        })
+        .collect();
+    let attestations: Vec<Value> = (0..4)
+        .map(|i| {
+            let (salt, evidence) = (rng.bytes32(), rng.bytes32());
+            let a = ContractSignatureV1 {
+                ref_leaf: rng.bytes32(),
+                reserve: Pubkey::new_from_array(rng.bytes32()),
+                agency_key: rng.bytes32()[..16].try_into().unwrap(),
+                agency_seq: rng.next() as u32,
+                doc_type: 2,
+                revision: i as u16,
+                signer_roles: [0b1111, 0b0001, 0b1010, 0b1101][i],
+                signed_at: [1_765_000_000, 0, -1, i64::MAX][i],
+                method: (i % 3) as u8 + 1,
+                envelope_commitment: envelope_commitment(&salt, &evidence),
+            };
+            json!({
+                "envelopeSalt": hex(&salt), "evidenceHash": hex(&evidence),
+                "data": {
+                    "refLeaf": hex(&a.ref_leaf), "reserve": a.reserve.to_string(),
+                    "agencyKey": hex(&a.agency_key), "agencySeq": a.agency_seq,
+                    "docType": a.doc_type, "revision": a.revision,
+                    "signerRoles": a.signer_roles, "signedAt": a.signed_at.to_string(),
+                    "method": a.method, "envelopeCommitment": hex(&a.envelope_commitment),
+                },
+                "encoded": hex(&a.encode()),
+            })
+        })
+        .collect();
+    json!({ "refTrees": trees, "contractSignature": attestations })
 }
 
 // ---------------------------------------------------------------------------
@@ -989,6 +1080,8 @@ fn build() -> Value {
         "capitalRules": capital_rule_vectors(&mut Rng(0x4558_4954_5f52_554c)),
         // Layout pass (ADR 0036): own seed, so nothing above moves.
         "records": record_hash_vectors(&mut Rng(0x5245_434f_5244_5331)),
+        // ADR 0036 decision 15: own seed.
+        "documents": document_vectors(&mut Rng(0x444f_4353_5f56_3135)),
     })
 }
 

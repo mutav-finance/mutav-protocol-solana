@@ -7,6 +7,7 @@ pub mod capital;
 pub mod income;
 pub mod mints;
 pub mod products;
+pub mod refs;
 
 pub use book::*;
 pub use capital::*;
