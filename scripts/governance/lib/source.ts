@@ -3,8 +3,13 @@
  * tests pass fixture data and no test touches the network. `kitSource` is the
  * live implementation over `@solana/kit`; every call is a read.
  */
-import { address, type Address } from '@solana/kit';
-import { fetchGuaranteesForReserve, type Guarantee } from '../../../clients/js/src';
+import { address, getBase58Decoder, getBase64Encoder, type Address } from '@solana/kit';
+import {
+  getPendingAdjustmentDecoder,
+  getPendingAdjustmentSize,
+  PENDING_ADJUSTMENT_DISCRIMINATOR,
+  type PendingAdjustment,
+} from '../../../clients/js/src';
 import { accountInfo, rpcFor } from '../../devnet/lib/rpc';
 
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
@@ -42,8 +47,15 @@ export interface WatchSource {
   /** Newest first, as `getSignaturesForAddress` returns them. */
   signatures(a: Address, o: { before?: string; limit: number }): Promise<SignatureInfo[]>;
   transaction(signature: string): Promise<TxBalances | null>;
-  /** Every `Guarantee` account of the reserve `config` (one `getProgramAccounts` scan by discriminator). */
-  guarantees(config: Address, programId: Address): Promise<{ address: Address; data: Guarantee }[]>;
+  /**
+   * Every `PendingAdjustment` of the program: one `getProgramAccounts` read
+   * filtered by discriminator and data size. Bounded: the accounts are
+   * transient (closed at finalize, cancel or close, ≤ 30 days old).
+   * TODO(indexer): at scale, read them from the platform event indexer
+   * (`CoverAdjustmentProposed` minus finalized/cancelled), checked against
+   * the chain (audit #4 S-1, issue #173).
+   */
+  pendingAdjustments(programId: Address): Promise<{ address: Address; data: PendingAdjustment }[]>;
 }
 
 type RawBalance = { accountIndex: number; uiTokenAmount: { amount: string } };
@@ -97,6 +109,20 @@ export function kitSource(url: string): WatchSource {
         post: balances(tx.meta.postTokenBalances),
       };
     },
-    guarantees: (config, programId) => fetchGuaranteesForReserve(rpc, config, { programAddress: programId }),
+    async pendingAdjustments(programId) {
+      const rows = (await rpc
+        .getProgramAccounts(programId, {
+          encoding: 'base64',
+          filters: [
+            { dataSize: BigInt(getPendingAdjustmentSize()) },
+            { memcmp: { offset: 0n, bytes: getBase58Decoder().decode(PENDING_ADJUSTMENT_DISCRIMINATOR), encoding: 'base58' } },
+          ],
+        } as never)
+        .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
+      return rows.map((r) => ({
+        address: r.pubkey,
+        data: getPendingAdjustmentDecoder().decode(getBase64Encoder().encode(r.account.data[0])),
+      }));
+    },
   };
 }

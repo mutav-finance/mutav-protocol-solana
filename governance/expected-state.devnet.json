@@ -1,5 +1,6 @@
 {
   "_comment": "What the governance watcher (scripts/governance/watch.ts) expects on devnet. Addresses and parameters only. Update it in the same PR as the executed proposal that changes it (docs/security/governance-watch.md). lastKnownTransactionIndex 8 (admin) and 4 (upgrade) acknowledge the 2026-10-12 test-deploy proposals, created before intent files existed.",
+  "_layoutPass": "Layout pass (plan §7.3): the watcher reads protocol, reserveConfig and product; every <FILL…> is a run error until the devnet redeploy (step 4.7) fills them and replaces program, reserve.tokenAccount and lastKnownTransactionIndex. Role and account values below are copied from the pre-layout deployment (the Squads multisigs and devnet wallets are reused, plan §7.7); `config` is that deployment's block, kept as it was and no longer read.",
   "cluster": "devnet",
   "multisigs": {
     "admin": {
@@ -7,8 +8,14 @@
       "vaultIndex": 0,
       "vault": "6CnwNdEp8dYeKFA6ns89vDBNdmdniR1xyBbrhub6ZKcy",
       "members": [
-        { "key": "HEJfQ5zeWU3KnxwwddMEWhPBweQFKHKvfeNo2DmTEGZz", "permissions": 7 },
-        { "key": "8NLUJMqgGyXL7U6peGN6CJPRvTWK168AjXcnfR3dCSCJ", "permissions": 7 }
+        {
+          "key": "HEJfQ5zeWU3KnxwwddMEWhPBweQFKHKvfeNo2DmTEGZz",
+          "permissions": 7
+        },
+        {
+          "key": "8NLUJMqgGyXL7U6peGN6CJPRvTWK168AjXcnfR3dCSCJ",
+          "permissions": 7
+        }
       ],
       "threshold": 2,
       "timeLockSecs": 60,
@@ -20,8 +27,14 @@
       "vaultIndex": 0,
       "vault": "AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n",
       "members": [
-        { "key": "25WUJBgeitL9NskvEdsm5nuMaf65fDttn8E4qQzvoe6y", "permissions": 7 },
-        { "key": "5bnpjrrbsPBKvyrpNwpyF91BKgpgc9HfjZu5YC8SV4Lk", "permissions": 7 }
+        {
+          "key": "25WUJBgeitL9NskvEdsm5nuMaf65fDttn8E4qQzvoe6y",
+          "permissions": 7
+        },
+        {
+          "key": "5bnpjrrbsPBKvyrpNwpyF91BKgpgc9HfjZu5YC8SV4Lk",
+          "permissions": 7
+        }
       ],
       "threshold": 2,
       "timeLockSecs": 120,
@@ -34,13 +47,65 @@
     "upgradeAuthority": "AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n",
     "executableHash": "fad721d55c8a5340f2a55dbc2d0e1d982bd7a3ec2f42dce90c7dcc93c984e6e7"
   },
+  "protocol": {
+    "address": "<FILL: ProtocolConfig PDA of the new program id>",
+    "admin": "6CnwNdEp8dYeKFA6ns89vDBNdmdniR1xyBbrhub6ZKcy",
+    "pauser": "2tW76Vpu1nqctZRBMdzSrzXHcnwnMcFMJqiZyP8t5P1T",
+    "guardians": [
+      "8mHUNLAZMKUiNneLtSpufLuagtHfxfhPCtc6gQwDnsEY"
+    ],
+    "paused": false,
+    "feeTakeBps": 2000,
+    "minCoverageRatioBps": 1000,
+    "maxCoverAdjustBpsCeiling": 5000,
+    "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 while reclaim is off>"
+  },
+  "reserveConfig": {
+    "address": "<FILL: ReserveConfig PDA of reserve 0 under the new program id>",
+    "reserveIndex": 0,
+    "jurisdiction": "BR",
+    "reserveMint": "BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4",
+    "operator": "8MtERL18dFtNPZESghbxR3g21d8FvY2mnTq855SFURPk",
+    "paymentsAccount": "CVbQVyeuLV5WLybQa9CtGsrTFw9QeAaeiZgBjxufrKAj",
+    "treasuryAccount": "BiTXGCiXuKEJS8VxBUdGrqnMpKo4umFcpH7qevitPtAU",
+    "sandboxed": false,
+    "coverageRatioBps": 2500,
+    "maxCoverAdjustUntil": "0",
+    "productMask": "1",
+    "riskBandMin": 0,
+    "riskBandMax": 255,
+    "closeDelaySecs": "0",
+    "settleGraceSecs": "2592000",
+    "disabledOps": 0,
+    "caps": {
+      "maxTvl": "1000000000000",
+      "maxCoverPerGuarantee": "120000000000",
+      "maxClaimPerCall": "15000000000",
+      "maxClaimPerPeriod": "20000000000",
+      "minRequest": "1000000000",
+      "maxRequest": "100000000000",
+      "maxNavMoveBps": 10000,
+      "stressBuffer": "19000000000",
+      "maxQueueWaitSecs": "0",
+      "maxReinstateAge": "0",
+      "maxCoverAdjustBps": 0
+    }
+  },
+  "product": {
+    "productId": 1,
+    "version": 1,
+    "status": 1,
+    "rulesSha256": "<FILL: sha256 of product 1 v1 (the watcher prints it)>"
+  },
   "config": {
     "address": "CFJWXE5JsvcdciwWc4jJYqzz445gVCwCd1p1NaZHsS6Q",
     "reserveMint": "BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4",
     "admin": "6CnwNdEp8dYeKFA6ns89vDBNdmdniR1xyBbrhub6ZKcy",
     "operator": "8MtERL18dFtNPZESghbxR3g21d8FvY2mnTq855SFURPk",
     "pauser": "2tW76Vpu1nqctZRBMdzSrzXHcnwnMcFMJqiZyP8t5P1T",
-    "guardians": ["8mHUNLAZMKUiNneLtSpufLuagtHfxfhPCtc6gQwDnsEY"],
+    "guardians": [
+      "8mHUNLAZMKUiNneLtSpufLuagtHfxfhPCtc6gQwDnsEY"
+    ],
     "paymentsAccount": "CVbQVyeuLV5WLybQa9CtGsrTFw9QeAaeiZgBjxufrKAj",
     "treasuryAccount": "BiTXGCiXuKEJS8VxBUdGrqnMpKo4umFcpH7qevitPtAU",
     "paused": false,
@@ -66,5 +131,8 @@
     "outflowAlertThreshold": "1000000000",
     "outflowWindowSecs": 25200
   },
-  "pendingAdjustments": { "alertCount": 3, "windowSecs": 86400 }
+  "pendingAdjustments": {
+    "alertCount": 3,
+    "windowSecs": 86400
+  }
 }

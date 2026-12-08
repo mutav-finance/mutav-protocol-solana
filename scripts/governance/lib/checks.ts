@@ -10,8 +10,19 @@
  * Deduplicate `squadsTransactionAddress` / `squadsProposalAddress` once it
  * lands on main.
  */
-import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
-import { findReserveAddresses, getVaultConfigDecoder } from '../../../clients/js/src';
+import { createHash } from 'node:crypto';
+import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address } from '@solana/kit';
+import {
+  findReserveAddresses,
+  getGuaranteeDecoder,
+  getProductDecoder,
+  getProtocolConfigDecoder,
+  getReserveConfigDecoder,
+  productPda,
+  protocolPda,
+  type Guarantee,
+  type Product,
+} from '../../../clients/js/src';
 import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, programDataHash } from '../../devnet/lib/hash';
@@ -142,64 +153,159 @@ export async function checkProgram(src: WatchSource, e: ExpectedState['program']
 }
 
 const nonDefault = (xs: readonly Address[]) => xs.filter((x) => x !== DEFAULT_PUBKEY).sort();
+const iso = (secs: bigint | number) => new Date(Number(secs) * 1000).toISOString();
+const VETO_DESTINATION = 'the pauser or a guardian vetoes it with cancel_pending_destination before ready_at';
+
+/** Reads and decodes one MUTAV account, or throws (a run error). */
+async function read<T>(src: WatchSource, a: Address, programId: Address, decode: (b: Uint8Array) => T, what: string): Promise<T> {
+  const acc = await src.account(a);
+  if (!acc) throw new Error(`${what} ${a} not found`);
+  if (acc.owner !== programId) throw new Error(`${what} ${a} is owned by ${acc.owner}, not the program ${programId}`);
+  return decode(acc.data);
+}
+
+/** A pending role handover or destination: CRITICAL while it can still complete, HIGH once expired (stale, harmless). */
+function pending(
+  check: string,
+  what: string,
+  key: Address,
+  window: { readyAt?: bigint; expiresAt: bigint },
+  nowSecs: number,
+  veto: string,
+): Finding {
+  const now = BigInt(nowSecs);
+  if (now > window.expiresAt) return { severity: 'HIGH', check, message: `${what} to ${key} expired at ${iso(window.expiresAt)}; cancel it to clear the slot` };
+  const ready = window.readyAt === undefined ? '' : now >= window.readyAt ? ' (READY NOW)' : `, ready_at ${iso(window.readyAt)}`;
+  return { severity: 'CRITICAL', check, message: `${what} to ${key} pending${ready}, expires ${iso(window.expiresAt)}; ${veto}` };
+}
 
 /**
- * The MUTAV config PDA: roles, pending handovers, payments and treasury
- * accounts are CRITICAL; caps, coverage ratio, fee take and the pause flag
- * are HIGH.
+ * `ProtocolConfig`: admin, pauser, guardians, rent collector and every
+ * pending handover or destination are CRITICAL; the pause flag, fee take,
+ * coverage floor and cover-adjust ceiling are HIGH.
  */
-export async function checkConfig(src: WatchSource, e: ExpectedState): Promise<Finding[]> {
-  const ce = e.config;
-  const crit = (message: string): Finding => ({ severity: 'CRITICAL', check: 'config', message: `config ${ce.address}: ${message}` });
-  const high = (message: string): Finding => ({ severity: 'HIGH', check: 'config', message: `config ${ce.address}: ${message}` });
+export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
+  const pe = e.protocol;
+  const check = 'protocol';
+  const crit = (message: string): Finding => ({ severity: 'CRITICAL', check, message: `protocol ${pe.address}: ${message}` });
+  const high = (message: string): Finding => ({ severity: 'HIGH', check, message: `protocol ${pe.address}: ${message}` });
   const out: Finding[] = [];
-  const derived = await findReserveAddresses(ce.reserveMint, { programAddress: e.program.id });
-  if (derived.config !== ce.address) out.push(crit(`expected-state config ${ce.address} is not the config PDA ${derived.config} of mint ${ce.reserveMint}`));
-  if (derived.reserve !== e.reserve.tokenAccount) out.push(crit(`expected-state reserve token account ${e.reserve.tokenAccount} is not the reserve PDA ${derived.reserve}`));
-  const acc = await src.account(ce.address);
+  const derived = await protocolPda({ programAddress: e.program.id });
+  if (derived !== pe.address) out.push(crit(`expected-state address is not the ProtocolConfig PDA ${derived}`));
+  const acc = await src.account(pe.address);
   if (!acc) return [...out, crit('account not found')];
   if (acc.owner !== e.program.id) return [...out, crit(`owned by ${acc.owner}, not the program ${e.program.id}`)];
-  const c = getVaultConfigDecoder().decode(acc.data);
+  const p = getProtocolConfigDecoder().decode(acc.data);
   const eq = (field: string, got: unknown, want: unknown, f: (m: string) => Finding) => {
     if (String(got) !== String(want)) out.push(f(`${field} is ${got}, expected ${want}`));
   };
-  eq('admin', c.admin, ce.admin, crit);
-  eq('operator', c.operator, ce.operator, crit);
-  eq('pauser', c.pauser, ce.pauser, crit);
-  eq('reserve_mint', c.reserveMint, ce.reserveMint, crit);
-  eq('payments_account', c.paymentsAccount, ce.paymentsAccount, crit);
-  eq('treasury_account', c.treasuryAccount, ce.treasuryAccount, crit);
-  const g = nonDefault(c.guardians);
-  const gw = nonDefault(ce.guardians);
+  eq('admin', p.admin, pe.admin, crit);
+  eq('pauser', p.pauser, pe.pauser, crit);
+  eq('rent_collector', p.rentCollector, pe.rentCollector, crit);
+  const g = nonDefault(p.guardians);
+  const gw = nonDefault(pe.guardians);
   if (JSON.stringify(g) !== JSON.stringify(gw)) out.push(crit(`guardians are [${g.join(', ')}], expected [${gw.join(', ')}]`));
-  for (const [role, key] of [
-    ['admin', c.pendingAdmin],
-    ['operator', c.pendingOperator],
-    ['pauser', c.pendingPauser],
-  ] as const) {
-    if (key !== DEFAULT_PUBKEY) out.push(crit(`pending ${role} handover to ${key}`));
+  if (p.pendingAdmin !== DEFAULT_PUBKEY) {
+    out.push(pending(check, 'admin handover', p.pendingAdmin, { readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt }, nowSecs, 'the pauser or a guardian cancels it with cancel_pending(ROLE_ADMIN) before ready_at'));
   }
-  if (c.paused !== ce.paused) out.push(high(`paused is ${c.paused}, expected ${ce.paused}`));
-  eq('coverage_ratio_bps', c.coverageRatioBps, ce.coverageRatioBps, high);
-  eq('fee_take_bps', c.feeTakeBps, ce.feeTakeBps, high);
-  eq('max_cover_adjust_until', c.maxCoverAdjustUntil, ce.maxCoverAdjustUntil, high);
-  for (const k of Object.keys(ce.caps) as (keyof typeof ce.caps)[]) eq(`caps.${k}`, c.caps[k], ce.caps[k], high);
+  if (p.pendingPauser !== DEFAULT_PUBKEY) {
+    out.push(pending(check, 'pauser handover', p.pendingPauser, { expiresAt: p.pendingPauserExpiresAt }, nowSecs, 'the admin cancels it with cancel_pending(ROLE_PAUSER)'));
+  }
+  if (p.pendingRentCollectorAt !== 0n) {
+    out.push(pending(check, 'rent collector destination', p.pendingRentCollector, { readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt }, nowSecs, VETO_DESTINATION));
+  }
+  if (Boolean(p.paused) !== pe.paused) out.push(high(`paused is ${Boolean(p.paused)}, expected ${pe.paused}`));
+  eq('fee_take_bps', p.feeTakeBps, pe.feeTakeBps, high);
+  eq('min_coverage_ratio_bps', p.minCoverageRatioBps, pe.minCoverageRatioBps, high);
+  eq('max_cover_adjust_bps_ceiling', p.maxCoverAdjustBpsCeiling, pe.maxCoverAdjustBpsCeiling, high);
   return out;
 }
 
-/** `COVER_ADJUST_DELAY_SECS` in programs/mutav/src/constants.rs (a test checks it): `ready_at = pending_at + this`. */
-export const COVER_ADJUST_DELAY_SECS = 48 * 3_600;
-/** `GUARANTEE_ACTIVE`; a closed guarantee's stale `pending_at` (a rollback, audit #3 NEW-R2-1) is ignored. */
-const GUARANTEE_ACTIVE = 0;
+/** `ReserveConfig.status_flags` bit of the sandbox (ADR 0033 §7). */
+const RESERVE_SANDBOX = 1;
+
+/**
+ * The reserve's `ReserveConfig`: operator, mint, money accounts, index,
+ * jurisdiction and every pending operator handover or destination are
+ * CRITICAL; caps, coverage ratio, eligibility, reclaim delay, settle grace,
+ * disabled ops and the sandbox flag are HIGH.
+ */
+export async function checkReserveConfig(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
+  const re = e.reserveConfig;
+  const check = 'reserve config';
+  const crit = (message: string): Finding => ({ severity: 'CRITICAL', check, message: `reserve ${re.reserveIndex} ${re.address}: ${message}` });
+  const high = (message: string): Finding => ({ severity: 'HIGH', check, message: `reserve ${re.reserveIndex} ${re.address}: ${message}` });
+  const out: Finding[] = [];
+  const derived = await findReserveAddresses(re.reserveIndex, { programAddress: e.program.id });
+  if (derived.config !== re.address) out.push(crit(`expected-state address is not the ReserveConfig PDA ${derived.config} of reserve ${re.reserveIndex}`));
+  if (derived.reserve !== e.reserve.tokenAccount) out.push(crit(`expected-state reserve token account ${e.reserve.tokenAccount} is not the reserve PDA ${derived.reserve}`));
+  const acc = await src.account(re.address);
+  if (!acc) return [...out, crit('account not found')];
+  if (acc.owner !== e.program.id) return [...out, crit(`owned by ${acc.owner}, not the program ${e.program.id}`)];
+  const r = getReserveConfigDecoder().decode(acc.data);
+  const eq = (field: string, got: unknown, want: unknown, f: (m: string) => Finding) => {
+    if (String(got) !== String(want)) out.push(f(`${field} is ${got}, expected ${want}`));
+  };
+  eq('reserve_index', r.reserveIndex, re.reserveIndex, crit);
+  eq('jurisdiction', new TextDecoder().decode(r.jurisdiction as Uint8Array), re.jurisdiction, crit);
+  eq('reserve_mint', r.reserveMint, re.reserveMint, crit);
+  eq('operator', r.operator, re.operator, crit);
+  eq('payments_account', r.paymentsAccount, re.paymentsAccount, crit);
+  eq('treasury_account', r.treasuryAccount, re.treasuryAccount, crit);
+  if (r.pendingOperator !== DEFAULT_PUBKEY) {
+    out.push(pending(check, 'operator handover', r.pendingOperator, { expiresAt: r.pendingOperatorExpiresAt }, nowSecs, 'the admin cancels it with cancel_pending_operator'));
+  }
+  for (const [name, key, at, exp] of [
+    ['payments destination', r.pendingPaymentsAccount, r.pendingPaymentsAt, r.pendingPaymentsExpiresAt],
+    ['treasury destination', r.pendingTreasuryAccount, r.pendingTreasuryAt, r.pendingTreasuryExpiresAt],
+  ] as const) {
+    if (at !== 0n) out.push(pending(check, name, key, { readyAt: at, expiresAt: exp }, nowSecs, VETO_DESTINATION));
+  }
+  eq('sandboxed', (r.statusFlags & RESERVE_SANDBOX) !== 0, re.sandboxed, high);
+  eq('coverage_ratio_bps', r.coverageRatioBps, re.coverageRatioBps, high);
+  eq('max_cover_adjust_until', r.maxCoverAdjustUntil, re.maxCoverAdjustUntil, high);
+  eq('product_mask', r.productMask, re.productMask, high);
+  eq('risk_band_min', r.riskBandMin, re.riskBandMin, high);
+  eq('risk_band_max', r.riskBandMax, re.riskBandMax, high);
+  eq('close_delay_secs', r.closeDelaySecs, re.closeDelaySecs, high);
+  eq('settle_grace_secs', r.settleGraceSecs, re.settleGraceSecs, high);
+  eq('disabled_ops', r.disabledOps, re.disabledOps, high);
+  for (const k of Object.keys(re.caps) as (keyof typeof re.caps)[]) eq(`caps.${k}`, r.caps[k], re.caps[k], high);
+  return out;
+}
+
+/** sha256 of a `Product` account with `status` (byte 15) and `activated_at` (24..32) zeroed: the immutable bytes. */
+export function productRulesHash(data: Uint8Array): string {
+  const b = Uint8Array.from(data);
+  b[15] = 0;
+  b.fill(0, 24, 32);
+  return createHash('sha256').update(b).digest('hex');
+}
+
+/** The product the reserve sells: a different status is HIGH; different rules (immutable bytes) are CRITICAL. */
+export async function checkProduct(src: WatchSource, e: ExpectedState): Promise<Finding[]> {
+  const pr = e.product;
+  const at = await productPda(pr.productId, pr.version, { programAddress: e.program.id });
+  const check = 'product';
+  const label = `product ${pr.productId} v${pr.version} ${at}`;
+  const acc = await src.account(at);
+  if (!acc) return [{ severity: 'CRITICAL', check, message: `${label}: account not found` }];
+  if (acc.owner !== e.program.id) return [{ severity: 'CRITICAL', check, message: `${label}: owned by ${acc.owner}, not the program ${e.program.id}` }];
+  const out: Finding[] = [];
+  const p = getProductDecoder().decode(acc.data);
+  if (p.status !== pr.status) out.push({ severity: 'HIGH', check, message: `${label}: status is ${p.status}, expected ${pr.status}` });
+  const h = productRulesHash(acc.data);
+  if (h !== pr.rulesSha256) out.push({ severity: 'CRITICAL', check, message: `${label}: rules hash is ${h}, expected ${pr.rulesSha256}` });
+  return out;
+}
+
+const VETO = 'veto before ready_at: docs/security/incident-response.md#veto-a-cover-adjustment';
 /** At most this many pending adjustments are listed one by one. */
 export const MAX_LISTED_ADJUSTMENTS = 20;
-const VETO = 'veto before ready_at: docs/security/incident-response.md#veto-a-cover-adjustment';
 
-const hex = (b: ReadonlyUint8Array) => Buffer.from(b).toString('hex');
-const iso = (secs: bigint) => new Date(Number(secs) * 1000).toISOString();
 /** The program's bound for one leg: `⌊cover × (10,000 + cap) / 10,000⌋` (`max_adjusted_cover`). */
 const capped = (cover: bigint, capBps: number) => (cover * (10_000n + BigInt(capBps))) / 10_000n;
-/** The larger leg's raise in bps, rounded up. */
+/** The largest leg raise in bps, rounded up. */
 function stepBps(legs: [bigint, bigint][]): bigint {
   let max = 0n;
   for (const [old, next] of legs) if (old > 0n && next > old) {
@@ -210,52 +316,75 @@ function stepBps(legs: [bigint, bigint][]): bigint {
 }
 
 /**
- * Pending cover adjustments (ADR 0032; audit #3 NEW-R3-6). The pauser or a
- * guardian may veto each one during its 48-hour delay, so each one is HIGH,
- * with its id, step and `ready_at`. CRITICAL when more than
- * `pendingAdjustments.alertCount` were proposed in the window, or more than
- * that many sit at the full cap: the pattern of a compromised operator key.
+ * Pending cover adjustments (ADR 0032; audit #3 NEW-R3-6; audit #4 S-1).
+ * Read from the transient `PendingAdjustment` accounts, never by scanning
+ * every guarantee. The pauser or a guardian may veto each one during the
+ * product's delay, so each is HIGH with its guarantee, step and `ready_at`.
+ * CRITICAL is a rate: more than `pendingAdjustments.alertCount` proposed in
+ * the window, or more than that many at the full effective cap
+ * (`min(reserve cap, protocol ceiling)`) in the window: the pattern of a
+ * compromised operator key.
  */
 export async function checkPendingAdjustments(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
   const check = 'pending adjustments';
-  const acc = await src.account(e.config.address);
-  if (!acc) throw new Error(`config ${e.config.address} not found`);
-  const cap = getVaultConfigDecoder().decode(acc.data).caps.maxCoverAdjustBps;
-  const pending = (await src.guarantees(e.config.address, e.program.id))
-    .filter((g) => g.data.status === GUARANTEE_ACTIVE && g.data.pendingAt !== 0n)
-    .map(({ address, data: g }) => {
-      const legs: [bigint, bigint][] = [
-        [g.defaultCover, g.pendingDefaultCover],
-        [g.exitCover, g.pendingExitCover],
-      ];
-      const atCap = cap > 0 && legs.some(([old, next]) => next > old && next === capped(old, cap));
-      return { address, id: hex(g.id), legs, step: stepBps(legs), atCap, pendingAt: g.pendingAt, readyAt: g.pendingAt + BigInt(COVER_ADJUST_DELAY_SECS) };
-    })
-    .sort((a, b) => (a.readyAt < b.readyAt ? -1 : a.readyAt > b.readyAt ? 1 : 0));
-  const out: Finding[] = pending.slice(0, MAX_LISTED_ADJUSTMENTS).map((p) => {
+  const programId = e.program.id;
+  const protocol = await read(src, e.protocol.address, programId, (b) => getProtocolConfigDecoder().decode(b), 'protocol');
+  const reserve = await read(src, e.reserveConfig.address, programId, (b) => getReserveConfigDecoder().decode(b), 'reserve config');
+  const cap = Math.min(reserve.caps.maxCoverAdjustBps, protocol.maxCoverAdjustBpsCeiling);
+  const products = new Map<string, Product>();
+  const out: Finding[] = [];
+  const rows: { address: Address; guarantee: Address; agencySeq: number; legs: [bigint, bigint][]; step: bigint; atCap: boolean; pendingAt: bigint; readyAt: bigint }[] = [];
+  for (const pa of await src.pendingAdjustments(programId)) {
+    const gAcc = await src.account(pa.data.guarantee);
+    if (!gAcc || gAcc.owner !== programId) {
+      out.push({ severity: 'HIGH', check, message: `pending adjustment ${pa.address} names guarantee ${pa.data.guarantee}, which is not a live MUTAV account` });
+      continue;
+    }
+    const g: Guarantee = getGuaranteeDecoder().decode(gAcc.data);
+    const key = `${g.productId}/${g.productVersion}`;
+    if (!products.has(key)) {
+      const at = await productPda(g.productId, g.productVersion, { programAddress: programId });
+      products.set(key, await read(src, at, programId, (b) => getProductDecoder().decode(b), 'product'));
+    }
+    // shortcut: one reserve on devnet; the guarantee's seeds (not its data) bind it to a reserve, so a second reserve's adjustments count here too. Split per reserve with the indexer.
+    const legs = g.legs.map((l, i) => [l.cover, pa.data.covers[i] ?? 0n] as [bigint, bigint]).filter(([o, n]) => o !== 0n || n !== 0n);
+    const pendingAt = BigInt(pa.data.pendingAt);
+    rows.push({
+      address: pa.address,
+      guarantee: pa.data.guarantee,
+      agencySeq: g.agencySeq,
+      legs,
+      step: stepBps(legs),
+      atCap: cap > 0 && legs.some(([old, next]) => next > old && next === capped(old, cap)),
+      pendingAt,
+      readyAt: pendingAt + products.get(key)!.adjustDelaySecs,
+    });
+  }
+  rows.sort((a, b) => (a.readyAt < b.readyAt ? -1 : a.readyAt > b.readyAt ? 1 : 0));
+  for (const p of rows.slice(0, MAX_LISTED_ADJUSTMENTS)) {
     const ready = p.readyAt <= BigInt(nowSecs) ? ' (READY NOW: anyone can finalize it)' : '';
-    const [[d0, d1], [x0, x1]] = p.legs;
-    return {
+    const legs = p.legs.map(([o, n], i) => `leg ${i + 1} ${o} → ${n}`).join(', ');
+    out.push({
       severity: 'HIGH',
       check,
       message:
-        `guarantee id ${p.id} (${p.address}): pending cover adjustment, default ${d0} → ${d1}, exit ${x0} → ${x1}, ` +
+        `guarantee ${p.guarantee} (agency_seq ${p.agencySeq}): pending cover adjustment ${p.address}, ${legs}, ` +
         `step ${p.step} bps${p.atCap ? ` (the full cap, ${cap} bps)` : ''}; proposed ${iso(p.pendingAt)}, ready_at ${iso(p.readyAt)}${ready}. ` +
-        `Check it against the lease index; ${VETO} (bun run cancel-cover-adjustment --id ${p.id})`,
-    };
-  });
-  if (pending.length > MAX_LISTED_ADJUSTMENTS) {
-    out.push({ severity: 'HIGH', check, message: `${pending.length - MAX_LISTED_ADJUSTMENTS} more pending adjustments (listing stops at ${MAX_LISTED_ADJUSTMENTS})` });
+        `Check it against the lease index; ${VETO} (bun run cancel-cover-adjustment --guarantee ${p.guarantee} --agency-key <hex>)`,
+    });
+  }
+  if (rows.length > MAX_LISTED_ADJUSTMENTS) {
+    out.push({ severity: 'HIGH', check, message: `${rows.length - MAX_LISTED_ADJUSTMENTS} more pending adjustments (listing stops at ${MAX_LISTED_ADJUSTMENTS})` });
   }
   const { alertCount, windowSecs } = e.pendingAdjustments;
-  const recent = pending.filter((p) => p.pendingAt >= BigInt(nowSecs - windowSecs)).length;
-  const atCap = pending.filter((p) => p.atCap).length;
+  const recent = rows.filter((p) => p.pendingAt >= BigInt(nowSecs - windowSecs));
+  const recentAtCap = recent.filter((p) => p.atCap).length;
   const hours = (windowSecs / 3600).toFixed(1);
-  if (recent > alertCount) {
-    out.push({ severity: 'CRITICAL', check, message: `${recent} cover adjustments proposed in the last ${hours} h, above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
+  if (recent.length > alertCount) {
+    out.push({ severity: 'CRITICAL', check, message: `${recent.length} cover adjustments proposed in the last ${hours} h, above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
   }
-  if (atCap > alertCount) {
-    out.push({ severity: 'CRITICAL', check, message: `${atCap} pending cover adjustments at the full cap (${cap} bps), above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
+  if (recentAtCap > alertCount) {
+    out.push({ severity: 'CRITICAL', check, message: `${recentAtCap} cover adjustments at the full cap (${cap} bps) proposed in the last ${hours} h, above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
   }
   return out;
 }
