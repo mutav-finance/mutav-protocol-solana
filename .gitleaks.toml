@@ -18,3 +18,11 @@ regexes = ['''(?i)(fixture|example|dummy|fake|placeholder|changeme|not-a-real|xx
 description = "client test vectors: public keys and derived hashes, not secrets (generic-api-key only)"
 targetRules = ["generic-api-key"]
 paths = ['''^tests/fixtures/client/vectors\.json$''']
+
+# Approved by Julia on 2026-12-08. The governance watch's expected-state files list Squads
+# multisig members, program and account addresses: public keys already on chain, under field
+# names like "key". Scope: those files and generic-api-key only.
+[[allowlists]]
+description = "governance expected-state: multisig members and addresses, public keys (generic-api-key only)"
+targetRules = ["generic-api-key"]
+paths = ['''^governance/expected-state\.[a-z]+\.json$''']
