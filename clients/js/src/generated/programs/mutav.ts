@@ -35,13 +35,19 @@ import {
   type SelfPlanAndSendFunctions,
 } from "@solana/kit/program-client-core";
 import {
+  getAgencyBookCodec,
   getClaimFilingCodec,
   getDepositRequestCodec,
   getGuaranteeCodec,
   getIncomeReceiptCodec,
+  getPendingAdjustmentCodec,
+  getProductCodec,
+  getProtocolConfigCodec,
   getRedeemRequestCodec,
-  getVaultConfigCodec,
+  getReserveConfigCodec,
   getVaultStateCodec,
+  type AgencyBook,
+  type AgencyBookArgs,
   type ClaimFiling,
   type ClaimFilingArgs,
   type DepositRequest,
@@ -50,172 +56,245 @@ import {
   type GuaranteeArgs,
   type IncomeReceipt,
   type IncomeReceiptArgs,
+  type PendingAdjustment,
+  type PendingAdjustmentArgs,
+  type Product,
+  type ProductArgs,
+  type ProtocolConfig,
+  type ProtocolConfigArgs,
   type RedeemRequest,
   type RedeemRequestArgs,
-  type VaultConfig,
-  type VaultConfigArgs,
+  type ReserveConfig,
+  type ReserveConfigArgs,
   type VaultState,
   type VaultStateArgs,
 } from "../accounts";
 import {
-  getAcceptAdminInstruction,
-  getAcceptRoleInstruction,
+  getAcceptAdminInstructionAsync,
+  getAcceptOperatorInstructionAsync,
+  getAcceptRoleInstructionAsync,
+  getActivatePendingDestinationInstructionAsync,
+  getActivateProductInstructionAsync,
   getAdjustCoverInstructionAsync,
   getAdvanceQueueHeadInstructionAsync,
   getApproveClaimInstructionAsync,
   getCancelCoverAdjustmentInstructionAsync,
   getCancelDepositInstructionAsync,
-  getCancelPendingInstruction,
+  getCancelPendingDestinationInstructionAsync,
+  getCancelPendingInstructionAsync,
+  getCancelPendingOperatorInstructionAsync,
   getCancelRedeemInstructionAsync,
   getClaimAssetsInstructionAsync,
   getClaimSharesInstructionAsync,
   getClearFulfilHaltInstructionAsync,
+  getCloseClaimFilingInstructionAsync,
+  getCloseGuaranteeAccountInstructionAsync,
   getCloseGuaranteeInstructionAsync,
   getContributeFeesInstructionAsync,
+  getCreateProductInstructionAsync,
   getFileClaimInstructionAsync,
   getFinalizeCoverAdjustmentInstructionAsync,
   getFulfilDepositsInstructionAsync,
   getFulfilRedeemsInstructionAsync,
-  getInitializeInstructionAsync,
-  getPauseInstruction,
+  getInitializeProtocolInstructionAsync,
+  getInitReserveInstructionAsync,
+  getOpenAgencyBookInstructionAsync,
+  getPauseInstructionAsync,
   getPayClaimInstructionAsync,
-  getProposeAdminInstruction,
-  getProposeRoleInstruction,
+  getPromoteReserveInstructionAsync,
+  getProposeAdminInstructionAsync,
+  getProposeDestinationInstructionAsync,
+  getProposeOperatorInstructionAsync,
+  getProposeRoleInstructionAsync,
+  getRecordLateSettlementInstructionAsync,
+  getRecordLiabilityEndInstructionAsync,
   getRefreshInstructionAsync,
   getRegisterGuaranteeInstructionAsync,
   getRequestDepositInstructionAsync,
   getRequestRedeemInstructionAsync,
-  getRevokeOperatorInstruction,
-  getRevokePauserInstruction,
-  getSetAllowlistRootInstruction,
-  getSetConfigInstructionAsync,
-  getSetGuardiansInstruction,
-  getSetPaymentsAccountInstruction,
+  getRetireProductInstructionAsync,
+  getRevokeOperatorInstructionAsync,
+  getRevokePauserInstructionAsync,
+  getSetAllowlistRootInstructionAsync,
+  getSetGuardiansInstructionAsync,
+  getSetProtocolConfigInstructionAsync,
+  getSetReserveConfigInstructionAsync,
   getSettlePayoutInstructionAsync,
-  getSetTreasuryAccountInstruction,
   getSweepIncomeInstructionAsync,
-  getUnpauseInstruction,
+  getUnpauseInstructionAsync,
+  getWithdrawExcessRentInstructionAsync,
   parseAcceptAdminInstruction,
+  parseAcceptOperatorInstruction,
   parseAcceptRoleInstruction,
+  parseActivatePendingDestinationInstruction,
+  parseActivateProductInstruction,
   parseAdjustCoverInstruction,
   parseAdvanceQueueHeadInstruction,
   parseApproveClaimInstruction,
   parseCancelCoverAdjustmentInstruction,
   parseCancelDepositInstruction,
+  parseCancelPendingDestinationInstruction,
   parseCancelPendingInstruction,
+  parseCancelPendingOperatorInstruction,
   parseCancelRedeemInstruction,
   parseClaimAssetsInstruction,
   parseClaimSharesInstruction,
   parseClearFulfilHaltInstruction,
+  parseCloseClaimFilingInstruction,
+  parseCloseGuaranteeAccountInstruction,
   parseCloseGuaranteeInstruction,
   parseContributeFeesInstruction,
+  parseCreateProductInstruction,
   parseFileClaimInstruction,
   parseFinalizeCoverAdjustmentInstruction,
   parseFulfilDepositsInstruction,
   parseFulfilRedeemsInstruction,
-  parseInitializeInstruction,
+  parseInitializeProtocolInstruction,
+  parseInitReserveInstruction,
+  parseOpenAgencyBookInstruction,
   parsePauseInstruction,
   parsePayClaimInstruction,
+  parsePromoteReserveInstruction,
   parseProposeAdminInstruction,
+  parseProposeDestinationInstruction,
+  parseProposeOperatorInstruction,
   parseProposeRoleInstruction,
+  parseRecordLateSettlementInstruction,
+  parseRecordLiabilityEndInstruction,
   parseRefreshInstruction,
   parseRegisterGuaranteeInstruction,
   parseRequestDepositInstruction,
   parseRequestRedeemInstruction,
+  parseRetireProductInstruction,
   parseRevokeOperatorInstruction,
   parseRevokePauserInstruction,
   parseSetAllowlistRootInstruction,
-  parseSetConfigInstruction,
   parseSetGuardiansInstruction,
-  parseSetPaymentsAccountInstruction,
+  parseSetProtocolConfigInstruction,
+  parseSetReserveConfigInstruction,
   parseSettlePayoutInstruction,
-  parseSetTreasuryAccountInstruction,
   parseSweepIncomeInstruction,
   parseUnpauseInstruction,
-  type AcceptAdminInput,
-  type AcceptRoleInput,
+  parseWithdrawExcessRentInstruction,
+  type AcceptAdminAsyncInput,
+  type AcceptOperatorAsyncInput,
+  type AcceptRoleAsyncInput,
+  type ActivatePendingDestinationAsyncInput,
+  type ActivateProductAsyncInput,
   type AdjustCoverAsyncInput,
   type AdvanceQueueHeadAsyncInput,
   type ApproveClaimAsyncInput,
   type CancelCoverAdjustmentAsyncInput,
   type CancelDepositAsyncInput,
-  type CancelPendingInput,
+  type CancelPendingAsyncInput,
+  type CancelPendingDestinationAsyncInput,
+  type CancelPendingOperatorAsyncInput,
   type CancelRedeemAsyncInput,
   type ClaimAssetsAsyncInput,
   type ClaimSharesAsyncInput,
   type ClearFulfilHaltAsyncInput,
+  type CloseClaimFilingAsyncInput,
+  type CloseGuaranteeAccountAsyncInput,
   type CloseGuaranteeAsyncInput,
   type ContributeFeesAsyncInput,
+  type CreateProductAsyncInput,
   type FileClaimAsyncInput,
   type FinalizeCoverAdjustmentAsyncInput,
   type FulfilDepositsAsyncInput,
   type FulfilRedeemsAsyncInput,
-  type InitializeAsyncInput,
+  type InitializeProtocolAsyncInput,
+  type InitReserveAsyncInput,
+  type OpenAgencyBookAsyncInput,
   type ParsedAcceptAdminInstruction,
+  type ParsedAcceptOperatorInstruction,
   type ParsedAcceptRoleInstruction,
+  type ParsedActivatePendingDestinationInstruction,
+  type ParsedActivateProductInstruction,
   type ParsedAdjustCoverInstruction,
   type ParsedAdvanceQueueHeadInstruction,
   type ParsedApproveClaimInstruction,
   type ParsedCancelCoverAdjustmentInstruction,
   type ParsedCancelDepositInstruction,
+  type ParsedCancelPendingDestinationInstruction,
   type ParsedCancelPendingInstruction,
+  type ParsedCancelPendingOperatorInstruction,
   type ParsedCancelRedeemInstruction,
   type ParsedClaimAssetsInstruction,
   type ParsedClaimSharesInstruction,
   type ParsedClearFulfilHaltInstruction,
+  type ParsedCloseClaimFilingInstruction,
+  type ParsedCloseGuaranteeAccountInstruction,
   type ParsedCloseGuaranteeInstruction,
   type ParsedContributeFeesInstruction,
+  type ParsedCreateProductInstruction,
   type ParsedFileClaimInstruction,
   type ParsedFinalizeCoverAdjustmentInstruction,
   type ParsedFulfilDepositsInstruction,
   type ParsedFulfilRedeemsInstruction,
-  type ParsedInitializeInstruction,
+  type ParsedInitializeProtocolInstruction,
+  type ParsedInitReserveInstruction,
+  type ParsedOpenAgencyBookInstruction,
   type ParsedPauseInstruction,
   type ParsedPayClaimInstruction,
+  type ParsedPromoteReserveInstruction,
   type ParsedProposeAdminInstruction,
+  type ParsedProposeDestinationInstruction,
+  type ParsedProposeOperatorInstruction,
   type ParsedProposeRoleInstruction,
+  type ParsedRecordLateSettlementInstruction,
+  type ParsedRecordLiabilityEndInstruction,
   type ParsedRefreshInstruction,
   type ParsedRegisterGuaranteeInstruction,
   type ParsedRequestDepositInstruction,
   type ParsedRequestRedeemInstruction,
+  type ParsedRetireProductInstruction,
   type ParsedRevokeOperatorInstruction,
   type ParsedRevokePauserInstruction,
   type ParsedSetAllowlistRootInstruction,
-  type ParsedSetConfigInstruction,
   type ParsedSetGuardiansInstruction,
-  type ParsedSetPaymentsAccountInstruction,
+  type ParsedSetProtocolConfigInstruction,
+  type ParsedSetReserveConfigInstruction,
   type ParsedSettlePayoutInstruction,
-  type ParsedSetTreasuryAccountInstruction,
   type ParsedSweepIncomeInstruction,
   type ParsedUnpauseInstruction,
-  type PauseInput,
+  type ParsedWithdrawExcessRentInstruction,
+  type PauseAsyncInput,
   type PayClaimAsyncInput,
-  type ProposeAdminInput,
-  type ProposeRoleInput,
+  type PromoteReserveAsyncInput,
+  type ProposeAdminAsyncInput,
+  type ProposeDestinationAsyncInput,
+  type ProposeOperatorAsyncInput,
+  type ProposeRoleAsyncInput,
+  type RecordLateSettlementAsyncInput,
+  type RecordLiabilityEndAsyncInput,
   type RefreshAsyncInput,
   type RegisterGuaranteeAsyncInput,
   type RequestDepositAsyncInput,
   type RequestRedeemAsyncInput,
-  type RevokeOperatorInput,
-  type RevokePauserInput,
-  type SetAllowlistRootInput,
-  type SetConfigAsyncInput,
-  type SetGuardiansInput,
-  type SetPaymentsAccountInput,
+  type RetireProductAsyncInput,
+  type RevokeOperatorAsyncInput,
+  type RevokePauserAsyncInput,
+  type SetAllowlistRootAsyncInput,
+  type SetGuardiansAsyncInput,
+  type SetProtocolConfigAsyncInput,
+  type SetReserveConfigAsyncInput,
   type SettlePayoutAsyncInput,
-  type SetTreasuryAccountInput,
   type SweepIncomeAsyncInput,
-  type UnpauseInput,
+  type UnpauseAsyncInput,
+  type WithdrawExcessRentAsyncInput,
 } from "../instructions";
 import {
+  findBookPda,
   findClaimFilingPda,
   findClaimsPda,
-  findConfigPda,
   findFeeReceiptPda,
   findGuaranteePda,
   findIncomeReceiptPda,
   findPendingDepositsPda,
+  findPendingPda,
   findPendingRedemptionsPda,
+  findProductPda,
+  findProtocolPda,
   findReservePda,
   findShareMintPda,
   findStatePda,
@@ -227,12 +306,16 @@ export const MUTAV_PROGRAM_ADDRESS =
   "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9" as Address<"8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9">;
 
 export enum MutavAccount {
+  AgencyBook,
   ClaimFiling,
   DepositRequest,
   Guarantee,
   IncomeReceipt,
+  PendingAdjustment,
+  Product,
+  ProtocolConfig,
   RedeemRequest,
-  VaultConfig,
+  ReserveConfig,
   VaultState,
 }
 
@@ -240,6 +323,17 @@ export function identifyMutavAccount(
   account: { data: ReadonlyUint8Array } | ReadonlyUint8Array,
 ): MutavAccount {
   const data = "data" in account ? account.data : account;
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([226, 77, 69, 164, 89, 101, 227, 212]),
+      ),
+      0,
+    )
+  ) {
+    return MutavAccount.AgencyBook;
+  }
   if (
     containsBytes(
       data,
@@ -288,6 +382,39 @@ export function identifyMutavAccount(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([202, 24, 104, 105, 4, 106, 50, 43]),
+      ),
+      0,
+    )
+  ) {
+    return MutavAccount.PendingAdjustment;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([102, 76, 55, 251, 38, 73, 224, 229]),
+      ),
+      0,
+    )
+  ) {
+    return MutavAccount.Product;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([207, 91, 250, 28, 152, 179, 215, 209]),
+      ),
+      0,
+    )
+  ) {
+    return MutavAccount.ProtocolConfig;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([103, 82, 139, 51, 199, 234, 111, 115]),
       ),
       0,
@@ -299,12 +426,12 @@ export function identifyMutavAccount(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([99, 86, 43, 216, 184, 102, 119, 77]),
+        new Uint8Array([83, 241, 250, 200, 116, 95, 178, 70]),
       ),
       0,
     )
   ) {
-    return MutavAccount.VaultConfig;
+    return MutavAccount.ReserveConfig;
   }
   if (
     containsBytes(
@@ -324,10 +451,13 @@ export function identifyMutavAccount(
 }
 
 export enum MutavEvent {
+  AgencyBookDrift,
+  AgencyBookOpened,
   AllowlistRootUpdated,
   AssetsClaimed,
   ClaimApproved,
   ClaimFiled,
+  ClaimFilingFinalized,
   ClaimPaid,
   ConfigUpdated,
   CoverAdjusted,
@@ -338,40 +468,79 @@ export enum MutavEvent {
   DepositParked,
   DepositRequested,
   DepositsFulfilled,
+  DestinationActivated,
+  DestinationCancelled,
+  DestinationProposed,
   FeesContributed,
   FulfilHaltCleared,
   FulfilHaltRaised,
   GuaranteeClosed,
+  GuaranteeFinalized,
   GuaranteeRegistered,
+  GuaranteeState,
   GuardiansUpdated,
   HandoverCancelled,
   IncomeSwept,
+  LateSettlementRecorded,
+  LiabilityEnded,
   ModeChanged,
   OperatorRevoked,
   Paused,
   PauserRevoked,
-  PaymentsAccountUpdated,
   PayoutSettled,
+  ProductCreated,
+  ProductStatusChanged,
+  ProtocolConfigUpdated,
+  ProtocolDestinationActivated,
+  ProtocolDestinationCancelled,
+  ProtocolDestinationProposed,
+  ProtocolHandoverCancelled,
+  ProtocolInitialized,
+  ProtocolRoleAccepted,
+  ProtocolRoleProposed,
   QueueHeadsAdvanced,
   RedeemCancelled,
   RedeemFilled,
   RedeemParked,
   RedeemRequested,
   RedeemsFulfilled,
+  RentWithdrawn,
   ReserveFrozenDetected,
+  ReserveInitialized,
+  ReservePromoted,
   RoleAccepted,
   RoleProposed,
   SharesClaimed,
   StateRefreshed,
-  TreasuryAccountUpdated,
   Unpaused,
-  VaultInitialized,
 }
 
 export function identifyMutavEvent(
   event: { data: ReadonlyUint8Array } | ReadonlyUint8Array,
 ): MutavEvent {
   const data = "data" in event ? event.data : event;
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([254, 127, 175, 66, 215, 191, 237, 86]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.AgencyBookDrift;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([66, 128, 195, 106, 231, 40, 254, 239]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.AgencyBookOpened;
+  }
   if (
     containsBytes(
       data,
@@ -415,6 +584,17 @@ export function identifyMutavEvent(
     )
   ) {
     return MutavEvent.ClaimFiled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([37, 118, 103, 100, 211, 228, 90, 248]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ClaimFilingFinalized;
   }
   if (
     containsBytes(
@@ -530,6 +710,39 @@ export function identifyMutavEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([64, 32, 100, 97, 43, 121, 10, 13]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.DestinationActivated;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([240, 79, 247, 139, 233, 1, 239, 79]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.DestinationCancelled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([121, 162, 244, 199, 170, 232, 62, 210]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.DestinationProposed;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([211, 134, 99, 97, 98, 255, 102, 252]),
       ),
       0,
@@ -574,12 +787,34 @@ export function identifyMutavEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([244, 212, 232, 187, 168, 154, 183, 245]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.GuaranteeFinalized;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([141, 137, 122, 128, 123, 176, 145, 55]),
       ),
       0,
     )
   ) {
     return MutavEvent.GuaranteeRegistered;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([33, 167, 250, 46, 54, 31, 102, 52]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.GuaranteeState;
   }
   if (
     containsBytes(
@@ -613,6 +848,28 @@ export function identifyMutavEvent(
     )
   ) {
     return MutavEvent.IncomeSwept;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([211, 244, 20, 178, 223, 35, 54, 254]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.LateSettlementRecorded;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([62, 138, 220, 142, 243, 79, 36, 60]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.LiabilityEnded;
   }
   if (
     containsBytes(
@@ -662,23 +919,122 @@ export function identifyMutavEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([106, 117, 225, 117, 157, 194, 200, 92]),
-      ),
-      0,
-    )
-  ) {
-    return MutavEvent.PaymentsAccountUpdated;
-  }
-  if (
-    containsBytes(
-      data,
-      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([17, 47, 89, 192, 158, 89, 180, 5]),
       ),
       0,
     )
   ) {
     return MutavEvent.PayoutSettled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([41, 64, 29, 113, 18, 124, 58, 82]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProductCreated;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([67, 176, 252, 126, 177, 165, 64, 138]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProductStatusChanged;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([20, 99, 32, 237, 111, 86, 195, 199]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolConfigUpdated;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([196, 148, 249, 93, 108, 252, 132, 174]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolDestinationActivated;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([198, 134, 254, 170, 19, 185, 117, 192]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolDestinationCancelled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([222, 187, 15, 54, 225, 59, 25, 78]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolDestinationProposed;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([81, 255, 61, 102, 35, 235, 104, 245]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolHandoverCancelled;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([173, 122, 168, 254, 9, 118, 76, 132]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolInitialized;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([183, 193, 121, 110, 170, 64, 164, 232]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolRoleAccepted;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([138, 224, 53, 131, 219, 202, 120, 21]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ProtocolRoleProposed;
   }
   if (
     containsBytes(
@@ -750,12 +1106,45 @@ export function identifyMutavEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([6, 196, 23, 154, 130, 106, 76, 2]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.RentWithdrawn;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([172, 223, 216, 222, 220, 1, 124, 57]),
       ),
       0,
     )
   ) {
     return MutavEvent.ReserveFrozenDetected;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([22, 27, 136, 173, 244, 120, 20, 49]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ReserveInitialized;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([35, 78, 59, 92, 151, 237, 252, 180]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ReservePromoted;
   }
   if (
     containsBytes(
@@ -805,34 +1194,12 @@ export function identifyMutavEvent(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([176, 203, 97, 129, 135, 22, 6, 11]),
-      ),
-      0,
-    )
-  ) {
-    return MutavEvent.TreasuryAccountUpdated;
-  }
-  if (
-    containsBytes(
-      data,
-      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([156, 150, 47, 174, 120, 216, 93, 117]),
       ),
       0,
     )
   ) {
     return MutavEvent.Unpaused;
-  }
-  if (
-    containsBytes(
-      data,
-      fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([180, 43, 207, 2, 18, 71, 3, 75]),
-      ),
-      0,
-    )
-  ) {
-    return MutavEvent.VaultInitialized;
   }
   throw new Error(
     "The provided event could not be identified as a mutav event.",
@@ -841,42 +1208,58 @@ export function identifyMutavEvent(
 
 export enum MutavInstruction {
   AcceptAdmin,
+  AcceptOperator,
   AcceptRole,
+  ActivatePendingDestination,
+  ActivateProduct,
   AdjustCover,
   AdvanceQueueHead,
   ApproveClaim,
   CancelCoverAdjustment,
   CancelDeposit,
   CancelPending,
+  CancelPendingDestination,
+  CancelPendingOperator,
   CancelRedeem,
   ClaimAssets,
   ClaimShares,
   ClearFulfilHalt,
+  CloseClaimFiling,
   CloseGuarantee,
+  CloseGuaranteeAccount,
   ContributeFees,
+  CreateProduct,
   FileClaim,
   FinalizeCoverAdjustment,
   FulfilDeposits,
   FulfilRedeems,
-  Initialize,
+  InitReserve,
+  InitializeProtocol,
+  OpenAgencyBook,
   Pause,
   PayClaim,
+  PromoteReserve,
   ProposeAdmin,
+  ProposeDestination,
+  ProposeOperator,
   ProposeRole,
+  RecordLateSettlement,
+  RecordLiabilityEnd,
   Refresh,
   RegisterGuarantee,
   RequestDeposit,
   RequestRedeem,
+  RetireProduct,
   RevokeOperator,
   RevokePauser,
   SetAllowlistRoot,
-  SetConfig,
   SetGuardians,
-  SetPaymentsAccount,
-  SetTreasuryAccount,
+  SetProtocolConfig,
+  SetReserveConfig,
   SettlePayout,
   SweepIncome,
   Unpause,
+  WithdrawExcessRent,
 }
 
 export function identifyMutavInstruction(
@@ -898,12 +1281,45 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([216, 185, 116, 130, 254, 55, 57, 128]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.AcceptOperator;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([52, 25, 7, 231, 196, 235, 119, 253]),
       ),
       0,
     )
   ) {
     return MutavInstruction.AcceptRole;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([128, 243, 73, 202, 130, 137, 96, 216]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.ActivatePendingDestination;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([234, 83, 15, 69, 167, 159, 25, 161]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.ActivateProduct;
   }
   if (
     containsBytes(
@@ -975,6 +1391,28 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([44, 80, 152, 186, 118, 122, 127, 160]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.CancelPendingDestination;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([196, 102, 231, 206, 189, 140, 112, 221]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.CancelPendingOperator;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([111, 76, 232, 50, 39, 175, 48, 242]),
       ),
       0,
@@ -1019,6 +1457,17 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([200, 212, 125, 204, 232, 14, 184, 194]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.CloseClaimFiling;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([215, 51, 54, 138, 43, 241, 79, 231]),
       ),
       0,
@@ -1030,12 +1479,34 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([209, 197, 129, 147, 26, 244, 70, 194]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.CloseGuaranteeAccount;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([44, 53, 150, 77, 255, 250, 76, 164]),
       ),
       0,
     )
   ) {
     return MutavInstruction.ContributeFees;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([183, 155, 202, 119, 43, 114, 174, 225]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.CreateProduct;
   }
   if (
     containsBytes(
@@ -1085,12 +1556,34 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([175, 175, 109, 31, 13, 152, 155, 237]),
+        new Uint8Array([138, 245, 71, 225, 153, 4, 3, 43]),
       ),
       0,
     )
   ) {
-    return MutavInstruction.Initialize;
+    return MutavInstruction.InitReserve;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([188, 233, 252, 106, 134, 146, 202, 91]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.InitializeProtocol;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([247, 199, 83, 20, 9, 99, 4, 227]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.OpenAgencyBook;
   }
   if (
     containsBytes(
@@ -1118,6 +1611,17 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([101, 134, 143, 251, 141, 43, 13, 241]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.PromoteReserve;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([121, 214, 199, 212, 87, 39, 117, 234]),
       ),
       0,
@@ -1129,12 +1633,56 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([198, 209, 3, 11, 169, 24, 143, 237]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.ProposeDestination;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([42, 183, 138, 176, 225, 0, 30, 34]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.ProposeOperator;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([79, 5, 160, 90, 21, 127, 195, 5]),
       ),
       0,
     )
   ) {
     return MutavInstruction.ProposeRole;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([32, 4, 85, 124, 122, 153, 230, 75]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.RecordLateSettlement;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([201, 207, 206, 74, 72, 107, 90, 11]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.RecordLiabilityEnd;
   }
   if (
     containsBytes(
@@ -1184,6 +1732,17 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([230, 43, 28, 214, 38, 182, 56, 115]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.RetireProduct;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([185, 25, 87, 77, 88, 8, 30, 175]),
       ),
       0,
@@ -1217,17 +1776,6 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([108, 158, 154, 175, 212, 98, 52, 66]),
-      ),
-      0,
-    )
-  ) {
-    return MutavInstruction.SetConfig;
-  }
-  if (
-    containsBytes(
-      data,
-      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([166, 69, 140, 183, 157, 169, 253, 40]),
       ),
       0,
@@ -1239,23 +1787,23 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([0, 150, 170, 5, 132, 244, 20, 241]),
+        new Uint8Array([203, 186, 218, 225, 142, 27, 24, 108]),
       ),
       0,
     )
   ) {
-    return MutavInstruction.SetPaymentsAccount;
+    return MutavInstruction.SetProtocolConfig;
   }
   if (
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
-        new Uint8Array([158, 187, 115, 205, 54, 97, 189, 215]),
+        new Uint8Array([177, 168, 122, 77, 97, 134, 190, 255]),
       ),
       0,
     )
   ) {
-    return MutavInstruction.SetTreasuryAccount;
+    return MutavInstruction.SetReserveConfig;
   }
   if (
     containsBytes(
@@ -1290,6 +1838,17 @@ export function identifyMutavInstruction(
   ) {
     return MutavInstruction.Unpause;
   }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([20, 25, 71, 58, 107, 60, 159, 75]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.WithdrawExcessRent;
+  }
   throw new SolanaError(
     SOLANA_ERROR__PROGRAM_CLIENTS__FAILED_TO_IDENTIFY_INSTRUCTION,
     { instructionData: data, programName: "mutav" },
@@ -1303,8 +1862,17 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.AcceptAdmin;
     } & ParsedAcceptAdminInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.AcceptOperator;
+    } & ParsedAcceptOperatorInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.AcceptRole;
     } & ParsedAcceptRoleInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.ActivatePendingDestination;
+    } & ParsedActivatePendingDestinationInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.ActivateProduct;
+    } & ParsedActivateProductInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.AdjustCover;
     } & ParsedAdjustCoverInstruction<TProgram>)
@@ -1324,6 +1892,12 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.CancelPending;
     } & ParsedCancelPendingInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.CancelPendingDestination;
+    } & ParsedCancelPendingDestinationInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.CancelPendingOperator;
+    } & ParsedCancelPendingOperatorInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.CancelRedeem;
     } & ParsedCancelRedeemInstruction<TProgram>)
   | ({
@@ -1336,11 +1910,20 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.ClearFulfilHalt;
     } & ParsedClearFulfilHaltInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.CloseClaimFiling;
+    } & ParsedCloseClaimFilingInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.CloseGuarantee;
     } & ParsedCloseGuaranteeInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.CloseGuaranteeAccount;
+    } & ParsedCloseGuaranteeAccountInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.ContributeFees;
     } & ParsedContributeFeesInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.CreateProduct;
+    } & ParsedCreateProductInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.FileClaim;
     } & ParsedFileClaimInstruction<TProgram>)
@@ -1354,8 +1937,14 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.FulfilRedeems;
     } & ParsedFulfilRedeemsInstruction<TProgram>)
   | ({
-      instructionType: MutavInstruction.Initialize;
-    } & ParsedInitializeInstruction<TProgram>)
+      instructionType: MutavInstruction.InitReserve;
+    } & ParsedInitReserveInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.InitializeProtocol;
+    } & ParsedInitializeProtocolInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.OpenAgencyBook;
+    } & ParsedOpenAgencyBookInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.Pause;
     } & ParsedPauseInstruction<TProgram>)
@@ -1363,11 +1952,26 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.PayClaim;
     } & ParsedPayClaimInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.PromoteReserve;
+    } & ParsedPromoteReserveInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.ProposeAdmin;
     } & ParsedProposeAdminInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.ProposeDestination;
+    } & ParsedProposeDestinationInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.ProposeOperator;
+    } & ParsedProposeOperatorInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.ProposeRole;
     } & ParsedProposeRoleInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.RecordLateSettlement;
+    } & ParsedRecordLateSettlementInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.RecordLiabilityEnd;
+    } & ParsedRecordLiabilityEndInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.Refresh;
     } & ParsedRefreshInstruction<TProgram>)
@@ -1381,6 +1985,9 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.RequestRedeem;
     } & ParsedRequestRedeemInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.RetireProduct;
+    } & ParsedRetireProductInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.RevokeOperator;
     } & ParsedRevokeOperatorInstruction<TProgram>)
   | ({
@@ -1390,17 +1997,14 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.SetAllowlistRoot;
     } & ParsedSetAllowlistRootInstruction<TProgram>)
   | ({
-      instructionType: MutavInstruction.SetConfig;
-    } & ParsedSetConfigInstruction<TProgram>)
-  | ({
       instructionType: MutavInstruction.SetGuardians;
     } & ParsedSetGuardiansInstruction<TProgram>)
   | ({
-      instructionType: MutavInstruction.SetPaymentsAccount;
-    } & ParsedSetPaymentsAccountInstruction<TProgram>)
+      instructionType: MutavInstruction.SetProtocolConfig;
+    } & ParsedSetProtocolConfigInstruction<TProgram>)
   | ({
-      instructionType: MutavInstruction.SetTreasuryAccount;
-    } & ParsedSetTreasuryAccountInstruction<TProgram>)
+      instructionType: MutavInstruction.SetReserveConfig;
+    } & ParsedSetReserveConfigInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.SettlePayout;
     } & ParsedSettlePayoutInstruction<TProgram>)
@@ -1409,7 +2013,10 @@ export type ParsedMutavInstruction<
     } & ParsedSweepIncomeInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.Unpause;
-    } & ParsedUnpauseInstruction<TProgram>);
+    } & ParsedUnpauseInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.WithdrawExcessRent;
+    } & ParsedWithdrawExcessRentInstruction<TProgram>);
 
 export function parseMutavInstruction<TProgram extends string>(
   instruction: Instruction<TProgram> & InstructionWithData<ReadonlyUint8Array>,
@@ -1423,11 +2030,32 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseAcceptAdminInstruction(instruction),
       };
     }
+    case MutavInstruction.AcceptOperator: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.AcceptOperator,
+        ...parseAcceptOperatorInstruction(instruction),
+      };
+    }
     case MutavInstruction.AcceptRole: {
       assertIsInstructionWithAccounts(instruction);
       return {
         instructionType: MutavInstruction.AcceptRole,
         ...parseAcceptRoleInstruction(instruction),
+      };
+    }
+    case MutavInstruction.ActivatePendingDestination: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.ActivatePendingDestination,
+        ...parseActivatePendingDestinationInstruction(instruction),
+      };
+    }
+    case MutavInstruction.ActivateProduct: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.ActivateProduct,
+        ...parseActivateProductInstruction(instruction),
       };
     }
     case MutavInstruction.AdjustCover: {
@@ -1472,6 +2100,20 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseCancelPendingInstruction(instruction),
       };
     }
+    case MutavInstruction.CancelPendingDestination: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.CancelPendingDestination,
+        ...parseCancelPendingDestinationInstruction(instruction),
+      };
+    }
+    case MutavInstruction.CancelPendingOperator: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.CancelPendingOperator,
+        ...parseCancelPendingOperatorInstruction(instruction),
+      };
+    }
     case MutavInstruction.CancelRedeem: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -1500,6 +2142,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseClearFulfilHaltInstruction(instruction),
       };
     }
+    case MutavInstruction.CloseClaimFiling: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.CloseClaimFiling,
+        ...parseCloseClaimFilingInstruction(instruction),
+      };
+    }
     case MutavInstruction.CloseGuarantee: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -1507,11 +2156,25 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseCloseGuaranteeInstruction(instruction),
       };
     }
+    case MutavInstruction.CloseGuaranteeAccount: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.CloseGuaranteeAccount,
+        ...parseCloseGuaranteeAccountInstruction(instruction),
+      };
+    }
     case MutavInstruction.ContributeFees: {
       assertIsInstructionWithAccounts(instruction);
       return {
         instructionType: MutavInstruction.ContributeFees,
         ...parseContributeFeesInstruction(instruction),
+      };
+    }
+    case MutavInstruction.CreateProduct: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.CreateProduct,
+        ...parseCreateProductInstruction(instruction),
       };
     }
     case MutavInstruction.FileClaim: {
@@ -1542,11 +2205,25 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseFulfilRedeemsInstruction(instruction),
       };
     }
-    case MutavInstruction.Initialize: {
+    case MutavInstruction.InitReserve: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: MutavInstruction.Initialize,
-        ...parseInitializeInstruction(instruction),
+        instructionType: MutavInstruction.InitReserve,
+        ...parseInitReserveInstruction(instruction),
+      };
+    }
+    case MutavInstruction.InitializeProtocol: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.InitializeProtocol,
+        ...parseInitializeProtocolInstruction(instruction),
+      };
+    }
+    case MutavInstruction.OpenAgencyBook: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.OpenAgencyBook,
+        ...parseOpenAgencyBookInstruction(instruction),
       };
     }
     case MutavInstruction.Pause: {
@@ -1563,6 +2240,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parsePayClaimInstruction(instruction),
       };
     }
+    case MutavInstruction.PromoteReserve: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.PromoteReserve,
+        ...parsePromoteReserveInstruction(instruction),
+      };
+    }
     case MutavInstruction.ProposeAdmin: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -1570,11 +2254,39 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseProposeAdminInstruction(instruction),
       };
     }
+    case MutavInstruction.ProposeDestination: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.ProposeDestination,
+        ...parseProposeDestinationInstruction(instruction),
+      };
+    }
+    case MutavInstruction.ProposeOperator: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.ProposeOperator,
+        ...parseProposeOperatorInstruction(instruction),
+      };
+    }
     case MutavInstruction.ProposeRole: {
       assertIsInstructionWithAccounts(instruction);
       return {
         instructionType: MutavInstruction.ProposeRole,
         ...parseProposeRoleInstruction(instruction),
+      };
+    }
+    case MutavInstruction.RecordLateSettlement: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.RecordLateSettlement,
+        ...parseRecordLateSettlementInstruction(instruction),
+      };
+    }
+    case MutavInstruction.RecordLiabilityEnd: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.RecordLiabilityEnd,
+        ...parseRecordLiabilityEndInstruction(instruction),
       };
     }
     case MutavInstruction.Refresh: {
@@ -1605,6 +2317,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseRequestRedeemInstruction(instruction),
       };
     }
+    case MutavInstruction.RetireProduct: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.RetireProduct,
+        ...parseRetireProductInstruction(instruction),
+      };
+    }
     case MutavInstruction.RevokeOperator: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -1626,13 +2345,6 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseSetAllowlistRootInstruction(instruction),
       };
     }
-    case MutavInstruction.SetConfig: {
-      assertIsInstructionWithAccounts(instruction);
-      return {
-        instructionType: MutavInstruction.SetConfig,
-        ...parseSetConfigInstruction(instruction),
-      };
-    }
     case MutavInstruction.SetGuardians: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -1640,18 +2352,18 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseSetGuardiansInstruction(instruction),
       };
     }
-    case MutavInstruction.SetPaymentsAccount: {
+    case MutavInstruction.SetProtocolConfig: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: MutavInstruction.SetPaymentsAccount,
-        ...parseSetPaymentsAccountInstruction(instruction),
+        instructionType: MutavInstruction.SetProtocolConfig,
+        ...parseSetProtocolConfigInstruction(instruction),
       };
     }
-    case MutavInstruction.SetTreasuryAccount: {
+    case MutavInstruction.SetReserveConfig: {
       assertIsInstructionWithAccounts(instruction);
       return {
-        instructionType: MutavInstruction.SetTreasuryAccount,
-        ...parseSetTreasuryAccountInstruction(instruction),
+        instructionType: MutavInstruction.SetReserveConfig,
+        ...parseSetReserveConfigInstruction(instruction),
       };
     }
     case MutavInstruction.SettlePayout: {
@@ -1675,6 +2387,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseUnpauseInstruction(instruction),
       };
     }
+    case MutavInstruction.WithdrawExcessRent: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.WithdrawExcessRent,
+        ...parseWithdrawExcessRentInstruction(instruction),
+      };
+    }
     default:
       throw new SolanaError(
         SOLANA_ERROR__PROGRAM_CLIENTS__UNRECOGNIZED_INSTRUCTION_TYPE,
@@ -1693,6 +2412,8 @@ export type MutavPlugin = {
 };
 
 export type MutavPluginAccounts = {
+  agencyBook: ReturnType<typeof getAgencyBookCodec> &
+    SelfFetchFunctions<AgencyBookArgs, AgencyBook>;
   claimFiling: ReturnType<typeof getClaimFilingCodec> &
     SelfFetchFunctions<ClaimFilingArgs, ClaimFiling>;
   depositRequest: ReturnType<typeof getDepositRequestCodec> &
@@ -1701,23 +2422,43 @@ export type MutavPluginAccounts = {
     SelfFetchFunctions<GuaranteeArgs, Guarantee>;
   incomeReceipt: ReturnType<typeof getIncomeReceiptCodec> &
     SelfFetchFunctions<IncomeReceiptArgs, IncomeReceipt>;
+  pendingAdjustment: ReturnType<typeof getPendingAdjustmentCodec> &
+    SelfFetchFunctions<PendingAdjustmentArgs, PendingAdjustment>;
+  product: ReturnType<typeof getProductCodec> &
+    SelfFetchFunctions<ProductArgs, Product>;
+  protocolConfig: ReturnType<typeof getProtocolConfigCodec> &
+    SelfFetchFunctions<ProtocolConfigArgs, ProtocolConfig>;
   redeemRequest: ReturnType<typeof getRedeemRequestCodec> &
     SelfFetchFunctions<RedeemRequestArgs, RedeemRequest>;
-  vaultConfig: ReturnType<typeof getVaultConfigCodec> &
-    SelfFetchFunctions<VaultConfigArgs, VaultConfig>;
+  reserveConfig: ReturnType<typeof getReserveConfigCodec> &
+    SelfFetchFunctions<ReserveConfigArgs, ReserveConfig>;
   vaultState: ReturnType<typeof getVaultStateCodec> &
     SelfFetchFunctions<VaultStateArgs, VaultState>;
 };
 
 export type MutavPluginInstructions = {
   acceptAdmin: (
-    input: AcceptAdminInput,
-  ) => ReturnType<typeof getAcceptAdminInstruction> & SelfPlanAndSendFunctions;
+    input: AcceptAdminAsyncInput,
+  ) => ReturnType<typeof getAcceptAdminInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  acceptOperator: (
+    input: AcceptOperatorAsyncInput,
+  ) => ReturnType<typeof getAcceptOperatorInstructionAsync> &
+    SelfPlanAndSendFunctions;
   acceptRole: (
-    input: AcceptRoleInput,
-  ) => ReturnType<typeof getAcceptRoleInstruction> & SelfPlanAndSendFunctions;
+    input: AcceptRoleAsyncInput,
+  ) => ReturnType<typeof getAcceptRoleInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  activatePendingDestination: (
+    input: ActivatePendingDestinationAsyncInput,
+  ) => ReturnType<typeof getActivatePendingDestinationInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  activateProduct: (
+    input: ActivateProductAsyncInput,
+  ) => ReturnType<typeof getActivateProductInstructionAsync> &
+    SelfPlanAndSendFunctions;
   adjustCover: (
-    input: AdjustCoverAsyncInput,
+    input: MakeOptional<AdjustCoverAsyncInput, "payer">,
   ) => ReturnType<typeof getAdjustCoverInstructionAsync> &
     SelfPlanAndSendFunctions;
   advanceQueueHead: (
@@ -1729,7 +2470,7 @@ export type MutavPluginInstructions = {
   ) => ReturnType<typeof getApproveClaimInstructionAsync> &
     SelfPlanAndSendFunctions;
   cancelCoverAdjustment: (
-    input: CancelCoverAdjustmentAsyncInput,
+    input: MakeOptional<CancelCoverAdjustmentAsyncInput, "payer">,
   ) => ReturnType<typeof getCancelCoverAdjustmentInstructionAsync> &
     SelfPlanAndSendFunctions;
   cancelDeposit: (
@@ -1737,8 +2478,16 @@ export type MutavPluginInstructions = {
   ) => ReturnType<typeof getCancelDepositInstructionAsync> &
     SelfPlanAndSendFunctions;
   cancelPending: (
-    input: CancelPendingInput,
-  ) => ReturnType<typeof getCancelPendingInstruction> &
+    input: CancelPendingAsyncInput,
+  ) => ReturnType<typeof getCancelPendingInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  cancelPendingDestination: (
+    input: CancelPendingDestinationAsyncInput,
+  ) => ReturnType<typeof getCancelPendingDestinationInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  cancelPendingOperator: (
+    input: CancelPendingOperatorAsyncInput,
+  ) => ReturnType<typeof getCancelPendingOperatorInstructionAsync> &
     SelfPlanAndSendFunctions;
   cancelRedeem: (
     input: CancelRedeemAsyncInput,
@@ -1756,20 +2505,32 @@ export type MutavPluginInstructions = {
     input: ClearFulfilHaltAsyncInput,
   ) => ReturnType<typeof getClearFulfilHaltInstructionAsync> &
     SelfPlanAndSendFunctions;
+  closeClaimFiling: (
+    input: CloseClaimFilingAsyncInput,
+  ) => ReturnType<typeof getCloseClaimFilingInstructionAsync> &
+    SelfPlanAndSendFunctions;
   closeGuarantee: (
     input: CloseGuaranteeAsyncInput,
   ) => ReturnType<typeof getCloseGuaranteeInstructionAsync> &
     SelfPlanAndSendFunctions;
+  closeGuaranteeAccount: (
+    input: CloseGuaranteeAccountAsyncInput,
+  ) => ReturnType<typeof getCloseGuaranteeAccountInstructionAsync> &
+    SelfPlanAndSendFunctions;
   contributeFees: (
     input: MakeOptional<ContributeFeesAsyncInput, "payer">,
   ) => ReturnType<typeof getContributeFeesInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  createProduct: (
+    input: MakeOptional<CreateProductAsyncInput, "payer">,
+  ) => ReturnType<typeof getCreateProductInstructionAsync> &
     SelfPlanAndSendFunctions;
   fileClaim: (
     input: MakeOptional<FileClaimAsyncInput, "payer">,
   ) => ReturnType<typeof getFileClaimInstructionAsync> &
     SelfPlanAndSendFunctions;
   finalizeCoverAdjustment: (
-    input: FinalizeCoverAdjustmentAsyncInput,
+    input: MakeOptional<FinalizeCoverAdjustmentAsyncInput, "payer">,
   ) => ReturnType<typeof getFinalizeCoverAdjustmentInstructionAsync> &
     SelfPlanAndSendFunctions;
   fulfilDeposits: (
@@ -1780,23 +2541,53 @@ export type MutavPluginInstructions = {
     input: FulfilRedeemsAsyncInput,
   ) => ReturnType<typeof getFulfilRedeemsInstructionAsync> &
     SelfPlanAndSendFunctions;
-  initialize: (
-    input: MakeOptional<InitializeAsyncInput, "payer">,
-  ) => ReturnType<typeof getInitializeInstructionAsync> &
+  initReserve: (
+    input: MakeOptional<InitReserveAsyncInput, "payer">,
+  ) => ReturnType<typeof getInitReserveInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  initializeProtocol: (
+    input: MakeOptional<InitializeProtocolAsyncInput, "payer">,
+  ) => ReturnType<typeof getInitializeProtocolInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  openAgencyBook: (
+    input: MakeOptional<OpenAgencyBookAsyncInput, "payer">,
+  ) => ReturnType<typeof getOpenAgencyBookInstructionAsync> &
     SelfPlanAndSendFunctions;
   pause: (
-    input: PauseInput,
-  ) => ReturnType<typeof getPauseInstruction> & SelfPlanAndSendFunctions;
+    input: PauseAsyncInput,
+  ) => ReturnType<typeof getPauseInstructionAsync> & SelfPlanAndSendFunctions;
   payClaim: (
     input: PayClaimAsyncInput,
   ) => ReturnType<typeof getPayClaimInstructionAsync> &
     SelfPlanAndSendFunctions;
+  promoteReserve: (
+    input: PromoteReserveAsyncInput,
+  ) => ReturnType<typeof getPromoteReserveInstructionAsync> &
+    SelfPlanAndSendFunctions;
   proposeAdmin: (
-    input: ProposeAdminInput,
-  ) => ReturnType<typeof getProposeAdminInstruction> & SelfPlanAndSendFunctions;
+    input: ProposeAdminAsyncInput,
+  ) => ReturnType<typeof getProposeAdminInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  proposeDestination: (
+    input: ProposeDestinationAsyncInput,
+  ) => ReturnType<typeof getProposeDestinationInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  proposeOperator: (
+    input: ProposeOperatorAsyncInput,
+  ) => ReturnType<typeof getProposeOperatorInstructionAsync> &
+    SelfPlanAndSendFunctions;
   proposeRole: (
-    input: ProposeRoleInput,
-  ) => ReturnType<typeof getProposeRoleInstruction> & SelfPlanAndSendFunctions;
+    input: ProposeRoleAsyncInput,
+  ) => ReturnType<typeof getProposeRoleInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  recordLateSettlement: (
+    input: RecordLateSettlementAsyncInput,
+  ) => ReturnType<typeof getRecordLateSettlementInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  recordLiabilityEnd: (
+    input: RecordLiabilityEndAsyncInput,
+  ) => ReturnType<typeof getRecordLiabilityEndInstructionAsync> &
+    SelfPlanAndSendFunctions;
   refresh: (
     input: RefreshAsyncInput,
   ) => ReturnType<typeof getRefreshInstructionAsync> & SelfPlanAndSendFunctions;
@@ -1812,31 +2603,33 @@ export type MutavPluginInstructions = {
     input: RequestRedeemAsyncInput,
   ) => ReturnType<typeof getRequestRedeemInstructionAsync> &
     SelfPlanAndSendFunctions;
+  retireProduct: (
+    input: RetireProductAsyncInput,
+  ) => ReturnType<typeof getRetireProductInstructionAsync> &
+    SelfPlanAndSendFunctions;
   revokeOperator: (
-    input: RevokeOperatorInput,
-  ) => ReturnType<typeof getRevokeOperatorInstruction> &
+    input: RevokeOperatorAsyncInput,
+  ) => ReturnType<typeof getRevokeOperatorInstructionAsync> &
     SelfPlanAndSendFunctions;
   revokePauser: (
-    input: RevokePauserInput,
-  ) => ReturnType<typeof getRevokePauserInstruction> & SelfPlanAndSendFunctions;
-  setAllowlistRoot: (
-    input: SetAllowlistRootInput,
-  ) => ReturnType<typeof getSetAllowlistRootInstruction> &
+    input: RevokePauserAsyncInput,
+  ) => ReturnType<typeof getRevokePauserInstructionAsync> &
     SelfPlanAndSendFunctions;
-  setConfig: (
-    input: SetConfigAsyncInput,
-  ) => ReturnType<typeof getSetConfigInstructionAsync> &
+  setAllowlistRoot: (
+    input: SetAllowlistRootAsyncInput,
+  ) => ReturnType<typeof getSetAllowlistRootInstructionAsync> &
     SelfPlanAndSendFunctions;
   setGuardians: (
-    input: SetGuardiansInput,
-  ) => ReturnType<typeof getSetGuardiansInstruction> & SelfPlanAndSendFunctions;
-  setPaymentsAccount: (
-    input: SetPaymentsAccountInput,
-  ) => ReturnType<typeof getSetPaymentsAccountInstruction> &
+    input: SetGuardiansAsyncInput,
+  ) => ReturnType<typeof getSetGuardiansInstructionAsync> &
     SelfPlanAndSendFunctions;
-  setTreasuryAccount: (
-    input: SetTreasuryAccountInput,
-  ) => ReturnType<typeof getSetTreasuryAccountInstruction> &
+  setProtocolConfig: (
+    input: SetProtocolConfigAsyncInput,
+  ) => ReturnType<typeof getSetProtocolConfigInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  setReserveConfig: (
+    input: SetReserveConfigAsyncInput,
+  ) => ReturnType<typeof getSetReserveConfigInstructionAsync> &
     SelfPlanAndSendFunctions;
   settlePayout: (
     input: SettlePayoutAsyncInput,
@@ -1847,16 +2640,23 @@ export type MutavPluginInstructions = {
   ) => ReturnType<typeof getSweepIncomeInstructionAsync> &
     SelfPlanAndSendFunctions;
   unpause: (
-    input: UnpauseInput,
-  ) => ReturnType<typeof getUnpauseInstruction> & SelfPlanAndSendFunctions;
+    input: UnpauseAsyncInput,
+  ) => ReturnType<typeof getUnpauseInstructionAsync> & SelfPlanAndSendFunctions;
+  withdrawExcessRent: (
+    input: WithdrawExcessRentAsyncInput,
+  ) => ReturnType<typeof getWithdrawExcessRentInstructionAsync> &
+    SelfPlanAndSendFunctions;
 };
 
 export type MutavPluginPdas = {
+  protocol: typeof findProtocolPda;
   state: typeof findStatePda;
-  guarantee: typeof findGuaranteePda;
+  product: typeof findProductPda;
+  pending: typeof findPendingPda;
   reserve: typeof findReservePda;
+  guarantee: typeof findGuaranteePda;
   claimFiling: typeof findClaimFilingPda;
-  config: typeof findConfigPda;
+  book: typeof findBookPda;
   pendingDeposits: typeof findPendingDepositsPda;
   vaultAuthority: typeof findVaultAuthorityPda;
   pendingRedemptions: typeof findPendingRedemptionsPda;
@@ -1881,6 +2681,7 @@ export function mutavProgram() {
     return extendClient(client, {
       mutav: <MutavPlugin>{
         accounts: {
+          agencyBook: addSelfFetchFunctions(client, getAgencyBookCodec()),
           claimFiling: addSelfFetchFunctions(client, getClaimFilingCodec()),
           depositRequest: addSelfFetchFunctions(
             client,
@@ -1888,25 +2689,52 @@ export function mutavProgram() {
           ),
           guarantee: addSelfFetchFunctions(client, getGuaranteeCodec()),
           incomeReceipt: addSelfFetchFunctions(client, getIncomeReceiptCodec()),
+          pendingAdjustment: addSelfFetchFunctions(
+            client,
+            getPendingAdjustmentCodec(),
+          ),
+          product: addSelfFetchFunctions(client, getProductCodec()),
+          protocolConfig: addSelfFetchFunctions(
+            client,
+            getProtocolConfigCodec(),
+          ),
           redeemRequest: addSelfFetchFunctions(client, getRedeemRequestCodec()),
-          vaultConfig: addSelfFetchFunctions(client, getVaultConfigCodec()),
+          reserveConfig: addSelfFetchFunctions(client, getReserveConfigCodec()),
           vaultState: addSelfFetchFunctions(client, getVaultStateCodec()),
         },
         instructions: {
           acceptAdmin: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getAcceptAdminInstruction(input),
+              getAcceptAdminInstructionAsync(input),
+            ),
+          acceptOperator: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getAcceptOperatorInstructionAsync(input),
             ),
           acceptRole: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getAcceptRoleInstruction(input),
+              getAcceptRoleInstructionAsync(input),
+            ),
+          activatePendingDestination: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getActivatePendingDestinationInstructionAsync(input),
+            ),
+          activateProduct: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getActivateProductInstructionAsync(input),
             ),
           adjustCover: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getAdjustCoverInstructionAsync(input),
+              getAdjustCoverInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer,
+              }),
             ),
           advanceQueueHead: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1921,7 +2749,10 @@ export function mutavProgram() {
           cancelCoverAdjustment: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getCancelCoverAdjustmentInstructionAsync(input),
+              getCancelCoverAdjustmentInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer.address,
+              }),
             ),
           cancelDeposit: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1931,7 +2762,17 @@ export function mutavProgram() {
           cancelPending: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getCancelPendingInstruction(input),
+              getCancelPendingInstructionAsync(input),
+            ),
+          cancelPendingDestination: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getCancelPendingDestinationInstructionAsync(input),
+            ),
+          cancelPendingOperator: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getCancelPendingOperatorInstructionAsync(input),
             ),
           cancelRedeem: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1953,15 +2794,33 @@ export function mutavProgram() {
               client,
               getClearFulfilHaltInstructionAsync(input),
             ),
+          closeClaimFiling: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getCloseClaimFilingInstructionAsync(input),
+            ),
           closeGuarantee: (input) =>
             addSelfPlanAndSendFunctions(
               client,
               getCloseGuaranteeInstructionAsync(input),
             ),
+          closeGuaranteeAccount: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getCloseGuaranteeAccountInstructionAsync(input),
+            ),
           contributeFees: (input) =>
             addSelfPlanAndSendFunctions(
               client,
               getContributeFeesInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer,
+              }),
+            ),
+          createProduct: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getCreateProductInstructionAsync({
                 ...input,
                 payer: input.payer ?? client.payer,
               }),
@@ -1977,7 +2836,10 @@ export function mutavProgram() {
           finalizeCoverAdjustment: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getFinalizeCoverAdjustmentInstructionAsync(input),
+              getFinalizeCoverAdjustmentInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer.address,
+              }),
             ),
           fulfilDeposits: (input) =>
             addSelfPlanAndSendFunctions(
@@ -1989,30 +2851,74 @@ export function mutavProgram() {
               client,
               getFulfilRedeemsInstructionAsync(input),
             ),
-          initialize: (input) =>
+          initReserve: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getInitializeInstructionAsync({
+              getInitReserveInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer,
+              }),
+            ),
+          initializeProtocol: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getInitializeProtocolInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer,
+              }),
+            ),
+          openAgencyBook: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getOpenAgencyBookInstructionAsync({
                 ...input,
                 payer: input.payer ?? client.payer,
               }),
             ),
           pause: (input) =>
-            addSelfPlanAndSendFunctions(client, getPauseInstruction(input)),
+            addSelfPlanAndSendFunctions(
+              client,
+              getPauseInstructionAsync(input),
+            ),
           payClaim: (input) =>
             addSelfPlanAndSendFunctions(
               client,
               getPayClaimInstructionAsync(input),
             ),
+          promoteReserve: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getPromoteReserveInstructionAsync(input),
+            ),
           proposeAdmin: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getProposeAdminInstruction(input),
+              getProposeAdminInstructionAsync(input),
+            ),
+          proposeDestination: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getProposeDestinationInstructionAsync(input),
+            ),
+          proposeOperator: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getProposeOperatorInstructionAsync(input),
             ),
           proposeRole: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getProposeRoleInstruction(input),
+              getProposeRoleInstructionAsync(input),
+            ),
+          recordLateSettlement: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getRecordLateSettlementInstructionAsync(input),
+            ),
+          recordLiabilityEnd: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getRecordLiabilityEndInstructionAsync(input),
             ),
           refresh: (input) =>
             addSelfPlanAndSendFunctions(
@@ -2037,40 +2943,40 @@ export function mutavProgram() {
               client,
               getRequestRedeemInstructionAsync(input),
             ),
+          retireProduct: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getRetireProductInstructionAsync(input),
+            ),
           revokeOperator: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getRevokeOperatorInstruction(input),
+              getRevokeOperatorInstructionAsync(input),
             ),
           revokePauser: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getRevokePauserInstruction(input),
+              getRevokePauserInstructionAsync(input),
             ),
           setAllowlistRoot: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getSetAllowlistRootInstruction(input),
-            ),
-          setConfig: (input) =>
-            addSelfPlanAndSendFunctions(
-              client,
-              getSetConfigInstructionAsync(input),
+              getSetAllowlistRootInstructionAsync(input),
             ),
           setGuardians: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getSetGuardiansInstruction(input),
+              getSetGuardiansInstructionAsync(input),
             ),
-          setPaymentsAccount: (input) =>
+          setProtocolConfig: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getSetPaymentsAccountInstruction(input),
+              getSetProtocolConfigInstructionAsync(input),
             ),
-          setTreasuryAccount: (input) =>
+          setReserveConfig: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getSetTreasuryAccountInstruction(input),
+              getSetReserveConfigInstructionAsync(input),
             ),
           settlePayout: (input) =>
             addSelfPlanAndSendFunctions(
@@ -2086,14 +2992,25 @@ export function mutavProgram() {
               }),
             ),
           unpause: (input) =>
-            addSelfPlanAndSendFunctions(client, getUnpauseInstruction(input)),
+            addSelfPlanAndSendFunctions(
+              client,
+              getUnpauseInstructionAsync(input),
+            ),
+          withdrawExcessRent: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getWithdrawExcessRentInstructionAsync(input),
+            ),
         },
         pdas: {
+          protocol: findProtocolPda,
           state: findStatePda,
-          guarantee: findGuaranteePda,
+          product: findProductPda,
+          pending: findPendingPda,
           reserve: findReservePda,
+          guarantee: findGuaranteePda,
           claimFiling: findClaimFilingPda,
-          config: findConfigPda,
+          book: findBookPda,
           pendingDeposits: findPendingDepositsPda,
           vaultAuthority: findVaultAuthorityPda,
           pendingRedemptions: findPendingRedemptionsPda,

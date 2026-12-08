@@ -8,6 +8,11 @@
 
 export * from "./caps";
 export * from "./capsInput";
-export * from "./configParam";
+export * from "./createProductArgs";
 export * from "./eligibility";
+export * from "./leg";
+export * from "./legRules";
+export * from "./legRulesInput";
 export * from "./navBounds";
+export * from "./protocolParam";
+export * from "./reserveParam";

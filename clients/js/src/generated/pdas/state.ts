@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type StateSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findStatePda(
@@ -29,7 +29,7 @@ export async function findStatePda(
     programAddress,
     seeds: [
       getBytesEncoder().encode(new Uint8Array([115, 116, 97, 116, 101])),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

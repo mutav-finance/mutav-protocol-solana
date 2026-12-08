@@ -7,19 +7,20 @@
  */
 
 import {
-  getAddressEncoder,
   getBytesEncoder,
   getProgramDerivedAddress,
+  getU16Encoder,
   type Address,
   type ProgramDerivedAddress,
 } from "@solana/kit";
 
-export type ConfigSeeds = {
-  reserveMint: Address;
+export type ProductSeeds = {
+  productId: number;
+  version: number;
 };
 
-export async function findConfigPda(
-  seeds: ConfigSeeds,
+export async function findProductPda(
+  seeds: ProductSeeds,
   config: { programAddress?: Address | undefined } = {},
 ): Promise<ProgramDerivedAddress> {
   const {
@@ -28,8 +29,11 @@ export async function findConfigPda(
   return await getProgramDerivedAddress({
     programAddress,
     seeds: [
-      getBytesEncoder().encode(new Uint8Array([99, 111, 110, 102, 105, 103])),
-      getAddressEncoder().encode(seeds.reserveMint),
+      getBytesEncoder().encode(
+        new Uint8Array([112, 114, 111, 100, 117, 99, 116]),
+      ),
+      getU16Encoder().encode(seeds.productId),
+      getU16Encoder().encode(seeds.version),
     ],
   });
 }

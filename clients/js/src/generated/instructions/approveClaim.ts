@@ -16,6 +16,8 @@ import {
   getStructEncoder,
   getU16Decoder,
   getU16Encoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
@@ -45,7 +47,12 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findClaimFilingPda } from "../pdas";
+import {
+  findClaimFilingPda,
+  findGuaranteePda,
+  findProtocolPda,
+  findStatePda,
+} from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const APPROVE_CLAIM_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -61,9 +68,13 @@ export function getApproveClaimDiscriminatorBytes(): ReadonlyUint8Array {
 export type ApproveClaimInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountAdmin extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
+  TAccountState extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
   TAccountClaimFiling extends string | AccountMeta<string> = string,
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -75,15 +86,24 @@ export type ApproveClaimInstruction<
         ? ReadonlySignerAccount<TAccountAdmin> &
             AccountSignerMeta<TAccountAdmin>
         : TAccountAdmin,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
+      TAccountState extends string
+        ? WritableAccount<TAccountState>
+        : TAccountState,
       TAccountGuarantee extends string
         ? ReadonlyAccount<TAccountGuarantee>
         : TAccountGuarantee,
       TAccountClaimFiling extends string
         ? WritableAccount<TAccountClaimFiling>
         : TAccountClaimFiling,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -96,12 +116,16 @@ export type ApproveClaimInstruction<
 
 export type ApproveClaimInstructionData = {
   discriminator: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
   amount: bigint;
   expectedRevision: number;
 };
 
 export type ApproveClaimInstructionDataArgs = {
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
   amount: number | bigint;
   expectedRevision: number;
@@ -111,6 +135,8 @@ export function getApproveClaimInstructionDataEncoder(): FixedSizeEncoder<Approv
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["amount", getU64Encoder()],
       ["expectedRevision", getU16Encoder()],
@@ -122,6 +148,8 @@ export function getApproveClaimInstructionDataEncoder(): FixedSizeEncoder<Approv
 export function getApproveClaimInstructionDataDecoder(): FixedSizeDecoder<ApproveClaimInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
     ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["amount", getU64Decoder()],
     ["expectedRevision", getU16Decoder()],
@@ -140,24 +168,36 @@ export function getApproveClaimInstructionDataCodec(): FixedSizeCodec<
 
 export type ApproveClaimAsyncInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   /** The admin (the Squads vault, through the admin time lock). */
   admin: TAccountAdmin;
-  config: TAccountConfig;
-  guarantee: TAccountGuarantee;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state?: TAccountState;
+  guarantee?: TAccountGuarantee;
   /**
    * `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
    * an approval never attaches to a withdrawn filing.
    */
   claimFiling?: TAccountClaimFiling;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: ApproveClaimInstructionDataArgs["agencyKey"];
+  agencySeq: ApproveClaimInstructionDataArgs["agencySeq"];
   noticeRefHash: ApproveClaimInstructionDataArgs["noticeRefHash"];
   amount: ApproveClaimInstructionDataArgs["amount"];
   expectedRevision: ApproveClaimInstructionDataArgs["expectedRevision"];
@@ -165,18 +205,24 @@ export type ApproveClaimAsyncInput<
 
 export async function getApproveClaimInstructionAsync<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: ApproveClaimAsyncInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountGuarantee,
     TAccountClaimFiling,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -189,8 +235,16 @@ export async function getApproveClaimInstructionAsync<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -199,6 +253,10 @@ export async function getApproveClaimInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountClaimFiling,
       InstructionAccountInputAddress<TAccountClaimFiling>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -219,7 +277,17 @@ export async function getApproveClaimInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -229,6 +297,11 @@ export async function getApproveClaimInstructionAsync<
       value: input.claimFiling ?? null,
       isSigner: false,
       isWritable: true,
+    },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
     },
     eventAuthority: {
       value: input.eventAuthority ?? null,
@@ -250,12 +323,53 @@ export async function getApproveClaimInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
+  if (!accounts.state.value) {
+    accounts.state.value = await findStatePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.guarantee.value) {
+    accounts.guarantee.value = await findGuaranteePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
+        ),
+      },
+      { programAddress },
+    );
+  }
   if (!accounts.claimFiling.value) {
     accounts.claimFiling.value = await findClaimFilingPda(
       {
-        guarantee: getAddressFromResolvedInstructionAccount(
-          "guarantee",
-          accounts.guarantee.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
         ),
         noticeRefHash: getNonNullResolvedInstructionInput(
           "noticeRefHash",
@@ -265,13 +379,20 @@ export async function getApproveClaimInstructionAsync<
       { programAddress },
     );
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("claimFiling", accounts.claimFiling),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -286,8 +407,16 @@ export async function getApproveClaimInstructionAsync<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -296,6 +425,10 @@ export async function getApproveClaimInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountClaimFiling,
       InstructionAccountInputAddress<TAccountClaimFiling>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -310,24 +443,36 @@ export async function getApproveClaimInstructionAsync<
 
 export type ApproveClaimInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   /** The admin (the Squads vault, through the admin time lock). */
   admin: TAccountAdmin;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state: TAccountState;
   guarantee: TAccountGuarantee;
   /**
    * `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
    * an approval never attaches to a withdrawn filing.
    */
   claimFiling: TAccountClaimFiling;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: ApproveClaimInstructionDataArgs["agencyKey"];
+  agencySeq: ApproveClaimInstructionDataArgs["agencySeq"];
   noticeRefHash: ApproveClaimInstructionDataArgs["noticeRefHash"];
   amount: ApproveClaimInstructionDataArgs["amount"];
   expectedRevision: ApproveClaimInstructionDataArgs["expectedRevision"];
@@ -335,18 +480,24 @@ export type ApproveClaimInput<
 
 export function getApproveClaimInstruction<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: ApproveClaimInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountGuarantee,
     TAccountClaimFiling,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -358,8 +509,16 @@ export function getApproveClaimInstruction<
     InstructionAccountInputAddress<TAccountAdmin>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountState,
+    InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
     TAccountGuarantee,
@@ -368,6 +527,10 @@ export function getApproveClaimInstruction<
   ResolvedInstructionAccountMeta<
     TAccountClaimFiling,
     InstructionAccountInputAddress<TAccountClaimFiling>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -387,7 +550,17 @@ export function getApproveClaimInstruction<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -397,6 +570,11 @@ export function getApproveClaimInstruction<
       value: input.claimFiling ?? null,
       isSigner: false,
       isWritable: true,
+    },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
     },
     eventAuthority: {
       value: input.eventAuthority ?? null,
@@ -417,12 +595,21 @@ export function getApproveClaimInstruction<
   // Original args.
   const args = { ...input };
 
+  // Resolve default values.
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
+
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("claimFiling", accounts.claimFiling),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -437,8 +624,16 @@ export function getApproveClaimInstruction<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -447,6 +642,10 @@ export function getApproveClaimInstruction<
     ResolvedInstructionAccountMeta<
       TAccountClaimFiling,
       InstructionAccountInputAddress<TAccountClaimFiling>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -467,15 +666,20 @@ export type ParsedApproveClaimInstruction<
   accounts: {
     /** The admin (the Squads vault, through the admin time lock). */
     admin: TAccountMetas[0];
-    config: TAccountMetas[1];
-    guarantee: TAccountMetas[2];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    /** Written for the event sequence only (ADR 0036 decision 14a). */
+    state: TAccountMetas[3];
+    guarantee: TAccountMetas[4];
     /**
      * `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
      * an approval never attaches to a withdrawn filing.
      */
-    claimFiling: TAccountMetas[3];
-    eventAuthority: TAccountMetas[4];
-    program: TAccountMetas[5];
+    claimFiling: TAccountMetas[5];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[6];
+    eventAuthority: TAccountMetas[7];
+    program: TAccountMetas[8];
   };
   data: ApproveClaimInstructionData;
 };
@@ -488,12 +692,12 @@ export function parseApproveClaimInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedApproveClaimInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 6) {
+  if (instruction.accounts.length < 9) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 6,
+        expectedAccountMetas: 9,
       },
     );
   }
@@ -507,9 +711,12 @@ export function parseApproveClaimInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       admin: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
+      state: getNextAccount(),
       guarantee: getNextAccount(),
       claimFiling: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

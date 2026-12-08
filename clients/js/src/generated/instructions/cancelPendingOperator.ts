@@ -10,8 +10,6 @@ import {
   combineCodec,
   fixDecoderSize,
   fixEncoderSize,
-  getArrayDecoder,
-  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getStructDecoder,
@@ -22,9 +20,9 @@ import {
   type AccountMeta,
   type AccountSignerMeta,
   type Address,
-  type Codec,
-  type Decoder,
-  type Encoder,
+  type FixedSizeCodec,
+  type FixedSizeDecoder,
+  type FixedSizeEncoder,
   type Instruction,
   type InstructionWithAccounts,
   type InstructionWithData,
@@ -42,30 +40,26 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findStatePda } from "../pdas";
+import { findProtocolPda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
-import {
-  getConfigParamDecoder,
-  getConfigParamEncoder,
-  type ConfigParam,
-  type ConfigParamArgs,
-} from "../types";
 
-export const SET_CONFIG_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
-  108, 158, 154, 175, 212, 98, 52, 66,
-]);
+export const CANCEL_PENDING_OPERATOR_DISCRIMINATOR: ReadonlyUint8Array =
+  new Uint8Array([196, 102, 231, 206, 189, 140, 112, 221]);
 
-export function getSetConfigDiscriminatorBytes(): ReadonlyUint8Array {
-  return fixEncoderSize(getBytesEncoder(), 8).encode(SET_CONFIG_DISCRIMINATOR);
+export function getCancelPendingOperatorDiscriminatorBytes(): ReadonlyUint8Array {
+  return fixEncoderSize(getBytesEncoder(), 8).encode(
+    CANCEL_PENDING_OPERATOR_DISCRIMINATOR,
+  );
 }
 
-export type SetConfigInstruction<
+export type CancelPendingOperatorInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountAdmin extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
-  TAccountTreasuryAccount extends string | AccountMeta<string> = string,
-  TAccountPaymentsAccount extends string | AccountMeta<string> = string,
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -77,18 +71,18 @@ export type SetConfigInstruction<
         ? ReadonlySignerAccount<TAccountAdmin> &
             AccountSignerMeta<TAccountAdmin>
         : TAccountAdmin,
-      TAccountConfig extends string
-        ? WritableAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? WritableAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
-      TAccountTreasuryAccount extends string
-        ? ReadonlyAccount<TAccountTreasuryAccount>
-        : TAccountTreasuryAccount,
-      TAccountPaymentsAccount extends string
-        ? ReadonlyAccount<TAccountPaymentsAccount>
-        : TAccountPaymentsAccount,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -99,115 +93,103 @@ export type SetConfigInstruction<
     ]
   >;
 
-export type SetConfigInstructionData = {
+export type CancelPendingOperatorInstructionData = {
   discriminator: ReadonlyUint8Array;
-  params: Array<ConfigParam>;
 };
 
-export type SetConfigInstructionDataArgs = { params: Array<ConfigParamArgs> };
+export type CancelPendingOperatorInstructionDataArgs = {};
 
-export function getSetConfigInstructionDataEncoder(): Encoder<SetConfigInstructionDataArgs> {
+export function getCancelPendingOperatorInstructionDataEncoder(): FixedSizeEncoder<CancelPendingOperatorInstructionDataArgs> {
   return transformEncoder(
-    getStructEncoder([
-      ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["params", getArrayEncoder(getConfigParamEncoder())],
-    ]),
-    (value) => ({ ...value, discriminator: SET_CONFIG_DISCRIMINATOR }),
+    getStructEncoder([["discriminator", fixEncoderSize(getBytesEncoder(), 8)]]),
+    (value) => ({
+      ...value,
+      discriminator: CANCEL_PENDING_OPERATOR_DISCRIMINATOR,
+    }),
   );
 }
 
-export function getSetConfigInstructionDataDecoder(): Decoder<SetConfigInstructionData> {
+export function getCancelPendingOperatorInstructionDataDecoder(): FixedSizeDecoder<CancelPendingOperatorInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["params", getArrayDecoder(getConfigParamDecoder())],
   ]);
 }
 
-export function getSetConfigInstructionDataCodec(): Codec<
-  SetConfigInstructionDataArgs,
-  SetConfigInstructionData
+export function getCancelPendingOperatorInstructionDataCodec(): FixedSizeCodec<
+  CancelPendingOperatorInstructionDataArgs,
+  CancelPendingOperatorInstructionData
 > {
   return combineCodec(
-    getSetConfigInstructionDataEncoder(),
-    getSetConfigInstructionDataDecoder(),
+    getCancelPendingOperatorInstructionDataEncoder(),
+    getCancelPendingOperatorInstructionDataDecoder(),
   );
 }
 
-export type SetConfigAsyncInput<
+export type CancelPendingOperatorAsyncInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountState extends InstructionAccountInput = InstructionAccountInput,
-  TAccountTreasuryAccount extends InstructionAccountInput =
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
-  TAccountPaymentsAccount extends InstructionAccountInput =
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  config: TAccountConfig;
-  /**
-   * Its cached `coverage_required` follows a change of `c` or
-   * `stress_buffer`.
-   */
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
   state?: TAccountState;
-  /**
-   * The current treasury token account, to check the money flows of the
-   * resulting config (spec §2.1). Read leniently in the handler
-   * (`load_money_account`): a closed account is skipped, so it never
-   * blocks a config change.
-   */
-  treasuryAccount: TAccountTreasuryAccount;
-  /** The current payments token account, likewise. */
-  paymentsAccount: TAccountPaymentsAccount;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  params: SetConfigInstructionDataArgs["params"];
 };
 
-export async function getSetConfigInstructionAsync<
+export async function getCancelPendingOperatorInstructionAsync<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
-  TAccountTreasuryAccount extends InstructionAccountInput,
-  TAccountPaymentsAccount extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
-  input: SetConfigAsyncInput<
+  input: CancelPendingOperatorAsyncInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
-    TAccountTreasuryAccount,
-    TAccountPaymentsAccount,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
   config?: { programAddress?: TProgramAddress },
 ): Promise<
-  SetConfigInstruction<
+  CancelPendingOperatorInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
       TAccountAdmin,
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountTreasuryAccount,
-      InstructionAccountInputAddress<TAccountTreasuryAccount>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPaymentsAccount,
-      InstructionAccountInputAddress<TAccountPaymentsAccount>
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -228,15 +210,19 @@ export async function getSetConfigInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
-    state: { value: input.state ?? null, isSigner: false, isWritable: true },
-    treasuryAccount: {
-      value: input.treasuryAccount ?? null,
+    protocol: {
+      value: input.protocol ?? null,
       isSigner: false,
       isWritable: false,
     },
-    paymentsAccount: {
-      value: input.paymentsAccount ?? null,
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
       isSigner: false,
       isWritable: false,
     },
@@ -256,57 +242,59 @@ export async function getSetConfigInstructionAsync<
     ResolvedInstructionAccount
   >;
 
-  // Original args.
-  const args = { ...input };
-
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
     );
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
-      getAccountMeta("treasuryAccount", accounts.treasuryAccount),
-      getAccountMeta("paymentsAccount", accounts.paymentsAccount),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
-    data: getSetConfigInstructionDataEncoder().encode(
-      args as SetConfigInstructionDataArgs,
-    ),
+    data: getCancelPendingOperatorInstructionDataEncoder().encode({}),
     programAddress,
-  } as SetConfigInstruction<
+  } as CancelPendingOperatorInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
       TAccountAdmin,
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountTreasuryAccount,
-      InstructionAccountInputAddress<TAccountTreasuryAccount>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPaymentsAccount,
-      InstructionAccountInputAddress<TAccountPaymentsAccount>
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -319,80 +307,70 @@ export async function getSetConfigInstructionAsync<
   >);
 }
 
-export type SetConfigInput<
+export type CancelPendingOperatorInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountState extends InstructionAccountInput = InstructionAccountInput,
-  TAccountTreasuryAccount extends InstructionAccountInput =
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
-  TAccountPaymentsAccount extends InstructionAccountInput =
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  config: TAccountConfig;
-  /**
-   * Its cached `coverage_required` follows a change of `c` or
-   * `stress_buffer`.
-   */
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
   state: TAccountState;
-  /**
-   * The current treasury token account, to check the money flows of the
-   * resulting config (spec §2.1). Read leniently in the handler
-   * (`load_money_account`): a closed account is skipped, so it never
-   * blocks a config change.
-   */
-  treasuryAccount: TAccountTreasuryAccount;
-  /** The current payments token account, likewise. */
-  paymentsAccount: TAccountPaymentsAccount;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  params: SetConfigInstructionDataArgs["params"];
 };
 
-export function getSetConfigInstruction<
+export function getCancelPendingOperatorInstruction<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
-  TAccountTreasuryAccount extends InstructionAccountInput,
-  TAccountPaymentsAccount extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
-  input: SetConfigInput<
+  input: CancelPendingOperatorInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
-    TAccountTreasuryAccount,
-    TAccountPaymentsAccount,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
   config?: { programAddress?: TProgramAddress },
-): SetConfigInstruction<
+): CancelPendingOperatorInstruction<
   TProgramAddress,
   ResolvedInstructionAccountMeta<
     TAccountAdmin,
     InstructionAccountInputAddress<TAccountAdmin>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountTreasuryAccount,
-    InstructionAccountInputAddress<TAccountTreasuryAccount>
-  >,
-  ResolvedInstructionAccountMeta<
-    TAccountPaymentsAccount,
-    InstructionAccountInputAddress<TAccountPaymentsAccount>
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -412,15 +390,19 @@ export function getSetConfigInstruction<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
-    state: { value: input.state ?? null, isSigner: false, isWritable: true },
-    treasuryAccount: {
-      value: input.treasuryAccount ?? null,
+    protocol: {
+      value: input.protocol ?? null,
       isSigner: false,
       isWritable: false,
     },
-    paymentsAccount: {
-      value: input.paymentsAccount ?? null,
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
       isSigner: false,
       isWritable: false,
     },
@@ -440,44 +422,45 @@ export function getSetConfigInstruction<
     ResolvedInstructionAccount
   >;
 
-  // Original args.
-  const args = { ...input };
+  // Resolve default values.
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
-      getAccountMeta("treasuryAccount", accounts.treasuryAccount),
-      getAccountMeta("paymentsAccount", accounts.paymentsAccount),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
-    data: getSetConfigInstructionDataEncoder().encode(
-      args as SetConfigInstructionDataArgs,
-    ),
+    data: getCancelPendingOperatorInstructionDataEncoder().encode({}),
     programAddress,
-  } as SetConfigInstruction<
+  } as CancelPendingOperatorInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
       TAccountAdmin,
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountTreasuryAccount,
-      InstructionAccountInputAddress<TAccountTreasuryAccount>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPaymentsAccount,
-      InstructionAccountInputAddress<TAccountPaymentsAccount>
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -490,42 +473,33 @@ export function getSetConfigInstruction<
   >);
 }
 
-export type ParsedSetConfigInstruction<
+export type ParsedCancelPendingOperatorInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountMetas extends readonly AccountMeta[] = readonly AccountMeta[],
 > = {
   programAddress: Address<TProgram>;
   accounts: {
     admin: TAccountMetas[0];
-    config: TAccountMetas[1];
-    /**
-     * Its cached `coverage_required` follows a change of `c` or
-     * `stress_buffer`.
-     */
-    state: TAccountMetas[2];
-    /**
-     * The current treasury token account, to check the money flows of the
-     * resulting config (spec §2.1). Read leniently in the handler
-     * (`load_money_account`): a closed account is skipped, so it never
-     * blocks a config change.
-     */
-    treasuryAccount: TAccountMetas[3];
-    /** The current payments token account, likewise. */
-    paymentsAccount: TAccountMetas[4];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    /** Written for the event sequence only (ADR 0036 decision 14a). */
+    state: TAccountMetas[3];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[4];
     eventAuthority: TAccountMetas[5];
     program: TAccountMetas[6];
   };
-  data: SetConfigInstructionData;
+  data: CancelPendingOperatorInstructionData;
 };
 
-export function parseSetConfigInstruction<
+export function parseCancelPendingOperatorInstruction<
   TProgram extends string,
   TAccountMetas extends readonly AccountMeta[],
 >(
   instruction: Instruction<TProgram> &
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
-): ParsedSetConfigInstruction<TProgram, TAccountMetas> {
+): ParsedCancelPendingOperatorInstruction<TProgram, TAccountMetas> {
   if (instruction.accounts.length < 7) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
@@ -545,13 +519,15 @@ export function parseSetConfigInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       admin: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
-      treasuryAccount: getNextAccount(),
-      paymentsAccount: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },
-    data: getSetConfigInstructionDataDecoder().decode(instruction.data),
+    data: getCancelPendingOperatorInstructionDataDecoder().decode(
+      instruction.data,
+    ),
   };
 }

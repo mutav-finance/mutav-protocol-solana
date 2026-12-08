@@ -22,6 +22,8 @@ import {
   getU16Encoder,
   getU64Decoder,
   getU64Encoder,
+  getU8Decoder,
+  getU8Encoder,
   type Address,
   type Codec,
   type Decoder,
@@ -31,21 +33,11 @@ import {
 } from "@solana/kit";
 
 /**
- * One settable `VaultConfig` field and its new value (ADR 0026).
- *
- * **Append-only.** Borsh encodes an enum by its variant index, so a variant
- * is never removed, reordered or given a different payload; a field added
- * later gets a new variant at the end (CI `idl-compat`, spec §14.4).
- *
- * Not here, by design: the payments and treasury accounts
- * (`set_payments_account`, `set_treasury_account`, which inspect the token
- * account), the allowlist root (`set_allowlist_root`), roles and guardians
- * (the role instructions, ADR 0020), the pause flag (`pause` / `unpause`),
- * and the fields fixed at `initialize` (the mints, token program, decimals).
+ * One settable `ReserveConfig` field (ADR 0026, ADR 0033). Append-only: the
+ * Borsh tag is the variant index.
  */
-export type ConfigParam =
+export type ReserveParam =
   | { __kind: "CoverageRatioBps"; fields: readonly [number] }
-  | { __kind: "FeeTakeBps"; fields: readonly [number] }
   | { __kind: "FeatureFlags"; fields: readonly [bigint] }
   | { __kind: "MutavCapitalWallet"; fields: readonly [Address] }
   | { __kind: "MaxTvl"; fields: readonly [bigint] }
@@ -59,11 +51,16 @@ export type ConfigParam =
   | { __kind: "MaxQueueWaitSecs"; fields: readonly [bigint] }
   | { __kind: "MaxReinstateAge"; fields: readonly [bigint] }
   | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] }
-  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [bigint] };
+  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [bigint] }
+  | { __kind: "ProductMask"; fields: readonly [bigint] }
+  | { __kind: "RiskBandMin"; fields: readonly [number] }
+  | { __kind: "RiskBandMax"; fields: readonly [number] }
+  | { __kind: "CloseDelaySecs"; fields: readonly [bigint] }
+  | { __kind: "SettleGraceSecs"; fields: readonly [bigint] }
+  | { __kind: "DisabledOps"; fields: readonly [number] };
 
-export type ConfigParamArgs =
+export type ReserveParamArgs =
   | { __kind: "CoverageRatioBps"; fields: readonly [number] }
-  | { __kind: "FeeTakeBps"; fields: readonly [number] }
   | { __kind: "FeatureFlags"; fields: readonly [number | bigint] }
   | { __kind: "MutavCapitalWallet"; fields: readonly [Address] }
   | { __kind: "MaxTvl"; fields: readonly [number | bigint] }
@@ -77,16 +74,18 @@ export type ConfigParamArgs =
   | { __kind: "MaxQueueWaitSecs"; fields: readonly [number | bigint] }
   | { __kind: "MaxReinstateAge"; fields: readonly [number | bigint] }
   | { __kind: "MaxCoverAdjustBps"; fields: readonly [number] }
-  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [number | bigint] };
+  | { __kind: "MaxCoverAdjustUntil"; fields: readonly [number | bigint] }
+  | { __kind: "ProductMask"; fields: readonly [number | bigint] }
+  | { __kind: "RiskBandMin"; fields: readonly [number] }
+  | { __kind: "RiskBandMax"; fields: readonly [number] }
+  | { __kind: "CloseDelaySecs"; fields: readonly [number | bigint] }
+  | { __kind: "SettleGraceSecs"; fields: readonly [number | bigint] }
+  | { __kind: "DisabledOps"; fields: readonly [number] };
 
-export function getConfigParamEncoder(): Encoder<ConfigParamArgs> {
+export function getReserveParamEncoder(): Encoder<ReserveParamArgs> {
   return getDiscriminatedUnionEncoder([
     [
       "CoverageRatioBps",
-      getStructEncoder([["fields", getTupleEncoder([getU16Encoder()])]]),
-    ],
-    [
-      "FeeTakeBps",
       getStructEncoder([["fields", getTupleEncoder([getU16Encoder()])]]),
     ],
     [
@@ -145,17 +144,37 @@ export function getConfigParamEncoder(): Encoder<ConfigParamArgs> {
       "MaxCoverAdjustUntil",
       getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
     ],
+    [
+      "ProductMask",
+      getStructEncoder([["fields", getTupleEncoder([getU64Encoder()])]]),
+    ],
+    [
+      "RiskBandMin",
+      getStructEncoder([["fields", getTupleEncoder([getU8Encoder()])]]),
+    ],
+    [
+      "RiskBandMax",
+      getStructEncoder([["fields", getTupleEncoder([getU8Encoder()])]]),
+    ],
+    [
+      "CloseDelaySecs",
+      getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
+    ],
+    [
+      "SettleGraceSecs",
+      getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
+    ],
+    [
+      "DisabledOps",
+      getStructEncoder([["fields", getTupleEncoder([getU8Encoder()])]]),
+    ],
   ]);
 }
 
-export function getConfigParamDecoder(): Decoder<ConfigParam> {
+export function getReserveParamDecoder(): Decoder<ReserveParam> {
   return getDiscriminatedUnionDecoder([
     [
       "CoverageRatioBps",
-      getStructDecoder([["fields", getTupleDecoder([getU16Decoder()])]]),
-    ],
-    [
-      "FeeTakeBps",
       getStructDecoder([["fields", getTupleDecoder([getU16Decoder()])]]),
     ],
     [
@@ -214,155 +233,227 @@ export function getConfigParamDecoder(): Decoder<ConfigParam> {
       "MaxCoverAdjustUntil",
       getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
     ],
+    [
+      "ProductMask",
+      getStructDecoder([["fields", getTupleDecoder([getU64Decoder()])]]),
+    ],
+    [
+      "RiskBandMin",
+      getStructDecoder([["fields", getTupleDecoder([getU8Decoder()])]]),
+    ],
+    [
+      "RiskBandMax",
+      getStructDecoder([["fields", getTupleDecoder([getU8Decoder()])]]),
+    ],
+    [
+      "CloseDelaySecs",
+      getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
+    ],
+    [
+      "SettleGraceSecs",
+      getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
+    ],
+    [
+      "DisabledOps",
+      getStructDecoder([["fields", getTupleDecoder([getU8Decoder()])]]),
+    ],
   ]);
 }
 
-export function getConfigParamCodec(): Codec<ConfigParamArgs, ConfigParam> {
-  return combineCodec(getConfigParamEncoder(), getConfigParamDecoder());
+export function getReserveParamCodec(): Codec<ReserveParamArgs, ReserveParam> {
+  return combineCodec(getReserveParamEncoder(), getReserveParamDecoder());
 }
 
 // Data Enum Helpers.
-export function configParam(
+export function reserveParam(
   kind: "CoverageRatioBps",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "CoverageRatioBps"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "CoverageRatioBps">;
-export function configParam(
-  kind: "FeeTakeBps",
-  data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
-    "__kind",
-    "FeeTakeBps"
-  >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "FeeTakeBps">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "CoverageRatioBps">;
+export function reserveParam(
   kind: "FeatureFlags",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "FeatureFlags"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "FeatureFlags">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "FeatureFlags">;
+export function reserveParam(
   kind: "MutavCapitalWallet",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MutavCapitalWallet"
   >["fields"],
 ): GetDiscriminatedUnionVariant<
-  ConfigParamArgs,
+  ReserveParamArgs,
   "__kind",
   "MutavCapitalWallet"
 >;
-export function configParam(
+export function reserveParam(
   kind: "MaxTvl",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxTvl"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxTvl">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxTvl">;
+export function reserveParam(
   kind: "MaxCoverPerGuarantee",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxCoverPerGuarantee"
   >["fields"],
 ): GetDiscriminatedUnionVariant<
-  ConfigParamArgs,
+  ReserveParamArgs,
   "__kind",
   "MaxCoverPerGuarantee"
 >;
-export function configParam(
+export function reserveParam(
   kind: "MaxClaimPerCall",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxClaimPerCall"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxClaimPerCall">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxClaimPerCall">;
+export function reserveParam(
   kind: "MaxClaimPerPeriod",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxClaimPerPeriod"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxClaimPerPeriod">;
-export function configParam(
+): GetDiscriminatedUnionVariant<
+  ReserveParamArgs,
+  "__kind",
+  "MaxClaimPerPeriod"
+>;
+export function reserveParam(
   kind: "MinRequest",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MinRequest"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MinRequest">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MinRequest">;
+export function reserveParam(
   kind: "MaxRequest",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxRequest"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxRequest">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxRequest">;
+export function reserveParam(
   kind: "MaxNavMoveBps",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxNavMoveBps"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxNavMoveBps">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxNavMoveBps">;
+export function reserveParam(
   kind: "StressBuffer",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "StressBuffer"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "StressBuffer">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "StressBuffer">;
+export function reserveParam(
   kind: "MaxQueueWaitSecs",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxQueueWaitSecs"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxQueueWaitSecs">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxQueueWaitSecs">;
+export function reserveParam(
   kind: "MaxReinstateAge",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxReinstateAge"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxReinstateAge">;
-export function configParam(
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxReinstateAge">;
+export function reserveParam(
   kind: "MaxCoverAdjustBps",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxCoverAdjustBps"
   >["fields"],
-): GetDiscriminatedUnionVariant<ConfigParamArgs, "__kind", "MaxCoverAdjustBps">;
-export function configParam(
+): GetDiscriminatedUnionVariant<
+  ReserveParamArgs,
+  "__kind",
+  "MaxCoverAdjustBps"
+>;
+export function reserveParam(
   kind: "MaxCoverAdjustUntil",
   data: GetDiscriminatedUnionVariantContent<
-    ConfigParamArgs,
+    ReserveParamArgs,
     "__kind",
     "MaxCoverAdjustUntil"
   >["fields"],
 ): GetDiscriminatedUnionVariant<
-  ConfigParamArgs,
+  ReserveParamArgs,
   "__kind",
   "MaxCoverAdjustUntil"
 >;
-export function configParam<K extends ConfigParamArgs["__kind"], Data>(
+export function reserveParam(
+  kind: "ProductMask",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "ProductMask"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "ProductMask">;
+export function reserveParam(
+  kind: "RiskBandMin",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "RiskBandMin"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "RiskBandMin">;
+export function reserveParam(
+  kind: "RiskBandMax",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "RiskBandMax"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "RiskBandMax">;
+export function reserveParam(
+  kind: "CloseDelaySecs",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "CloseDelaySecs"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "CloseDelaySecs">;
+export function reserveParam(
+  kind: "SettleGraceSecs",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "SettleGraceSecs"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "SettleGraceSecs">;
+export function reserveParam(
+  kind: "DisabledOps",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "DisabledOps"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "DisabledOps">;
+export function reserveParam<K extends ReserveParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,
 ) {
@@ -371,9 +462,9 @@ export function configParam<K extends ConfigParamArgs["__kind"], Data>(
     : { __kind: kind, ...(data ?? {}) };
 }
 
-export function isConfigParam<K extends ConfigParam["__kind"]>(
+export function isReserveParam<K extends ReserveParam["__kind"]>(
   kind: K,
-  value: ConfigParam,
-): value is ConfigParam & { __kind: K } {
+  value: ReserveParam,
+): value is ReserveParam & { __kind: K } {
   return value.__kind === kind;
 }

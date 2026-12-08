@@ -14,11 +14,18 @@ import {
   getAddressEncoder,
   getBytesDecoder,
   getBytesEncoder,
-  getProgramDerivedAddress,
+  getI64Decoder,
+  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU16Decoder,
   getU16Encoder,
+  getU32Decoder,
+  getU32Encoder,
+  getU64Decoder,
+  getU64Encoder,
+  getU8Decoder,
+  getU8Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
   SolanaError,
   transformEncoder,
@@ -48,9 +55,9 @@ import {
 } from "@solana/kit/program-client-core";
 import {
   findClaimsPda,
-  findConfigPda,
   findPendingDepositsPda,
   findPendingRedemptionsPda,
+  findProtocolPda,
   findReservePda,
   findShareMintPda,
   findStatePda,
@@ -65,21 +72,23 @@ import {
   type CapsInputArgs,
 } from "../types";
 
-export const INITIALIZE_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
-  175, 175, 109, 31, 13, 152, 155, 237,
+export const INIT_RESERVE_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
+  138, 245, 71, 225, 153, 4, 3, 43,
 ]);
 
-export function getInitializeDiscriminatorBytes(): ReadonlyUint8Array {
-  return fixEncoderSize(getBytesEncoder(), 8).encode(INITIALIZE_DISCRIMINATOR);
+export function getInitReserveDiscriminatorBytes(): ReadonlyUint8Array {
+  return fixEncoderSize(getBytesEncoder(), 8).encode(
+    INIT_RESERVE_DISCRIMINATOR,
+  );
 }
 
-export type InitializeInstruction<
+export type InitReserveInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
+  TAccountAdmin extends string | AccountMeta<string> = string,
   TAccountPayer extends string | AccountMeta<string> = string,
-  TAccountUpgradeAuthority extends string | AccountMeta<string> = string,
-  TAccountProgramData extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
   TAccountReserveMint extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountVaultAuthority extends string | AccountMeta<string> = string,
   TAccountShareMint extends string | AccountMeta<string> = string,
@@ -98,6 +107,8 @@ export type InitializeInstruction<
     "11111111111111111111111111111111",
   TAccountAssociatedTokenProgram extends string | AccountMeta<string> =
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -105,23 +116,23 @@ export type InitializeInstruction<
   InstructionWithData<ReadonlyUint8Array> &
   InstructionWithAccounts<
     [
+      TAccountAdmin extends string
+        ? ReadonlySignerAccount<TAccountAdmin> &
+            AccountSignerMeta<TAccountAdmin>
+        : TAccountAdmin,
       TAccountPayer extends string
         ? WritableSignerAccount<TAccountPayer> &
             AccountSignerMeta<TAccountPayer>
         : TAccountPayer,
-      TAccountUpgradeAuthority extends string
-        ? ReadonlySignerAccount<TAccountUpgradeAuthority> &
-            AccountSignerMeta<TAccountUpgradeAuthority>
-        : TAccountUpgradeAuthority,
-      TAccountProgramData extends string
-        ? ReadonlyAccount<TAccountProgramData>
-        : TAccountProgramData,
+      TAccountProtocol extends string
+        ? WritableAccount<TAccountProtocol>
+        : TAccountProtocol,
       TAccountReserveMint extends string
         ? ReadonlyAccount<TAccountReserveMint>
         : TAccountReserveMint,
-      TAccountConfig extends string
-        ? WritableAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? WritableAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -167,6 +178,9 @@ export type InitializeInstruction<
       TAccountAssociatedTokenProgram extends string
         ? ReadonlyAccount<TAccountAssociatedTokenProgram>
         : TAccountAssociatedTokenProgram,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -177,75 +191,89 @@ export type InitializeInstruction<
     ]
   >;
 
-export type InitializeInstructionData = {
+export type InitReserveInstructionData = {
   discriminator: ReadonlyUint8Array;
-  /** Squads vault address. */
-  admin: Address;
+  /** Must equal `ProtocolConfig.reserve_count`. */
+  reserveIndex: number;
+  /** ISO 3166-1 alpha-2, `A`–`Z`. */
+  jurisdiction: ReadonlyUint8Array;
   operator: Address;
-  pauser: Address;
   mutavCapitalWallet: Address;
   coverageRatioBps: number;
-  feeTakeBps: number;
   caps: CapsInput;
+  productMask: bigint;
+  riskBandMin: number;
+  riskBandMax: number;
+  settleGraceSecs: bigint;
 };
 
-export type InitializeInstructionDataArgs = {
-  /** Squads vault address. */
-  admin: Address;
+export type InitReserveInstructionDataArgs = {
+  /** Must equal `ProtocolConfig.reserve_count`. */
+  reserveIndex: number;
+  /** ISO 3166-1 alpha-2, `A`–`Z`. */
+  jurisdiction: ReadonlyUint8Array;
   operator: Address;
-  pauser: Address;
   mutavCapitalWallet: Address;
   coverageRatioBps: number;
-  feeTakeBps: number;
   caps: CapsInputArgs;
+  productMask: number | bigint;
+  riskBandMin: number;
+  riskBandMax: number;
+  settleGraceSecs: number | bigint;
 };
 
-export function getInitializeInstructionDataEncoder(): FixedSizeEncoder<InitializeInstructionDataArgs> {
+export function getInitReserveInstructionDataEncoder(): FixedSizeEncoder<InitReserveInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["admin", getAddressEncoder()],
+      ["reserveIndex", getU32Encoder()],
+      ["jurisdiction", fixEncoderSize(getBytesEncoder(), 2)],
       ["operator", getAddressEncoder()],
-      ["pauser", getAddressEncoder()],
       ["mutavCapitalWallet", getAddressEncoder()],
       ["coverageRatioBps", getU16Encoder()],
-      ["feeTakeBps", getU16Encoder()],
       ["caps", getCapsInputEncoder()],
+      ["productMask", getU64Encoder()],
+      ["riskBandMin", getU8Encoder()],
+      ["riskBandMax", getU8Encoder()],
+      ["settleGraceSecs", getI64Encoder()],
     ]),
-    (value) => ({ ...value, discriminator: INITIALIZE_DISCRIMINATOR }),
+    (value) => ({ ...value, discriminator: INIT_RESERVE_DISCRIMINATOR }),
   );
 }
 
-export function getInitializeInstructionDataDecoder(): FixedSizeDecoder<InitializeInstructionData> {
+export function getInitReserveInstructionDataDecoder(): FixedSizeDecoder<InitReserveInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["admin", getAddressDecoder()],
+    ["reserveIndex", getU32Decoder()],
+    ["jurisdiction", fixDecoderSize(getBytesDecoder(), 2)],
     ["operator", getAddressDecoder()],
-    ["pauser", getAddressDecoder()],
     ["mutavCapitalWallet", getAddressDecoder()],
     ["coverageRatioBps", getU16Decoder()],
-    ["feeTakeBps", getU16Decoder()],
     ["caps", getCapsInputDecoder()],
+    ["productMask", getU64Decoder()],
+    ["riskBandMin", getU8Decoder()],
+    ["riskBandMax", getU8Decoder()],
+    ["settleGraceSecs", getI64Decoder()],
   ]);
 }
 
-export function getInitializeInstructionDataCodec(): FixedSizeCodec<
-  InitializeInstructionDataArgs,
-  InitializeInstructionData
+export function getInitReserveInstructionDataCodec(): FixedSizeCodec<
+  InitReserveInstructionDataArgs,
+  InitReserveInstructionData
 > {
   return combineCodec(
-    getInitializeInstructionDataEncoder(),
-    getInitializeInstructionDataDecoder(),
+    getInitReserveInstructionDataEncoder(),
+    getInitReserveInstructionDataDecoder(),
   );
 }
 
-export type InitializeAsyncInput<
+export type InitReserveAsyncInput<
+  TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
   TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
-  TAccountUpgradeAuthority extends InstructionSignerInput =
-    InstructionSignerInput,
-  TAccountProgramData extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput = InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountVaultAuthority extends InstructionAccountInput =
     InstructionAccountInput,
@@ -270,19 +298,17 @@ export type InitializeAsyncInput<
     InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
+  admin: TAccountAdmin;
   payer: TAccountPayer;
-  /**
-   * Must be the program's upgrade authority, so nobody can front-run
-   * initialization.
-   */
-  upgradeAuthority: TAccountUpgradeAuthority;
-  programData?: TAccountProgramData;
+  protocol?: TAccountProtocol;
   reserveMint: TAccountReserveMint;
-  config?: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   vaultAuthority?: TAccountVaultAuthority;
   shareMint?: TAccountShareMint;
@@ -290,7 +316,7 @@ export type InitializeAsyncInput<
   pendingDeposits?: TAccountPendingDeposits;
   pendingRedemptions?: TAccountPendingRedemptions;
   claims?: TAccountClaims;
-  /** Money sent to the reserve unasked (ADR 0024): `["unsolicited", config]`. */
+  /** Money sent to the reserve unasked (ADR 0024): `["unsolicited", reserve_config]`. */
   unsolicited?: TAccountUnsolicited;
   /**
    * The income inbox (ADR 0017): the vault authority's associated token
@@ -306,23 +332,28 @@ export type InitializeAsyncInput<
   shareTokenProgram?: TAccountShareTokenProgram;
   systemProgram?: TAccountSystemProgram;
   associatedTokenProgram?: TAccountAssociatedTokenProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  admin: InitializeInstructionDataArgs["admin"];
-  operator: InitializeInstructionDataArgs["operator"];
-  pauser: InitializeInstructionDataArgs["pauser"];
-  mutavCapitalWallet: InitializeInstructionDataArgs["mutavCapitalWallet"];
-  coverageRatioBps: InitializeInstructionDataArgs["coverageRatioBps"];
-  feeTakeBps: InitializeInstructionDataArgs["feeTakeBps"];
-  caps: InitializeInstructionDataArgs["caps"];
+  reserveIndex: InitReserveInstructionDataArgs["reserveIndex"];
+  jurisdiction: InitReserveInstructionDataArgs["jurisdiction"];
+  operator: InitReserveInstructionDataArgs["operator"];
+  mutavCapitalWallet: InitReserveInstructionDataArgs["mutavCapitalWallet"];
+  coverageRatioBps: InitReserveInstructionDataArgs["coverageRatioBps"];
+  caps: InitReserveInstructionDataArgs["caps"];
+  productMask: InitReserveInstructionDataArgs["productMask"];
+  riskBandMin: InitReserveInstructionDataArgs["riskBandMin"];
+  riskBandMax: InitReserveInstructionDataArgs["riskBandMax"];
+  settleGraceSecs: InitReserveInstructionDataArgs["settleGraceSecs"];
 };
 
-export async function getInitializeInstructionAsync<
+export async function getInitReserveInstructionAsync<
+  TAccountAdmin extends InstructionSignerInput,
   TAccountPayer extends InstructionSignerInput,
-  TAccountUpgradeAuthority extends InstructionSignerInput,
-  TAccountProgramData extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountVaultAuthority extends InstructionAccountInput,
   TAccountShareMint extends InstructionAccountInput,
@@ -338,16 +369,17 @@ export async function getInitializeInstructionAsync<
   TAccountShareTokenProgram extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
-  input: InitializeAsyncInput<
+  input: InitReserveAsyncInput<
+    TAccountAdmin,
     TAccountPayer,
-    TAccountUpgradeAuthority,
-    TAccountProgramData,
+    TAccountProtocol,
     TAccountReserveMint,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountVaultAuthority,
     TAccountShareMint,
@@ -363,32 +395,33 @@ export async function getInitializeInstructionAsync<
     TAccountShareTokenProgram,
     TAccountSystemProgram,
     TAccountAssociatedTokenProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
   config?: { programAddress?: TProgramAddress },
 ): Promise<
-  InitializeInstruction<
+  InitReserveInstruction<
     TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountAdmin,
+      InstructionAccountInputAddress<TAccountAdmin>
+    >,
     ResolvedInstructionAccountMeta<
       TAccountPayer,
       InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountUpgradeAuthority,
-      InstructionAccountInputAddress<TAccountUpgradeAuthority>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountProgramData,
-      InstructionAccountInputAddress<TAccountProgramData>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
     >,
     ResolvedInstructionAccountMeta<
       TAccountReserveMint,
       InstructionAccountInputAddress<TAccountReserveMint>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -451,6 +484,10 @@ export async function getInitializeInstructionAsync<
       InstructionAccountInputAddress<TAccountAssociatedTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -468,23 +505,23 @@ export async function getInitializeInstructionAsync<
 
   // Original accounts.
   const originalAccounts = {
+    admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
     payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
-    upgradeAuthority: {
-      value: input.upgradeAuthority ?? null,
-      isSigner: true,
-      isWritable: false,
-    },
-    programData: {
-      value: input.programData ?? null,
+    protocol: {
+      value: input.protocol ?? null,
       isSigner: false,
-      isWritable: false,
+      isWritable: true,
     },
     reserveMint: {
       value: input.reserveMint ?? null,
       isSigner: false,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     vaultAuthority: {
       value: input.vaultAuthority ?? null,
@@ -552,6 +589,11 @@ export async function getInitializeInstructionAsync<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -572,38 +614,15 @@ export async function getInitializeInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
-  if (!accounts.programData.value) {
-    accounts.programData.value = await getProgramDerivedAddress({
-      programAddress:
-        "BPFLoaderUpgradeab1e11111111111111111111111" as Address<"BPFLoaderUpgradeab1e11111111111111111111111">,
-      seeds: [
-        getBytesEncoder().encode(
-          new Uint8Array([
-            116, 248, 163, 219, 253, 52, 204, 95, 176, 223, 95, 138, 126, 173,
-            81, 46, 203, 227, 195, 6, 40, 61, 172, 71, 96, 53, 55, 175, 156,
-            245, 30, 130,
-          ]),
-        ),
-      ],
-    });
-  }
-  if (!accounts.config.value) {
-    accounts.config.value = await findConfigPda(
-      {
-        reserveMint: getAddressFromResolvedInstructionAccount(
-          "reserveMint",
-          accounts.reserveMint.value,
-        ),
-      },
-      { programAddress },
-    );
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
   }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -612,9 +631,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -623,9 +642,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.shareMint.value) {
     accounts.shareMint.value = await findShareMintPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -634,9 +653,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -645,9 +664,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.pendingDeposits.value) {
     accounts.pendingDeposits.value = await findPendingDepositsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -656,9 +675,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.pendingRedemptions.value) {
     accounts.pendingRedemptions.value = await findPendingRedemptionsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -667,9 +686,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.claims.value) {
     accounts.claims.value = await findClaimsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -678,9 +697,9 @@ export async function getInitializeInstructionAsync<
   if (!accounts.unsolicited.value) {
     accounts.unsolicited.value = await findUnsolicitedPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -698,14 +717,18 @@ export async function getInitializeInstructionAsync<
     accounts.associatedTokenProgram.value =
       "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" as Address<"ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
+      getAccountMeta("admin", accounts.admin),
       getAccountMeta("payer", accounts.payer),
-      getAccountMeta("upgradeAuthority", accounts.upgradeAuthority),
-      getAccountMeta("programData", accounts.programData),
+      getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveMint", accounts.reserveMint),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("vaultAuthority", accounts.vaultAuthority),
       getAccountMeta("shareMint", accounts.shareMint),
@@ -721,34 +744,35 @@ export async function getInitializeInstructionAsync<
       getAccountMeta("shareTokenProgram", accounts.shareTokenProgram),
       getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("associatedTokenProgram", accounts.associatedTokenProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
-    data: getInitializeInstructionDataEncoder().encode(
-      args as InitializeInstructionDataArgs,
+    data: getInitReserveInstructionDataEncoder().encode(
+      args as InitReserveInstructionDataArgs,
     ),
     programAddress,
-  } as InitializeInstruction<
+  } as InitReserveInstruction<
     TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountAdmin,
+      InstructionAccountInputAddress<TAccountAdmin>
+    >,
     ResolvedInstructionAccountMeta<
       TAccountPayer,
       InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountUpgradeAuthority,
-      InstructionAccountInputAddress<TAccountUpgradeAuthority>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountProgramData,
-      InstructionAccountInputAddress<TAccountProgramData>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
     >,
     ResolvedInstructionAccountMeta<
       TAccountReserveMint,
       InstructionAccountInputAddress<TAccountReserveMint>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -811,6 +835,10 @@ export async function getInitializeInstructionAsync<
       InstructionAccountInputAddress<TAccountAssociatedTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -821,13 +849,13 @@ export async function getInitializeInstructionAsync<
   >);
 }
 
-export type InitializeInput<
+export type InitReserveInput<
+  TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
   TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
-  TAccountUpgradeAuthority extends InstructionSignerInput =
-    InstructionSignerInput,
-  TAccountProgramData extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput = InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountVaultAuthority extends InstructionAccountInput =
     InstructionAccountInput,
@@ -852,19 +880,17 @@ export type InitializeInput<
     InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
+  admin: TAccountAdmin;
   payer: TAccountPayer;
-  /**
-   * Must be the program's upgrade authority, so nobody can front-run
-   * initialization.
-   */
-  upgradeAuthority: TAccountUpgradeAuthority;
-  programData: TAccountProgramData;
+  protocol: TAccountProtocol;
   reserveMint: TAccountReserveMint;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   vaultAuthority: TAccountVaultAuthority;
   shareMint: TAccountShareMint;
@@ -872,7 +898,7 @@ export type InitializeInput<
   pendingDeposits: TAccountPendingDeposits;
   pendingRedemptions: TAccountPendingRedemptions;
   claims: TAccountClaims;
-  /** Money sent to the reserve unasked (ADR 0024): `["unsolicited", config]`. */
+  /** Money sent to the reserve unasked (ADR 0024): `["unsolicited", reserve_config]`. */
   unsolicited: TAccountUnsolicited;
   /**
    * The income inbox (ADR 0017): the vault authority's associated token
@@ -888,23 +914,28 @@ export type InitializeInput<
   shareTokenProgram?: TAccountShareTokenProgram;
   systemProgram?: TAccountSystemProgram;
   associatedTokenProgram?: TAccountAssociatedTokenProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  admin: InitializeInstructionDataArgs["admin"];
-  operator: InitializeInstructionDataArgs["operator"];
-  pauser: InitializeInstructionDataArgs["pauser"];
-  mutavCapitalWallet: InitializeInstructionDataArgs["mutavCapitalWallet"];
-  coverageRatioBps: InitializeInstructionDataArgs["coverageRatioBps"];
-  feeTakeBps: InitializeInstructionDataArgs["feeTakeBps"];
-  caps: InitializeInstructionDataArgs["caps"];
+  reserveIndex: InitReserveInstructionDataArgs["reserveIndex"];
+  jurisdiction: InitReserveInstructionDataArgs["jurisdiction"];
+  operator: InitReserveInstructionDataArgs["operator"];
+  mutavCapitalWallet: InitReserveInstructionDataArgs["mutavCapitalWallet"];
+  coverageRatioBps: InitReserveInstructionDataArgs["coverageRatioBps"];
+  caps: InitReserveInstructionDataArgs["caps"];
+  productMask: InitReserveInstructionDataArgs["productMask"];
+  riskBandMin: InitReserveInstructionDataArgs["riskBandMin"];
+  riskBandMax: InitReserveInstructionDataArgs["riskBandMax"];
+  settleGraceSecs: InitReserveInstructionDataArgs["settleGraceSecs"];
 };
 
-export function getInitializeInstruction<
+export function getInitReserveInstruction<
+  TAccountAdmin extends InstructionSignerInput,
   TAccountPayer extends InstructionSignerInput,
-  TAccountUpgradeAuthority extends InstructionSignerInput,
-  TAccountProgramData extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountVaultAuthority extends InstructionAccountInput,
   TAccountShareMint extends InstructionAccountInput,
@@ -920,16 +951,17 @@ export function getInitializeInstruction<
   TAccountShareTokenProgram extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
-  input: InitializeInput<
+  input: InitReserveInput<
+    TAccountAdmin,
     TAccountPayer,
-    TAccountUpgradeAuthority,
-    TAccountProgramData,
+    TAccountProtocol,
     TAccountReserveMint,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountVaultAuthority,
     TAccountShareMint,
@@ -945,31 +977,32 @@ export function getInitializeInstruction<
     TAccountShareTokenProgram,
     TAccountSystemProgram,
     TAccountAssociatedTokenProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
   config?: { programAddress?: TProgramAddress },
-): InitializeInstruction<
+): InitReserveInstruction<
   TProgramAddress,
+  ResolvedInstructionAccountMeta<
+    TAccountAdmin,
+    InstructionAccountInputAddress<TAccountAdmin>
+  >,
   ResolvedInstructionAccountMeta<
     TAccountPayer,
     InstructionAccountInputAddress<TAccountPayer>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountUpgradeAuthority,
-    InstructionAccountInputAddress<TAccountUpgradeAuthority>
-  >,
-  ResolvedInstructionAccountMeta<
-    TAccountProgramData,
-    InstructionAccountInputAddress<TAccountProgramData>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
   >,
   ResolvedInstructionAccountMeta<
     TAccountReserveMint,
     InstructionAccountInputAddress<TAccountReserveMint>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -1032,6 +1065,10 @@ export function getInitializeInstruction<
     InstructionAccountInputAddress<TAccountAssociatedTokenProgram>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
     InstructionAccountInputAddress<TAccountEventAuthority>
   >,
@@ -1048,23 +1085,23 @@ export function getInitializeInstruction<
 
   // Original accounts.
   const originalAccounts = {
+    admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
     payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
-    upgradeAuthority: {
-      value: input.upgradeAuthority ?? null,
-      isSigner: true,
-      isWritable: false,
-    },
-    programData: {
-      value: input.programData ?? null,
+    protocol: {
+      value: input.protocol ?? null,
       isSigner: false,
-      isWritable: false,
+      isWritable: true,
     },
     reserveMint: {
       value: input.reserveMint ?? null,
       isSigner: false,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     vaultAuthority: {
       value: input.vaultAuthority ?? null,
@@ -1132,6 +1169,11 @@ export function getInitializeInstruction<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -1164,14 +1206,18 @@ export function getInitializeInstruction<
     accounts.associatedTokenProgram.value =
       "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" as Address<"ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
+      getAccountMeta("admin", accounts.admin),
       getAccountMeta("payer", accounts.payer),
-      getAccountMeta("upgradeAuthority", accounts.upgradeAuthority),
-      getAccountMeta("programData", accounts.programData),
+      getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveMint", accounts.reserveMint),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("vaultAuthority", accounts.vaultAuthority),
       getAccountMeta("shareMint", accounts.shareMint),
@@ -1187,34 +1233,35 @@ export function getInitializeInstruction<
       getAccountMeta("shareTokenProgram", accounts.shareTokenProgram),
       getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("associatedTokenProgram", accounts.associatedTokenProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
-    data: getInitializeInstructionDataEncoder().encode(
-      args as InitializeInstructionDataArgs,
+    data: getInitReserveInstructionDataEncoder().encode(
+      args as InitReserveInstructionDataArgs,
     ),
     programAddress,
-  } as InitializeInstruction<
+  } as InitReserveInstruction<
     TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountAdmin,
+      InstructionAccountInputAddress<TAccountAdmin>
+    >,
     ResolvedInstructionAccountMeta<
       TAccountPayer,
       InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountUpgradeAuthority,
-      InstructionAccountInputAddress<TAccountUpgradeAuthority>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountProgramData,
-      InstructionAccountInputAddress<TAccountProgramData>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
     >,
     ResolvedInstructionAccountMeta<
       TAccountReserveMint,
       InstructionAccountInputAddress<TAccountReserveMint>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -1277,6 +1324,10 @@ export function getInitializeInstruction<
       InstructionAccountInputAddress<TAccountAssociatedTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -1287,21 +1338,17 @@ export function getInitializeInstruction<
   >);
 }
 
-export type ParsedInitializeInstruction<
+export type ParsedInitReserveInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountMetas extends readonly AccountMeta[] = readonly AccountMeta[],
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    payer: TAccountMetas[0];
-    /**
-     * Must be the program's upgrade authority, so nobody can front-run
-     * initialization.
-     */
-    upgradeAuthority: TAccountMetas[1];
-    programData: TAccountMetas[2];
+    admin: TAccountMetas[0];
+    payer: TAccountMetas[1];
+    protocol: TAccountMetas[2];
     reserveMint: TAccountMetas[3];
-    config: TAccountMetas[4];
+    reserveConfig: TAccountMetas[4];
     state: TAccountMetas[5];
     vaultAuthority: TAccountMetas[6];
     shareMint: TAccountMetas[7];
@@ -1309,7 +1356,7 @@ export type ParsedInitializeInstruction<
     pendingDeposits: TAccountMetas[9];
     pendingRedemptions: TAccountMetas[10];
     claims: TAccountMetas[11];
-    /** Money sent to the reserve unasked (ADR 0024): `["unsolicited", config]`. */
+    /** Money sent to the reserve unasked (ADR 0024): `["unsolicited", reserve_config]`. */
     unsolicited: TAccountMetas[12];
     /**
      * The income inbox (ADR 0017): the vault authority's associated token
@@ -1325,26 +1372,28 @@ export type ParsedInitializeInstruction<
     shareTokenProgram: TAccountMetas[17];
     systemProgram: TAccountMetas[18];
     associatedTokenProgram: TAccountMetas[19];
-    eventAuthority: TAccountMetas[20];
-    program: TAccountMetas[21];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[20];
+    eventAuthority: TAccountMetas[21];
+    program: TAccountMetas[22];
   };
-  data: InitializeInstructionData;
+  data: InitReserveInstructionData;
 };
 
-export function parseInitializeInstruction<
+export function parseInitReserveInstruction<
   TProgram extends string,
   TAccountMetas extends readonly AccountMeta[],
 >(
   instruction: Instruction<TProgram> &
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
-): ParsedInitializeInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 22) {
+): ParsedInitReserveInstruction<TProgram, TAccountMetas> {
+  if (instruction.accounts.length < 23) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 22,
+        expectedAccountMetas: 23,
       },
     );
   }
@@ -1357,11 +1406,11 @@ export function parseInitializeInstruction<
   return {
     programAddress: instruction.programAddress,
     accounts: {
+      admin: getNextAccount(),
       payer: getNextAccount(),
-      upgradeAuthority: getNextAccount(),
-      programData: getNextAccount(),
+      protocol: getNextAccount(),
       reserveMint: getNextAccount(),
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       vaultAuthority: getNextAccount(),
       shareMint: getNextAccount(),
@@ -1377,9 +1426,10 @@ export function parseInitializeInstruction<
       shareTokenProgram: getNextAccount(),
       systemProgram: getNextAccount(),
       associatedTokenProgram: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },
-    data: getInitializeInstructionDataDecoder().decode(instruction.data),
+    data: getInitReserveInstructionDataDecoder().decode(instruction.data),
   };
 }

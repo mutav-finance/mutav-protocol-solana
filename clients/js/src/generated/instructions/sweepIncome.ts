@@ -67,7 +67,7 @@ export function getSweepIncomeDiscriminatorBytes(): ReadonlyUint8Array {
 export type SweepIncomeInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountIncomeReceipt extends string | AccountMeta<string> = string,
   TAccountIncomeInbox extends string | AccountMeta<string> = string,
@@ -90,9 +90,9 @@ export type SweepIncomeInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -177,7 +177,8 @@ export function getSweepIncomeInstructionDataCodec(): FixedSizeCodec<
 
 export type SweepIncomeAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput =
     InstructionAccountInput,
@@ -200,7 +201,7 @@ export type SweepIncomeAsyncInput<
    * signs both transfers.
    */
   operator: TAccountOperator;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   /** One per statement: a second sweep of the same reference fails here. */
   incomeReceipt?: TAccountIncomeReceipt;
@@ -228,7 +229,7 @@ export type SweepIncomeAsyncInput<
 
 export async function getSweepIncomeInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput,
   TAccountIncomeInbox extends InstructionAccountInput,
@@ -244,7 +245,7 @@ export async function getSweepIncomeInstructionAsync<
 >(
   input: SweepIncomeAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountIncomeReceipt,
     TAccountIncomeInbox,
@@ -266,8 +267,8 @@ export async function getSweepIncomeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -328,7 +329,11 @@ export async function getSweepIncomeInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     incomeReceipt: {
       value: input.incomeReceipt ?? null,
@@ -389,9 +394,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -400,9 +405,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.incomeReceipt.value) {
     accounts.incomeReceipt.value = await findIncomeReceiptPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
         incomeRefHash: getNonNullResolvedInstructionInput(
           "incomeRefHash",
@@ -415,9 +420,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -426,9 +431,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -446,7 +451,7 @@ export async function getSweepIncomeInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("incomeReceipt", accounts.incomeReceipt),
       getAccountMeta("incomeInbox", accounts.incomeInbox),
@@ -470,8 +475,8 @@ export async function getSweepIncomeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -522,7 +527,8 @@ export async function getSweepIncomeInstructionAsync<
 
 export type SweepIncomeInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput =
     InstructionAccountInput,
@@ -545,7 +551,7 @@ export type SweepIncomeInput<
    * signs both transfers.
    */
   operator: TAccountOperator;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   /** One per statement: a second sweep of the same reference fails here. */
   incomeReceipt: TAccountIncomeReceipt;
@@ -573,7 +579,7 @@ export type SweepIncomeInput<
 
 export function getSweepIncomeInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput,
   TAccountIncomeInbox extends InstructionAccountInput,
@@ -589,7 +595,7 @@ export function getSweepIncomeInstruction<
 >(
   input: SweepIncomeInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountIncomeReceipt,
     TAccountIncomeInbox,
@@ -610,8 +616,8 @@ export function getSweepIncomeInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -671,7 +677,11 @@ export function getSweepIncomeInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     incomeReceipt: {
       value: input.incomeReceipt ?? null,
@@ -741,7 +751,7 @@ export function getSweepIncomeInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("incomeReceipt", accounts.incomeReceipt),
       getAccountMeta("incomeInbox", accounts.incomeInbox),
@@ -765,8 +775,8 @@ export function getSweepIncomeInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -826,7 +836,7 @@ export type ParsedSweepIncomeInstruction<
      * signs both transfers.
      */
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
+    reserveConfig: TAccountMetas[1];
     state: TAccountMetas[2];
     /** One per statement: a second sweep of the same reference fails here. */
     incomeReceipt: TAccountMetas[3];
@@ -878,7 +888,7 @@ export function parseSweepIncomeInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       incomeReceipt: getNextAccount(),
       incomeInbox: getNextAccount(),

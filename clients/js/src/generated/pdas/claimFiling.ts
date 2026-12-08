@@ -11,13 +11,16 @@ import {
   getAddressEncoder,
   getBytesEncoder,
   getProgramDerivedAddress,
+  getU32Encoder,
   type Address,
   type ProgramDerivedAddress,
   type ReadonlyUint8Array,
 } from "@solana/kit";
 
 export type ClaimFilingSeeds = {
-  guarantee: Address;
+  reserveConfig: Address;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
 };
 
@@ -31,8 +34,10 @@ export async function findClaimFilingPda(
   return await getProgramDerivedAddress({
     programAddress,
     seeds: [
-      getBytesEncoder().encode(new Uint8Array([99, 108, 97, 105, 109])),
-      getAddressEncoder().encode(seeds.guarantee),
+      getBytesEncoder().encode(new Uint8Array([102, 105, 108, 105, 110, 103])),
+      getAddressEncoder().encode(seeds.reserveConfig),
+      fixEncoderSize(getBytesEncoder(), 16).encode(seeds.agencyKey),
+      getU32Encoder().encode(seeds.agencySeq),
       fixEncoderSize(getBytesEncoder(), 32).encode(seeds.noticeRefHash),
     ],
   });

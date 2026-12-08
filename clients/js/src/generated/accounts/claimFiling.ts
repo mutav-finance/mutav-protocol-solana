@@ -19,12 +19,12 @@ import {
   getAddressEncoder,
   getBytesDecoder,
   getBytesEncoder,
-  getI64Decoder,
-  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU16Decoder,
   getU16Encoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -57,100 +57,60 @@ export type ClaimFiling = {
   discriminator: ReadonlyUint8Array;
   version: number;
   bump: number;
-  guarantee: Address;
-  /** `LEG_DEFAULT` / `LEG_EXIT`. */
+  /** Leg id, `1..=MAX_LEGS`. */
   leg: number;
-  noticeRefHash: ReadonlyUint8Array;
-  /** Provision booked by `file_claim`. Released by `pay_claim`. */
-  provision: bigint;
-  filedAt: bigint;
+  /** Category code, a bit of the leg's `category_mask`. */
+  category: number;
   /**
-   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` / `CLAIM_SETTLED`.
-   * `PAID` and `SETTLED` are terminal; `WITHDRAWN` returns to `FILED` only
-   * through an explicit re-file (a later upgrade).
+   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_SETTLED` (`CLAIM_WITHDRAWN`
+   * reserved and refused).
    */
   status: number;
-  /** Amount paid by `pay_claim`. `0` until paid. */
-  paidAmount: bigint;
-  /** `0` until paid. */
-  paidAt: bigint;
-  /** Destination at payment time. Default until paid. */
-  paymentsAccount: Address;
-  /** Hash of the PIX end-to-end ID. Zero until settled. */
-  pixE2eHash: ReadonlyUint8Array;
-  /** `0` until settled. */
-  settledAt: bigint;
-  /**
-   * The exact amount the reserve admin approved for a claim above
-   * `max_claim_per_call` (`approve_claim`, ADR 0021). `0` = not approved.
-   * Written by `approve_claim` (always the provision); read by
-   * `pay_claim` above the per-call cap.
-   */
-  approvedAmount: bigint;
-  /**
-   * Carved from `_reserved` (ADR 0021 decision 8). `0` for a filing as
-   * `file_claim` creates it; every amendment or re-file (`amend_claim`,
-   * `refile_claim`, later upgrades) increments it and resets
-   * `approved_amount`. `approve_claim` must name it, so a proposal composed
-   * against an earlier version of the filing is refused even when the
-   * amount is the same again.
-   */
+  /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
+  flags: number;
+  /** Incremented by every amendment; `approve_claim` must name it. */
   revision: number;
-  /**
-   * Zeroed. Never read or written by logic. Holds the ADR 0012 claim and
-   * settlement fields (114 bytes) with room to spare after the freeze,
-   * without a migration (spec §14.2, ADR 0019).
-   */
+  provision: bigint;
+  /** The exact amount the protocol admin approved. `0` = not approved. */
+  approvedAmount: bigint;
+  filedAt: number;
+  accruedUntilTs: number;
+  /** The guarantee's address. */
+  guarantee: Address;
+  noticeRefHash: ReadonlyUint8Array;
+  /** Commitment to the settlement. Zero until settled. */
+  settlementHash: ReadonlyUint8Array;
+  /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
 
 export type ClaimFilingArgs = {
   version: number;
   bump: number;
-  guarantee: Address;
-  /** `LEG_DEFAULT` / `LEG_EXIT`. */
+  /** Leg id, `1..=MAX_LEGS`. */
   leg: number;
-  noticeRefHash: ReadonlyUint8Array;
-  /** Provision booked by `file_claim`. Released by `pay_claim`. */
-  provision: number | bigint;
-  filedAt: number | bigint;
+  /** Category code, a bit of the leg's `category_mask`. */
+  category: number;
   /**
-   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` / `CLAIM_SETTLED`.
-   * `PAID` and `SETTLED` are terminal; `WITHDRAWN` returns to `FILED` only
-   * through an explicit re-file (a later upgrade).
+   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_SETTLED` (`CLAIM_WITHDRAWN`
+   * reserved and refused).
    */
   status: number;
-  /** Amount paid by `pay_claim`. `0` until paid. */
-  paidAmount: number | bigint;
-  /** `0` until paid. */
-  paidAt: number | bigint;
-  /** Destination at payment time. Default until paid. */
-  paymentsAccount: Address;
-  /** Hash of the PIX end-to-end ID. Zero until settled. */
-  pixE2eHash: ReadonlyUint8Array;
-  /** `0` until settled. */
-  settledAt: number | bigint;
-  /**
-   * The exact amount the reserve admin approved for a claim above
-   * `max_claim_per_call` (`approve_claim`, ADR 0021). `0` = not approved.
-   * Written by `approve_claim` (always the provision); read by
-   * `pay_claim` above the per-call cap.
-   */
-  approvedAmount: number | bigint;
-  /**
-   * Carved from `_reserved` (ADR 0021 decision 8). `0` for a filing as
-   * `file_claim` creates it; every amendment or re-file (`amend_claim`,
-   * `refile_claim`, later upgrades) increments it and resets
-   * `approved_amount`. `approve_claim` must name it, so a proposal composed
-   * against an earlier version of the filing is refused even when the
-   * amount is the same again.
-   */
+  /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
+  flags: number;
+  /** Incremented by every amendment; `approve_claim` must name it. */
   revision: number;
-  /**
-   * Zeroed. Never read or written by logic. Holds the ADR 0012 claim and
-   * settlement fields (114 bytes) with room to spare after the freeze,
-   * without a migration (spec §14.2, ADR 0019).
-   */
+  provision: number | bigint;
+  /** The exact amount the protocol admin approved. `0` = not approved. */
+  approvedAmount: number | bigint;
+  filedAt: number;
+  accruedUntilTs: number;
+  /** The guarantee's address. */
+  guarantee: Address;
+  noticeRefHash: ReadonlyUint8Array;
+  /** Commitment to the settlement. Zero until settled. */
+  settlementHash: ReadonlyUint8Array;
+  /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -161,20 +121,19 @@ export function getClaimFilingEncoder(): FixedSizeEncoder<ClaimFilingArgs> {
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
-      ["guarantee", getAddressEncoder()],
       ["leg", getU8Encoder()],
-      ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["provision", getU64Encoder()],
-      ["filedAt", getI64Encoder()],
+      ["category", getU8Encoder()],
       ["status", getU8Encoder()],
-      ["paidAmount", getU64Encoder()],
-      ["paidAt", getI64Encoder()],
-      ["paymentsAccount", getAddressEncoder()],
-      ["pixE2eHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["settledAt", getI64Encoder()],
-      ["approvedAmount", getU64Encoder()],
+      ["flags", getU8Encoder()],
       ["revision", getU16Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 190)],
+      ["provision", getU64Encoder()],
+      ["approvedAmount", getU64Encoder()],
+      ["filedAt", getU32Encoder()],
+      ["accruedUntilTs", getU32Encoder()],
+      ["guarantee", getAddressEncoder()],
+      ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["settlementHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 24)],
     ]),
     (value) => ({ ...value, discriminator: CLAIM_FILING_DISCRIMINATOR }),
   );
@@ -186,20 +145,19 @@ export function getClaimFilingDecoder(): FixedSizeDecoder<ClaimFiling> {
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
-    ["guarantee", getAddressDecoder()],
     ["leg", getU8Decoder()],
-    ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["provision", getU64Decoder()],
-    ["filedAt", getI64Decoder()],
+    ["category", getU8Decoder()],
     ["status", getU8Decoder()],
-    ["paidAmount", getU64Decoder()],
-    ["paidAt", getI64Decoder()],
-    ["paymentsAccount", getAddressDecoder()],
-    ["pixE2eHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["settledAt", getI64Decoder()],
-    ["approvedAmount", getU64Decoder()],
+    ["flags", getU8Decoder()],
     ["revision", getU16Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 190)],
+    ["provision", getU64Decoder()],
+    ["approvedAmount", getU64Decoder()],
+    ["filedAt", getU32Decoder()],
+    ["accruedUntilTs", getU32Decoder()],
+    ["guarantee", getAddressDecoder()],
+    ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["settlementHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 24)],
   ]);
 }
 
@@ -265,5 +223,5 @@ export async function fetchAllMaybeClaimFiling(
 }
 
 export function getClaimFilingSize(): number {
-  return 380;
+  return 160;
 }
