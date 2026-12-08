@@ -1,15 +1,20 @@
 import { describe, expect, test } from 'bun:test';
 import { address } from '@solana/kit';
 import {
-  findClaimFilingPda,
+  adjustmentPda,
+  bookPda,
+  filingPda,
   findDepositRequestPda,
   findFeeReceiptPda,
-  findGuaranteePda,
   findIncomeInboxAddress,
   findIncomeReceiptPda,
   findRedeemRequestPda,
   findReserveAddresses,
+  guaranteePda,
   MUTAV_PROGRAM_ADDRESS,
+  productPda,
+  protocolPda,
+  reservePda,
   TOKEN_PROGRAM_ADDRESS,
 } from '../src';
 import { unhex, vectors } from './vectors';
@@ -22,7 +27,7 @@ describe('PDA derivation matches the program', () => {
   });
 
   test('reserve-level addresses', async () => {
-    const a = await findReserveAddresses(address(inputs.reserveMint));
+    const a = await findReserveAddresses(inputs.reserveIndex);
     expect(a).toEqual({
       config: expected.config,
       state: expected.state,
@@ -34,30 +39,45 @@ describe('PDA derivation matches the program', () => {
       claims: expected.claims,
       unsolicited: expected.unsolicited,
       eventAuthority: expected.eventAuthority,
+      protocol: expected.protocol,
     });
+    expect(await reservePda(inputs.reserveIndex)).toBe(expected.config);
+    expect(await protocolPda()).toBe(expected.protocol);
   });
 
-  test('per-record addresses', async () => {
-    const config = address(expected.config);
-    const guarantee = address(expected.guarantee);
-    const seq = BigInt(inputs.seq);
-    const notice = unhex(inputs.noticeRefHash);
-    expect((await findGuaranteePda({ config, id: unhex(inputs.guaranteeId) }))[0]).toBe(guarantee);
+  test('layout records (ADR 0036)', async () => {
+    const reserve = address(expected.config);
+    const k = unhex(inputs.agencyKey);
+    const g = await guaranteePda(reserve, k, inputs.agencySeq);
+    expect(g).toBe(expected.guarantee);
+    expect(await bookPda(reserve, k)).toBe(expected.book);
+    expect(await productPda(inputs.productId, inputs.productVersion)).toBe(expected.product);
+    expect(await adjustmentPda(g)).toBe(expected.adjustment);
     expect(
-      (await findFeeReceiptPda({ config, invoiceRefHash: unhex(inputs.invoiceRefHash) }))[0],
+      await filingPda({
+        reserveConfig: reserve,
+        agencyKey: k,
+        agencySeq: inputs.agencySeq,
+        noticeRefHash: unhex(inputs.noticeRefHash),
+      }),
+    ).toBe(expected.claimFiling);
+  });
+
+  test('per-reserve records', async () => {
+    const config = address(expected.config);
+    const seq = BigInt(inputs.seq);
+    expect(
+      (await findFeeReceiptPda({ reserveConfig: config, invoiceRefHash: unhex(inputs.invoiceRefHash) }))[0],
     ).toBe(expected.feeReceipt);
-    expect((await findClaimFilingPda({ guarantee, noticeRefHash: notice }))[0]).toBe(
-      expected.claimFiling,
-    );
     expect((await findDepositRequestPda({ config, seq }))[0]).toBe(expected.depositRequest);
     expect((await findRedeemRequestPda({ config, seq }))[0]).toBe(expected.redeemRequest);
   });
 
   test('income receipt and income inbox (ADR 0017)', async () => {
     const config = address(expected.config);
-    expect((await findIncomeReceiptPda({ config, incomeRefHash: unhex(inputs.incomeRefHash) }))[0]).toBe(
-      expected.incomeReceipt,
-    );
+    expect(
+      (await findIncomeReceiptPda({ reserveConfig: config, incomeRefHash: unhex(inputs.incomeRefHash) }))[0],
+    ).toBe(expected.incomeReceipt);
     expect(
       await findIncomeInboxAddress({
         vaultAuthority: address(expected.vaultAuthority),
@@ -67,8 +87,12 @@ describe('PDA derivation matches the program', () => {
     ).toBe(expected.incomeInbox);
   });
 
-  test('seq must be a u64', async () => {
+  test('argument ranges', async () => {
     const config = address(expected.config);
     expect(findRedeemRequestPda({ config, seq: -1n })).rejects.toThrow(RangeError);
+    expect(reservePda(-1)).rejects.toThrow(RangeError);
+    expect(reservePda(2 ** 32)).rejects.toThrow(RangeError);
+    expect(bookPda(config, new Uint8Array(15))).rejects.toThrow(RangeError);
+    expect(guaranteePda(config, new Uint8Array(16), 1.5)).rejects.toThrow(RangeError);
   });
 });

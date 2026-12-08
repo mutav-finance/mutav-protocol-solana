@@ -1,9 +1,12 @@
 /**
- * Read helpers: the reserve snapshot, guarantees, claim filings (which
- * carry their payment and settlement), queue positions and issuer income (the inbox and its receipts). Read-only
- * RPC calls; nothing here signs or sends.
+ * Read helpers: the reserve snapshot, the agency verifier (ADR 0036 §5),
+ * claim filings, queue positions and issuer income (the inbox). Read-only
+ * RPC calls; nothing here signs or sends. No helper scans every account of
+ * a type: at scale, lists come from an indexer checked against the chain
+ * (`decodeMutavEvents`, `foldEvent`), or from an agency book by seq.
  */
 import {
+  fetchEncodedAccounts,
   getAddressEncoder,
   getBase58Decoder,
   getBase64Encoder,
@@ -12,37 +15,39 @@ import {
   type GetAccountInfoApi,
   type GetMultipleAccountsApi,
   type GetProgramAccountsApi,
+  type MaybeEncodedAccount,
   type ReadonlyUint8Array,
   type Rpc,
 } from '@solana/kit';
 import {
+  AGENCY_BOOK_DISCRIMINATOR,
   fetchAllMaybeDepositRequest,
   fetchAllMaybeRedeemRequest,
-  fetchVaultConfig,
+  fetchReserveConfig,
   fetchVaultState,
   CLAIM_FILING_DISCRIMINATOR,
   GUARANTEE_DISCRIMINATOR,
-  INCOME_RECEIPT_DISCRIMINATOR,
-  getIncomeReceiptDecoder,
-  type IncomeReceipt,
+  VAULT_STATE_DISCRIMINATOR,
+  getAgencyBookDecoder,
   getClaimFilingDecoder,
   getGuaranteeDecoder,
+  getVaultStateDecoder,
+  type AgencyBook,
   type ClaimFiling,
   type Guarantee,
-  type VaultConfig,
+  type ReserveConfig,
   type VaultState,
 } from './generated/accounts';
-import { findGuaranteePda } from './generated/pdas/guarantee';
-import { findFeeReceiptPda } from './generated/pdas/feeReceipt';
-import { findIncomeReceiptPda } from './generated/pdas/incomeReceipt';
 import { findStatePda } from './generated/pdas/state';
 import { MUTAV_PROGRAM_ADDRESS } from './generated/programs/mutav';
 import type { Coverage } from './math';
 import {
+  bookPda,
   findDepositRequestPda,
   findIncomeInboxAddress,
   findRedeemRequestPda,
   findReserveAddresses,
+  guaranteePda,
   type ReserveAddresses,
 } from './pdas';
 import { coverageFromAccounts } from './preview';
@@ -57,35 +62,35 @@ const b64 = getBase64Encoder();
 /** One reserve: its addresses, decoded config and state, and the §4 snapshot. */
 export type ReserveSnapshot = {
   addresses: ReserveAddresses;
-  config: Account<VaultConfig>;
+  config: Account<ReserveConfig>;
   state: Account<VaultState>;
   coverage: Coverage;
   /** @deprecated Renamed to `coverage` (the same object); kept for existing consumers. */
   solvency: Coverage;
 };
 
-export async function fetchReserve(rpc: ReadRpc, reserveMint: Address, o: ProgramOpt = {}): Promise<ReserveSnapshot> {
-  const addresses = await findReserveAddresses(reserveMint, o);
+export async function fetchReserve(rpc: ReadRpc, reserveIndex: number, o: ProgramOpt = {}): Promise<ReserveSnapshot> {
+  const addresses = await findReserveAddresses(reserveIndex, o);
   const [config, state] = await Promise.all([
-    fetchVaultConfig(rpc, addresses.config),
+    fetchReserveConfig(rpc, addresses.config),
     fetchVaultState(rpc, addresses.state),
   ]);
   const coverage = coverageFromAccounts(config.data, state.data);
   return { addresses, config, state, coverage, solvency: coverage };
 }
 
-/** Program accounts of one type, optionally matching `bytes` at `offset` after the discriminator. */
+/** Program accounts of one type matching `bytes` at `offset` after the discriminator. */
 async function scan<T extends object>(
   rpc: ScanRpc,
   discriminator: ReadonlyUint8Array,
   decode: (b: Uint8Array) => T,
-  match: { offset: number; bytes: ReadonlyUint8Array } | null,
+  match: { offset: number; bytes: ReadonlyUint8Array },
   o: ProgramOpt,
 ): Promise<Account<T>[]> {
   const memcmp = (offset: number, bytes: ReadonlyUint8Array) => ({
     memcmp: { offset: BigInt(offset), bytes: b58.decode(bytes), encoding: 'base58' as const },
   });
-  const filters = [memcmp(0, discriminator), ...(match ? [memcmp(match.offset, match.bytes)] : [])];
+  const filters = [memcmp(0, discriminator), memcmp(match.offset, match.bytes)];
   const programAddress = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
   const rows = (await rpc
     .getProgramAccounts(programAddress, { encoding: 'base64', filters } as never)
@@ -103,24 +108,152 @@ async function scan<T extends object>(
   });
 }
 
-/**
- * Every `Guarantee` of one reserve. `Guarantee` does not store its config, so
- * each account is kept only if it is the PDA of `(config, id)`.
- */
-export async function fetchGuaranteesForReserve(rpc: ScanRpc, config: Address, o: ProgramOpt = {}) {
-  const all = await scan<Guarantee>(rpc, GUARANTEE_DISCRIMINATOR, (b) => getGuaranteeDecoder().decode(b), null, o);
-  const mine = await Promise.all(
-    all.map(async (g) => (await findGuaranteePda({ config, id: g.data.id }, o))[0] === g.address),
-  );
-  return all.filter((_, i) => mine[i]);
+/** Most keys one `getMultipleAccounts` call takes. */
+export const MULTIPLE_ACCOUNTS_CHUNK = 100;
+
+/** Decode `a` as `T` only if MUTAV owns it and it carries `disc`; else `null`. */
+function decodeOwned<T>(
+  a: MaybeEncodedAccount,
+  disc: ReadonlyUint8Array,
+  decode: (b: Uint8Array) => T,
+  program: Address,
+): T | null {
+  if (!a.exists) return null;
+  const d = a.data as Uint8Array;
+  if (a.programAddress !== program || !disc.every((x, i) => d[i] === x)) {
+    throw new Error(`${a.address} is not a MUTAV account of the expected type`);
+  }
+  return decode(d);
 }
 
-/** `ClaimFiling` layout: discriminator (8), version (1), bump (1), then `guarantee`. */
-const GUARANTEE_FIELD_OFFSET = 10;
+/** One slot of an agency book: `guarantee` is `null` once the record was reclaimed. */
+export type BookRecord = { agencySeq: number; address: Address; guarantee: Guarantee | null };
 
 /**
- * Every `ClaimFiling` against `guarantee`: the filing, and once paid its
- * payment and PIX settlement (the former `Payout`, ADR 0019).
+ * The guarantees of one agency book with `agency_seq` in `[from, to)`, by
+ * PDA, in `getMultipleAccounts` chunks of 100. Seqs are dense, so a missing
+ * account is a reclaimed (closed) record. No `getProgramAccounts`.
+ */
+export async function listGuaranteesByBook(
+  rpc: ReadRpc,
+  s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; from: number; to: number },
+  o: ProgramOpt = {},
+): Promise<BookRecord[]> {
+  const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+  if (!Number.isInteger(s.from) || !Number.isInteger(s.to) || s.from < 0 || s.to < s.from) {
+    throw new RangeError('invalid agency_seq range');
+  }
+  const seqs = Array.from({ length: s.to - s.from }, (_, i) => s.from + i);
+  const addrs = await Promise.all(seqs.map((q) => guaranteePda(s.reserveConfig, s.agencyKey, q, o)));
+  const out: BookRecord[] = [];
+  for (let i = 0; i < addrs.length; i += MULTIPLE_ACCOUNTS_CHUNK) {
+    const chunk = await fetchEncodedAccounts(rpc, addrs.slice(i, i + MULTIPLE_ACCOUNTS_CHUNK));
+    chunk.forEach((a, j) => {
+      const g = decodeOwned(a, GUARANTEE_DISCRIMINATOR, (b) => getGuaranteeDecoder().decode(b), program);
+      if (g && g.agencySeq !== seqs[i + j]) throw new Error(`${a.address} stores agency_seq ${g.agencySeq}`);
+      out.push({ agencySeq: seqs[i + j]!, address: a.address, guarantee: g });
+    });
+  }
+  return out;
+}
+
+/** `Guarantee.status` of a closed record (still on chain until reclaimed). */
+export const GUARANTEE_CLOSED = 1;
+
+export type AgencyBookReport = {
+  /** Every assertion held. */
+  ok: boolean;
+  /** One line per failed assertion; empty when `ok`. */
+  failures: string[];
+  book: AgencyBook;
+  /** `VaultState.event_seq` the reads are consistent at. */
+  eventSeq: bigint;
+  /** Records `0 .. book.next_agency_seq`, by seq. */
+  records: BookRecord[];
+  /** Seqs with no account: closed and reclaimed (check `GuaranteeFinalized` and `closed_history_root`). */
+  reclaimed: number[];
+};
+
+/** How often `verifyAgencyBook` re-reads when the reserve moved under it. */
+export const VERIFY_MAX_ATTEMPTS = 5;
+
+/**
+ * The agency verifier (ADR 0036 §5, founder check (c)): with only
+ * `getMultipleAccounts`, read the book, then every record by seq, and check
+ *
+ * 1. live records (not `CLOSED`) = `book.guarantee_count`;
+ * 2. Σ remaining cover (Σ legs `cover − paid`) of live records = `book.remaining_cover_sum`;
+ * 3. Σ provisions of live records = `book.provisions_sum`;
+ * 4. `book.next_agency_seq` = `expectedCount`, the agency's own count of
+ *    signed guarantees, when given.
+ *
+ * The book and `VaultState` are read together before and after the records;
+ * every book and guarantee writer also writes `VaultState.event_seq`, so an
+ * unchanged `event_seq` proves the reads are one consistent state. If it
+ * moved, the whole read is retried (at most `VERIFY_MAX_ATTEMPTS` times).
+ *
+ * Not done here: opening `refs_root` with the agency's salts (the leaf
+ * format is off-chain and not frozen yet). TODO(spec: refs_root leaf format)
+ */
+export async function verifyAgencyBook(
+  rpc: ReadRpc,
+  s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; expectedCount?: number },
+  o: ProgramOpt = {},
+): Promise<AgencyBookReport> {
+  const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+  const [state] = await findStatePda({ reserveConfig: s.reserveConfig }, o);
+  const book = await bookPda(s.reserveConfig, s.agencyKey, o);
+  const head = async () => {
+    const [st, bk] = await fetchEncodedAccounts(rpc, [state, book]);
+    const vs = decodeOwned(st!, VAULT_STATE_DISCRIMINATOR, (b) => getVaultStateDecoder().decode(b), program);
+    const ab = decodeOwned(bk!, AGENCY_BOOK_DISCRIMINATOR, (b) => getAgencyBookDecoder().decode(b), program);
+    if (!vs) throw new Error(`reserve state ${state} not found`);
+    if (!ab) throw new Error(`agency book ${book} not found`);
+    return { eventSeq: vs.eventSeq, book: ab };
+  };
+  for (let attempt = 0; attempt < VERIFY_MAX_ATTEMPTS; attempt++) {
+    const before = await head();
+    const records = await listGuaranteesByBook(
+      rpc,
+      { reserveConfig: s.reserveConfig, agencyKey: s.agencyKey, from: 0, to: before.book.nextAgencySeq },
+      o,
+    );
+    const after = await head();
+    if (after.eventSeq !== before.eventSeq) continue;
+    const b = before.book;
+    const live = records.flatMap((r) => (r.guarantee && r.guarantee.status !== GUARANTEE_CLOSED ? [r.guarantee] : []));
+    const cover = live.reduce((t, g) => t + g.legs.reduce((u, l) => u + l.cover - l.paid, 0n), 0n);
+    const prov = live.reduce((t, g) => t + g.legs.reduce((u, l) => u + l.provision, 0n), 0n);
+    const failures: string[] = [];
+    if (!b.agencyKey.every((x, i) => x === s.agencyKey[i])) failures.push('book stores another agency_key');
+    if (live.length !== b.guaranteeCount) failures.push(`live records ${live.length} != guarantee_count ${b.guaranteeCount}`);
+    if (cover !== b.remainingCoverSum) failures.push(`Σ remaining cover ${cover} != remaining_cover_sum ${b.remainingCoverSum}`);
+    if (prov !== b.provisionsSum) failures.push(`Σ provisions ${prov} != provisions_sum ${b.provisionsSum}`);
+    if (s.expectedCount !== undefined && s.expectedCount !== b.nextAgencySeq) {
+      failures.push(`next_agency_seq ${b.nextAgencySeq} != expected ${s.expectedCount}`);
+    }
+    return {
+      ok: failures.length === 0,
+      failures,
+      book: b,
+      eventSeq: before.eventSeq,
+      records,
+      reclaimed: records.filter((r) => !r.guarantee).map((r) => r.agencySeq),
+    };
+  }
+  throw new Error(`reserve kept moving: event_seq changed on ${VERIFY_MAX_ATTEMPTS} attempts`);
+}
+
+/**
+ * `ClaimFiling.guarantee` offset: discriminator 8, six `u8`, `revision` u16,
+ * `provision` and `approved_amount` u64, `filed_at` and `accrued_until_ts` u32.
+ */
+const GUARANTEE_FIELD_OFFSET = 40;
+
+/**
+ * Every live `ClaimFiling` against `guarantee` (a filtered
+ * `getProgramAccounts`: discriminator and guarantee). A filing's address
+ * also derives from its notice with `filingPda`.
  */
 export const fetchClaimFilingsForGuarantee = (rpc: ScanRpc, guarantee: Address, o: ProgramOpt = {}) =>
   scan<ClaimFiling>(rpc, CLAIM_FILING_DISCRIMINATOR, (b) => getClaimFilingDecoder().decode(b), {
@@ -210,7 +343,7 @@ export async function getDepositQueuePosition(rpc: ReadRpc, config: Address, seq
   }, (r) => (isQueued(r) ? r.assets : 0n));
 }
 
-const stateOf = async (config: Address, o: ProgramOpt) => (await findStatePda({ config }, o))[0];
+const stateOf = async (config: Address, o: ProgramOpt) => (await findStatePda({ reserveConfig: config }, o))[0];
 
 /** SPL token account layout: `amount` is the `u64` at byte 64. */
 const TOKEN_AMOUNT_OFFSET = 64;
@@ -220,13 +353,13 @@ const TOKEN_AMOUNT_OFFSET = 64;
  * Nora has paid and the operator has not swept yet. `exists: false` before
  * `initialize`. This balance never counts toward NAV.
  *
- * The mint and token program come from the reserve's `VaultConfig`
+ * The mint and token program come from the reserve's `ReserveConfig`
  * (`reserveMint`, `reserveTokenProgram`), so a Token-2022 reserve reads its
  * own inbox (#29).
  */
 export async function fetchIncomeInbox(
   rpc: ReadRpc,
-  r: { vaultAuthority: Address; config: Pick<VaultConfig, 'reserveMint' | 'reserveTokenProgram'> },
+  r: { vaultAuthority: Address; config: Pick<ReserveConfig, 'reserveMint' | 'reserveTokenProgram'> },
 ): Promise<{ address: Address; exists: boolean; amount: bigint }> {
   const address = await findIncomeInboxAddress({
     vaultAuthority: r.vaultAuthority,
@@ -241,29 +374,4 @@ export async function fetchIncomeInbox(
   if (data.length < TOKEN_AMOUNT_OFFSET + 8) throw new RangeError(`${address} is not a token account`);
   const amount = new DataView(data.buffer, data.byteOffset).getBigUint64(TOKEN_AMOUNT_OFFSET, true);
   return { address, exists: true, amount };
-}
-
-/**
- * Every `IncomeReceipt` of one reserve, newest slot first: one per swept
- * issuer statement (`kind` 0, ADR 0017) and one per guarantee fee (`kind` 1,
- * ADR 0019). `IncomeReceipt` does not store its config, so each account is
- * kept only if it is the PDA of `(config, ref_hash)` under its kind's seed.
- */
-export async function fetchIncomeReceiptsForReserve(rpc: ScanRpc, config: Address, o: ProgramOpt = {}) {
-  const all = await scan<IncomeReceipt>(
-    rpc,
-    INCOME_RECEIPT_DISCRIMINATOR,
-    (b) => getIncomeReceiptDecoder().decode(b),
-    null,
-    o,
-  );
-  const mine = await Promise.all(
-    all.map(
-      async (r) =>
-        (r.data.kind === 1
-          ? (await findFeeReceiptPda({ config, invoiceRefHash: r.data.refHash }, o))[0]
-          : (await findIncomeReceiptPda({ config, incomeRefHash: r.data.refHash }, o))[0]) === r.address,
-    ),
-  );
-  return all.filter((_, i) => mine[i]).sort((a, b) => (a.data.slot < b.data.slot ? 1 : a.data.slot > b.data.slot ? -1 : 0));
 }

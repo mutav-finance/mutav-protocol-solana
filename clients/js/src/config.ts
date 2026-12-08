@@ -2,11 +2,11 @@
  * Config helpers. Pure functions; nothing here signs.
  */
 import type { Address } from '@solana/kit';
-import type { Caps, CapsInput, ConfigParam, NavBounds } from './generated';
+import type { Caps, CapsInput, NavBounds, ReserveParam } from './generated';
 
 /**
  * The `CapsInput` that reproduces `caps` as stored, with `overrides` on top:
- * the shape `initialize` takes. Drops the padding.
+ * the shape `init_reserve` takes. Drops the padding.
  */
 export function capsInputFromConfig(caps: Caps, overrides: Partial<CapsInput> = {}): CapsInput {
   return {
@@ -24,14 +24,20 @@ export function capsInputFromConfig(caps: Caps, overrides: Partial<CapsInput> = 
   };
 }
 
-/** The `VaultConfig` fields `set_config` can change (ADR 0026). */
+/** The `ReserveConfig` fields `set_reserve_config` can change (ADR 0026, ADR 0033). */
 export type SettableConfig = {
   coverageRatioBps: number;
-  feeTakeBps: number;
   featureFlags: bigint;
   mutavCapitalWallet: Address;
   /** Until when the cover adjustment cap may be used (ADR 0032). `0` = undated, adjustments off. */
   maxCoverAdjustUntil: bigint;
+  productMask: bigint;
+  riskBandMin: number;
+  riskBandMax: number;
+  /** `0` = reclaim off (ADR 0036 §6). */
+  closeDelaySecs: bigint;
+  settleGraceSecs: bigint;
+  disabledOps: number;
   caps: Pick<
     Caps,
     | 'maxTvl'
@@ -48,51 +54,62 @@ export type SettableConfig = {
   >;
 };
 
-/** Most params one `set_config` call may carry. */
-export const MAX_CONFIG_PARAMS = 16;
+/** Most params one `set_reserve_config` call may carry (`MAX_CONFIG_PARAMS`). */
+export const MAX_CONFIG_PARAMS = 24;
+
+type TopKey = Exclude<keyof SettableConfig, 'caps'>;
+type CapKey = keyof SettableConfig['caps'];
+
+// The program's `ReserveParam` variant order.
+const ORDER: ([ 'top', TopKey ] | [ 'cap', CapKey ])[] = [
+  ['top', 'coverageRatioBps'],
+  ['top', 'featureFlags'],
+  ['top', 'mutavCapitalWallet'],
+  ['cap', 'maxTvl'],
+  ['cap', 'maxCoverPerGuarantee'],
+  ['cap', 'maxClaimPerCall'],
+  ['cap', 'maxClaimPerPeriod'],
+  ['cap', 'minRequest'],
+  ['cap', 'maxRequest'],
+  ['cap', 'maxNavMoveBps'],
+  ['cap', 'stressBuffer'],
+  ['cap', 'maxQueueWaitSecs'],
+  ['cap', 'maxReinstateAge'],
+  ['cap', 'maxCoverAdjustBps'],
+  ['top', 'maxCoverAdjustUntil'],
+  ['top', 'productMask'],
+  ['top', 'riskBandMin'],
+  ['top', 'riskBandMax'],
+  ['top', 'closeDelaySecs'],
+  ['top', 'settleGraceSecs'],
+  ['top', 'disabledOps'],
+];
 
 /**
- * The sparse `set_config` params that turn `current` into `next`: one param
- * per field that differs, in the program's variant order, none for an
- * unchanged field. An empty list means there is nothing to propose (the
- * program refuses an empty `set_config`).
+ * The sparse `set_reserve_config` params that turn `current` into `next`:
+ * one param per field that differs, in the program's variant order, none
+ * for an unchanged field. An empty list means there is nothing to propose
+ * (the program refuses an empty call). The fee take is protocol-wide now
+ * (`set_protocol_config`, ADR 0033).
  */
-export function configParamsDiff(current: SettableConfig, next: SettableConfig): ConfigParam[] {
-  const out: ConfigParam[] = [];
-  const top = <K extends 'coverageRatioBps' | 'feeTakeBps' | 'featureFlags' | 'mutavCapitalWallet' | 'maxCoverAdjustUntil'>(
-    key: K,
-    kind: ConfigParam['__kind'],
-  ) => {
-    if (current[key] !== next[key]) out.push({ __kind: kind, fields: [next[key]] } as ConfigParam);
-  };
-  const cap = <K extends keyof SettableConfig['caps']>(key: K, kind: ConfigParam['__kind']) => {
-    if (current.caps[key] !== next.caps[key]) out.push({ __kind: kind, fields: [next.caps[key]] } as ConfigParam);
-  };
-  top('coverageRatioBps', 'CoverageRatioBps');
-  top('feeTakeBps', 'FeeTakeBps');
-  top('featureFlags', 'FeatureFlags');
-  top('mutavCapitalWallet', 'MutavCapitalWallet');
-  cap('maxTvl', 'MaxTvl');
-  cap('maxCoverPerGuarantee', 'MaxCoverPerGuarantee');
-  cap('maxClaimPerCall', 'MaxClaimPerCall');
-  cap('maxClaimPerPeriod', 'MaxClaimPerPeriod');
-  cap('minRequest', 'MinRequest');
-  cap('maxRequest', 'MaxRequest');
-  cap('maxNavMoveBps', 'MaxNavMoveBps');
-  cap('stressBuffer', 'StressBuffer');
-  cap('maxQueueWaitSecs', 'MaxQueueWaitSecs');
-  cap('maxReinstateAge', 'MaxReinstateAge');
-  cap('maxCoverAdjustBps', 'MaxCoverAdjustBps');
-  top('maxCoverAdjustUntil', 'MaxCoverAdjustUntil');
+export function configParamsDiff(current: SettableConfig, next: SettableConfig): ReserveParam[] {
+  const out: ReserveParam[] = [];
+  for (const [where, key] of ORDER) {
+    const [a, b] =
+      where === 'top'
+        ? [current[key as TopKey], next[key as TopKey]]
+        : [current.caps[key as CapKey], next.caps[key as CapKey]];
+    if (a !== b) out.push({ __kind: key[0]!.toUpperCase() + key.slice(1), fields: [b] } as ReserveParam);
+  }
   return out;
 }
 
 /**
  * `true` when the params change a field that needs a `refresh` in the same
  * slot first (`coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer`):
- * compose `refresh` before `set_config` in the same transaction.
+ * compose `refresh` before `set_reserve_config` in the same transaction.
  */
-export function configParamsNeedRefresh(params: readonly ConfigParam[]): boolean {
+export function configParamsNeedRefresh(params: readonly ReserveParam[]): boolean {
   return params.some((p) => p.__kind === 'CoverageRatioBps' || p.__kind === 'MaxNavMoveBps' || p.__kind === 'StressBuffer');
 }
 

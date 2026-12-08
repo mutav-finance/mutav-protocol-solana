@@ -1,19 +1,27 @@
 /**
- * PDA helpers (spec §3). The generated `find*Pda` functions cover the PDAs
- * whose seeds the IDL describes; this file adds the ones it cannot (seeded by
- * a queue `seq`), the income inbox (an associated token
- * account, ADR 0017) and one call for every reserve-level address.
+ * PDA helpers (spec §3, layout pass). The generated `find*Pda` functions
+ * cover the PDAs whose seeds the IDL describes; this file adds the ones it
+ * cannot (the reserve config by index, queue requests by `seq`), short
+ * `Address`-returning forms for the layout records, the income inbox (an
+ * associated token account, ADR 0017) and one call for every reserve-level
+ * address.
  */
 import {
   getAddressEncoder,
   getProgramDerivedAddress,
+  getU32Encoder,
   getU64Encoder,
   getUtf8Encoder,
   type Address,
   type ProgramDerivedAddress,
   type ReadonlyUint8Array,
 } from '@solana/kit';
-import { findConfigPda } from './generated/pdas/config';
+import { findBookPda } from './generated/pdas/book';
+import { findClaimFilingPda } from './generated/pdas/claimFiling';
+import { findGuaranteePda } from './generated/pdas/guarantee';
+import { findPendingPda } from './generated/pdas/pending';
+import { findProductPda } from './generated/pdas/product';
+import { findProtocolPda } from './generated/pdas/protocol';
 import { MUTAV_PROGRAM_ADDRESS } from './generated/programs/mutav';
 import { U64_MAX } from './math';
 
@@ -34,8 +42,67 @@ function seqBytes(seq: bigint): ReadonlyUint8Array {
   return getU64Encoder().encode(seq);
 }
 
-/** Every address of one reserve, keyed by its BRS mint. */
+function u32(n: number, what: string): number {
+  if (!Number.isInteger(n) || n < 0 || n > 0xffff_ffff) throw new RangeError(`${what} must be a u32`);
+  return n;
+}
+
+function key16(k: ReadonlyUint8Array): ReadonlyUint8Array {
+  if (k.length !== 16) throw new RangeError('agencyKey must be 16 bytes');
+  return k;
+}
+
+const first = async (p: Promise<ProgramDerivedAddress>) => (await p)[0];
+
+/** `ProtocolConfig`: `["protocol"]`. */
+export const protocolPda = (o: ProgramOpt = {}) => first(findProtocolPda(o));
+
+/** `ReserveConfig` of reserve `index`: `["segment", index u32 LE]` (ADR 0033). */
+export const reservePda = (index: number, o: ProgramOpt = {}) =>
+  Promise.resolve().then(() => first(pda(['segment', getU32Encoder().encode(u32(index, 'reserve index'))], o)));
+
+/** `Product`: `["product", id u16 LE, version u16 LE]`. */
+export const productPda = (productId: number, version: number, o: ProgramOpt = {}) =>
+  first(findProductPda({ productId, version }, o));
+
+/** `AgencyBook`: `["book", reserve_config, agency_key]`. */
+export const bookPda = (reserveConfig: Address, agencyKey: ReadonlyUint8Array, o: ProgramOpt = {}) =>
+  Promise.resolve().then(() => first(findBookPda({ reserveConfig, agencyKey: key16(agencyKey) }, o)));
+
+/** `Guarantee`: `["guarantee", reserve_config, agency_key, agency_seq u32 LE]`. */
+export const guaranteePda = (
+  reserveConfig: Address,
+  agencyKey: ReadonlyUint8Array,
+  agencySeq: number,
+  o: ProgramOpt = {},
+) =>
+  Promise.resolve().then(() =>
+    first(findGuaranteePda({ reserveConfig, agencyKey: key16(agencyKey), agencySeq: u32(agencySeq, 'agencySeq') }, o)),
+  );
+
+/** `ClaimFiling`: `["filing", reserve_config, agency_key, agency_seq u32 LE, notice_ref_hash]`. */
+export const filingPda = (
+  s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; agencySeq: number; noticeRefHash: ReadonlyUint8Array },
+  o: ProgramOpt = {},
+) =>
+  Promise.resolve().then(() =>
+    first(
+      findClaimFilingPda(
+        { ...s, agencyKey: key16(s.agencyKey), agencySeq: u32(s.agencySeq, 'agencySeq') },
+        o,
+      ),
+    ),
+  );
+
+/** `PendingAdjustment` of a guarantee: `["adjustment", guarantee]`. */
+export const adjustmentPda = (guarantee: Address, o: ProgramOpt = {}) => first(findPendingPda({ guarantee }, o));
+
+/** Anchor's `emit_cpi!` authority: `["__event_authority"]`. */
+export const eventAuthorityPda = (o: ProgramOpt = {}) => first(pda(['__event_authority'], o));
+
+/** Every address of one reserve, keyed by its `reserve_index`. */
 export type ReserveAddresses = {
+  /** The `ReserveConfig`. */
   config: Address;
   state: Address;
   vaultAuthority: Address;
@@ -48,10 +115,12 @@ export type ReserveAddresses = {
   unsolicited: Address;
   /** Anchor's `emit_cpi!` authority. */
   eventAuthority: Address;
+  /** The `ProtocolConfig` every reserve belongs to. */
+  protocol: Address;
 };
 
-export async function findReserveAddresses(reserveMint: Address, o: ProgramOpt = {}): Promise<ReserveAddresses> {
-  const [config] = await findConfigPda({ reserveMint }, o);
+export async function findReserveAddresses(reserveIndex: number, o: ProgramOpt = {}): Promise<ReserveAddresses> {
+  const config = await reservePda(reserveIndex, o);
   const c = addr.encode(config);
   const one = async (seed: string) => (await pda([seed, c], o))[0];
   const [state, vaultAuthority, shareMint, reserve, pendingDeposits, pendingRedemptions, claims, unsolicited] =
@@ -60,7 +129,6 @@ export async function findReserveAddresses(reserveMint: Address, o: ProgramOpt =
         one,
       ),
     );
-  const [eventAuthority] = await pda(['__event_authority'], o);
   return {
     config,
     state: state!,
@@ -71,7 +139,8 @@ export async function findReserveAddresses(reserveMint: Address, o: ProgramOpt =
     pendingRedemptions: pendingRedemptions!,
     claims: claims!,
     unsolicited: unsolicited!,
-    eventAuthority,
+    eventAuthority: await eventAuthorityPda(o),
+    protocol: await protocolPda(o),
   };
 }
 

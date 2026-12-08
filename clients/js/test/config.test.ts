@@ -6,7 +6,7 @@ import {
   configParamsDiff,
   configParamsNeedRefresh,
   getCapsInputEncoder,
-  getConfigParamEncoder,
+  getReserveParamEncoder,
   navBoundsAround,
   type Caps,
   type SettableConfig,
@@ -54,10 +54,15 @@ describe('capsInputFromConfig', () => {
 describe('configParamsDiff', () => {
   const base: SettableConfig = {
     coverageRatioBps: 1_000,
-    feeTakeBps: 2_000,
     featureFlags: 0n,
     mutavCapitalWallet: address('11111111111111111111111111111112'),
     maxCoverAdjustUntil: 0n,
+    productMask: 1n,
+    riskBandMin: 0,
+    riskBandMax: 4,
+    closeDelaySecs: 0n,
+    settleGraceSecs: 0n,
+    disabledOps: 0,
     caps,
   };
 
@@ -66,34 +71,56 @@ describe('configParamsDiff', () => {
   });
 
   test('one param per changed field, in variant order', () => {
-    const next = { ...base, feeTakeBps: 0, caps: { ...caps, stressBuffer: 19n, maxTvl: 9n } };
+    const next = { ...base, featureFlags: 1n, caps: { ...caps, stressBuffer: 19n, maxTvl: 9n } };
     const params = configParamsDiff(base, next);
     expect(params).toEqual([
-      { __kind: 'FeeTakeBps', fields: [0] },
+      { __kind: 'FeatureFlags', fields: [1n] },
       { __kind: 'MaxTvl', fields: [9n] },
       { __kind: 'StressBuffer', fields: [19n] },
     ]);
     expect(configParamsNeedRefresh(params)).toBe(true);
     expect(configParamsNeedRefresh(params.slice(0, 2))).toBe(false);
     // Variant tags follow the program's enum.
-    expect(getConfigParamEncoder().encode(params[0]!)[0]).toBe(1);
-    expect(getConfigParamEncoder().encode(params[2]!)[0]).toBe(11);
+    expect(getReserveParamEncoder().encode(params[0]!)[0]).toBe(1);
+    expect(getReserveParamEncoder().encode(params[2]!)[0]).toBe(10);
   });
 
-  test('the cover adjustment cap (field 113) is the last variant, tag 14, a u16', () => {
+  test('the cover adjustment cap (field 113) is tag 13, a u16', () => {
     const params = configParamsDiff(base, { ...base, caps: { ...caps, maxCoverAdjustBps: 0 } });
     expect(params).toEqual([{ __kind: 'MaxCoverAdjustBps', fields: [0] }]);
     expect(configParamsNeedRefresh(params)).toBe(false);
-    expect([...getConfigParamEncoder().encode({ __kind: 'MaxCoverAdjustBps', fields: [450] })]).toEqual([14, 0xc2, 0x01]);
+    expect([...getReserveParamEncoder().encode({ __kind: 'MaxCoverAdjustBps', fields: [450] })]).toEqual([13, 0xc2, 0x01]);
   });
 
-  test("the cap's date (field 114) is the last variant, tag 15, an i64, after the caps", () => {
+  test("the cap's date (field 114) is tag 14, an i64, after the caps", () => {
     const params = configParamsDiff(base, { ...base, maxCoverAdjustUntil: 9n, caps: { ...caps, maxTvl: 2n } });
     expect(params).toEqual([
       { __kind: 'MaxTvl', fields: [2n] },
       { __kind: 'MaxCoverAdjustUntil', fields: [9n] },
     ]);
-    expect([...getConfigParamEncoder().encode(params[1]!)]).toEqual([15, 9, 0, 0, 0, 0, 0, 0, 0]);
+    expect([...getReserveParamEncoder().encode(params[1]!)]).toEqual([14, 9, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  test('the layout-pass params follow, in variant order (tags 15–20)', () => {
+  const next = {
+    ...base,
+    productMask: 3n,
+    riskBandMin: 1,
+    riskBandMax: 3,
+    closeDelaySecs: 60n,
+    settleGraceSecs: 5n,
+    disabledOps: 4,
+  };
+  const params = configParamsDiff(base, next);
+  expect(params.map((p) => p.__kind)).toEqual([
+    'ProductMask',
+    'RiskBandMin',
+    'RiskBandMax',
+    'CloseDelaySecs',
+    'SettleGraceSecs',
+    'DisabledOps',
+  ]);
+  expect(params.map((p) => getReserveParamEncoder().encode(p)[0])).toEqual([15, 16, 17, 18, 19, 20]);
   });
 });
 
