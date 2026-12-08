@@ -7,9 +7,9 @@ use mutav_tests::helpers::*;
 
 /// Top-level `_reserved` length of `ReserveConfig`, `VaultState` and
 /// `ProtocolConfig` (the ADR 0033 layouts).
-const CONFIG_PAD: usize = 512;
+const CONFIG_PAD: usize = 496;
 const STATE_PAD: usize = 564;
-const PROTOCOL_PAD: usize = 193;
+const PROTOCOL_PAD: usize = 185;
 /// `VaultState._reserved_tail`, after `event_seq` and `event_hash`.
 const STATE_TAIL_PAD: usize = 24;
 

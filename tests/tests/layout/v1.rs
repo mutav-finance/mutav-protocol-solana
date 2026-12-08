@@ -55,7 +55,8 @@ pub const PROTOCOL_CONFIG: OffsetTable = &[
     ("pending_rent_collector", 303, 32),
     ("pending_rent_collector_at", 335, 8),
     ("config_seq", 343, 8),
-    ("_reserved", 351, 193),
+    ("pending_rent_collector_expires_at", 351, 8),
+    ("_reserved", 359, 185),
 ];
 
 pub const RESERVE_CONFIG: OffsetTable = &[
@@ -99,7 +100,9 @@ pub const RESERVE_CONFIG: OffsetTable = &[
     ("pending_payments_at", 696, 8),
     ("pending_treasury_account", 704, 32),
     ("pending_treasury_at", 736, 8),
-    ("_reserved", 744, 512),
+    ("pending_payments_expires_at", 744, 8),
+    ("pending_treasury_expires_at", 752, 8),
+    ("_reserved", 760, 496),
 ];
 
 /// Offsets within `Caps` (unchanged from the pilot).
@@ -416,7 +419,9 @@ fn offsets_match_plan_section_2() {
         "rent_collector" => rent_collector,
         "pending_rent_collector" => pending_rent_collector,
         "pending_rent_collector_at" => pending_rent_collector_at,
-        "config_seq" => config_seq, "_reserved" => _reserved,
+        "config_seq" => config_seq,
+        "pending_rent_collector_expires_at" => pending_rent_collector_expires_at,
+        "_reserved" => _reserved,
     );
     assert_eq!(account(protocol), PROTOCOL_CONFIG.to_vec());
 
@@ -449,6 +454,8 @@ fn offsets_match_plan_section_2() {
         "pending_payments_at" => pending_payments_at,
         "pending_treasury_account" => pending_treasury_account,
         "pending_treasury_at" => pending_treasury_at,
+        "pending_payments_expires_at" => pending_payments_expires_at,
+        "pending_treasury_expires_at" => pending_treasury_expires_at,
         "_reserved" => _reserved,
     );
     assert_eq!(account(reserve), RESERVE_CONFIG.to_vec());
@@ -663,7 +670,7 @@ fn padding_holds_every_planned_carve() {
     // `max_new_cover_per_period` (8).
     let reserve_planned = 275 + (8 + 32) + (1 + 8 + 24) + 8;
     assert_eq!(reserve_planned, 356);
-    assert_eq!(padding_of(RESERVE_CONFIG) - reserve_planned, 156);
+    assert_eq!(padding_of(RESERVE_CONFIG) - reserve_planned, 140);
     assert!(padding_of(RESERVE_CONFIG) - reserve_planned >= SINGLETON_FLOOR);
     // Later caps (PC-43: three u64) still fit in `Caps`.
     assert!(padding_of(CAPS) >= 3 * 8);
@@ -710,8 +717,8 @@ fn padding_holds_every_planned_carve() {
     assert!(padding_of(REDEEM_REQUEST) >= 8 + 2 + 8);
 
     // The structs carry the padding of the tables.
-    assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 193);
-    assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 512);
+    assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 185);
+    assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 496);
     assert_eq!(zeroed::<VaultState>()._reserved.len(), 564);
     assert_eq!(zeroed::<Product>()._reserved.len(), 128);
     assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 194);

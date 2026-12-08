@@ -75,10 +75,14 @@ pub struct ReserveConfig {
     pub pending_payments_at: i64,
     pub pending_treasury_account: Pubkey,
     pub pending_treasury_at: i64,
+    /// `pending_payments_at` + 72 h: activation after it is refused and a
+    /// new proposal may replace the pending key. `0` = none.
+    pub pending_payments_expires_at: i64,
+    pub pending_treasury_expires_at: i64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `ExitParams` 275, the backstop amount and commitment 40, ADR 0034 d2
     /// per-reserve pause 33, ADR 0034 d4 new-cover budget 8.
-    pub _reserved: [u8; 512],
+    pub _reserved: [u8; 496],
 }
 
 const _: () = assert!(8 + ReserveConfig::INIT_SPACE == RESERVE_CONFIG_SIZE);
@@ -192,7 +196,7 @@ mod tests {
     fn apply_never_touches_padding() {
         let mut c = zeroed();
         c.caps._reserved = [7; 30];
-        c._reserved = [9; 512];
+        c._reserved = [9; 496];
         c.pending_operator = Pubkey::new_unique();
         let carved = c.pending_operator;
         let mut ch = ConfigChanges::default();
@@ -205,7 +209,7 @@ mod tests {
             &mut ch,
         );
         assert_eq!(c.caps._reserved, [7; 30]);
-        assert_eq!(c._reserved, [9; 512]);
+        assert_eq!(c._reserved, [9; 496]);
         assert_eq!(c.pending_operator, carved);
         assert_eq!(ch.0.len(), 2);
     }

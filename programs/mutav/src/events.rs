@@ -509,8 +509,8 @@ pub struct PauserRevoked {
 
 /// The admin proposed a new money destination of the reserve (ADR 0034
 /// decision 7): `kind` `DEST_PAYMENTS` or `DEST_TREASURY`. Anyone may
-/// activate it from `effective_at`; the admin, the pauser or a guardian may
-/// cancel it before.
+/// activate it from `effective_at` until `expires_at`; the admin, the pauser
+/// or a guardian may cancel it before.
 #[event]
 pub struct DestinationProposed {
     pub reserve: Pubkey,
@@ -519,6 +519,8 @@ pub struct DestinationProposed {
     pub kind: u8,
     pub key: Pubkey,
     pub effective_at: i64,
+    /// `effective_at` + 72 h: activation after it is refused.
+    pub expires_at: i64,
 }
 
 /// A proposed destination took effect: `old` is replaced by `new`.
@@ -552,6 +554,8 @@ pub struct ProtocolDestinationProposed {
     pub kind: u8,
     pub key: Pubkey,
     pub effective_at: i64,
+    /// `effective_at` + 72 h: activation after it is refused.
+    pub expires_at: i64,
 }
 
 /// `DestinationActivated` for a protocol destination.

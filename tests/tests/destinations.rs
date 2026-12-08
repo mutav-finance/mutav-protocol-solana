@@ -117,12 +117,14 @@ fn a_destination_takes_effect_48_hours_after_its_proposal_and_not_before() {
         assert_eq!(updates(&meta), vec![(ids(kind).1, log)]);
         let ev = if kind == DEST_RENT_COLLECTOR {
             let e = &events::<ProtocolDestinationProposed>(&meta)[0];
-            (e.protocol, e.kind, e.key, e.effective_at)
+            (e.protocol, e.kind, e.key, e.effective_at, e.expires_at)
         } else {
             let e = &events::<DestinationProposed>(&meta)[0];
-            (e.reserve, e.kind, e.key, e.effective_at)
+            (e.reserve, e.kind, e.key, e.effective_at, e.expires_at)
         };
-        assert_eq!(ev, (log, kind, new, at));
+        let exp = at + HANDOVER_WINDOW_SECS;
+        assert_eq!(ev, (log, kind, new, at, exp));
+        assert_eq!(f.destination_expires_at(kind), exp);
 
         set_time(&mut f.svm, at - 1);
         assert_mutav_err(
@@ -135,8 +137,12 @@ fn a_destination_takes_effect_48_hours_after_its_proposal_and_not_before() {
         let meta = activate(&mut f, kind, &new).expect("activate at effective_at");
         assert_eq!(current(&f, kind), new);
         assert_eq!(
-            (pending(&f, kind), f.destination_at(kind)),
-            (Pubkey::default(), 0)
+            (
+                pending(&f, kind),
+                f.destination_at(kind),
+                f.destination_expires_at(kind)
+            ),
+            (Pubkey::default(), 0, 0)
         );
         assert_eq!(updates(&meta), vec![(ids(kind).0, log), (ids(kind).1, log)]);
         let ev = if kind == DEST_RENT_COLLECTOR {
@@ -165,15 +171,80 @@ fn one_proposal_per_kind_at_a_time() {
         assert_mutav_err(propose(&mut f, kind, &b), MutavError::DestinationPending);
         assert_eq!(pending(&f, kind), a);
     }
-    // After the delay a stale proposal still blocks: it is activated or
+    // Until it expires a ready proposal still blocks: it is activated or
     // cancelled, never silently replaced.
-    let t = clock(&f.svm).unix_timestamp + 30 * 86_400;
+    let t = f.destination_expires_at(DEST_PAYMENTS);
     set_time(&mut f.svm, t);
     let b = fresh(&mut f, DEST_PAYMENTS);
     assert_mutav_err(
         propose(&mut f, DEST_PAYMENTS, &b),
         MutavError::DestinationPending,
     );
+}
+
+/// Julia, 2026-12-08: a pending destination expires 72 h after it becomes
+/// ready, as a role handover does; then a new proposal replaces it without
+/// a cancel.
+#[test]
+fn a_pending_destination_expires_72_hours_after_it_is_ready() {
+    for kind in KINDS {
+        // Activation at `ready + 72 h` passes.
+        let mut f = Fixture::new();
+        let new = fresh(&mut f, kind);
+        propose(&mut f, kind, &new).unwrap();
+        let ready = f.destination_at(kind);
+        assert_eq!(f.destination_expires_at(kind), ready + HANDOVER_WINDOW_SECS);
+        set_time(&mut f.svm, ready + HANDOVER_WINDOW_SECS);
+        activate(&mut f, kind, &new).expect("activate at the expiry");
+        assert_eq!(current(&f, kind), new);
+
+        // One second later it is refused, and nothing changes.
+        let mut f = Fixture::new();
+        let old = current(&f, kind);
+        let new = fresh(&mut f, kind);
+        propose(&mut f, kind, &new).unwrap();
+        let exp = f.destination_expires_at(kind);
+        set_time(&mut f.svm, exp + 1);
+        assert_mutav_err(activate(&mut f, kind, &new), MutavError::HandoverExpired);
+        assert_eq!((current(&f, kind), pending(&f, kind)), (old, new));
+
+        // An expired proposal is replaced without a cancel; the new one
+        // runs on fresh times.
+        let next = fresh(&mut f, kind);
+        let now = clock(&f.svm).unix_timestamp;
+        let meta = propose(&mut f, kind, &next).expect("replace an expired proposal");
+        assert_eq!(updates(&meta), vec![(ids(kind).1, log_of(&f, kind))]);
+        let at = now + DESTINATION_DELAY_SECS;
+        assert_eq!(
+            (
+                pending(&f, kind),
+                f.destination_at(kind),
+                f.destination_expires_at(kind)
+            ),
+            (next, at, at + HANDOVER_WINDOW_SECS)
+        );
+        // The old key no longer activates; the new one does once ready.
+        set_time(&mut f.svm, at);
+        assert_mutav_err(activate(&mut f, kind, &new), MutavError::InvalidParameter);
+        activate(&mut f, kind, &next).expect("activate the replacement");
+        assert_eq!(current(&f, kind), next);
+    }
+}
+
+#[test]
+fn a_cancel_clears_the_expiry() {
+    let mut f = Fixture::new();
+    for kind in KINDS {
+        let new = fresh(&mut f, kind);
+        propose(&mut f, kind, &new).unwrap();
+        let admin = f.admin.insecure_clone();
+        let ix = f.cancel_destination_ix(&admin.pubkey(), kind);
+        f.send(ix, &admin).unwrap();
+        assert_eq!(
+            (f.destination_at(kind), f.destination_expires_at(kind)),
+            (0, 0)
+        );
+    }
 }
 
 #[test]

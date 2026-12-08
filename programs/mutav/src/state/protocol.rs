@@ -50,9 +50,11 @@ pub struct ProtocolConfig {
     /// Protocol event sequence (ADR 0036 decision 14a): `+= 1` per event of
     /// this account, in emission order; each protocol event carries it.
     pub config_seq: u64,
+    /// `pending_rent_collector_at` + 72 h (as `pending_admin_expires_at`).
+    pub pending_rent_collector_expires_at: i64,
     /// Zeroed. Never read or written by logic. Planned: the program time
     /// lock (spec §12 Q15, 8 bytes).
-    pub _reserved: [u8; 193],
+    pub _reserved: [u8; 185],
 }
 
 const _: () = assert!(8 + ProtocolConfig::INIT_SPACE == PROTOCOL_CONFIG_SIZE);

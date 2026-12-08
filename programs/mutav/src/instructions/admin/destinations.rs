@@ -5,8 +5,10 @@
 //!
 //! - `propose_destination(kind)`: the admin proposes `new_account`; it takes
 //!   effect no earlier than `DESTINATION_DELAY_SECS` (48 h) later.
-//! - `activate_pending_destination(kind)`: anyone installs it from then on,
-//!   after the kind's checks run again on the state of that moment.
+//! - `activate_pending_destination(kind)`: anyone installs it from then on
+//!   until `HANDOVER_WINDOW_SECS` (72 h) after that (Julia, 2026-12-08: the
+//!   role-handover rule), after the kind's checks run again on the state of
+//!   that moment. An expired proposal may be replaced without a cancel.
 //! - `cancel_pending_destination(kind)`: the admin, the pauser or a guardian
 //!   drops it (the veto).
 //!
@@ -25,7 +27,7 @@ use crate::instructions::admin::{
 use crate::{
     constants::{
         field, DESTINATION_DELAY_SECS, DEST_PAYMENTS, DEST_RENT_COLLECTOR, DEST_TREASURY,
-        PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED,
+        HANDOVER_WINDOW_SECS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -37,11 +39,12 @@ use crate::{
 };
 
 /// One destination: the installed key, the pending key, when it may be
-/// activated (`0` = nothing pending) and the two field ids.
+/// activated (`0` = nothing pending), when it expires and the two field ids.
 struct Slot<'a> {
     current: &'a mut Pubkey,
     pending: &'a mut Pubkey,
     at: &'a mut i64,
+    expires_at: &'a mut i64,
     id: u16,
     pending_id: u16,
 }
@@ -52,6 +55,7 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
             current: &mut r.payments_account,
             pending: &mut r.pending_payments_account,
             at: &mut r.pending_payments_at,
+            expires_at: &mut r.pending_payments_expires_at,
             id: field::PAYMENTS_ACCOUNT,
             pending_id: field::PENDING_PAYMENTS,
         },
@@ -59,6 +63,7 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
             current: &mut r.treasury_account,
             pending: &mut r.pending_treasury_account,
             at: &mut r.pending_treasury_at,
+            expires_at: &mut r.pending_treasury_expires_at,
             id: field::TREASURY_ACCOUNT,
             pending_id: field::PENDING_TREASURY,
         },
@@ -66,6 +71,7 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
             current: &mut p.rent_collector,
             pending: &mut p.pending_rent_collector,
             at: &mut p.pending_rent_collector_at,
+            expires_at: &mut p.pending_rent_collector_expires_at,
             id: field::RENT_COLLECTOR,
             pending_id: field::PENDING_RENT_COLLECTOR,
         },
@@ -209,14 +215,21 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
     let effective_at = ts
         .checked_add(DESTINATION_DELAY_SECS)
         .ok_or(MutavError::MathOverflow)?;
+    let expires_at = effective_at
+        .checked_add(HANDOVER_WINDOW_SECS)
+        .ok_or(MutavError::MathOverflow)?;
     let key = a.new_account.key();
     let keys = (a.protocol.key(), a.reserve_config.key());
     let mut ch = ConfigChanges::default();
     {
         let s = slot(&mut a.protocol, &mut a.reserve_config, kind)?;
-        require!(*s.at == 0, MutavError::DestinationPending);
+        require!(
+            *s.at == 0 || ts > *s.expires_at,
+            MutavError::DestinationPending
+        );
         ch.set(s.pending_id, s.pending, key);
         *s.at = effective_at;
+        *s.expires_at = expires_at;
     }
     emit_changes(
         &a.event_authority,
@@ -236,6 +249,7 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
                 kind,
                 key,
                 effective_at,
+                expires_at,
             }
         );
     } else {
@@ -247,6 +261,7 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
                 kind,
                 key,
                 effective_at,
+                expires_at,
             }
         );
     }
@@ -305,6 +320,7 @@ pub fn handle_activate_pending_destination(
         require!(*s.at != 0, MutavError::NoPendingDestination);
         require_keys_eq!(new, *s.pending, MutavError::InvalidParameter);
         require!(ts >= *s.at, MutavError::DestinationNotReady);
+        require!(ts <= *s.expires_at, MutavError::HandoverExpired);
     }
     check_destination(&a.reserve_config, kind, &a.new_account, &a.other_account)?;
     let mut ch = ConfigChanges::default();
@@ -314,6 +330,7 @@ pub fn handle_activate_pending_destination(
         ch.set(s.id, s.current, new);
         ch.set(s.pending_id, s.pending, Pubkey::default());
         *s.at = 0;
+        *s.expires_at = 0;
         old
     };
     emit_changes(
@@ -413,6 +430,7 @@ pub fn handle_cancel_pending_destination(
         let key = *s.pending;
         ch.set(s.pending_id, s.pending, Pubkey::default());
         *s.at = 0;
+        *s.expires_at = 0;
         key
     };
     emit_changes(

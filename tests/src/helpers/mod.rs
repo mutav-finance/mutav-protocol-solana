@@ -996,6 +996,15 @@ impl Fixture {
         }
     }
 
+    /// When the pending destination of `kind` expires (`0` = none).
+    pub fn destination_expires_at(&self, kind: u8) -> i64 {
+        match kind {
+            DEST_PAYMENTS => self.config().pending_payments_expires_at,
+            DEST_TREASURY => self.config().pending_treasury_expires_at,
+            _ => self.protocol().pending_rent_collector_expires_at,
+        }
+    }
+
     /// The admin proposes `new` for `kind` (unless it is already the pending
     /// key), the clock moves to its activation time, and anyone activates
     /// it. Returns the activation.
