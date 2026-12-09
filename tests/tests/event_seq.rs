@@ -8,7 +8,11 @@
 
 use anchor_lang::{prelude::Pubkey, Discriminator};
 use mutav::{
-    constants::*, events::RentWithdrawn, hashing::fold_event, AdjustCoverArgs, ReserveParam,
+    constants::*,
+    events::RentWithdrawn,
+    hashing::fold_event,
+    state::{AgencyBook, ClaimFiling, Guarantee},
+    AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_signer::Signer;
@@ -257,4 +261,295 @@ fn a_changed_event_byte_changes_the_fold() {
     tampered[5][last] ^= 1;
     assert_eq!(fold(&events), f.state().event_hash);
     assert_ne!(fold(&tampered), f.state().event_hash);
+}
+
+// ---------------------------------------------------------------------------
+// Reclaim replay (ADR 0036 §6 gate; plan step 4.2)
+// ---------------------------------------------------------------------------
+
+/// The event's body if `d` is a `T`.
+fn as_event<T: anchor_lang::AnchorDeserialize + Discriminator>(d: &[u8]) -> Option<T> {
+    (&d[8..16] == T::DISCRIMINATOR).then(|| T::try_from_slice(&d[16..]).expect("event body"))
+}
+
+/// The record rebuilt from events: the account bytes it must hold, or the
+/// final record a `*Finalized` event committed to once it is closed.
+#[derive(Default)]
+struct Rebuilt {
+    guarantees: std::collections::BTreeMap<Pubkey, Vec<u8>>,
+    filings: std::collections::BTreeMap<Pubkey, ClaimFiling>,
+    books: std::collections::BTreeMap<Pubkey, AgencyBook>,
+    closed: std::collections::BTreeSet<Pubkey>,
+    history_root: [u8; 32],
+    history_count: u64,
+}
+
+/// Replays the reserve's events, in order, into every `Guarantee`,
+/// `ClaimFiling` and `AgencyBook` and the closed-history root. Guarantees
+/// come from their `GuaranteeState` snapshots; filings and books are folded
+/// field by field from the instruction events, independently of the
+/// snapshots.
+fn replay(config: &Pubkey, events: &[Vec<u8>]) -> Rebuilt {
+    use anchor_lang::AccountSerialize;
+    use mutav::{events::*, hashing::*};
+    let bump = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &mutav::ID);
+    let mut r = Rebuilt::default();
+    fn book<'a>(r: &'a mut Rebuilt, c: &Pubkey, k: &[u8; 16]) -> &'a mut AgencyBook {
+        r.books.get_mut(&book_pda(c, k)).expect("book opened")
+    }
+    fn filing<'a>(
+        r: &'a mut Rebuilt,
+        c: &Pubkey,
+        k: &[u8; 16],
+        s: u32,
+        n: &[u8; 32],
+    ) -> &'a mut ClaimFiling {
+        r.filings
+            .get_mut(&filing_pda(c, k, s, n))
+            .expect("filing filed")
+    }
+    for d in events.iter().filter(|d| is_reserve_event(d, config)) {
+        if let Some(e) = as_event::<AgencyBookOpened>(d) {
+            let (addr, b) = bump(&[BOOK_SEED, config.as_ref(), &e.agency_key]);
+            r.books.insert(
+                addr,
+                AgencyBook {
+                    version: PROGRAM_LAYOUT_VERSION,
+                    bump: b,
+                    agency_key: e.agency_key,
+                    guarantee_count: 0,
+                    next_agency_seq: 0,
+                    remaining_cover_sum: 0,
+                    provisions_sum: 0,
+                    claims_filed_count: 0,
+                    claims_paid_sum: 0,
+                    exposure_limit: 0,
+                    _reserved: [0; 186],
+                },
+            );
+        } else if let Some(e) = as_event::<GuaranteeRegistered>(d) {
+            let b = book(&mut r, config, &e.agency_key);
+            assert_eq!(b.next_agency_seq, e.agency_seq, "seq in order");
+            b.next_agency_seq += 1;
+            b.guarantee_count += 1;
+            b.remaining_cover_sum += e.covers.iter().sum::<u64>();
+        } else if let Some(e) = as_event::<GuaranteeState>(d) {
+            assert_eq!(
+                e.state_hash,
+                state_hash(config, &e.agency_key, e.agency_seq, &e.record)
+            );
+            let mut data = Guarantee::DISCRIMINATOR.to_vec();
+            data.extend_from_slice(&e.record);
+            r.guarantees
+                .insert(record_pda(config, &e.agency_key, e.agency_seq), data);
+        } else if let Some(e) = as_event::<CoverAdjusted>(d) {
+            let delta = e.covers.iter().sum::<u64>() - e.old_covers.iter().sum::<u64>();
+            book(&mut r, config, &e.agency_key).remaining_cover_sum += delta;
+        } else if let Some(e) = as_event::<GuaranteeClosed>(d) {
+            let b = book(&mut r, config, &e.agency_key);
+            b.remaining_cover_sum -= e.released_cover;
+            b.guarantee_count -= 1;
+        } else if let Some(e) = as_event::<ClaimFiled>(d) {
+            let b = book(&mut r, config, &e.agency_key);
+            b.provisions_sum += e.amount;
+            b.claims_filed_count += 1;
+            let g = record_pda(config, &e.agency_key, e.agency_seq);
+            let s = e.agency_seq.to_le_bytes();
+            let (addr, fb) = bump(&[
+                FILING_SEED,
+                config.as_ref(),
+                &e.agency_key,
+                &s,
+                &e.notice_ref_hash,
+            ]);
+            r.filings.insert(
+                addr,
+                ClaimFiling {
+                    version: PROGRAM_LAYOUT_VERSION,
+                    bump: fb,
+                    leg: e.leg,
+                    category: e.category,
+                    status: CLAIM_FILED,
+                    flags: 0,
+                    revision: 0,
+                    provision: e.amount,
+                    approved_amount: 0,
+                    filed_at: e.ts as u32,
+                    accrued_until_ts: e.accrued_until_ts,
+                    guarantee: g,
+                    notice_ref_hash: e.notice_ref_hash,
+                    settlement_hash: [0; 32],
+                    _reserved: [0; 24],
+                },
+            );
+        } else if let Some(e) = as_event::<ClaimApproved>(d) {
+            let x = filing(
+                &mut r,
+                config,
+                &e.agency_key,
+                e.agency_seq,
+                &e.notice_ref_hash,
+            );
+            assert_eq!(x.revision, e.revision);
+            x.approved_amount = e.amount;
+        } else if let Some(e) = as_event::<ClaimPaid>(d) {
+            let x = filing(
+                &mut r,
+                config,
+                &e.agency_key,
+                e.agency_seq,
+                &e.notice_ref_hash,
+            );
+            let released = x.provision;
+            x.status = CLAIM_PAID;
+            if x.approved_amount == e.amount {
+                x.flags |= PAYOUT_ADMIN_PATH;
+            }
+            let b = book(&mut r, config, &e.agency_key);
+            b.remaining_cover_sum = b.remaining_cover_sum.saturating_sub(e.amount);
+            b.provisions_sum = b.provisions_sum.saturating_sub(released);
+            b.claims_paid_sum = b.claims_paid_sum.saturating_add(e.amount);
+        } else if let Some(e) = as_event::<ClaimWithdrawn>(d) {
+            filing(
+                &mut r,
+                config,
+                &e.agency_key,
+                e.agency_seq,
+                &e.notice_ref_hash,
+            )
+            .status = CLAIM_WITHDRAWN;
+            book(&mut r, config, &e.agency_key).provisions_sum -= e.amount;
+        } else if let Some(e) = as_event::<PayoutSettled>(d) {
+            let x = filing(
+                &mut r,
+                config,
+                &e.agency_key,
+                e.agency_seq,
+                &e.notice_ref_hash,
+            );
+            x.status = CLAIM_SETTLED;
+            x.settlement_hash = e.settlement_hash;
+        } else if let Some(e) = as_event::<AgencyExposureLimitSet>(d) {
+            let b = book(&mut r, config, &e.agency_key);
+            assert_eq!(b.exposure_limit, e.old_limit);
+            b.exposure_limit = e.new_limit;
+        } else if let Some(e) = as_event::<GuaranteeFinalized>(d) {
+            let addr = record_pda(config, &e.agency_key, e.agency_seq);
+            assert_eq!(
+                r.guarantees[&addr][8..],
+                e.record[..],
+                "the final record is the last GuaranteeState"
+            );
+            assert_eq!(
+                e.final_state_hash,
+                state_hash(config, &e.agency_key, e.agency_seq, &e.record)
+            );
+            r.history_root = fold_history(&r.history_root, &addr, &e.final_state_hash);
+            r.history_count += 1;
+            assert_eq!(
+                (r.history_root, r.history_count),
+                (e.closed_history_root, e.closed_history_count)
+            );
+            r.closed.insert(addr);
+        } else if let Some(e) = as_event::<ClaimFilingFinalized>(d) {
+            let addr = filing_pda(config, &e.agency_key, e.agency_seq, &e.notice_ref_hash);
+            let mut data = vec![];
+            r.filings[&addr].try_serialize(&mut data).unwrap();
+            assert_eq!(data[8..], e.record[..], "filing rebuilt = final record");
+            assert_eq!(
+                e.final_state_hash,
+                filing_hash(
+                    config,
+                    &e.agency_key,
+                    e.agency_seq,
+                    &e.notice_ref_hash,
+                    &e.record
+                )
+            );
+            r.history_root = fold_history(&r.history_root, &addr, &e.final_state_hash);
+            r.history_count += 1;
+            assert_eq!(
+                (r.history_root, r.history_count),
+                (e.closed_history_root, e.closed_history_count)
+            );
+            r.closed.insert(addr);
+        }
+    }
+    r
+}
+
+#[test]
+fn a_replay_of_the_events_rebuilds_every_record_byte_for_byte() {
+    use anchor_lang::AccountSerialize;
+    use solana_account::ReadableAccount;
+
+    let f = mixed_run();
+    let config = f.pdas.config;
+    let r = replay(&config, &recorded_events());
+
+    // Every live account the replay rebuilt holds exactly those bytes;
+    // every closed one is gone.
+    let account = |a: &Pubkey| f.svm.get_account(a).filter(|a| !a.data.is_empty());
+    let mut live = 0;
+    for (addr, data) in &r.guarantees {
+        if r.closed.contains(addr) {
+            assert!(account(addr).is_none(), "closed guarantee {addr}");
+        } else {
+            assert_eq!(&account(addr).expect("guarantee").data, data, "{addr}");
+            live += 1;
+        }
+    }
+    for (addr, x) in &r.filings {
+        if r.closed.contains(addr) {
+            assert!(account(addr).is_none(), "closed filing {addr}");
+        } else {
+            let mut data = vec![];
+            x.try_serialize(&mut data).unwrap();
+            assert_eq!(account(addr).expect("filing").data, data, "{addr}");
+            live += 1;
+        }
+    }
+    for (addr, b) in &r.books {
+        let mut data = vec![];
+        b.try_serialize(&mut data).unwrap();
+        assert_eq!(account(addr).expect("book").data, data, "{addr}");
+    }
+    let s = f.state();
+    assert_eq!(
+        (s.closed_history_root, s.closed_history_count),
+        (r.history_root, r.history_count)
+    );
+
+    // And no record exists that the events do not account for.
+    let known = |a: &Pubkey| {
+        r.guarantees.contains_key(a) || r.filings.contains_key(a) || r.books.contains_key(a)
+    };
+    for (addr, acc) in f.svm.accounts_db().inner.iter() {
+        let d = acc.data();
+        if acc.owner() != &mutav::ID || d.len() < 8 {
+            continue;
+        }
+        let disc = &d[..8];
+        if disc == Guarantee::DISCRIMINATOR
+            || disc == ClaimFiling::DISCRIMINATOR
+            || disc == AgencyBook::DISCRIMINATOR
+        {
+            assert!(known(addr), "{addr} has no events");
+        }
+    }
+
+    // The run exercised what the gate is about.
+    assert!(r.history_count >= 2, "a guarantee and a filing closed");
+    assert!(
+        live >= 2 && r.books.len() >= 2,
+        "{live} live, {} books",
+        r.books.len()
+    );
+    assert!(
+        r.filings.values().any(|x| x.status == CLAIM_SETTLED)
+            && r.filings.values().any(|x| x.status == CLAIM_WITHDRAWN)
+            && r.filings.values().any(|x| x.flags & PAYOUT_ADMIN_PATH != 0)
+            && r.books.values().any(|b| b.exposure_limit != 0),
+        "settled, withdrawn, admin-path and exposure-limit cases covered"
+    );
 }
