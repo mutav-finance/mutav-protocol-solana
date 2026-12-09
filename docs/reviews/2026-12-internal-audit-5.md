@@ -436,3 +436,28 @@ Before mainnet:
 - **A compromised or blind-signed protocol-admin transaction** can empty the veto set before a loosening (NEW-P2-1); the config delay then protects nothing. A-R3-1 makes the blind-signed case more likely in the app.
 - **Reserve creation** can be blocked by anyone until AV-P2-1 is fixed; today an upgrade recovers it.
 - The book verifier cannot prove a consistent read on a busy reserve until C-R3-1 is resolved; the coverage proof itself stays O(1) from `VaultState`.
+
+## Follow-up review (41c854d..5ce2bcf)
+
+A targeted review of the fixes for this audit and the layout-pass step 2.13 (ADR 0024 unsolicited money and backstops), program and TypeScript side. `pay_claim.rs` is byte-identical to 41c854d. Confirmed sound: AV-P2-1 complete; the L-P1-1 bypasses closed; the NEW-P2-1 single-change paths; skim totals against every writer; no double counting; a return cannot reach tracked money or the locked shares; every event sequenced; durable-nonce refusal; R9.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R5P-1 / R5T-1 | Medium | One pending change could bundle `RevokePauser` with every `Guardian` removal (up to 8 params): each removed vetoer is barred from vetoing its own removal, so only the admin could veto, and the #192 protection was bypassed by batching. | Fixed (ca71447): a `Guardian` or `RevokePauser` param must be the only param of its proposal (`VetoerChangeMustStandAlone`). TS: verify-proposal fatal on a mixed proposal and failing on the removal of the last vetoer besides the admin (dc53b8d); the watch raises a separate CRITICAL for it (806ef6b); the composers never mix (35037e8). |
+| R5P-2 | Low | `classify_unsolicited` and `return_unsolicited` move money at once, outside the config delay, with no watch signal. | Fixed (806ef6b): the governance watch alerts HIGH on every `UnsolicitedClassified` and `UnsolicitedReturned` since its last run (bounded read); runbook note (9b0e1fc). No program change. |
+| R5P-3 | Info | The burn's NAV-guard credit used the last published NAV, possibly stale. | Fixed (e56a654): a burn needs `last_refresh_slot` = the current slot (`RefreshRequired`). |
+| R5P-4 | Low | No counter of burned surplus shares, so `minted − redeemed` stops reconciling with `shares_outstanding`. | Fixed (e56a654): `VaultState.burned_surplus_shares_total`, carved from `_reserved` (R9 keeps 224 spare), in `UnsolicitedReturned`. |
+| R5P-5 | Info | `registered_day` floors to the UTC day, so a stated end may precede the registration by up to 86,399 s. | Documented (9b0e1fc); the composer refuses an earlier day (35037e8). |
+| R5P-6 | Info | A `Lamports` return could take SOL from any program-owned account (another reserve's, the `ProtocolConfig`), with the event attributed to the calling reserve. | Fixed (e56a654): only this reserve's `ReserveConfig`, `VaultState` or vault authority. |
+| R5P-7 | Info | `book_unsolicited` and `sweep_income` share the `"income"` receipt seed, so references of one kind can pre-empt the other's. | Documented (9b0e1fc): one domain-separated reference form per kind (`REF.unsolicited`, `REF.backstop`). |
+| R5T-2 | Low | The runbook and spec said `/admin` checks that a return's destination sent the transfer; nothing did. | Fixed (dc53b8d, 889d813, 9b0e1fc): `ref_hash = sha256(transfer signature bytes)`; `/admin` and `verify-proposal --transfer-sig` read the transfer and check sender, amount and 30 days (`clients/js` `returnTransferProblems`). |
+| R5T-3 | Low | `deployment-and-operations.md` and `incident-response.md` still described the unsolicited instructions as a later upgrade and the backstop as `contribute_fees`. | Documented (9b0e1fc). |
+| R5T-4 | Low | The decoders said a tightening in `propose_config_change` is refused (it is accepted and waits the delay); an exposure-limit param showed no "from". | Fixed (889d813, 9b0e1fc). |
+| R5T-5 | Low | `roles.ts` could put two `propose_config_change` in one Squads proposal (fails after the vote); no composer checked for a pending change. | Fixed (35037e8, dc53b8d): one per proposal, refused while one is pending (its `ready_at` shown); verify-proposal fails on two. |
+| R5T-6 | Low/Info | The watch's age walk-back could be held at HIGH by dust transfers and under-reports when the newest money leaves first. | Fixed and documented (806ef6b, 9b0e1fc): dust inflows never date the balance; the scan limits are documented. |
+| R5T-7 | Info | The `record_liability_end` composer did not check `registered_day`; the app did not show it. | Fixed (35037e8). |
+| R5T-8 | Info | Return amounts in raw base units, the foreign mint not shown; the watch's veto line named the pauser even when the pauser is the one removed. | Fixed (889d813, 806ef6b). |
+
+Added test (da02f0e): a wound-down reserve (only `LOCKED_MIN_SHARES`) with an open provision it cannot pay takes a `BACKSTOP` booking and pays the claim; the same amount as `UNSOLICITED`, and `contribute_fees`, are refused.
+
+Not changed: guarantees registered before `registered_day` existed read 0 (no lower bound); devnet is redeployed fresh, so none exist.
