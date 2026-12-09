@@ -86,6 +86,21 @@ pub(crate) fn validate_role_key(p: &ProtocolConfig, role: u8, key: &Pubkey) -> R
     Ok(())
 }
 
+/// Each set guardian is distinct from the others, the admin and the pauser
+/// (ADR 0020). The default key is an empty slot.
+pub(crate) fn check_guardians(p: &ProtocolConfig, guardians: &[Pubkey; 3]) -> Result<()> {
+    for (i, g) in guardians.iter().enumerate() {
+        if *g == Pubkey::default() {
+            continue;
+        }
+        require!(
+            *g != p.admin && *g != p.pauser && !guardians[..i].contains(g),
+            MutavError::RolesNotDistinct
+        );
+    }
+    Ok(())
+}
+
 /// No `key` is any reserve's operator or pending operator (ADR 0020, ADR 0033
 /// §6; plan 2.11c). `reserves` are the remaining accounts: exactly
 /// `p.reserve_count` `ReserveConfig`s, the one of index `i` at position `i`,

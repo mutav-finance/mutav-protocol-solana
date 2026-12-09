@@ -1412,10 +1412,12 @@ impl<'a> H<'a> {
             }
             Op::RevokePauser => {
                 if self.m.pauser_set {
-                    let admin = self.f.admin.insecure_clone();
-                    let ix = self.f.revoke_pauser_ix(&admin.pubkey());
+                    // Behind the config delay (audit #5 NEW-P2-1).
                     let raws = self.raws();
-                    let res = self.f.send(ix, &admin);
+                    let target = self.f.pdas.protocol;
+                    let res = self
+                        .f
+                        .loosen(target, vec![mutav::PendingParam::RevokePauser], None);
                     self.expect("revoke_pauser", Ok(()), res, raws)?;
                     self.m.pauser_set = false;
                 }
@@ -1429,17 +1431,17 @@ impl<'a> H<'a> {
             }
             Op::DropGuardian => {
                 if self.m.removed_is_guardian {
-                    let admin = self.f.admin.insecure_clone();
-                    let ix = self.f.set_guardians_ix(
-                        &admin.pubkey(),
-                        [
-                            self.guardian.pubkey(),
-                            Default::default(),
-                            Default::default(),
-                        ],
+                    // Behind the config delay (audit #5 NEW-P2-1).
+                    let target = self.f.pdas.protocol;
+                    let res = self.f.loosen(
+                        target,
+                        vec![mutav::PendingParam::Guardian {
+                            slot: 1,
+                            key: Default::default(),
+                        }],
+                        None,
                     );
-                    let res = self.f.send(ix, &admin);
-                    check!(self, res.is_ok(), "set_guardians: {}", logs(&res));
+                    check!(self, res.is_ok(), "drop guardian: {}", logs(&res));
                     self.m.removed_is_guardian = false;
                 }
             }

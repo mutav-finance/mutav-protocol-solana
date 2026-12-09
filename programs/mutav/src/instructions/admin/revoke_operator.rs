@@ -52,7 +52,8 @@ pub struct RevokeOperator<'info> {
 /// The pending **pauser** is left alone: a pauser that is itself in doubt
 /// could otherwise cancel its own replacement by calling `revoke_operator`
 /// between the admin's proposal and the new pauser's acceptance. The admin
-/// removes a doubtful pauser at once with `revoke_pauser`.
+/// removes a doubtful pauser with `propose_config_change([RevokePauser])`,
+/// after the config delay (audit #5 NEW-P2-1).
 pub fn handle_revoke_operator(ctx: Context<RevokeOperator>) -> Result<()> {
     let by = ctx.accounts.signer.key();
     let reserve_config = &mut ctx.accounts.reserve_config;
@@ -109,10 +110,18 @@ pub struct RevokePauser<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
+/// Clears the pending pauser at once. Removing a set pauser takes a vetoer
+/// away, so it waits the config delay as `PendingParam::RevokePauser`
+/// (audit #5 NEW-P2-1): with a pauser set this is `LooseningNeedsDelay`.
 pub fn handle_revoke_pauser(ctx: Context<RevokePauser>) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let by = ctx.accounts.admin.key();
     let protocol = &mut ctx.accounts.protocol;
+    require_keys_eq!(
+        protocol.pauser,
+        Pubkey::default(),
+        MutavError::LooseningNeedsDelay
+    );
     let mut ch = ConfigChanges::default();
     ch.set(field::PAUSER, &mut protocol.pauser, Pubkey::default());
     ch.set(

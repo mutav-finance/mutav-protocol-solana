@@ -295,7 +295,10 @@ async function pendingConfigChange(src: WatchSource, e: ExpectedState, target: A
   if (acc.owner !== e.program.id) return [{ severity: 'CRITICAL', check, message: `${label}: ${at} owned by ${acc.owner}, not the program` }];
   const p = getPendingConfigChangeDecoder().decode(acc.data);
   const params = p.params.map((x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? v.toString() : v))).join(', ');
-  const f = pending(check, `${label} config change [${params}]`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, VETO_CONFIG);
+  // A guardian removal or replacement, or the pauser's revocation, takes a vetoer away (audit #5 NEW-P2-1).
+  const vetoers = p.params.flatMap((x) => (x.__kind === 'Guardian' ? [`guardian slot ${x.slot} → ${x.key}`] : x.__kind === 'RevokePauser' ? ['pauser revoked'] : []));
+  const roles = vetoers.length ? `; changes the vetoers (${vetoers.join(', ')})` : '';
+  const f = pending(check, `${label} config change [${params}]${roles}`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, VETO_CONFIG);
   return [f];
 }
 

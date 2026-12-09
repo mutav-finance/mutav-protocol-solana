@@ -371,17 +371,21 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         ("unpause", vec!["ProtocolConfigUpdated", "Unpaused"]),
         ("revoke_operator", vec!["ConfigUpdated", "OperatorRevoked"]),
         (
-            "revoke_pauser",
-            vec!["ProtocolConfigUpdated", "PauserRevoked"],
-        ),
-        (
             "propose_admin",
             vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
         ),
+        // The pending protocol change also revokes the pauser (audit #5
+        // NEW-P2-1); `revoke_pauser` then finds no pauser to clear.
         (
             "activate_config_change",
-            vec!["ProtocolConfigUpdated", "ProtocolConfigChangeActivated"],
+            vec![
+                "ProtocolConfigUpdated",
+                "ProtocolConfigUpdated",
+                "PauserRevoked",
+                "ProtocolConfigChangeActivated",
+            ],
         ),
+        ("revoke_pauser", vec!["PauserRevoked"]),
         (
             "activate_pending_destination",
             vec!["ConfigUpdated", "ConfigUpdated", "DestinationActivated"],

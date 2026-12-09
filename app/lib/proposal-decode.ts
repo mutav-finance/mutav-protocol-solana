@@ -216,11 +216,24 @@ function moneyAccountDetails(account: string | null, side: "payments" | "treasur
   return out;
 }
 
+const DEFAULT_KEY = "11111111111111111111111111111111";
+const keyOrEmpty = (k: string) => (k === DEFAULT_KEY ? "empty" : k);
+
 /** One `propose_config_change` param as from → to against the chain now (A-R3-1, #190). */
 function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string): ProposalDetail {
   if (p.__kind === "AgencyExposureLimit") {
     const to = p.limit === 0n ? "0 (off)" : fmtBrs(p.limit);
     return { label: `agency ${bytesToHex(Uint8Array.from(p.agencyKey))} exposure limit`, value: `→ ${to}: loosens, ${delay} (only a raise or off is proposed)`, warn: true };
+  }
+  // Role params take a vetoer away (audit #5 NEW-P2-1).
+  const unread = "(on-chain value not read)";
+  if (p.__kind === "Guardian") {
+    const from = ctx.config ? keyOrEmpty(ctx.config.protocol.guardians[p.slot] ?? DEFAULT_KEY) : unread;
+    return { label: `guardian slot ${p.slot}`, value: `${from} → ${keyOrEmpty(p.key)}: removes or replaces a vetoer, ${delay}`, warn: true };
+  }
+  if (p.__kind === "RevokePauser") {
+    const from = ctx.config ? keyOrEmpty(ctx.config.protocol.pauser) : unread;
+    return { label: "pauser", value: `${from} → empty (the pending pauser is cleared too): removes a vetoer, ${delay}`, warn: true };
   }
   const param = p.fields[0];
   const field = p.__kind === "Reserve" ? RESERVE_FIELD[p.fields[0].__kind] : PROTOCOL_FIELD[p.fields[0].__kind];
@@ -338,9 +351,22 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       // Lifts the emergency stop: flagged so approvers confirm the cause is fixed.
       return [{ label: "effect", value: "lifts the pause: capital requests and fills, new guarantees and allocations resume; confirm the cause of the pause is fixed", warn: true }];
     case MutavInstruction.RevokePauser:
-      return [{ label: "effect", value: "removes the pauser key at once: until a new one accepts, only the guardians and the admin (through Squads) can pause", warn: true }];
-    case MutavInstruction.SetGuardians:
-      return [{ label: "guardians", value: getSetGuardiansInstructionDataDecoder().decode(d).guardians.join(", ") || "none", warn: true }];
+      // A set pauser is removed only through propose_config_change (audit #5 NEW-P2-1).
+      return [{ label: "effect", value: "clears the pending pauser; refused while a pauser is set (removing it waits the config delay)", warn: true }];
+    case MutavInstruction.SetGuardians: {
+      const want = getSetGuardiansInstructionDataDecoder().decode(d).guardians;
+      const have = ctx.config?.protocol.guardians;
+      // Only filling empty slots applies at once (audit #5 NEW-P2-1).
+      return want.map((k, i) => {
+        const from = have?.[i];
+        const removes = from !== undefined && from !== DEFAULT_KEY && from !== k;
+        return {
+          label: `guardian slot ${i}`,
+          value: `${from === undefined ? "(on-chain value not read)" : keyOrEmpty(from)} → ${keyOrEmpty(k)}${removes ? ": removes or replaces a vetoer, the program refuses it (propose it with the config delay)" : ""}`,
+          warn: true,
+        };
+      });
+    }
     case MutavInstruction.ApproveClaim: {
       const a = getApproveClaimInstructionDataDecoder().decode(d);
       return [

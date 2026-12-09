@@ -250,11 +250,17 @@ fn set_guardians_sets_and_empties_slots() {
         MutavError::Unauthorized,
     );
 
-    // Emptying a slot removes the power at once.
+    // Emptying a set slot waits the config delay (audit #5 NEW-P2-1).
     f.send(f.unpause_ix(&admin.pubkey()), &admin).unwrap();
     let ix = f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), d, d]);
-    let meta = f.send(ix, &admin).unwrap();
+    assert_mutav_err(f.send(ix, &admin), MutavError::LooseningNeedsDelay);
+    let target = f.pdas.protocol;
+    let meta = f
+        .loosen(target, vec![guardian(2, d)], None)
+        .expect("delayed removal");
     assert_eq!(fields(&meta), vec![field::GUARDIAN_2]);
+    let ev = events::<GuardiansUpdated>(&meta);
+    assert_eq!(ev[0].guardians, [g0.pubkey(), d, d]);
     assert_mutav_err(
         f.send(f.pause_ix(&g1.pubkey()), &g1),
         MutavError::Unauthorized,
@@ -262,6 +268,138 @@ fn set_guardians_sets_and_empties_slots() {
     // An unchanged call emits no `ConfigUpdated`.
     let ix = f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), d, d]);
     assert!(fields(&f.send(ix, &admin).unwrap()).is_empty());
+}
+
+fn guardian(slot: u8, key: Pubkey) -> mutav::PendingParam {
+    mutav::PendingParam::Guardian { slot, key }
+}
+
+/// Audit #5 NEW-P2-1: filling an empty slot is instant; removing or
+/// replacing a set guardian waits the config delay, and the guardian being
+/// replaced may veto it.
+#[test]
+fn replacing_a_guardian_waits_the_delay_and_that_guardian_can_veto() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let (g0, g1, g2) = (funded(&mut f), funded(&mut f), funded(&mut f));
+    let d = Pubkey::default();
+    let target = f.pdas.protocol;
+    f.send(
+        f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), d, d]),
+        &admin,
+    )
+    .expect("fill slot 0");
+    // Filling more empty slots stays instant.
+    f.send(
+        f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), g1.pubkey(), d]),
+        &admin,
+    )
+    .expect("fill slot 1");
+    // Replacing, swapping or emptying a set slot is refused at once.
+    for keys in [
+        [g2.pubkey(), g1.pubkey(), d],
+        [g1.pubkey(), g0.pubkey(), d],
+        [g0.pubkey(), d, g2.pubkey()],
+        [d; 3],
+    ] {
+        let ix = f.set_guardians_ix(&admin.pubkey(), keys);
+        assert_mutav_err(f.send(ix, &admin), MutavError::LooseningNeedsDelay);
+    }
+    // The delayed path: bad params are refused at propose.
+    for (params, e) in [
+        (vec![guardian(3, g2.pubkey())], MutavError::InvalidParameter),
+        (
+            vec![guardian(0, g2.pubkey()), guardian(0, d)],
+            MutavError::DuplicateParam,
+        ),
+        (
+            vec![guardian(0, f.protocol().admin)],
+            MutavError::RolesNotDistinct,
+        ),
+        (vec![guardian(0, g1.pubkey())], MutavError::RolesNotDistinct),
+    ] {
+        let ix = f.propose_config_change_ix(&admin.pubkey(), target, params);
+        assert_mutav_err(f.send(ix, &admin), e);
+    }
+    // A reserve target takes no role param.
+    let ix = f.propose_config_change_ix(
+        &admin.pubkey(),
+        f.pdas.config,
+        vec![guardian(0, g2.pubkey())],
+    );
+    assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
+
+    // Propose replacing g0 by g2: not before the delay; g0 vetoes it.
+    let ix = f.propose_config_change_ix(&admin.pubkey(), target, vec![guardian(0, g2.pubkey())]);
+    f.send(ix, &admin).expect("propose");
+    assert_mutav_err(
+        f.send(
+            f.activate_config_change_ix(target, None),
+            &f.payer.insecure_clone(),
+        ),
+        MutavError::ConfigChangeNotReady,
+    );
+    f.send(f.cancel_config_change_ix(&g0.pubkey(), target), &g0)
+        .expect("the replaced guardian vetoes");
+    assert_eq!(f.protocol().guardians[0], g0.pubkey());
+    // Unvetoed, it applies after the delay.
+    let meta = f
+        .loosen(target, vec![guardian(0, g2.pubkey())], None)
+        .expect("replace after the delay");
+    assert_eq!(fields(&meta), vec![field::GUARDIAN_0]);
+    assert_eq!(f.protocol().guardians, [g2.pubkey(), g1.pubkey(), d]);
+    assert_mutav_err(
+        f.send(f.pause_ix(&g0.pubkey()), &g0),
+        MutavError::Unauthorized,
+    );
+}
+
+/// Activation re-runs the distinctness checks (ADR 0020, plan 2.11c): a key
+/// that became the pauser or an operator during the delay is refused.
+#[test]
+fn activating_a_guardian_change_rechecks_role_distinctness() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let g0 = funded(&mut f);
+    let (k, p) = (funded(&mut f), funded(&mut f));
+    let d = Pubkey::default();
+    let target = f.pdas.protocol;
+    f.send(
+        f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), d, d]),
+        &admin,
+    )
+    .unwrap();
+    // `k` becomes the pending operator during the delay.
+    let ix = f.propose_config_change_ix(&admin.pubkey(), target, vec![guardian(0, k.pubkey())]);
+    f.send(ix, &admin).unwrap();
+    propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
+    let at =
+        clock(&f.svm).unix_timestamp + f.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+    set_time(&mut f.svm, at);
+    let payer = f.payer.insecure_clone();
+    assert_mutav_err(
+        f.send(f.activate_config_change_ix(target, None), &payer),
+        MutavError::RolesNotDistinct,
+    );
+    // A missing reserve list is refused too.
+    let mut ix = f.activate_config_change_ix(target, None);
+    ix.accounts.pop();
+    assert_mutav_err(f.send(ix, &payer), MutavError::InvalidParameter);
+    f.send(f.cancel_config_change_ix(&admin.pubkey(), target), &admin)
+        .unwrap();
+    // `p` becomes the pauser during the delay.
+    let ix = f.propose_config_change_ix(&admin.pubkey(), target, vec![guardian(0, p.pubkey())]);
+    f.send(ix, &admin).unwrap();
+    propose(&mut f, ROLE_PAUSER, p.pubkey()).unwrap();
+    accept(&mut f, ROLE_PAUSER, &p).unwrap();
+    let at =
+        clock(&f.svm).unix_timestamp + f.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+    set_time(&mut f.svm, at);
+    assert_mutav_err(
+        f.send(f.activate_config_change_ix(target, None), &payer),
+        MutavError::RolesNotDistinct,
+    );
+    assert_eq!(f.protocol().guardians[0], g0.pubkey());
 }
 
 #[test]
@@ -856,22 +994,36 @@ fn a_doubtful_pauser_cannot_cancel_its_own_replacement() {
     );
 }
 
+/// Audit #5 NEW-P2-1: removing a set pauser waits the config delay
+/// (`RevokePauser`), and the pauser may veto its own removal.
 #[test]
-fn revoke_pauser_removes_the_pauser_at_once() {
+fn revoke_pauser_waits_the_delay_and_the_pauser_can_veto() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let old = f.pauser.insecure_clone();
     let new = funded(&mut f);
-    // In one admin proposal: remove the pauser and propose the next one.
-    let ixs = [
-        f.revoke_pauser_ix(&admin.pubkey()),
-        f.propose_role_ix(&admin.pubkey(), ROLE_PAUSER, new.pubkey()),
-    ];
-    let payer = f.payer.insecure_clone();
-    let meta = send_ixs(&mut f.svm, &ixs, &[&payer, &admin]).expect("revoke + propose");
+    let target = f.pdas.protocol;
+    assert_mutav_err(
+        f.send(f.revoke_pauser_ix(&admin.pubkey()), &admin),
+        MutavError::LooseningNeedsDelay,
+    );
+    let ix = f.propose_config_change_ix(
+        &admin.pubkey(),
+        target,
+        vec![mutav::PendingParam::RevokePauser],
+    );
+    f.send(ix, &admin).expect("propose");
+    f.send(f.cancel_config_change_ix(&old.pubkey(), target), &old)
+        .expect("the pauser vetoes its own removal");
+    assert_eq!(f.protocol().pauser, old.pubkey());
+    let meta = f
+        .loosen(target, vec![mutav::PendingParam::RevokePauser], None)
+        .expect("revoke after the delay");
+    assert_eq!(fields(&meta), vec![field::PAUSER]);
     let ev = events::<mutav::events::PauserRevoked>(&meta);
     assert_eq!(ev[0].by, admin.pubkey());
     assert_eq!(f.protocol().pauser, Pubkey::default());
+    propose(&mut f, ROLE_PAUSER, new.pubkey()).unwrap();
     for ix in [
         f.pause_ix(&old.pubkey()),
         f.revoke_operator_ix(&old.pubkey()),
@@ -885,7 +1037,8 @@ fn revoke_pauser_removes_the_pauser_at_once() {
     f.send(f.pause_ix(&new.pubkey()), &new)
         .expect("new pauser pauses");
 
-    // A pending pauser is cleared by `revoke_pauser`; only the admin calls it.
+    // With a pauser set and one pending, the delayed revoke clears both;
+    // only the admin proposes it.
     let next = funded(&mut f);
     propose(&mut f, ROLE_PAUSER, next.pubkey()).unwrap();
     for k in [&new, &f.operator.insecure_clone(), &next] {
@@ -894,7 +1047,9 @@ fn revoke_pauser_removes_the_pauser_at_once() {
             MutavError::Unauthorized,
         );
     }
-    let meta = f.send(f.revoke_pauser_ix(&admin.pubkey()), &admin).unwrap();
+    let meta = f
+        .loosen(target, vec![mutav::PendingParam::RevokePauser], None)
+        .unwrap();
     assert_eq!(fields(&meta), vec![field::PAUSER, field::PENDING_PAUSER]);
     let c = f.protocol();
     assert_eq!(

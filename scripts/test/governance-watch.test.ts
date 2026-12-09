@@ -828,4 +828,25 @@ describe('pending config change (ADR 0038 d7)', () => {
     const expired = (await checkReserveConfig(source(f), e, NOW + 3_600 + 72 * 3_600 + 1)).filter((x) => x.check === 'pending config');
     expect(expired[0]!.severity).toBe('HIGH');
   });
+  test('a pending guardian or pauser removal on the protocol is CRITICAL and names the vetoers (audit #5 NEW-P2-1)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const at = await pendingConfigPda(e.protocol.address, { programAddress: e.program.id });
+    const data = new Uint8Array(
+      getPendingConfigChangeEncoder().encode({
+        version: 1,
+        bump: 255,
+        target: e.protocol.address,
+        readyAt: BigInt(NOW + 3_600),
+        expiresAt: BigInt(NOW + 3_600 + 72 * 3_600),
+        payer: A,
+        params: [{ __kind: 'Guardian', slot: 1, key: A }, { __kind: 'RevokePauser' }],
+      }),
+    );
+    f.accounts.set(at, { owner: e.program.id, data });
+    const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live).toHaveLength(1);
+    expect(live[0]!.severity).toBe('CRITICAL');
+    expect(live[0]!.message).toContain(`changes the vetoers (guardian slot 1 → ${A}, pauser revoked)`);
+  });
 });

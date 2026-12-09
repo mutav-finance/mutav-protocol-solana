@@ -22,7 +22,7 @@ Looks after the reserve's financial health and security through ceilings. It nev
 |---|---|
 | Set the limits: reserve cap, per-guarantee cap, claim caps per call and per window, request minimum and maximum, coverage ratio, stress buffer, NAV-move guard, fee take, queue wait and reinstatement age | Register or close guarantees, file or pay claims |
 | Propose a new operator, pauser or admin (two-step handover with an expiring pending key) and cancel a pending handover | Act without its time lock. Every admin action waits it out, the admin's own pause included |
-| Appoint the guardians in one step; remove the pauser at once | Move reserve money to any destination outside the program's fixed list |
+| Fill an empty guardian slot in one step; remove or replace a guardian, or remove the pauser, only after the config delay, vetoable by any vetoer (audit #5 NEW-P2-1) | Move reserve money to any destination outside the program's fixed list |
 | Set the payments account, the treasury account and the capital-provider allowlist | Change program code. That is the upgrade authority |
 | Fill the deposit and redemption queues within NAV bounds it sets; park a pending request for its owner to collect; clear a NAV halt | Be held by a single key at L1 or above |
 | Pause and unpause; revoke the operator | Sign anything it has not decoded, or pre-sign a transaction that stays valid for later use (the Drift lesson, [litepaper §6](../litepaper.md#6-governance-and-separation-of-powers)) |

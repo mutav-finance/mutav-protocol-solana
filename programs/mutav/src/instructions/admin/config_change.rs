@@ -12,6 +12,12 @@
 //! - `cancel_config_change(target)`: the protocol admin, the pauser or a
 //!   guardian vetoes it; anyone clears an expired one.
 //!
+//! - Role params (audit #5 NEW-P2-1): removing or replacing a set guardian
+//!   (`Guardian`) and revoking the pauser (`RevokePauser`) take a vetoer
+//!   away, so they wait here too; any vetoer may cancel, its own removal
+//!   included. With a `Guardian` param, activation takes every
+//!   `ReserveConfig` as remaining accounts (`refuse_operator_keys`).
+//!
 //! `set_reserve_config` / `set_protocol_config` apply tightening params at
 //! once and refuse loosening ones (`LooseningNeedsDelay`). One slot per
 //! config: a second proposal fails on the existing account. The three
@@ -21,7 +27,7 @@
 use anchor_lang::prelude::*;
 
 use crate::instructions::admin::{
-    refuse_advance_nonce,
+    check_guardians, refuse_advance_nonce, refuse_operator_keys,
     set_config::{apply_protocol_params, apply_reserve_params, ProtocolParam, ReserveParam},
     validate_reserve_config,
 };
@@ -30,8 +36,8 @@ use crate::{
     errors::MutavError,
     events::{
         emit_config_changes, AgencyExposureLimitSet, ConfigChangeActivated, ConfigChangeCancelled,
-        ConfigChangeProposed, ConfigChanges, ProtocolConfigChangeActivated,
-        ProtocolConfigChangeCancelled, ProtocolConfigChangeProposed,
+        ConfigChangeProposed, ConfigChanges, GuardiansUpdated, PauserRevoked,
+        ProtocolConfigChangeActivated, ProtocolConfigChangeCancelled, ProtocolConfigChangeProposed,
     },
     state::{
         AgencyBook, PendingConfigChange, PendingParam, ProtocolConfig, ReserveConfig, VaultState,
@@ -43,6 +49,9 @@ struct Split {
     reserve: Vec<ReserveParam>,
     protocol: Vec<ProtocolParam>,
     exposure: Option<([u8; 16], u64)>,
+    /// `(slot, key)` of the protocol's guardians (audit #5 NEW-P2-1).
+    guardians: Vec<(u8, Pubkey)>,
+    revoke_pauser: bool,
 }
 
 fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
@@ -54,6 +63,8 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
         reserve: vec![],
         protocol: vec![],
         exposure: None,
+        guardians: vec![],
+        revoke_pauser: false,
     };
     for p in params {
         match (*p, protocol_target) {
@@ -63,10 +74,43 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
                 require!(s.exposure.is_none(), MutavError::DuplicateParam);
                 s.exposure = Some((agency_key, limit));
             }
+            (PendingParam::Guardian { slot, key }, true) => {
+                require!((slot as usize) < 3, MutavError::InvalidParameter);
+                require!(
+                    !s.guardians.iter().any(|(x, _)| *x == slot),
+                    MutavError::DuplicateParam
+                );
+                s.guardians.push((slot, key));
+            }
+            (PendingParam::RevokePauser, true) => {
+                require!(!s.revoke_pauser, MutavError::DuplicateParam);
+                s.revoke_pauser = true;
+            }
             _ => return err!(MutavError::InvalidParameter),
         }
     }
     Ok(s)
+}
+
+/// Applies the role params of a protocol proposal: the pauser revoked, then
+/// each guardian slot set, then the guardians re-checked against the
+/// resulting admin and pauser (ADR 0020). The operator keys (plan 2.11c) are
+/// checked by the caller, which has the reserves.
+fn apply_role_params(p: &mut ProtocolConfig, s: &Split, ch: &mut ConfigChanges) -> Result<()> {
+    if s.revoke_pauser {
+        ch.set(field::PAUSER, &mut p.pauser, Pubkey::default());
+        ch.set(
+            field::PENDING_PAUSER,
+            &mut p.pending_pauser,
+            Pubkey::default(),
+        );
+        p.pending_pauser_expires_at = 0;
+    }
+    let ids = [field::GUARDIAN_0, field::GUARDIAN_1, field::GUARDIAN_2];
+    for &(slot, key) in &s.guardians {
+        ch.set(ids[slot as usize], &mut p.guardians[slot as usize], key);
+    }
+    check_guardians(p, &p.guardians)
 }
 
 /// `target` is this reserve's config (`false`) or the protocol (`true`).
@@ -150,7 +194,11 @@ pub fn handle_propose_config_change(
     // now. `activate_config_change` runs every check again.
     if protocol_target {
         let mut p = (**a.protocol).clone();
-        apply_protocol_params(&mut p, &s.protocol, &mut ConfigChanges::default())?;
+        let mut ch = ConfigChanges::default();
+        if !s.protocol.is_empty() {
+            apply_protocol_params(&mut p, &s.protocol, &mut ch)?;
+        }
+        apply_role_params(&mut p, &s, &mut ch)?;
     } else if !s.reserve.is_empty() {
         let mut r = (**a.reserve_config).clone();
         let fields: Vec<u16> = s.reserve.iter().map(ReserveParam::field).collect();
@@ -280,8 +328,39 @@ pub fn handle_activate_config_change(mut ctx: Context<ActivateConfigChange>) -> 
 
     let mut ch = ConfigChanges::default();
     if protocol_target {
-        apply_protocol_params(&mut a.protocol, &s.protocol, &mut ch)?;
+        if !s.protocol.is_empty() {
+            apply_protocol_params(&mut a.protocol, &s.protocol, &mut ch)?;
+        }
+        apply_role_params(&mut a.protocol, &s, &mut ch)?;
+        if !s.guardians.is_empty() {
+            // Role distinctness across reserves (plan 2.11c), at activation:
+            // an operator may have been set since the proposal.
+            let guardians = a.protocol.guardians;
+            refuse_operator_keys(&a.protocol, &target, ctx.remaining_accounts, &guardians)?;
+        }
         emit_config_changes(&a.event_authority, &mut **a.protocol, target, now, &ch)?;
+        let admin = a.protocol.admin;
+        let guardians = a.protocol.guardians;
+        if s.revoke_pauser {
+            emit_protocol_event!(
+                ctx,
+                PauserRevoked {
+                    protocol: target,
+                    ts: now,
+                    by: admin,
+                }
+            );
+        }
+        if !s.guardians.is_empty() {
+            emit_protocol_event!(
+                ctx,
+                GuardiansUpdated {
+                    protocol: target,
+                    ts: now,
+                    guardians,
+                }
+            );
+        }
         emit_protocol_event!(
             ctx,
             ProtocolConfigChangeActivated {

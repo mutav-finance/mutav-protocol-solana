@@ -1293,29 +1293,31 @@ impl Fixture {
 
     /// `activate_config_change` for `target`, with the book of `agency_key`
     /// when the change sets an exposure limit. Paid back to the fixture's
-    /// payer (the proposer).
+    /// payer (the proposer). A protocol target also takes every
+    /// `ReserveConfig` (a `Guardian` param checks the operator keys).
     pub fn activate_config_change_ix(
         &self,
         target: Pubkey,
         agency_key: Option<[u8; 16]>,
     ) -> Instruction {
         let c = self.config();
-        self.ix(
-            mutav::instruction::ActivateConfigChange {}.data(),
-            mutav::accounts::ActivateConfigChange {
-                protocol: self.pdas.protocol,
-                reserve_config: self.pdas.config,
-                state: self.pdas.state,
-                treasury_account: c.treasury_account,
-                payments_account: c.payments_account,
-                book: agency_key.map(|k| crate::helpers::book::book_pda(&self.pdas.config, &k)),
-                pending_config: pending_config_pda(&target),
-                payer: self.payer.pubkey(),
-                event_authority: self.pdas.event_authority,
-                program: mutav::ID,
-            }
-            .to_account_metas(None),
-        )
+        let mut metas = mutav::accounts::ActivateConfigChange {
+            protocol: self.pdas.protocol,
+            reserve_config: self.pdas.config,
+            state: self.pdas.state,
+            treasury_account: c.treasury_account,
+            payments_account: c.payments_account,
+            book: agency_key.map(|k| crate::helpers::book::book_pda(&self.pdas.config, &k)),
+            pending_config: pending_config_pda(&target),
+            payer: self.payer.pubkey(),
+            event_authority: self.pdas.event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None);
+        if target == self.pdas.protocol {
+            metas.extend(self.reserve_config_metas());
+        }
+        self.ix(mutav::instruction::ActivateConfigChange {}.data(), metas)
     }
 
     pub fn cancel_config_change_ix(&self, signer: &Pubkey, target: Pubkey) -> Instruction {
@@ -1336,7 +1338,7 @@ impl Fixture {
     }
 
     /// Proposes `params` on `target`, waits out the delay, activates (after a
-    /// `refresh` in the same transaction), then puts the clock back, so a
+    /// `refresh` in the same transaction for a reserve), then puts the clock back, so a
     /// test's timeline is unchanged. Returns the activation.
     pub fn loosen(
         &mut self,
@@ -1351,10 +1353,11 @@ impl Fixture {
         let delay = self.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
         set_time(&mut self.svm, now + delay);
         let payer = self.payer.insecure_clone();
-        let ixs = [
-            self.refresh_ix(),
-            self.activate_config_change_ix(target, agency_key),
-        ];
+        // Only a reserve change needs the same-slot refresh.
+        let mut ixs = vec![self.activate_config_change_ix(target, agency_key)];
+        if target != self.pdas.protocol {
+            ixs.insert(0, self.refresh_ix());
+        }
         let res = send_ixs(&mut self.svm, &ixs, &[&payer]);
         if res.is_err() {
             // A refused activation leaves the slot pending: clear it.
@@ -1510,9 +1513,12 @@ impl Fixture {
         let loosen_reserve = vec![mutav::PendingParam::Reserve(ReserveParam::MaxTvl(
             c.caps.max_tvl,
         ))];
-        let loosen_protocol = vec![mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(
-            p.fee_take_bps,
-        ))];
+        // Revoking the pauser waits the config delay too (audit #5
+        // NEW-P2-1); `revoke_pauser` then runs with no pauser set.
+        let loosen_protocol = vec![
+            mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(p.fee_take_bps)),
+            mutav::PendingParam::RevokePauser,
+        ];
 
         // A payments proposal is vetoed; a treasury proposal is activated
         // after its delay (`pilot_ready`), at the end of the list.
@@ -1615,11 +1621,6 @@ impl Fixture {
                 admin.insecure_clone(),
             ),
             (
-                "revoke_pauser",
-                self.revoke_pauser_ix(&a),
-                admin.insecure_clone(),
-            ),
-            (
                 "propose_admin",
                 self.propose_admin_ix(&a, ad.pubkey()),
                 admin.insecure_clone(),
@@ -1628,6 +1629,11 @@ impl Fixture {
                 "activate_config_change",
                 self.activate_config_change_ix(pc, None),
                 self.payer.insecure_clone(),
+            ),
+            (
+                "revoke_pauser",
+                self.revoke_pauser_ix(&a),
+                admin.insecure_clone(),
             ),
             (
                 "activate_pending_destination",

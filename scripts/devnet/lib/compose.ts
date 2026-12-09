@@ -424,15 +424,45 @@ export function guardianSlots(cfg: Pick<DeployConfig, 'guardians'>): Address[] {
 export const guardianSet = (xs: readonly Address[]) => xs.filter((x) => x !== DEFAULT_ADDRESS).sort();
 
 /**
- * `set_guardians` with the config's guardians (all three slots in one step,
- * protocol-wide), or nothing when the chain already holds the same set. Admin.
+ * The config's guardians, or nothing when the chain already holds the same
+ * set. Admin. Filling an empty slot is `set_guardians`, at once; removing or
+ * replacing a set guardian (or moving one to another slot) is a
+ * `propose_config_change` of `Guardian` params on the protocol, active after
+ * `config_delay_secs` unless vetoed (audit #5 NEW-P2-1), activated by
+ * `composeActivateConfigChange`.
  */
 export async function composeSetGuardians(cfg: DeployConfig, protocol: ProtocolConfig, admin: TransactionSigner): Promise<Instruction[]> {
   const want = guardianSlots(cfg);
-  if (JSON.stringify(guardianSet(want)) === JSON.stringify(guardianSet(protocol.guardians))) return [];
+  const have = protocol.guardians;
+  if (JSON.stringify(guardianSet(want)) === JSON.stringify(guardianSet(have))) return [];
   const a = await reserveOf(cfg);
-  const ix = getSetGuardiansInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, guardians: want }, opts(cfg));
-  return [await withReserveConfigs(ix, protocol.reserveCount, opts(cfg))];
+  const delayed = [0, 1, 2].filter((i) => have[i] !== want[i] && (have[i] !== DEFAULT_ADDRESS || have.includes(want[i]!)));
+  const now = [0, 1, 2].map((i) => (delayed.includes(i) ? have[i]! : want[i]!));
+  const out: Instruction[] = [];
+  if (now.some((k, i) => k !== have[i])) {
+    const ix = getSetGuardiansInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, guardians: now }, opts(cfg));
+    out.push(await withReserveConfigs(ix, protocol.reserveCount, opts(cfg)));
+  }
+  if (delayed.length) {
+    out.push(
+      getProposeConfigChangeInstruction(
+        {
+          admin,
+          payer: admin,
+          protocol: a.protocol,
+          reserveConfig: a.config,
+          state: a.state,
+          eventAuthority: a.eventAuthority,
+          program: cfg.programId,
+          pendingConfig: await pendingConfigPda(a.protocol, opts(cfg)),
+          target: a.protocol,
+          params: delayed.map((i) => ({ __kind: 'Guardian', slot: i, key: want[i]! }) as PendingParam),
+        },
+        opts(cfg),
+      ),
+    );
+  }
+  return out;
 }
 
 /**
@@ -690,7 +720,10 @@ export async function composeConfigLoosenings(cfg: DeployConfig, chain: Chain, a
   return out;
 }
 
-/** `refresh` + `activate_config_change` of `target`'s pending change. Permissionless; the rent goes back to `payer`. */
+/**
+ * `refresh` + `activate_config_change` of `target`'s pending change. Permissionless; the rent goes back to `payer`.
+ * A protocol target carries every reserve config: a `Guardian` param re-checks the operator keys (plan 2.11c).
+ */
 export async function composeActivateConfigChange(cfg: DeployConfig, chain: Chain, target: Address, payer: Address, book?: Address): Promise<Instruction[]> {
   const a = await reserveOf(cfg);
   const refresh = getRefreshInstruction(
@@ -712,7 +745,7 @@ export async function composeActivateConfigChange(cfg: DeployConfig, chain: Chai
     },
     opts(cfg),
   );
-  return [refresh, activate];
+  return [refresh, target === a.protocol ? await withReserveConfigs(activate, chain.protocol.reserveCount, opts(cfg)) : activate];
 }
 
 /** `cancel_config_change` of `target`: the veto (admin, pauser or a guardian). */

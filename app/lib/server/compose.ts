@@ -882,7 +882,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         o,
       );
       // A reserve change may move the coverage figures: refresh first, as the set_config bundle does.
-      return req.target === "reserve" ? [refreshIx(), ix] : [ix];
+      // A protocol change carries every reserve config: a guardian param re-checks the operator keys (audit #5 NEW-P2-1, plan 2.11c).
+      return req.target === "reserve" ? [refreshIx(), ix] : [await withReserveConfigs(ix, r.protocol.reserveCount, o)];
     }
     case "cancel_config_change":
     case "veto_config_change": {

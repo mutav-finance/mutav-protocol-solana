@@ -154,9 +154,9 @@ const MUTAV_RISK: Record<string, Risk> = {
   activate_product: { level: 'high', note: 'activates a product version for new guarantees' },
   retire_product: { level: 'caution', note: 'retires a product version: no new guarantees' },
   set_allowlist_root: { level: 'high', note: 'changes who may request deposits' },
-  set_guardians: { level: 'high', note: 'changes the keys that may pause' },
+  set_guardians: { level: 'high', note: 'fills empty guardian slots (removing or replacing a guardian is refused: it is proposed with the config delay)' },
   revoke_operator: { level: 'caution', note: 'removes the operator' },
-  revoke_pauser: { level: 'high', note: 'removes the pauser' },
+  revoke_pauser: { level: 'high', note: 'clears a pending pauser; refused while a pauser is set (its removal is proposed with the config delay)' },
   pause: { level: 'caution', note: 'pauses the protocol' },
   unpause: { level: 'high', note: 'resumes the protocol' },
   fulfil_deposits: { level: 'high', note: 'fills deposit requests at NAV within the given bounds' },
@@ -177,6 +177,15 @@ const MUTAV_RISK: Record<string, Risk> = {
 /** The instructions sysvar every admin instruction reads for the durable-nonce refusal (ADR 0034 §3). */
 export const INSTRUCTIONS_SYSVAR = address('Sysvar1nstructions1111111111111111111111111');
 
+/** A proposal that removes or replaces a guardian or revokes the pauser takes a vetoer away (audit #5 NEW-P2-1). */
+function vetoerRisk(name: string, args: Record<string, unknown>): Risk[] {
+  if (name !== 'propose_config_change') return [];
+  const roles = (args.params as { __kind: string; slot?: number; key?: string }[]).flatMap((p) =>
+    p.__kind === 'Guardian' ? [`guardian slot ${p.slot} → ${p.key}`] : p.__kind === 'RevokePauser' ? ['pauser revoked'] : [],
+  );
+  return roles.length ? [{ level: 'critical', note: `changes the vetoers of every pending change: ${roles.join(', ')}` }] : [];
+}
+
 function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts: Omit<DecodedAccount, 'name'>[]): Body {
   const metas: AccountMeta[] = accounts.map((a) => ({
     address: a.address,
@@ -196,7 +205,7 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
     name,
     args: toJson(args) as Record<string, Json>,
     ...n,
-    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }],
+    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args)],
     // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
     ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),
   };

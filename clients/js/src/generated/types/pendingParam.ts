@@ -10,6 +10,8 @@ import {
   combineCodec,
   fixDecoderSize,
   fixEncoderSize,
+  getAddressDecoder,
+  getAddressEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getDiscriminatedUnionDecoder,
@@ -20,6 +22,11 @@ import {
   getTupleEncoder,
   getU64Decoder,
   getU64Encoder,
+  getU8Decoder,
+  getU8Encoder,
+  getUnitDecoder,
+  getUnitEncoder,
+  type Address,
   type Codec,
   type Decoder,
   type Encoder,
@@ -49,7 +56,9 @@ export type PendingParam =
       __kind: "AgencyExposureLimit";
       agencyKey: ReadonlyUint8Array;
       limit: bigint;
-    };
+    }
+  | { __kind: "Guardian"; slot: number; key: Address }
+  | { __kind: "RevokePauser" };
 
 export type PendingParamArgs =
   | { __kind: "Reserve"; fields: readonly [ReserveParamArgs] }
@@ -58,7 +67,9 @@ export type PendingParamArgs =
       __kind: "AgencyExposureLimit";
       agencyKey: ReadonlyUint8Array;
       limit: number | bigint;
-    };
+    }
+  | { __kind: "Guardian"; slot: number; key: Address }
+  | { __kind: "RevokePauser" };
 
 export function getPendingParamEncoder(): Encoder<PendingParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -81,6 +92,14 @@ export function getPendingParamEncoder(): Encoder<PendingParamArgs> {
         ["limit", getU64Encoder()],
       ]),
     ],
+    [
+      "Guardian",
+      getStructEncoder([
+        ["slot", getU8Encoder()],
+        ["key", getAddressEncoder()],
+      ]),
+    ],
+    ["RevokePauser", getUnitEncoder()],
   ]);
 }
 
@@ -105,6 +124,14 @@ export function getPendingParamDecoder(): Decoder<PendingParam> {
         ["limit", getU64Decoder()],
       ]),
     ],
+    [
+      "Guardian",
+      getStructDecoder([
+        ["slot", getU8Decoder()],
+        ["key", getAddressDecoder()],
+      ]),
+    ],
+    ["RevokePauser", getUnitDecoder()],
   ]);
 }
 
@@ -141,6 +168,17 @@ export function pendingParam(
   "__kind",
   "AgencyExposureLimit"
 >;
+export function pendingParam(
+  kind: "Guardian",
+  data: GetDiscriminatedUnionVariantContent<
+    PendingParamArgs,
+    "__kind",
+    "Guardian"
+  >,
+): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "Guardian">;
+export function pendingParam(
+  kind: "RevokePauser",
+): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "RevokePauser">;
 export function pendingParam<K extends PendingParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,

@@ -102,9 +102,16 @@ describe("A3 proposal decoding: roles", () => {
     expect(detail(d, "role")?.value).toBe("admin");
     expect(detail(d, "new key")).toEqual({ label: "new key", value: NEW_KEY, warn: true });
   });
-  it("set_guardians shows the guardians, flagged (A-R3-3)", () => {
+  it("set_guardians shows each slot from → to, flagged (A-R3-3)", () => {
     const d = decodeInstruction(raw(getSetGuardiansInstruction({ ...common, admin, guardians: [NEW_KEY, OWNER, ANY] }, o)), ctx());
-    expect(detail(d, "guardians")).toEqual({ label: "guardians", value: `${NEW_KEY}, ${OWNER}, ${ANY}`, warn: true });
+    expect(detail(d, "guardian slot 0")).toEqual({ label: "guardian slot 0", value: `empty → ${NEW_KEY}`, warn: true });
+    expect(detail(d, "guardian slot 1")!.value).toBe(`empty → ${OWNER}`);
+    expect(detail(d, "guardian slot 2")!.value).toBe("empty → empty");
+  });
+  it("set_guardians replacing a set guardian is shown as refused (audit #5 NEW-P2-1)", () => {
+    const c = ctx({ config: { ...snap, protocol: protocol({ guardians: [OWNER, ANY, ANY] }) } });
+    const d = decodeInstruction(raw(getSetGuardiansInstruction({ ...common, admin, guardians: [NEW_KEY, ANY, ANY] }, o)), c);
+    expect(detail(d, "guardian slot 0")!.value).toMatch(new RegExp(`^${OWNER} → ${NEW_KEY}: removes or replaces a vetoer, the program refuses it`));
   });
   it("propose_operator is the reserve's: the new key flagged", () => {
     const d = decodeInstruction(raw(getProposeOperatorInstruction({ ...common, admin, key: NEW_KEY }, o)), ctx());
@@ -307,7 +314,7 @@ describe("A3 proposal decoding: unpause and revoke_pauser", () => {
     const d = decodeInstruction(raw(getRevokePauserInstruction({ ...common, admin }, o)), ctx());
     expect(d.name).toBe("RevokePauser");
     expect(warns(d)).toEqual(["effect"]);
-    expect(detail(d, "effect")?.value).toMatch(/removes the pauser key/);
+    expect(detail(d, "effect")?.value).toMatch(/refused while a pauser is set/);
   });
 });
 
@@ -502,6 +509,18 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from �
     // A tightening the program would refuse is shown as such.
     const t = decodeInstruction(propose(PROTOCOL, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [1_000] }] }]), ctx());
     expect(detail(t, "fee_take_bps")!.value).toMatch(/does not loosen/);
+  });
+
+  it("guardian and pauser removals show from → to, after the config delay (audit #5 NEW-P2-1)", () => {
+    const c = ctx({ config: { ...snap, protocol: protocol({ pauser: OPERATOR, guardians: [OWNER, ANY, ANY] }) } });
+    const d = decodeInstruction(
+      propose(PROTOCOL, [{ __kind: "Guardian", slot: 0, key: ANY }, { __kind: "Guardian", slot: 2, key: NEW_KEY }, { __kind: "RevokePauser" }]),
+      c,
+    );
+    expect(detail(d, "guardian slot 0")!.value).toMatch(new RegExp(`^${OWNER} → empty: removes or replaces a vetoer, applies after config_delay_secs`));
+    expect(detail(d, "guardian slot 2")!.value).toMatch(new RegExp(`^empty → ${NEW_KEY}`));
+    expect(detail(d, "pauser")!.value).toMatch(new RegExp(`^${OPERATOR} → empty .*removes a vetoer`));
+    expect(warns(d)).toEqual(["guardian slot 0", "guardian slot 2", "pauser"]);
   });
 
   it("flags a target that is neither this reserve's nor this protocol's config", () => {

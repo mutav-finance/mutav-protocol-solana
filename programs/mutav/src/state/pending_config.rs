@@ -20,6 +20,15 @@ pub enum PendingParam {
         agency_key: [u8; 16],
         limit: u64,
     },
+    /// `ProtocolConfig.guardians[slot] = key`, the default key empties the
+    /// slot (audit #5 NEW-P2-1): removing or replacing a set guardian waits
+    /// the delay, so the vetoers cannot be emptied in one transaction.
+    Guardian {
+        slot: u8,
+        key: Pubkey,
+    },
+    /// Clears the pauser and the pending pauser (NEW-P2-1).
+    RevokePauser,
 }
 
 /// Seeds: `["pending_config", target]`, `target` the `ReserveConfig` or the
@@ -68,6 +77,11 @@ mod tests {
                 agency_key: [1; 16],
                 limit: 1,
             },
+            PendingParam::Guardian {
+                slot: 2,
+                key: Pubkey::new_unique(),
+            },
+            PendingParam::RevokePauser,
         ];
         for p in widest {
             let mut v = vec![];

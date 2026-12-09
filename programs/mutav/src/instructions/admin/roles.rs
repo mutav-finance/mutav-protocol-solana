@@ -34,7 +34,8 @@ use crate::{
         RoleProposed,
     },
     instructions::admin::{
-        load_money_account, refuse_operator_keys, require_not_operator_owned, validate_role_key,
+        check_guardians, load_money_account, refuse_operator_keys, require_not_operator_owned,
+        validate_role_key,
     },
     state::{ProtocolConfig, ReserveConfig, VaultState},
 };
@@ -255,19 +256,21 @@ pub fn handle_cancel_pending(ctx: Context<CancelPending>, role: u8) -> Result<()
 /// Up to three distinct guardians, none of them the admin, the pauser or any
 /// reserve's operator or pending operator (ADR 0020; remaining accounts: every
 /// `ReserveConfig`, see `refuse_operator_keys`). `validate_role_key` refuses
-/// a guardian as a new operator.
+/// a guardian as a new operator. Only fills empty slots: removing or
+/// replacing a set guardian is `LooseningNeedsDelay`, proposed as
+/// `PendingParam::Guardian` (audit #5 NEW-P2-1).
 pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3]) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let protocol = &mut ctx.accounts.protocol;
-    for (i, g) in guardians.iter().enumerate() {
-        if *g == Pubkey::default() {
-            continue;
-        }
-        require!(
-            *g != protocol.admin && *g != protocol.pauser && !guardians[..i].contains(g),
-            MutavError::RolesNotDistinct
-        );
-    }
+    require!(
+        protocol
+            .guardians
+            .iter()
+            .zip(guardians.iter())
+            .all(|(old, new)| *old == Pubkey::default() || old == new),
+        MutavError::LooseningNeedsDelay
+    );
+    check_guardians(protocol, &guardians)?;
     refuse_operator_keys(
         protocol,
         &protocol.key(),

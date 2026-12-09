@@ -76,7 +76,8 @@ export async function main(args: Args) {
     cancelAdmin: args['cancel-admin'] === true,
   });
   const guardianIxs = await composeSetGuardians(cfg, chain.protocol, createNoopSigner(cfg.admin));
-  if (guardianIxs.length) console.log(`set_guardians: [${(cfg.guardians ?? []).join(', ')}]`);
+  // Removing or replacing a set guardian is proposed with the config delay (audit #5 NEW-P2-1).
+  if (guardianIxs.length) console.log(`guardians to [${(cfg.guardians ?? []).join(', ')}]: fills at once, removals and replacements after config_delay_secs`);
   const ixs = [...roleIxs, ...guardianIxs];
   if (ixs.length === 0) {
     console.log('roles already match the config; nothing to propose');

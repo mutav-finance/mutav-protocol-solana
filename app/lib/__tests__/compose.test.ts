@@ -643,6 +643,18 @@ describe("compose: ADR 0038 admin actions", () => {
     expect(describeInstructions([ix!])[0]!.accounts.map((a) => a.address)).toContain(await bookPda(address(r.addresses.config), fromHex(KEY)));
   });
 
+  it("activate_config_change of a protocol guardian change carries every reserve config (audit #5 NEW-P2-1)", async () => {
+    const r = { ...(await reserve()), now: 1_000n };
+    const p = await pending(r.addresses.protocol, 1_000n, [{ __kind: "Guardian", slot: 0, key: PAYER }]);
+    const ixs = await withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "protocol" }, WALLET, { reserve: r, env }));
+    expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.ActivateConfigChange]);
+    const acc = describeInstructions(ixs)[0]!.accounts.map((a) => a.address);
+    const n = Number(r.protocol.reserveCount);
+    expect(n).toBeGreaterThan(0);
+    const want = await Promise.all(Array.from({ length: n }, (_, i) => reservePda(i)));
+    expect(acc.slice(-n)).toEqual(want);
+  });
+
   it("cancel_config_change (admin, Squads) and veto_config_change (pauser or guardian, direct): the signer vetoes, the payer gets the rent", async () => {
     const r = await reserve();
     const p = await pending(r.addresses.protocol, 5n, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [1] }] }]);

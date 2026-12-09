@@ -5,6 +5,7 @@ import {
   getCreateProductInstruction,
   getInitReserveInstruction,
   getProposeAdminInstruction,
+  getProposeConfigChangeInstruction,
   getProposeDestinationInstruction,
   getSetProtocolConfigInstruction,
   getSetReserveConfigInstruction,
@@ -30,6 +31,7 @@ const w = (address: typeof A) => ({ address, role: AccountRole.WRITABLE });
 const ws = (address: typeof A) => ({ address, role: AccountRole.WRITABLE_SIGNER });
 
 /** Compiles one instruction into a message and decodes it back, as the CLI does. */
+const DEFAULT_KEY = '11111111111111111111111111111111' as typeof A;
 const roundTrip = (ix: Instruction, mutavProgramIds?: (typeof A)[]) => decodeInstruction(resolveMessage(compileMessage(VAULT, [ix]))[0]!, mutavProgramIds ? { mutavProgramIds } : {});
 
 describe('MUTAV (Codama client)', () => {
@@ -127,6 +129,27 @@ describe('MUTAV (Codama client)', () => {
       expect(d.risks[0]!.level).toBe(level as never);
       expect(d.fatal).toBeUndefined();
     }
+  });
+
+  test('a propose_config_change that removes a guardian or revokes the pauser carries a critical vetoer risk (audit #5 NEW-P2-1)', () => {
+    const admin = createNoopSigner(VAULT);
+    const ix = getProposeConfigChangeInstruction({
+      admin,
+      payer: admin,
+      protocol: A,
+      reserveConfig: B,
+      state: C,
+      pendingConfig: testAddress(21),
+      eventAuthority: testAddress(8),
+      program: MUTAV_PROGRAM_ADDRESS,
+      target: A,
+      params: [{ __kind: 'Guardian', slot: 2, key: DEFAULT_KEY }, { __kind: 'RevokePauser' }],
+    });
+    const d = roundTrip(ix);
+    expect(d.name).toBe('propose_config_change');
+    expect(d.risks.map((r) => r.level)).toEqual(['critical', 'critical']);
+    expect(d.risks[1]!.note).toBe(`changes the vetoers of every pending change: guardian slot 2 → ${DEFAULT_KEY}, pauser revoked`);
+    expect(d.fatal).toBeUndefined();
   });
 
   test('amend_refs (an operator instruction) decodes its args and is flagged: the admin vault never signs it', () => {

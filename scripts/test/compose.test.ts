@@ -7,6 +7,7 @@ import {
   getCancelPendingInstructionDataDecoder,
   getProposeOperatorInstructionDataDecoder,
   getSetGuardiansInstructionDataDecoder,
+  getProposeConfigChangeInstructionDataDecoder,
   getSetProtocolConfigInstructionDataDecoder,
   getSetReserveConfigInstructionDataDecoder,
   getProposeDestinationInstructionDataDecoder,
@@ -204,14 +205,28 @@ describe('guardians', () => {
     expect(await composeSetGuardians({ ...cfg, guardians: g }, onChain([DEFAULT, g[1]!, g[0]!]), admin)).toEqual([]);
     expect(await composeSetGuardians(cfg, onChain([DEFAULT, DEFAULT, DEFAULT]), admin)).toEqual([]);
   });
-  test('a different set: set_guardians with all three slots, padded with the default key', async () => {
-    const ixs = await composeSetGuardians({ ...cfg, guardians: [testAddress(220)] }, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
+  const proposed = (ix: Instruction) => getProposeConfigChangeInstructionDataDecoder().decode(ix.data!).params;
+  test('filling empty slots: set_guardians with all three slots, padded with the default key', async () => {
+    const ixs = await composeSetGuardians({ ...cfg, guardians: [testAddress(220), testAddress(221)] }, onChain([testAddress(220), DEFAULT, DEFAULT]), admin);
     expect(ixs).toHaveLength(1);
-    expect(getSetGuardiansInstructionDataDecoder().decode(ixs[0]!.data!).guardians).toEqual([testAddress(220), DEFAULT, DEFAULT]);
+    expect(getSetGuardiansInstructionDataDecoder().decode(ixs[0]!.data!).guardians).toEqual([testAddress(220), testAddress(221), DEFAULT]);
   });
-  test('no guardians in the config clears guardians set on-chain', async () => {
+  test('replacing a set guardian is proposed with the config delay (audit #5 NEW-P2-1)', async () => {
+    const ixs = await composeSetGuardians({ ...cfg, guardians: [testAddress(220), testAddress(221)] }, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
+    expect(ixs).toHaveLength(2);
+    expect(getSetGuardiansInstructionDataDecoder().decode(ixs[0]!.data!).guardians).toEqual([testAddress(222), testAddress(221), DEFAULT]);
+    expect(proposed(ixs[1]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: testAddress(220) }]);
+  });
+  test('no guardians in the config proposes clearing the set ones; moving a guardian waits too', async () => {
     const ixs = await composeSetGuardians(cfg, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
-    expect(getSetGuardiansInstructionDataDecoder().decode(ixs[0]!.data!).guardians).toEqual([DEFAULT, DEFAULT, DEFAULT]);
+    expect(ixs).toHaveLength(1);
+    expect(proposed(ixs[0]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: DEFAULT }]);
+    const moved = await composeSetGuardians({ ...cfg, guardians: [testAddress(223), testAddress(222)] }, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
+    expect(moved).toHaveLength(1);
+    expect(proposed(moved[0]!)).toEqual([
+      { __kind: 'Guardian', slot: 0, key: testAddress(223) },
+      { __kind: 'Guardian', slot: 1, key: testAddress(222) },
+    ]);
   });
   test('the config refuses more than 3, duplicates, the default key and role keys', () => {
     const g = (guardians: unknown) => () => parseConfig({ ...filled(), guardians });
