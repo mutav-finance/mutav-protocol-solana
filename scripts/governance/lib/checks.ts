@@ -11,7 +11,7 @@
  * lands on main.
  */
 import { createHash } from 'node:crypto';
-import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address } from '@solana/kit';
+import { type ReadonlyUint8Array, getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address } from '@solana/kit';
 import {
   claimWindowPaid,
   findReserveAddresses,
@@ -188,9 +188,10 @@ function pending(
 }
 
 /**
- * `ProtocolConfig`: admin, pauser, guardians, rent collector and every
- * pending handover or destination are CRITICAL; the pause flag, fee take,
- * coverage floor and cover-adjust ceiling are HIGH.
+ * `ProtocolConfig`: admin, pauser, guardians, rent collector, config delay
+ * and every pending handover or destination are CRITICAL; the pause flag,
+ * fee take, coverage floor, cover-adjust ceiling and the reserve and product
+ * counts are HIGH.
  */
 export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
   const pe = e.protocol;
@@ -229,6 +230,8 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   eq('min_coverage_ratio_bps', p.minCoverageRatioBps, pe.minCoverageRatioBps, high);
   eq('max_cover_adjust_bps_ceiling', p.maxCoverAdjustBpsCeiling, pe.maxCoverAdjustBpsCeiling, high);
   eq('config_delay_secs', p.configDelaySecs, pe.configDelaySecs, crit);
+  eq('reserve_count', p.reserveCount, pe.reserveCount, high);
+  eq('product_count', p.productCount, pe.productCount, high);
   out.push(...(await pendingConfigChange(src, e, pe.address, 'protocol', nowSecs, p)));
   return out;
 }
@@ -237,10 +240,12 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
 const RESERVE_SANDBOX = 1;
 
 /**
- * The reserve's `ReserveConfig`: operator, mint, money accounts, index,
- * jurisdiction and every pending operator handover or destination are
- * CRITICAL; caps, coverage ratio, eligibility, reclaim delay, settle grace,
- * disabled ops and the sandbox flag are HIGH.
+ * The reserve's `ReserveConfig`: operator, reserve admin, mint, token
+ * program, share mint (its PDA), money accounts, MUTAV capital wallet, KYC
+ * attester and program, index, jurisdiction and every pending operator
+ * handover or destination are CRITICAL; caps, coverage ratio, eligibility,
+ * allowlist root, attestation type and epoch, feature flags, reclaim delay,
+ * settle grace, disabled ops and the sandbox flag are HIGH.
  */
 export async function checkReserveConfig(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
   const re = e.reserveConfig;
@@ -264,6 +269,18 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
   eq('operator', r.operator, re.operator, crit);
   eq('payments_account', r.paymentsAccount, re.paymentsAccount, crit);
   eq('treasury_account', r.treasuryAccount, re.treasuryAccount, crit);
+  // Audit #5 S-R4-2.
+  eq('reserve_admin', r.reserveAdmin, re.reserveAdmin, crit);
+  eq('share_mint', r.shareMint, derived.shareMint, crit);
+  eq('reserve_token_program', r.reserveTokenProgram, re.reserveTokenProgram, crit);
+  eq('mutav_capital_wallet', r.mutavCapitalWallet, re.mutavCapitalWallet, crit);
+  eq('kyc_attester', r.kycAttester, re.kycAttester, crit);
+  eq('attestation_program', r.attestationProgram, re.attestationProgram, crit);
+  const hex = (b: ReadonlyUint8Array) => Buffer.from(b).toString('hex');
+  eq('investor_allowlist_root', hex(r.investorAllowlistRoot), re.investorAllowlistRoot, high);
+  eq('required_attestation_type', hex(r.requiredAttestationType), re.requiredAttestationType, high);
+  eq('attester_epoch', r.attesterEpoch, re.attesterEpoch, high);
+  eq('feature_flags', r.featureFlags, re.featureFlags, high);
   if (r.pendingOperator !== DEFAULT_PUBKEY) {
     out.push(pending(check, 'operator handover', r.pendingOperator, { expiresAt: r.pendingOperatorExpiresAt }, nowSecs, 'the admin cancels it with cancel_pending_operator'));
   }

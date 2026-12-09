@@ -59,7 +59,9 @@
     "minCoverageRatioBps": 1000,
     "maxCoverAdjustBpsCeiling": 5000,
     "configDelaySecs": "172800",
-    "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 while reclaim is off>"
+    "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 while reclaim is off>",
+    "reserveCount": 1,
+    "productCount": 1
   },
   "reserveConfig": {
     "address": "<FILL: ReserveConfig PDA of reserve 0 under the new program id>",
@@ -92,7 +94,16 @@
       "maxCoverAdjustBps": 0,
       "maxNewCoverPerPeriod": "1350000000000",
       "maxOpenProvisions": "0"
-    }
+    },
+    "reserveAdmin": "11111111111111111111111111111111",
+    "reserveTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "mutavCapitalWallet": "<FILL: MUTAV capital wallet of the deploy config>",
+    "featureFlags": "0",
+    "investorAllowlistRoot": "<FILL: investor allowlist root, 64 hex>",
+    "kycAttester": "11111111111111111111111111111111",
+    "attestationProgram": "11111111111111111111111111111111",
+    "requiredAttestationType": "0000000000000000000000000000000000000000000000000000000000000000",
+    "attesterEpoch": 0
   },
   "product": {
     "productId": 1,

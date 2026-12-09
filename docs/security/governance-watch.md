@@ -76,6 +76,8 @@ The workflow ([`.github/workflows/governance-watch.yml`](../../.github/workflows
 
 u64 values are decimal strings (JSON numbers lose precision above 2^53). The file holds addresses and parameters only, never key material.
 
+The parser refuses a file whose `protocol.admin` is not `multisigs.admin.vault`, whose `program.upgradeAuthority` is not `multisigs.upgrade.vault`, or whose multisigs are not autonomous (`configAuthority` the default key), so the watch can never trust a role it does not watch (audit #5 S-R4-2). Besides the fields above, it compares `ProtocolConfig.reserve_count` and `product_count` (HIGH), the reserve's `reserve_admin`, `reserve_token_program`, `mutav_capital_wallet`, KYC attester and attestation program and its `share_mint` against the PDA (CRITICAL), and its feature flags, investor allowlist root, attestation type and attester epoch (HIGH).
+
 On devnet the file was filled from [`deployments/devnet.json`](../../deployments/devnet.json) and the devnet harness's deploy record, and checked against devnet on 2026-11-01. `lastKnownTransactionIndex` is 8 (admin) and 4 (upgrade): the 2026-10-12 test-deploy proposals, created before intent files existed.
 
 <a id="alert-settings"></a>

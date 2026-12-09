@@ -98,8 +98,12 @@ const FILLED = await (async () => {
   r.reserveConfig.address = res.config;
   r.reserve.tokenAccount = res.reserve;
   r.product.rulesSha256 = productRulesHash(productBytes());
+  r.reserveConfig.mutavCapitalWallet = C;
+  r.reserveConfig.investorAllowlistRoot = 'ab'.repeat(32);
   return r;
 })();
+
+const SHARE_MINT = (await findReserveAddresses(0, { programAddress: RAW.program.id as Address })).shareMint;
 
 /** The devnet expected state, filled, with the fixture program bytes' hash. */
 function expected(): ExpectedState {
@@ -145,6 +149,8 @@ function protocolBytes(e: ExpectedState, o: Partial<ProtocolConfig> = {}) {
       maxCoverAdjustBpsCeiling: p.maxCoverAdjustBpsCeiling,
       configDelaySecs: p.configDelaySecs,
       rentCollector: p.rentCollector,
+      reserveCount: p.reserveCount,
+      productCount: p.productCount,
       ...o,
     }),
   );
@@ -174,6 +180,16 @@ function reserveBytes(e: ExpectedState, o: ReserveOverrides = {}) {
       closeDelaySecs: r.closeDelaySecs,
       settleGraceSecs: r.settleGraceSecs,
       disabledOps: r.disabledOps,
+      reserveAdmin: r.reserveAdmin,
+      reserveTokenProgram: r.reserveTokenProgram,
+      mutavCapitalWallet: r.mutavCapitalWallet,
+      featureFlags: r.featureFlags,
+      investorAllowlistRoot: Buffer.from(r.investorAllowlistRoot, 'hex'),
+      kycAttester: r.kycAttester,
+      attestationProgram: r.attestationProgram,
+      requiredAttestationType: Buffer.from(r.requiredAttestationType, 'hex'),
+      attesterEpoch: r.attesterEpoch,
+      shareMint: SHARE_MINT,
       caps: { ...b.caps, ...r.caps, ...(caps ?? {}) },
       ...rest,
     }),
@@ -292,6 +308,21 @@ describe('expected state', () => {
     const j = structuredClone(FILLED);
     j.reserveConfig.jurisdiction = 'br';
     expect(() => parseExpectedState(j)).toThrow('jurisdiction');
+  });
+
+  test('the admin and upgrade authority are the multisig vaults, both multisigs autonomous (audit #5 S-R4-2)', () => {
+    const a = structuredClone(FILLED);
+    a.protocol.admin = A;
+    expect(() => parseExpectedState(a)).toThrow('protocol.admin');
+    const u = structuredClone(FILLED);
+    u.program.upgradeAuthority = A;
+    expect(() => parseExpectedState(u)).toThrow('program.upgradeAuthority');
+    const c = structuredClone(FILLED);
+    c.multisigs.upgrade.configAuthority = A;
+    expect(() => parseExpectedState(c)).toThrow('multisigs.upgrade.configAuthority');
+    const h = structuredClone(FILLED);
+    h.reserveConfig.investorAllowlistRoot = 'ab';
+    expect(() => parseExpectedState(h)).toThrow('investorAllowlistRoot');
   });
 
   test('intent path convention', () => {
@@ -488,7 +519,7 @@ describe('checkProtocol', () => {
   });
 
   test('the pause flag, fee take, floor and ceiling are HIGH', async () => {
-    for (const o of [{ paused: 1 }, { feeTakeBps: 0 }, { minCoverageRatioBps: 2_000 }, { maxCoverAdjustBpsCeiling: 1 }]) {
+    for (const o of [{ paused: 1 }, { feeTakeBps: 0 }, { minCoverageRatioBps: 2_000 }, { maxCoverAdjustBpsCeiling: 1 }, { reserveCount: 2 }, { productCount: 2 }]) {
       const out = await run(o);
       expect(out).toHaveLength(1);
       expect(out[0]!.severity).toBe('HIGH');
@@ -523,6 +554,12 @@ describe('checkReserveConfig', () => {
       { pendingOperator: A, pendingOperatorExpiresAt: BigInt(NOW + 10) },
       { pendingPaymentsAccount: A, pendingPaymentsAt: BigInt(NOW + 5), pendingPaymentsExpiresAt: BigInt(NOW + 10) },
       { pendingTreasuryAccount: A, pendingTreasuryAt: BigInt(NOW + 5), pendingTreasuryExpiresAt: BigInt(NOW + 10) },
+      { reserveAdmin: A },
+      { shareMint: A },
+      { reserveTokenProgram: A },
+      { mutavCapitalWallet: A },
+      { kycAttester: A },
+      { attestationProgram: A },
     ] as ReserveOverrides[]) {
       const out = await run(o);
       expect(out).toHaveLength(1);
@@ -544,6 +581,10 @@ describe('checkReserveConfig', () => {
       { settleGraceSecs: 1n },
       { disabledOps: 1 },
       { statusFlags: 1 },
+      { featureFlags: 1n },
+      { investorAllowlistRoot: new Uint8Array(32) },
+      { requiredAttestationType: new Uint8Array(32).fill(1) },
+      { attesterEpoch: 1 },
     ] as ReserveOverrides[]) {
       const out = await run(o);
       expect(out).toHaveLength(1);

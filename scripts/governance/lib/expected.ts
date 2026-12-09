@@ -57,6 +57,9 @@ export type ExpectedState = {
     configDelaySecs: bigint;
     /** The default key = unset (reclaim off). */
     rentCollector: Address;
+    /** Reserves and products created so far (audit #5 S-R4-2). */
+    reserveCount: number;
+    productCount: number;
   };
   /** The watched reserve's `ReserveConfig` (reserve 0, the pilot). */
   reserveConfig: {
@@ -81,6 +84,18 @@ export type ExpectedState = {
     settleGraceSecs: bigint;
     disabledOps: number;
     caps: ExpectedCaps;
+    // Audit #5 S-R4-2. The share mint is checked against its PDA instead.
+    reserveAdmin: Address;
+    reserveTokenProgram: Address;
+    mutavCapitalWallet: Address;
+    featureFlags: bigint;
+    /** 64 hex characters. */
+    investorAllowlistRoot: string;
+    kycAttester: Address;
+    attestationProgram: Address;
+    /** 64 hex characters. */
+    requiredAttestationType: string;
+    attesterEpoch: number;
   };
   /**
    * The product the reserve sells (product 1 v1, plan D10): its status and
@@ -128,6 +143,12 @@ function u64(v: unknown, at: string): bigint {
   const b = BigInt(v);
   if (b > 0xffff_ffff_ffff_ffffn) throw new Error(`${at} exceeds u64`);
   return b;
+}
+
+function hex32(v: unknown, at: string): string {
+  const h = typeof v === 'string' ? v.toLowerCase() : '';
+  if (!/^[0-9a-f]{64}$/.test(h)) throw new Error(`${at} must be 64 hex characters`);
+  return h;
 }
 
 function bool(v: unknown, at: string): boolean {
@@ -208,7 +229,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
   const rules = typeof pr.rulesSha256 === 'string' ? pr.rulesSha256.toLowerCase() : '';
   if (!/^[0-9a-f]{64}$/.test(rules)) throw new Error('product.rulesSha256 must be 64 hex characters');
   if (typeof rc.jurisdiction !== 'string' || !/^[A-Z]{2}$/.test(rc.jurisdiction)) throw new Error('reserveConfig.jurisdiction must be two upper-case letters');
-  return {
+  const e: ExpectedState = {
     cluster: r.cluster,
     multisigs: { admin: multisig(ms.admin, 'multisigs.admin'), upgrade: multisig(ms.upgrade, 'multisigs.upgrade') },
     program: { id: addr(p.id, 'program.id'), upgradeAuthority: addr(p.upgradeAuthority, 'program.upgradeAuthority'), executableHash: hash },
@@ -223,6 +244,8 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       maxCoverAdjustBpsCeiling: int(pc.maxCoverAdjustBpsCeiling, 'protocol.maxCoverAdjustBpsCeiling', 0xffff),
       configDelaySecs: u64(pc.configDelaySecs, 'protocol.configDelaySecs'),
       rentCollector: addr(pc.rentCollector, 'protocol.rentCollector'),
+      reserveCount: int(pc.reserveCount, 'protocol.reserveCount', 0xffff_ffff),
+      productCount: int(pc.productCount, 'protocol.productCount', 0xffff),
     },
     reserveConfig: {
       address: addr(rc.address, 'reserveConfig.address'),
@@ -242,6 +265,15 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       settleGraceSecs: u64(rc.settleGraceSecs, 'reserveConfig.settleGraceSecs'),
       disabledOps: int(rc.disabledOps, 'reserveConfig.disabledOps', 255),
       caps: caps(rc.caps, 'reserveConfig.caps'),
+      reserveAdmin: addr(rc.reserveAdmin, 'reserveConfig.reserveAdmin'),
+      reserveTokenProgram: addr(rc.reserveTokenProgram, 'reserveConfig.reserveTokenProgram'),
+      mutavCapitalWallet: addr(rc.mutavCapitalWallet, 'reserveConfig.mutavCapitalWallet'),
+      featureFlags: u64(rc.featureFlags, 'reserveConfig.featureFlags'),
+      investorAllowlistRoot: hex32(rc.investorAllowlistRoot, 'reserveConfig.investorAllowlistRoot'),
+      kycAttester: addr(rc.kycAttester, 'reserveConfig.kycAttester'),
+      attestationProgram: addr(rc.attestationProgram, 'reserveConfig.attestationProgram'),
+      requiredAttestationType: hex32(rc.requiredAttestationType, 'reserveConfig.requiredAttestationType'),
+      attesterEpoch: int(rc.attesterEpoch, 'reserveConfig.attesterEpoch', 0xffff_ffff),
     },
     product: {
       productId: int(pr.productId, 'product.productId', 0xffff),
@@ -256,7 +288,17 @@ export function parseExpectedState(raw: unknown): ExpectedState {
     },
     pendingAdjustments: pendingAdjustments(r.pendingAdjustments),
   };
+  // Audit #5 S-R4-2: the roles the watch trusts are the multisigs it checks.
+  const bind = (what: string, got: Address, want: Address, name: string) => {
+    if (got !== want) throw new Error(`${what} ${got} must be ${name} ${want}`);
+  };
+  bind('protocol.admin', e.protocol.admin, e.multisigs.admin.vault, 'multisigs.admin.vault');
+  bind('program.upgradeAuthority', e.program.upgradeAuthority, e.multisigs.upgrade.vault, 'multisigs.upgrade.vault');
+  for (const k of ['admin', 'upgrade'] as const) bind(`multisigs.${k}.configAuthority`, e.multisigs[k].configAuthority, DEFAULT_KEY, 'the default key (autonomous multisig)');
+  return e;
 }
+
+const DEFAULT_KEY = address('11111111111111111111111111111111');
 
 function pendingAdjustments(v: unknown): ExpectedState['pendingAdjustments'] {
   if (v === undefined) return { ...DEFAULT_PENDING_ADJUSTMENTS };
