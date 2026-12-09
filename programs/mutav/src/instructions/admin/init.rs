@@ -529,6 +529,67 @@ fn create_income_inbox(ctx: &Context<InitReserve>) -> Result<()> {
     )
 }
 
+/// Creates the PDA `to` with `space` bytes owned by `owner`, the way
+/// Anchor's `init` does: `create_account` when it holds no lamports; else
+/// (anyone may pre-fund a predictable address, AV-P2-1, #189) top up rent
+/// exemption from `payer`, then `allocate` and `assign` signed by `seeds`.
+fn create_pda_account<'info>(
+    payer: AccountInfo<'info>,
+    to: AccountInfo<'info>,
+    system_program: Pubkey,
+    space: usize,
+    owner: &Pubkey,
+    seeds: &[&[u8]],
+) -> Result<()> {
+    let rent = Rent::get()?.minimum_balance(space);
+    let held = to.lamports();
+    if held == 0 {
+        return system_program::create_account(
+            CpiContext::new_with_signer(
+                system_program,
+                system_program::CreateAccount { from: payer, to },
+                &[seeds],
+            ),
+            rent,
+            space as u64,
+            owner,
+        );
+    }
+    let shortfall = rent.saturating_sub(held);
+    if shortfall > 0 {
+        system_program::transfer(
+            CpiContext::new(
+                system_program,
+                system_program::Transfer {
+                    from: payer,
+                    to: to.clone(),
+                },
+            ),
+            shortfall,
+        )?;
+    }
+    system_program::allocate(
+        CpiContext::new_with_signer(
+            system_program,
+            system_program::Allocate {
+                account_to_allocate: to.clone(),
+            },
+            &[seeds],
+        ),
+        space as u64,
+    )?;
+    system_program::assign(
+        CpiContext::new_with_signer(
+            system_program,
+            system_program::Assign {
+                account_to_assign: to,
+            },
+            &[seeds],
+        ),
+        owner,
+    )
+}
+
 /// Creates the locked-shares token account, mints `LOCKED_MIN_SHARES` into
 /// it and moves as many reserve-mint base units from the payer into the
 /// reserve (ADR 0038 d1). The account's token authority is its own PDA,
@@ -541,19 +602,13 @@ fn lock_min_shares(ctx: &Context<InitReserve>) -> Result<()> {
         reserve_key.as_ref(),
         &[ctx.bumps.locked_shares],
     ];
-    let space = anchor_spl::token::TokenAccount::LEN;
-    system_program::create_account(
-        CpiContext::new_with_signer(
-            a.system_program.key(),
-            system_program::CreateAccount {
-                from: a.payer.to_account_info(),
-                to: a.locked_shares.to_account_info(),
-            },
-            &[locked_seeds],
-        ),
-        Rent::get()?.minimum_balance(space),
-        space as u64,
+    create_pda_account(
+        a.payer.to_account_info(),
+        a.locked_shares.to_account_info(),
+        a.system_program.key(),
+        anchor_spl::token::TokenAccount::LEN,
         &a.share_token_program.key(),
+        locked_seeds,
     )?;
     token::initialize_account3(CpiContext::new(
         a.share_token_program.key(),

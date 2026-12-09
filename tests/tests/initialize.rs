@@ -805,3 +805,78 @@ fn malformed_program_data_rejected() {
     f.initialize(f.init_args())
         .expect("45-byte program data header");
 }
+
+/// AV-P2-1 (#189): anyone can send lamports to the next reserve's
+/// predictable locked-shares address. `init_reserve` still creates it, the
+/// way Anchor's `init` handles a pre-funded account.
+#[test]
+fn init_reserve_succeeds_on_a_pre_funded_locked_shares_address() {
+    let rent = Fixture::uninitialized()
+        .svm
+        .minimum_balance_for_rent_exemption(anchor_spl::token::TokenAccount::LEN);
+    for (prefund, label) in [
+        (rent, "rent-exempt minimum"),
+        (1, "1 lamport"),
+        (rent + 5_000, "above rent"),
+    ] {
+        let mut f = Fixture::uninitialized();
+        let args = f.init_args();
+        f.initialize_protocol(&args).expect("initialize_protocol");
+        let p = f.pdas;
+        f.svm
+            .set_account(
+                p.locked_shares,
+                Account {
+                    lamports: prefund,
+                    data: vec![],
+                    owner: solana_system_interface::program::ID,
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+        let meta = f
+            .init_reserve(&args)
+            .unwrap_or_else(|e| panic!("{label}: {:?}", e.meta.logs));
+        eprintln!(
+            "init_reserve, pre-funded ({label}): {} CU",
+            meta.compute_units_consumed
+        );
+        let acc = f.svm.get_account(&p.locked_shares).unwrap();
+        assert_eq!(acc.owner, TOKEN_PROGRAM, "{label}");
+        assert_eq!(
+            acc.data.len(),
+            anchor_spl::token::TokenAccount::LEN,
+            "{label}"
+        );
+        assert_eq!(acc.lamports, prefund.max(rent), "{label}");
+        let t = token_at(&f, &p.locked_shares);
+        assert_eq!(t.mint, p.share_mint, "{label}");
+        assert_eq!(t.owner, p.locked_shares, "{label}");
+        assert_eq!(t.amount, LOCKED_MIN_SHARES, "{label}");
+        assert_eq!(f.share_supply(), LOCKED_MIN_SHARES, "{label}");
+        assert_eq!(f.balance(&p.reserve), LOCKED_MIN_SHARES, "{label}");
+    }
+}
+
+/// The normal path (no pre-funding) is unchanged: exactly rent exemption.
+#[test]
+fn init_reserve_locked_shares_rent_is_exact() {
+    let mut f = Fixture::uninitialized();
+    let args = f.init_args();
+    f.initialize_protocol(&args).expect("initialize_protocol");
+    let meta = f.init_reserve(&args).expect("init_reserve");
+    eprintln!("init_reserve, fresh: {} CU", meta.compute_units_consumed);
+    let rent = f
+        .svm
+        .minimum_balance_for_rent_exemption(anchor_spl::token::TokenAccount::LEN);
+    let acc = f.svm.get_account(&f.pdas.locked_shares).unwrap();
+    assert_eq!(
+        (acc.lamports, acc.data.len()),
+        (rent, anchor_spl::token::TokenAccount::LEN)
+    );
+    assert_eq!(
+        token_at(&f, &f.pdas.locked_shares).amount,
+        LOCKED_MIN_SHARES
+    );
+}
