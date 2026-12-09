@@ -15,13 +15,18 @@
  * - `reserve`: `init_reserve(reserveIndex)` in its sandbox, with the sandbox
  *   caps (plan D6), then `set_reserve_config` of the new-cover budget
  *   (ADR 0038 d2), admin. The admin vault pays the rent (~0.1 SOL).
- * - `promote`: `promote_reserve`, admin, once verify.ts --sandbox passes.
- *   Then caps.ts raises the caps to the file, roles.ts sets the guardians.
+ * - `promote`: `promote_reserve`, admin, only once roles.ts has set the
+ *   guardians and allowlist.ts the allowlist root: it re-runs the sandbox
+ *   verify (postDeployChecks with the file's guardians, allowlist root and
+ *   roles, no pending change, and the config compared with the sandbox
+ *   caps) and refuses on any failure (audit #5 S-R4-5: roles before
+ *   promote, so no promoted reserve waits with only the pauser to veto).
+ *   Then caps.ts raises the caps to the file.
  *
  * Reads the chain first and refuses a step out of order. Signs nothing.
  */
 import { createNoopSigner, fetchEncodedAccount, type Address, type Instruction } from '@solana/kit';
-import { fetchMaybeProduct, fetchMaybeProtocolConfig, fetchMaybeReserveConfig, productPda, protocolPda, reservePda } from '../../clients/js/src';
+import { buildAllowlist, fetchMaybeProduct, fetchMaybeProtocolConfig, fetchMaybeReserveConfig, productPda, protocolPda, reservePda } from '../../clients/js/src';
 import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } from './lib/cli';
 import {
   composeCreateProduct,
@@ -31,12 +36,14 @@ import {
   composeSetNewCoverBudget,
   programDataAddress,
   productV1,
+  sandboxCaps,
 } from './lib/compose';
+import { compareConfig } from './lib/compare';
 import { loadConfig, type DeployConfig } from './lib/config';
 import { SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT } from './lib/compute';
-import { checkReserveMint, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
+import { checkReserveMint, postDeployChecks, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
 import { toPayload, writePayload } from './lib/proposal';
-import { accountData, accountInfo, rpcFor, type ReadRpc } from './lib/rpc';
+import { accountData, accountInfo, fetchChain, rpcFor, type ReadRpc } from './lib/rpc';
 import { squadsVaultAddress } from './lib/squads';
 
 export async function assertAdminIsVault(cfg: DeployConfig) {
@@ -95,7 +102,29 @@ export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitSte
   }
   if (!reserve.exists) throw new Error(`reserve ${cfg.reserveIndex} not found: run --step reserve first`);
   if ((reserve.data.statusFlags & RESERVE_SANDBOX) === 0) throw new Error(`reserve ${cfg.reserveIndex} is already out of its sandbox`);
+  const failures = await promoteFailures(rpc, cfg);
+  if (failures.length) throw new Error(`refusing to promote (set the roles with roles.ts and the root with allowlist.ts first):\n  ${failures.join('\n  ')}`);
   return { title: `MUTAV: promote_reserve(${cfg.reserveIndex})`, ixs: [await composePromoteReserve(cfg, admin)] };
+}
+
+/** The sandbox verify, run before `promote_reserve` (audit #5 S-R4-5). */
+export async function promoteFailures(rpc: ReadRpc, cfg: DeployConfig): Promise<string[]> {
+  const pd = await accountData(rpc, await programDataAddress(cfg.programId));
+  if (!pd) return [`program ${cfg.programId} is not deployed`];
+  const chain = await fetchChain(rpc, cfg);
+  return [
+    ...postDeployChecks(pd, chain, {
+      upgradeAuthority: cfg.upgradeAuthority,
+      admin: cfg.admin,
+      operator: cfg.operator,
+      pauser: cfg.pauser,
+      allowlistRoot: (await buildAllowlist(cfg.allowlist)).root,
+      guardians: cfg.guardians ?? [],
+      sandboxed: true,
+      cluster: cfg.cluster,
+    }),
+    ...compareConfig(chain, { ...cfg, caps: { ...cfg.caps, ...sandboxCaps(cfg) } }),
+  ];
 }
 
 export async function main(args: Args) {
