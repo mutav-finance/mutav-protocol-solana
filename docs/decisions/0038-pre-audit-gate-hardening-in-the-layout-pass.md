@@ -147,9 +147,9 @@ Reserved bytes on `feat/layout-pass` at `55ffbe9`, what other ADRs already plan 
 ## Open questions
 
 - [x] **Founder: locked share amount and funder (d1).** Decided 2026-12-08: 10 BRS (10^7 base units), paid once by the `init_reserve` signer; inflows refused while only the locked shares exist.
-- [ ] **Founder: PC-43 cap value (d2).** ADR 0034 proposes about R$1.35M per 31 days (2× the plan's new cover), via an ADR 0028 amendment. Confirm, and confirm whole-unit daily cells.
-- [ ] **Founder: `max_open_provisions` value (d5).** Proposal for discussion: R$100k for the pilot (10% of `max_tvl`), or 0 (off) until outside capital.
-- [ ] **Founder: config delay length (d7).** 48 h (range 24 to 72 h) on top of the 24 h Squads lock.
+- [x] **Founder: PC-43 cap value (d2).** Decided 2026-12-08 as the starting value: R$1.35M per 31 days (2× the plan's new cover). A reserve parameter: the protocol admin lowers it at once and raises it through decision 7's delay. Whole-unit daily cells still to confirm with the shape question below.
+- [x] **Founder: `max_open_provisions` value (d5).** Decided 2026-12-08: starts at 0 (off) for the pilot. The mechanism ships; R$100k (10% of `max_tvl`) is the reference value when the protocol admin turns it on. The per-agency `exposure_limit` (d3) also starts at 0 (off).
+- [x] **Founder: config delay length (d7).** Decided 2026-12-08: 48 h at L1, program floor 24 h; devnet uses a short value recorded in the deployment record.
 - [ ] **Conflict with ADR 0034 decision 7 (Proposed, merged).** It keeps loosening `set_config` changes on the Squads lock and defers an on-chain delay to L2. Decision 7 here brings that delay forward to the layout pass. Adopting it supersedes that bullet and the matching "Delay every protocol-admin action" alternative of ADR 0034; not adopting it drops decision 7 and the `ProtocolConfig` delay field stays unused. Founder to choose.
 - [ ] **Shape change against ADR 0034 decision 4.** ADR 0034 names 31 `u64` buckets (~256 bytes); decision 2 keeps 31 strict daily buckets in 128 bytes. Confirm the refinement, or keep 256 and find 8 bytes elsewhere for decision 4.
 - [ ] **#143 against audit #4 F-2.** Decision 6 adds every claim in a guarantee's first 60 days to the approval load F-2 already measures at about 16% of claims; F-2's "approve only the increase" has no "before" cover at registration. Accept the load (early defaults are rare), shorten the cooldown for registrations, or take F-2's batching first?
