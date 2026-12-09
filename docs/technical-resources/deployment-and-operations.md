@@ -10,6 +10,21 @@ How the `mutav` program is deployed to devnet, how the deployment is verified, h
 | Devnet | The hackathon release, demonstrated by hand | `scripts/devnet/*` with every guard below. Proposals go through two Squads v4 multisigs. |
 | Real pilot and mainnet | Capped pilot with real guarantees | Not by the devnet scripts. Through the release workflow (`.github/workflows/release.yml`) and the upgrade runbook in [spec §14.5](../spec.md#145-upgrade-runbook), after an independent audit. |
 
+### The `short-delays` build (localnet and devnet only)
+
+Localnet and devnet test builds enable the `mutav` cargo feature `short-delays`. It changes one thing: the ADR 0038 config delay, the wait before a loosening config change can be activated. Its program floor (`MIN_CONFIG_DELAY_SECS`) and the value `initialize_protocol` writes (`DEFAULT_CONFIG_DELAY_SECS`) drop from 24 h and 48 h to 60 s, so a seeded localnet and a devnet rehearsal can propose and activate a loosening in a minute. Every other delay (destinations, admin handover, cover adjustments, claims tail, Squads time locks) is unchanged.
+
+```bash
+anchor build --ignore-keys -p mutav -- --features short-delays          # localnet: app/scripts, the Playwright smoke
+solana-verify build -- --features short-delays                           # devnet: the hash passed to deploy.ts --expected-hash
+anchor build --ignore-keys                                               # the default build: what cargo test -p mutav-tests loads
+```
+
+- `-p mutav` is needed with `anchor build`: the feature exists only in `mutav`, and `mutav-adapter-mock` refuses it.
+- The pilot and mainnet build never enables it: the release workflow builds the default features. A `short-delays` binary hashes differently from the default one, so `solana-verify get-program-hash` tells them apart, and `ProtocolConfig.config_delay_secs` reads 60 on a `short-delays` deploy.
+- Both builds write `target/deploy/mutav.so`. The Rust suite tests the 24 h default, so rebuild without the feature before `cargo test -p mutav-tests` (a `short-delays` binary fails `gate_limits` on the default delay). `cargo test -p mutav --lib --features short-delays` checks the 60 s constants.
+- The app's seed refuses a binary whose `config_delay_secs` is above 60 s and names the build command.
+
 ## Keys and custody
 
 The scripts compose instructions and never open a key file, with one exception: `deploy.ts` passes keypair **paths** to the Solana CLI.

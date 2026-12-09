@@ -355,9 +355,17 @@ pub const MAX_SETTLE_GRACE_SECS: i64 = 365 * 86_400;
 
 /// Program floor of `ProtocolConfig.config_delay_secs` (ADR 0038 d7): a
 /// loosening config change waits at least this long.
+#[cfg(not(feature = "short-delays"))]
 pub const MIN_CONFIG_DELAY_SECS: i64 = 24 * 3_600;
 /// `config_delay_secs` written by `initialize_protocol` (ADR 0038 d7).
+#[cfg(not(feature = "short-delays"))]
 pub const DEFAULT_CONFIG_DELAY_SECS: i64 = 48 * 3_600;
+/// Localnet/devnet test builds (`--features short-delays`): a loosening
+/// waits 60 s, so a seeded localnet can loosen its caps. Never mainnet.
+#[cfg(feature = "short-delays")]
+pub const MIN_CONFIG_DELAY_SECS: i64 = 60;
+#[cfg(feature = "short-delays")]
+pub const DEFAULT_CONFIG_DELAY_SECS: i64 = 60;
 /// Upper bound of `config_delay_secs`: a typo guard, so a mistaken value
 /// cannot lock loosening changes out for months.
 pub const MAX_CONFIG_DELAY_SECS: i64 = 30 * 86_400;
@@ -779,6 +787,20 @@ mod tests {
         assert!(MAX_CONFIG_PARAMS >= 23);
         assert!(MIN_CONFIG_DELAY_SECS <= DEFAULT_CONFIG_DELAY_SECS);
         assert!(DEFAULT_CONFIG_DELAY_SECS <= MAX_CONFIG_DELAY_SECS);
+    }
+
+    #[cfg(not(feature = "short-delays"))]
+    #[test]
+    fn config_delay_floor_is_24h_by_default() {
+        assert_eq!(MIN_CONFIG_DELAY_SECS, 24 * 3_600);
+        assert_eq!(DEFAULT_CONFIG_DELAY_SECS, 48 * 3_600);
+    }
+
+    #[cfg(feature = "short-delays")]
+    #[test]
+    fn short_delays_drops_the_config_delay_floor_to_60s() {
+        assert_eq!(MIN_CONFIG_DELAY_SECS, 60);
+        assert_eq!(DEFAULT_CONFIG_DELAY_SECS, 60);
     }
 
     #[test]

@@ -56,10 +56,10 @@ Runtime variables are read per request, so a re-seeded localnet needs no rebuild
 
 ## Localnet
 
-`scripts/` drives a local `solana-test-validator` loaded with the program built at the repo root (`../target/deploy/mutav.so`, from `anchor build`), reusing the protocol's dry-run harness and composers (`../scripts/devnet/lib/*`). Set `MUTAV_PROTOCOL_DIR` to use another checkout. It refuses any non-local URL.
+`scripts/` drives a local `solana-test-validator` loaded with the program built at the repo root (`../target/deploy/mutav.so`, from `anchor build --ignore-keys -p mutav -- --features short-delays`: config loosenings wait 60 s, see [deployment notes](../docs/technical-resources/deployment-and-operations.md#the-short-delays-build-localnet-and-devnet-only)), reusing the protocol's dry-run harness and composers (`../scripts/devnet/lib/*`). Set `MUTAV_PROTOCOL_DIR` to use another checkout. It refuses any non-local URL.
 
 ```bash
-(cd .. && anchor build)  # once, so target/deploy/mutav.so exists
+(cd .. && anchor build --ignore-keys -p mutav -- --features short-delays)  # once, so target/deploy/mutav.so exists
 bun run localnet:up      # start the validator, seed the demo state, write .localnet/env
 cp .localnet/env .env.local
 PORT=3001 bun run dev

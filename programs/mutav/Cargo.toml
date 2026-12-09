@@ -20,6 +20,9 @@ idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 anchor-debug = []
 custom-heap = []
 custom-panic = []
+# Localnet/devnet test builds only: the ADR 0038 config-delay floor and
+# default drop from 24 h / 48 h to 60 s. Never enabled for mainnet.
+short-delays = []
 
 [dependencies]
 anchor-lang = { workspace = true, features = ["event-cpi"] }
