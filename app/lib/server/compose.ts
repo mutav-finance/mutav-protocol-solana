@@ -189,6 +189,9 @@ const withRemaining = (ix: Instruction, accounts: { address: Address; role: Acco
   accounts: [...(ix.accounts ?? []), ...accounts],
 });
 
+/** Mirror of the program's `COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 days, ADR 0032 rule 4b). */
+const COVER_ADJUST_CLAIM_COOLDOWN_SECS = 60 * 86_400;
+
 export type ComposeContext = {
   reserve: ReserveView;
   /**
@@ -207,6 +210,12 @@ export type ComposeContext = {
   ownerShares?: bigint | null;
   /** Server env for re-reads (defaults to process.env). */
   env?: ServerEnv;
+  /**
+   * The separate rent payer of `register_guarantee` (and the book it opens)
+   * and `file_claim`, a second signer: the program refuses the operator key
+   * as payer (plan D28). Left out, those kinds are refused here.
+   */
+  rentPayer?: Address;
 };
 
 export class ComposeError extends Error {
@@ -237,6 +246,10 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
   const tokenProgram = r.config.reserveTokenProgram;
   const signer = createNoopSigner(signerAddress);
   const ev = { eventAuthority: a.eventAuthority, program: programAddress };
+  const rentPayer = () => {
+    if (!ctx.rentPayer || ctx.rentPayer === signerAddress) throw new ComposeError("a separate rent payer must sign this with the operator: the program refuses the operator key as payer (plan D28)");
+    return createNoopSigner(ctx.rentPayer);
+  };
   /** Accounts of a reserve-level instruction. */
   const reserveAcc = { reserveConfig: config, state: a.state, ...ev };
   /** Accounts of a protocol-and-reserve instruction. */
@@ -324,13 +337,13 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const covers = [req.defaultCover, req.exitCover, 0n, 0n];
       if (covers.some((c) => c < 0n)) throw new ComposeError("covers must be ≥ 0");
       const out: Instruction[] = [];
-      if (!existing.exists) out.push(getOpenAgencyBookInstruction({ operator: signer, payer: signer, reserveConfig: config, state: a.state, book, ...ev, agencyKey }, o));
+      if (!existing.exists) out.push(getOpenAgencyBookInstruction({ operator: signer, payer: rentPayer(), reserveConfig: config, state: a.state, book, ...ev, agencyKey }, o));
       out.push(
         getRegisterGuaranteeInstruction(
           {
             ...both,
             operator: signer,
-            payer: signer,
+            payer: rentPayer(),
             book,
             product: address(p.address),
             guarantee: await guaranteePda(config, agencyKey, agencySeq, o),
@@ -474,7 +487,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
           {
             ...both,
             operator: signer,
-            payer: signer,
+            payer: rentPayer(),
             book: g.book,
             guarantee: g.guarantee,
             product: g.product,
@@ -817,7 +830,12 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
       if (claimFiling !== req.filing) throw new ComposeError(`${req.filing} is not the claim filing PDA of its guarantee and notice`);
       if (f.status !== CLAIM_FILED) throw new ComposeError("only a filed, unpaid claim takes an approval");
-      if (f.provision <= r.config.caps.maxClaimPerCall) throw new ComposeError("this claim is within the operator's limit per payment: pay_claim pays it without an approval");
+      if (f.provision <= r.config.caps.maxClaimPerCall) {
+        // ADR 0032 rule 4b: a claim filed within the cooldown after the cover moved (registration or an adjustment) needs it at any amount.
+        const at = (await fetchGuarantee(rpcFor(ctx.env ?? serverEnv()), g.guarantee, READ)).data.coverAdjustedAt;
+        if (at === 0 || f.filedAt >= at + COVER_ADJUST_CLAIM_COOLDOWN_SECS)
+          throw new ComposeError("this claim is within the operator's limit per payment and outside the cover cooldown: pay_claim pays it without an approval");
+      }
       if (f.approvedAmount === f.provision) throw new ComposeError("this claim is already approved for its provision");
       return [
         getApproveClaimInstruction(

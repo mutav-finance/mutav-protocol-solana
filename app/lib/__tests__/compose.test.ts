@@ -485,8 +485,11 @@ describe("compose", () => {
     r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1 } as never }];
     try {
       chain.shares = new Map();
-      const ixs = await composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}) });
+      // Plan D28: a separate rent payer signs with the operator; never the operator key.
+      for (const rentPayer of [undefined, WALLET]) await expect(composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}), rentPayer })).rejects.toThrow(/separate rent payer/);
+      const ixs = await composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}), rentPayer: TREASURY });
       expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.OpenAgencyBook, MutavInstruction.RegisterGuarantee]);
+      for (const ix of ixs) expect(ix.accounts!.some((m) => m.address === TREASURY)).toBe(true);
       const d = getRegisterGuaranteeInstructionDataDecoder().decode(ixs[1]!.data!);
       expect(d).toMatchObject({ agencySeq: 0, productId: 1, productVersion: 1, covers: [10n, 5n, 0n, 0n] });
       expect(Uint8Array.from(d.agencyKey)).toEqual(await agencyKey(fromHex("02".repeat(32))));
@@ -558,9 +561,29 @@ describe("compose: approve_claim (ADR 0021)", () => {
     const r = await reserve();
     const run = async (over: Record<string, unknown>, agencySeq = SEQ) => {
       const f = await filingRow(over);
-      return composeInstructions({ kind: "approve_claim", agencyKey: KEY, agencySeq, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] } });
+      return composeInstructions({ kind: "approve_claim", agencyKey: KEY, agencySeq, filing: f.address }, PAYMENTS, { reserve: r, ledger: { filings: [f] }, env: serverEnv({}) });
     };
-    await expect(run({ provision: 10_000n * 1_000_000n })).rejects.toThrow(/within the operator's limit/);
+    // Within the cap: refused outside the cover cooldown, approvable inside it (ADR 0032 rule 4b).
+    const { GUARANTEE_DISCRIMINATOR } = await import("@mutav-finance/mutav-protocol-solana");
+    const withCoverAdjustedAt = async (ts: number) => {
+      const b = new Uint8Array(192);
+      b.set(GUARANTEE_DISCRIMINATOR as Uint8Array, 0);
+      new DataView(b.buffer).setUint32(169, ts, true);
+      chain.raw.set((await ids()).g, b);
+    };
+    const small = { provision: 10_000n * 1_000_000n, filedAt: 1_000 + 60 * 86_400 };
+    chain.shares = new Map();
+    try {
+      await withCoverAdjustedAt(0);
+      await expect(run(small)).rejects.toThrow(/within the operator's limit/);
+      await withCoverAdjustedAt(1_000);
+      await expect(run(small)).rejects.toThrow(/within the operator's limit/);
+      await withCoverAdjustedAt(1_001);
+      await expect(run(small)).resolves.toHaveLength(1);
+    } finally {
+      chain.shares = undefined;
+      chain.raw.clear();
+    }
     await expect(run({ approvedAmount: 15_000n * 1_000_000n })).rejects.toThrow(/already approved/);
     await expect(run({ status: 1 })).rejects.toThrow(/only a filed, unpaid claim/);
     await expect(run({}, SEQ + 1)).rejects.toThrow(/belongs to guarantee/);
@@ -680,8 +703,9 @@ describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2
     const req = { kind: "file_claim", agencyKey: KEY, agencySeq: SEQ, leg: 1, amount: 5n, noticeRefHash: "09".repeat(32), debtCalcHash: "0d".repeat(32), accruedUntilTs: 1_799_000_000 } as const;
     const [ix] = await run(async () => {
       await guarantee(0);
-      return composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}) });
+      return composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}), rentPayer: TREASURY });
     });
+    expect(ix!.accounts!.some((m) => m.address === TREASURY)).toBe(true);
     const d = getFileClaimInstructionDataDecoder().decode(ix!.data!);
     expect(Buffer.from(d.debtCalcHash).toString("hex")).toBe("0d".repeat(32));
     expect(d.accruedUntilTs).toBe(1_799_000_000);
