@@ -3,11 +3,15 @@
  * tests pass fixture data and no test touches the network. `kitSource` is the
  * live implementation over `@solana/kit`; every call is a read.
  */
-import { address, getBase58Decoder, getBase64Encoder, type Address } from '@solana/kit';
+import { address, getBase58Decoder, getBase64Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import {
+  AGENCY_BOOK_DISCRIMINATOR,
+  getAgencyBookDecoder,
+  getAgencyBookSize,
   getPendingAdjustmentDecoder,
   getPendingAdjustmentSize,
   PENDING_ADJUSTMENT_DISCRIMINATOR,
+  type AgencyBook,
   type PendingAdjustment,
 } from '../../../clients/js/src';
 import { accountInfo, rpcFor } from '../../devnet/lib/rpc';
@@ -56,6 +60,14 @@ export interface WatchSource {
    * the chain (audit #4 S-1, issue #173).
    */
   pendingAdjustments(programId: Address): Promise<{ address: Address; data: PendingAdjustment }[]>;
+  /**
+   * Every `AgencyBook` of the program, filtered by discriminator and data
+   * size. One per agency, never closed: bounded by the agency count.
+   * TODO(indexer): at scale, read the books near their limit from the
+   * platform event indexer (`GuaranteeState` book totals,
+   * `AgencyExposureLimitSet`) and spot-check them against the chain.
+   */
+  agencyBooks(programId: Address): Promise<{ address: Address; data: AgencyBook }[]>;
 }
 
 type RawBalance = { accountIndex: number; uiTokenAmount: { amount: string } };
@@ -73,6 +85,16 @@ const balances = (xs: RawBalance[] | null | undefined) =>
 
 export function kitSource(url: string): WatchSource {
   const rpc = rpcFor(url);
+  /** Every program account of one type: `getProgramAccounts` by data size and discriminator. */
+  async function byDiscriminator<T>(programId: Address, size: number, disc: ReadonlyUint8Array, decoder: { decode(b: Uint8Array): T }) {
+    const rows = (await rpc
+      .getProgramAccounts(programId, {
+        encoding: 'base64',
+        filters: [{ dataSize: BigInt(size) }, { memcmp: { offset: 0n, bytes: getBase58Decoder().decode(disc), encoding: 'base58' } }],
+      } as never)
+      .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
+    return rows.map((r) => ({ address: r.pubkey, data: decoder.decode(getBase64Encoder().encode(r.account.data[0]) as Uint8Array) }));
+  }
   return {
     account: (a) => accountInfo(rpc, a),
     async exist(addrs) {
@@ -109,20 +131,7 @@ export function kitSource(url: string): WatchSource {
         post: balances(tx.meta.postTokenBalances),
       };
     },
-    async pendingAdjustments(programId) {
-      const rows = (await rpc
-        .getProgramAccounts(programId, {
-          encoding: 'base64',
-          filters: [
-            { dataSize: BigInt(getPendingAdjustmentSize()) },
-            { memcmp: { offset: 0n, bytes: getBase58Decoder().decode(PENDING_ADJUSTMENT_DISCRIMINATOR), encoding: 'base58' } },
-          ],
-        } as never)
-        .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
-      return rows.map((r) => ({
-        address: r.pubkey,
-        data: getPendingAdjustmentDecoder().decode(getBase64Encoder().encode(r.account.data[0])),
-      }));
-    },
+    pendingAdjustments: (programId) => byDiscriminator(programId, getPendingAdjustmentSize(), PENDING_ADJUSTMENT_DISCRIMINATOR, getPendingAdjustmentDecoder()),
+    agencyBooks: (programId) => byDiscriminator(programId, getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, getAgencyBookDecoder()),
   };
 }

@@ -22,6 +22,7 @@ import {
   checkMultisig,
   checkNonces,
   checkOutflows,
+  checkLimits,
   checkPendingAdjustments,
   checkProduct,
   checkProgram,
@@ -67,6 +68,7 @@ export async function runChecks(
   await run('reserve config', () => checkReserveConfig(src, e, o.nowSecs));
   await run('product', () => checkProduct(src, e));
   await run('pending adjustments', () => checkPendingAdjustments(src, e, o.nowSecs));
+  await run('limits', () => checkLimits(src, e, o.nowSecs));
   const members = [...e.multisigs.admin.members, ...e.multisigs.upgrade.members].map((x) => x.key);
   await run('nonces', () => checkNonces(src, members));
   let summary = '';

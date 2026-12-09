@@ -3,7 +3,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import {
+  AGENCY_BOOK_DISCRIMINATOR,
   findReserveAddresses,
+  getAgencyBookDecoder,
+  getAgencyBookSize,
+  getPendingConfigChangeEncoder,
+  getVaultStateDecoder,
+  getVaultStateEncoder,
+  getVaultStateSize,
+  pendingConfigPda,
+  VAULT_STATE_DISCRIMINATOR,
+  type AgencyBook,
+  type VaultState,
   getGuaranteeDecoder,
   getGuaranteeEncoder,
   getGuaranteeSize,
@@ -29,6 +40,7 @@ import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
   checkBeneficiaryChanges,
+  checkLimits,
   checkMultisig,
   checkNonces,
   checkOutflows,
@@ -170,6 +182,7 @@ type Fake = {
   sigs: SignatureInfo[];
   txs: Record<string, TxBalances>;
   adjustments?: { address: Address; data: PendingAdjustment }[];
+  books?: { address: Address; data: AgencyBook }[];
   failOn?: keyof WatchSource;
 };
 
@@ -203,6 +216,10 @@ function source(f: Fake): WatchSource {
       guard('pendingAdjustments');
       return f.adjustments ?? [];
     },
+    async agencyBooks() {
+      guard('agencyBooks');
+      return f.books ?? [];
+    },
   };
 }
 
@@ -216,10 +233,23 @@ async function matching(e: ExpectedState): Promise<Fake> {
   accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e) });
   accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e) });
   accounts.set(await productPda(1, 1, { programAddress: e.program.id }), { owner: e.program.id, data: productBytes() });
+  accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes() });
   return { accounts, existing: new Set(), nonces: {}, sigs: [], txs: {} };
 }
 
 const noIntents = () => false;
+
+const stateAddress = async (e: ExpectedState) => (await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id })).state;
+
+/** A zeroed `VaultState` with `o` over it. */
+function stateBytes(o: Partial<VaultState> = {}) {
+  return new Uint8Array(getVaultStateEncoder().encode({ ...zero(getVaultStateSize(), VAULT_STATE_DISCRIMINATOR, (b) => getVaultStateDecoder().decode(b)), ...o }));
+}
+
+const book = (i: number, remainingCoverSum: bigint, exposureLimit: bigint) => ({
+  address: B,
+  data: { ...zero(getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, (b) => getAgencyBookDecoder().decode(b)), agencyKey: new Uint8Array(16).fill(i), remainingCoverSum, exposureLimit },
+});
 
 describe('expected state', () => {
   test('the committed devnet file names its layout-pass placeholders; filled, it parses', () => {
@@ -717,5 +747,85 @@ describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
     expect(checkBeneficiaryChanges(events, now, cfg)).toEqual([]);
     // A missing block time counts inside the window.
     expect(checkBeneficiaryChanges([...events, ev(1, 9, 3, null)], now, cfg)).toHaveLength(1);
+  });
+});
+
+describe('checkLimits (ADR 0038)', () => {
+  const DAY = Math.floor(NOW / 86_400);
+  const BRS = 1_000_000n;
+  /** A chain whose reserve has `caps` and whose state has `st`. */
+  async function chain(caps: ReserveOverrides['caps'], st: Partial<VaultState> = {}, books: ReturnType<typeof book>[] = []) {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e, { caps }) });
+    f.accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes(st) });
+    f.books = books;
+    return { e, src: source(f) };
+  }
+  const ring = (perDay: [number, number][]) => {
+    const b = Array<number>(31).fill(0);
+    for (const [day, units] of perDay) b[day % 31] = units;
+    return { newCoverDayBuckets: b, newCoverDayAnchor: Math.max(...perDay.map(([d]) => d)) };
+  };
+
+  test('new cover in the window: HIGH from 70% of the budget; days out of the window do not count; 0 = off', async () => {
+    const budget = { maxNewCoverPerPeriod: 1_000n * BRS };
+    let { e, src } = await chain(budget, ring([[DAY - 1, 300], [DAY, 399]]));
+    expect(await checkLimits(src, e, NOW)).toEqual([]);
+    ({ e, src } = await chain(budget, ring([[DAY - 1, 300], [DAY, 400]])));
+    const [f] = await checkLimits(src, e, NOW);
+    expect(f).toMatchObject({ severity: 'HIGH', check: 'limits' });
+    expect(f!.message).toContain('70% of max_new_cover_per_period 1000000000');
+    // The same buckets, read 31 days after the newest: all rolled out.
+    expect(await checkLimits(src, e, NOW + 31 * 86_400)).toEqual([]);
+    ({ e, src } = await chain({ maxNewCoverPerPeriod: 0n }, ring([[DAY, 4_000]])));
+    expect(await checkLimits(src, e, NOW)).toEqual([]);
+  });
+
+  test('open provisions: HIGH from 70% of max_open_provisions', async () => {
+    let { e, src } = await chain({ maxOpenProvisions: 100n }, { provisions: 69n });
+    expect(await checkLimits(src, e, NOW)).toEqual([]);
+    ({ e, src } = await chain({ maxOpenProvisions: 100n }, { provisions: 70n }));
+    expect((await checkLimits(src, e, NOW))[0]?.message).toContain('open provisions 70, 70% of max_open_provisions 100');
+  });
+
+  test('agencies near their exposure limit, the closest first; no limit or below 70% is quiet', async () => {
+    const { e, src } = await chain({}, {}, [book(1, 69n, 100n), book(2, 80n, 100n), book(3, 120n, 100n), book(4, 10_000n, 0n)]);
+    const out = await checkLimits(src, e, NOW);
+    expect(out.map((f) => f.message.split(' ')[1])).toEqual(['03'.repeat(16), '02'.repeat(16)]);
+    expect(out[0]!.message).toContain('120% of its exposure_limit 100');
+  });
+
+  test('runChecks runs it', async () => {
+    const e = expected();
+    const r = await runChecks(source(await matching(e)), e, { nowSecs: NOW, intentExists: noIntents });
+    expect(r.ran).toContain('limits');
+  });
+});
+
+describe('pending config change (ADR 0038 d7)', () => {
+  test('CRITICAL while it can activate, with its params and the veto; HIGH once expired', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const at = await pendingConfigPda(e.reserveConfig.address, { programAddress: e.program.id });
+    const data = new Uint8Array(
+      getPendingConfigChangeEncoder().encode({
+        version: 1,
+        bump: 255,
+        target: e.reserveConfig.address,
+        readyAt: BigInt(NOW + 3_600),
+        expiresAt: BigInt(NOW + 3_600 + 72 * 3_600),
+        payer: A,
+        params: [{ __kind: 'Reserve', fields: [{ __kind: 'MaxTvl', fields: [9n] }] }],
+      }),
+    );
+    f.accounts.set(at, { owner: e.program.id, data });
+    const live = (await checkReserveConfig(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live).toHaveLength(1);
+    expect(live[0]!.severity).toBe('CRITICAL');
+    expect(live[0]!.message).toContain('MaxTvl');
+    expect(live[0]!.message).toContain('cancel_config_change');
+    const expired = (await checkReserveConfig(source(f), e, NOW + 3_600 + 72 * 3_600 + 1)).filter((x) => x.check === 'pending config');
+    expect(expired[0]!.severity).toBe('HIGH');
   });
 });

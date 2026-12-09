@@ -13,8 +13,10 @@
 import { createHash } from 'node:crypto';
 import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Encoder, type Address } from '@solana/kit';
 import {
+  claimWindowPaid,
   findReserveAddresses,
   getGuaranteeDecoder,
+  getVaultStateDecoder,
   getPendingConfigChangeDecoder,
   getProductDecoder,
   getProtocolConfigDecoder,
@@ -409,6 +411,56 @@ export async function checkPendingAdjustments(src: WatchSource, e: ExpectedState
   if (recentAtCap > alertCount) {
     out.push({ severity: 'CRITICAL', check, message: `${recentAtCap} cover adjustments at the full cap (${cap} bps) proposed in the last ${hours} h, above ${alertCount}: treat as an operator compromise (revoke_operator, then ${VETO})` });
   }
+  return out;
+}
+
+/** ADR 0038 limits: alert when one is this used (percent). */
+export const LIMIT_ALERT_PCT = 70n;
+/** At most this many agencies near their exposure limit are listed one by one. */
+export const MAX_LISTED_AGENCIES = 20;
+/** The program's `RESERVE_DECIMALS`: the new-cover ring counts whole units. */
+const UNIT = 1_000_000n;
+
+const pct = (used: bigint, cap: bigint) => (used * 100n) / cap;
+
+/**
+ * Use of the ADR 0038 limits, each HIGH from `LIMIT_ALERT_PCT` of its cap:
+ * the new-cover window against `max_new_cover_per_period` (d2; at the cap
+ * `register_guarantee` and `finalize_cover_adjustment` are refused), open
+ * provisions against `max_open_provisions` (d5; `file_claim` refused), and
+ * each agency's remaining cover against its `exposure_limit` (d3). Caps at 0
+ * are off. Pending config changes are CRITICAL in `checkReserveConfig`.
+ */
+export async function checkLimits(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
+  const check = 'limits';
+  const programId = e.program.id;
+  const re = e.reserveConfig;
+  const reserve = await read(src, re.address, programId, (b) => getReserveConfigDecoder().decode(b), 'reserve config');
+  const { state: stateAt } = await findReserveAddresses(re.reserveIndex, { programAddress: programId });
+  const state = await read(src, stateAt, programId, (b) => getVaultStateDecoder().decode(b), 'vault state');
+  const label = `reserve ${re.reserveIndex}`;
+  const out: Finding[] = [];
+  const cover = reserve.caps.maxNewCoverPerPeriod;
+  if (cover > 0n) {
+    // The ring as `register_guarantee` would roll it now (same roll as the claim window).
+    const used = UNIT * claimWindowPaid({ claimDayBuckets: state.newCoverDayBuckets.map(BigInt), claimDayAnchor: BigInt(state.newCoverDayAnchor) }, BigInt(nowSecs));
+    if (pct(used, cover) >= LIMIT_ALERT_PCT) {
+      out.push({ severity: 'HIGH', check, message: `${label}: new cover in the last 31 days is ${used}, ${pct(used, cover)}% of max_new_cover_per_period ${cover}; at the cap new guarantees and cover raises are refused. Confirm the growth is real, or raise the budget (propose_config_change, under delay)` });
+    }
+  }
+  const prov = reserve.caps.maxOpenProvisions;
+  if (prov > 0n && pct(state.provisions, prov) >= LIMIT_ALERT_PCT) {
+    out.push({ severity: 'HIGH', check, message: `${label}: open provisions ${state.provisions}, ${pct(state.provisions, prov)}% of max_open_provisions ${prov}; at the cap file_claim is refused (pay_claim never is). Pay, approve or withdraw the filed claims, or raise the cap (propose_config_change)` });
+  }
+  // shortcut: one reserve on devnet; a book's seeds (not its data) bind it to a reserve, so a second reserve's books count here too. Split per reserve, and read from the platform event indexer instead of getProgramAccounts at scale (one book per agency).
+  const near = (await src.agencyBooks(programId))
+    .filter((b) => b.data.exposureLimit > 0n && pct(b.data.remainingCoverSum, b.data.exposureLimit) >= LIMIT_ALERT_PCT)
+    .sort((a, b) => Number(pct(b.data.remainingCoverSum, b.data.exposureLimit) - pct(a.data.remainingCoverSum, a.data.exposureLimit)));
+  for (const b of near.slice(0, MAX_LISTED_AGENCIES)) {
+    const k = Buffer.from(b.data.agencyKey).toString('hex');
+    out.push({ severity: 'HIGH', check, message: `agency ${k} (book ${b.address}): remaining cover ${b.data.remainingCoverSum}, ${pct(b.data.remainingCoverSum, b.data.exposureLimit)}% of its exposure_limit ${b.data.exposureLimit}; at the limit its new cover is refused` });
+  }
+  if (near.length > MAX_LISTED_AGENCIES) out.push({ severity: 'HIGH', check, message: `${near.length - MAX_LISTED_AGENCIES} more agencies near their exposure limit (listing stops at ${MAX_LISTED_AGENCIES})` });
   return out;
 }
 
