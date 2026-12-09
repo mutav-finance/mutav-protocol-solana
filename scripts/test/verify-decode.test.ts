@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { AccountRole, createNoopSigner, getAddressEncoder, type Instruction } from '@solana/kit';
 import {
   getAmendRefsInstruction,
+  getBookUnsolicitedInstruction,
+  getReturnUnsolicitedInstruction,
+  UnsolicitedSource,
   getCreateProductInstruction,
   getInitReserveInstruction,
   getProposeAdminInstruction,
@@ -150,6 +153,43 @@ describe('MUTAV (Codama client)', () => {
     expect(d.risks.map((r) => r.level)).toEqual(['critical', 'critical']);
     expect(d.risks[1]!.note).toBe(`changes the vetoers of every pending change: guardian slot 2 ${B} → ${DEFAULT_KEY}, pauser ${C} revoked; the removed key cannot veto it`);
     expect(d.fatal).toBeUndefined();
+  });
+
+  test('book_unsolicited BACKSTOP and return_unsolicited carry their ADR 0024 notes', () => {
+    const admin = createNoopSigner(VAULT);
+    const base = { admin, protocol: A, reserveConfig: B, state: C, eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS };
+    const book = getBookUnsolicitedInstruction({
+      ...base,
+      payer: admin,
+      receipt: testAddress(21),
+      unsolicited: testAddress(22),
+      reserve: testAddress(23),
+      vaultAuthority: testAddress(24),
+      reserveMint: testAddress(25),
+      tokenProgram: TOKEN_PROGRAM,
+      amount: 5n,
+      refHash: new Uint8Array(32).fill(9),
+      kind: 3,
+    });
+    const b = roundTrip(book);
+    expect(b.name).toBe('book_unsolicited');
+    expect(b.risks[1]!.note).toContain('BACKSTOP: MUTAV money, no shares');
+    const ret = getReturnUnsolicitedInstruction({
+      ...base,
+      vaultAuthority: testAddress(24),
+      from: testAddress(22),
+      to: testAddress(26),
+      mint: testAddress(25),
+      tokenProgram: TOKEN_PROGRAM,
+      source: UnsolicitedSource.Unsolicited,
+      amount: 5n,
+      destination: testAddress(26),
+      refHash: new Uint8Array(32).fill(9),
+    });
+    const r = roundTrip(ret);
+    expect(r.name).toBe('return_unsolicited');
+    expect(r.risks.map((x) => x.level)).toEqual(['high', 'critical']);
+    expect(r.risks[1]!.note).toContain(`Unsolicited return to ${testAddress(26)}: check it is the sender`);
   });
 
   test('amend_refs (an operator instruction) decodes its args and is flagged: the admin vault never signs it', () => {

@@ -41,6 +41,7 @@ import {
   balanceDelta,
   checkBeneficiaryChanges,
   checkLimits,
+  checkUnsolicited,
   checkMultisig,
   checkNonces,
   checkOutflows,
@@ -234,7 +235,17 @@ async function matching(e: ExpectedState): Promise<Fake> {
   accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e) });
   accounts.set(await productPda(1, 1, { programAddress: e.program.id }), { owner: e.program.id, data: productBytes() });
   accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes() });
+  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  for (const a of [at.reserve, at.pendingDeposits, at.claims, at.unsolicited]) accounts.set(a, { owner: TOKEN, data: tokenBytes(0n) });
   return { accounts, existing: new Set(), nonces: {}, sigs: [], txs: {} };
+}
+
+const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' as Address;
+/** A classic SPL token account holding `amount` (amount at [64..72)). */
+function tokenBytes(amount: bigint) {
+  const d = new Uint8Array(165);
+  new DataView(d.buffer).setBigUint64(64, amount, true);
+  return d;
 }
 
 const noIntents = () => false;
@@ -860,5 +871,52 @@ describe('pending config change (ADR 0038 d7)', () => {
     expect(live).toHaveLength(1);
     expect(live[0]!.severity).toBe('CRITICAL');
     expect(live[0]!.message).toContain(`changes the vetoers (guardian slot 1 ${e.protocol.guardians[0]} → ${A}, pauser ${e.protocol.pauser} revoked; only the others can veto)`);
+  });
+});
+
+describe('checkUnsolicited (ADR 0024)', () => {
+  const BRS = 1_000_000n;
+  async function chain(balances: { reserve?: bigint; unsolicited?: bigint }, st: Partial<VaultState> = {}) {
+    const e = expected();
+    const f = await matching(e);
+    const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+    f.accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes(st) });
+    f.accounts.set(at.reserve, { owner: TOKEN, data: tokenBytes(balances.reserve ?? 0n) });
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(balances.unsolicited ?? 0n) });
+    return { e, f, at };
+  }
+  const inflow = (acct: string, amount: bigint): TxBalances => ({
+    accountKeys: [acct],
+    pre: [{ accountIndex: 0, amount: '0' }],
+    post: [{ accountIndex: 0, amount: String(amount) }],
+  });
+
+  test('an untracked surplus above R$10 in reserve is HIGH; at R$10 it is not', async () => {
+    let { e, f } = await chain({ reserve: 1_010n * BRS }, { brsBalance: 1_000n * BRS });
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+    ({ e, f } = await chain({ reserve: 1_010n * BRS + 1n }, { brsBalance: 1_000n * BRS }));
+    const [x] = await checkUnsolicited(source(f), e, NOW);
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'unsolicited' });
+    expect(x!.message).toContain('run skim');
+  });
+
+  test('unsolicited money older than 30 days is HIGH, dated oldest-first', async () => {
+    const { e, f, at } = await chain({ unsolicited: 5n * BRS });
+    // Newest first: 3 BRS 1 day ago, 4 BRS 40 days ago; the 5 BRS left needs both.
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - 86_400, err: null },
+      { signature: 'old', blockTime: NOW - 40 * 86_400, err: null },
+    ];
+    f.txs = { new: inflow(at.unsolicited, 3n * BRS), old: inflow(at.unsolicited, 4n * BRS) };
+    const [x] = await checkUnsolicited(source(f), e, NOW);
+    expect(x?.message).toContain('past the 30-day return window');
+    // Covered by the recent inflow alone: within the window.
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(3n * BRS) });
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+  });
+
+  test('a balance the scanned history does not cover is HIGH', async () => {
+    const { e, f } = await chain({ unsolicited: BRS });
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 100 transactions');
   });
 });

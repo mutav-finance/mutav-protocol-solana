@@ -172,7 +172,27 @@ const MUTAV_RISK: Record<string, Risk> = {
   cancel_redeem: { level: 'caution', note: 'parks a redemption request (ADR 0030)' },
   advance_queue_head: { level: 'caution', note: 'anyone may send it; the admin vault does not normally sign it' },
   refresh: { level: 'caution', note: 'permissionless; wraps set_reserve_config when a change needs a same-slot refresh' },
+  skim: { level: 'caution', note: 'permissionless; moves untracked BRS above a tracked total into unsolicited (ADR 0024)' },
+  classify_unsolicited: { level: 'high', note: 'moves BRS from the income inbox to unsolicited: only after every issuer statement of the period was swept (ADR 0024)' },
+  book_unsolicited: { level: 'high', note: 'books BRS from unsolicited into the reserve: raises NAV for every holder, no shares, no fee take (ADR 0024)' },
+  return_unsolicited: { level: 'high', note: 'sends unsolicited money out of the program: destination must be the original source of the transfer named by ref_hash (ADR 0024)' },
 };
+
+/** Arg-dependent notes for the ADR 0024 instructions. */
+function unsolicitedRisk(name: string, args: Record<string, unknown>): Risk[] {
+  if (name === 'book_unsolicited' && Number(args.kind) === 3) {
+    return [{ level: 'high', note: "BACKSTOP: MUTAV money, no shares; ref_hash must be sha256 of the founders' signed decision record" }];
+  }
+  if (name === 'return_unsolicited') {
+    const src = (args.source as number | { __kind?: string }) ?? '';
+    const kind = typeof src === 'object' ? src.__kind : ['Unsolicited', 'PendingRedemptionsSurplus', 'Foreign', 'Lamports'][src];
+    if (args.destination === '11111111111111111111111111111111') {
+      return [{ level: 'high', note: `burns ${String(args.amount)} surplus shares in pending_redemptions: raises NAV for every holder` }];
+    }
+    return [{ level: 'critical', note: `${kind} return to ${String(args.destination)}: check it is the sender of the transaction ref_hash commits to, and that the sender was screened` }];
+  }
+  return [];
+}
 
 /** The instructions sysvar every admin instruction reads for the durable-nonce refusal (ADR 0034 §3). */
 export const INSTRUCTIONS_SYSVAR = address('Sysvar1nstructions1111111111111111111111111');
@@ -206,7 +226,7 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
     name,
     args: toJson(args) as Record<string, Json>,
     ...n,
-    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args)],
+    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args)],
     // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
     ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),
   };

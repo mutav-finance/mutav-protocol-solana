@@ -470,6 +470,65 @@ export async function checkLimits(src: WatchSource, e: ExpectedState, nowSecs: n
   return out;
 }
 
+/** An untracked surplus above this, in a reserve token account, is HIGH (the R$10 dust line, ADR 0024 runbook). */
+export const UNSOLICITED_ALERT_UNITS = 10n * UNIT;
+/** Unsolicited money waits at most this long for a return request before it is booked (ADR 0024 §4). */
+export const UNSOLICITED_MAX_AGE_SECS = 30 * 86_400;
+/** Signatures of `unsolicited` read to date its balance. */
+export const UNSOLICITED_SCAN_LIMIT = 100;
+
+const tokenAmount = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset).getBigUint64(64, true);
+
+/**
+ * Unsolicited money (ADR 0024 runbook), both HIGH: an untracked surplus
+ * above `UNSOLICITED_ALERT_UNITS` in `reserve`, `pending_deposits` or
+ * `claims` (run `skim`), and a balance in `unsolicited` older than 30 days
+ * (return or book it). The age assumes the oldest money leaves first: the
+ * newest inflows are walked back until they cover the balance.
+ */
+export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
+  const check = 'unsolicited';
+  const programId = e.program.id;
+  const re = e.reserveConfig;
+  const at = await findReserveAddresses(re.reserveIndex, { programAddress: programId });
+  const state = await read(src, at.state, programId, (b) => getVaultStateDecoder().decode(b), 'vault state');
+  const balance = async (a: Address) => {
+    const acc = await src.account(a);
+    if (!acc) throw new Error(`token account ${a} not found`);
+    return tokenAmount(acc.data);
+  };
+  const label = `reserve ${re.reserveIndex}`;
+  const out: Finding[] = [];
+  for (const [name, a, tracked] of [
+    ['reserve', at.reserve, state.brsBalance],
+    ['pending_deposits', at.pendingDeposits, state.pendingDepositsTotal],
+    ['claims', at.claims, state.claimableAssetsTotal],
+  ] as const) {
+    const surplus = (await balance(a)) - tracked;
+    if (surplus > UNSOLICITED_ALERT_UNITS) {
+      out.push({ severity: 'HIGH', check, message: `${label}: ${name} ${a} holds ${surplus} untracked above its tracked ${tracked}; run skim, then return or book it (docs/security/incident-response.md#unsolicited-money-and-backstops)` });
+    }
+  }
+  let left = await balance(at.unsolicited);
+  if (left === 0n) return out;
+  let oldest: number | null = null;
+  for (const sig of await src.signatures(at.unsolicited, { limit: UNSOLICITED_SCAN_LIMIT })) {
+    if (sig.err) continue;
+    const tx = await src.transaction(sig.signature);
+    const d = tx ? balanceDelta(tx, at.unsolicited) : 0n;
+    if (d <= 0n) continue;
+    oldest = sig.blockTime;
+    left -= d;
+    if (left <= 0n) break;
+  }
+  const age = oldest === null ? null : nowSecs - oldest;
+  if (left > 0n || age === null || age > UNSOLICITED_MAX_AGE_SECS) {
+    const since = left > 0n || oldest === null ? `older than the last ${UNSOLICITED_SCAN_LIMIT} transactions` : `since ${iso(oldest)}`;
+    out.push({ severity: 'HIGH', check, message: `${label}: unsolicited ${at.unsolicited} holds money ${since}, past the 30-day return window; book it (book_unsolicited) or return it (return_unsolicited)` });
+  }
+  return out;
+}
+
 /**
  * A durable nonce account whose authority is a multisig member lets a
  * pre-signed approval be replayed at any later time (the Drift 2026
