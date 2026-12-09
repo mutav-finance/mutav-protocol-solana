@@ -208,10 +208,12 @@ const min = (a: bigint, b: bigint) => (a < b ? a : b);
 
 /** The file's caps as `init_reserve` writes them: the sandbox limits applied (plan D6), carves left out at 0. */
 export function sandboxCaps(cfg: DeployConfig): CapsInput {
+  // Not an `init_reserve` field: `composeSetNewCoverBudget` sets it, unclamped.
+  const { maxNewCoverPerPeriod: _, ...caps } = cfg.caps;
   const maxTvl = min(cfg.caps.maxTvl, SANDBOX_MAX_TVL);
   const maxRequest = min(cfg.caps.maxRequest, SANDBOX_MAX_REQUEST);
   return {
-    ...cfg.caps,
+    ...caps,
     maxTvl,
     maxRequest,
     minRequest: min(cfg.caps.minRequest, maxRequest),
@@ -272,6 +274,33 @@ export async function composeInitReserve(cfg: DeployConfig, admin: TransactionSi
     },
     opts(cfg),
   );
+}
+
+/**
+ * ADR 0038 d2: `set_reserve_config([MaxNewCoverPerPeriod])` right after
+ * `init_reserve`, whose caps input has no budget field. From the 0 that
+ * `init_reserve` writes it is a tightening (d7), so it applies at once; a later
+ * raise goes through `composeConfigLoosenings`. Empty when the file sets 0 (off).
+ */
+export async function composeSetNewCoverBudget(cfg: DeployConfig, admin: TransactionSigner): Promise<Instruction[]> {
+  if (cfg.caps.maxNewCoverPerPeriod === 0n) return [];
+  const a = await reserveOf(cfg);
+  return [
+    getSetReserveConfigInstruction(
+      {
+        admin,
+        protocol: a.protocol,
+        reserveConfig: a.config,
+        state: a.state,
+        treasuryAccount: cfg.treasuryAccount,
+        paymentsAccount: cfg.paymentsAccount,
+        eventAuthority: a.eventAuthority,
+        program: cfg.programId,
+        params: [{ __kind: 'MaxNewCoverPerPeriod', fields: [cfg.caps.maxNewCoverPerPeriod] }],
+      },
+      opts(cfg),
+    ),
+  ];
 }
 
 /** `promote_reserve`: clears the sandbox (ADR 0033 §7). Admin. */

@@ -112,6 +112,7 @@ describe('checkDevnetLocked', () => {
       'caps.max_request': 100_000n * BRL,
       'caps.max_nav_move_bps': 10_000n,
       'caps.stress_buffer': 19_000n * BRL,
+      'caps.max_new_cover_per_period': 1_350_000n * BRL,
       reserve_decimals: 6n,
     });
   });

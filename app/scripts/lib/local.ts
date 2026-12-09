@@ -65,6 +65,7 @@ export async function protocolLib() {
     composeInitializeProtocol: compose.composeInitializeProtocol as (cfg: unknown, s: { upgradeAuthority: KeyPairSigner; payer: KeyPairSigner }) => Promise<Instruction>,
     composeCreateProduct: compose.composeCreateProduct as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
     composeInitReserve: compose.composeInitReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
+    composeSetNewCoverBudget: compose.composeSetNewCoverBudget as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
     composePromoteReserve: compose.composePromoteReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
     INIT_RESERVE_COMPUTE_UNIT_LIMIT: compute.INIT_RESERVE_COMPUTE_UNIT_LIMIT as number,
     setComputeUnitLimitInstruction: compute.setComputeUnitLimitInstruction as (units: number) => Instruction,

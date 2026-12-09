@@ -50,6 +50,7 @@ import {
   composeInitReserve,
   composePromoteReserve,
   composeProposeRoles,
+  composeSetNewCoverBudget,
   composeSetAllowlistRoot,
   composeSetCaps,
   ROLE_OPERATOR,
@@ -162,6 +163,8 @@ export async function dryRun(programKeypair?: string) {
         minRequest: '1000000000',
         maxRequest: '30000000000',
         maxNavMoveBps: 10_000,
+        // ADR 0038 d2, founder decision 2026-12-08: R$1.35M per 31 days.
+        maxNewCoverPerPeriod: '1350000000000',
       },
       allowlist: [capital!.address, investor!.address],
     });
@@ -186,6 +189,7 @@ export async function dryRun(programKeypair?: string) {
 
     step('init_reserve(0), in its sandbox');
     await sendAs(vault!, [setComputeUnitLimitInstruction(INIT_RESERVE_COMPUTE_UNIT_LIMIT), await composeInitReserve(cfg, vault!)]);
+    await sendAs(vault!, await composeSetNewCoverBudget(cfg, vault!));
     const a = await findReserveAddresses(0, { programAddress: programId });
 
     step('promote_reserve');
@@ -220,6 +224,7 @@ export async function dryRun(programKeypair?: string) {
     });
     if (chain.reserve.caps.maxTvl !== 100_000n * BRL) failures.push('caps.maxTvl not updated');
     if (chain.reserve.caps.maxNavMoveBps !== 10_000) failures.push('caps.maxNavMoveBps not written');
+    if (chain.reserve.caps.maxNewCoverPerPeriod !== cfg.caps.maxNewCoverPerPeriod) failures.push('caps.maxNewCoverPerPeriod not written');
     if (failures.length) throw new Error(`post-deploy checks failed:\n  ${failures.join('\n  ')}`);
     console.log('upgrade authority == vault; feature_flags == 0; promoted; roles, caps, root as configured');
 

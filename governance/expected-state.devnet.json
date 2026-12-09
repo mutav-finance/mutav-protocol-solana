@@ -90,7 +90,7 @@
       "maxQueueWaitSecs": "0",
       "maxReinstateAge": "0",
       "maxCoverAdjustBps": 0,
-      "maxNewCoverPerPeriod": "0",
+      "maxNewCoverPerPeriod": "1350000000000",
       "maxOpenProvisions": "0"
     }
   },

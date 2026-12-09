@@ -8,6 +8,7 @@ import {
   getProposeOperatorInstructionDataDecoder,
   getSetGuardiansInstructionDataDecoder,
   getSetProtocolConfigInstructionDataDecoder,
+  getSetReserveConfigInstructionDataDecoder,
   getProposeDestinationInstructionDataDecoder,
   getActivatePendingDestinationInstructionDataDecoder,
   CANCEL_PENDING_DESTINATION_DISCRIMINATOR,
@@ -31,6 +32,7 @@ import {
   composeConfigLoosenings,
   composeSetCaps,
   composeSetGuardians,
+  composeSetNewCoverBudget,
   acceptAdminRefusal,
   composeActivateDestinations,
   composeDestinationChanges,
@@ -333,10 +335,33 @@ describe('composeSetCaps', () => {
     expect(names(loose)).toEqual(['propose_config_change']);
   });
 
+  test('the new-cover budget (ADR 0038 d2): lowered at once, raised through a proposal (d7)', async () => {
+    const lower = { ...cfg, caps: { ...cfg.caps, maxNewCoverPerPeriod: cfg.caps.maxNewCoverPerPeriod - 1n } };
+    const set = await composeSetCaps(lower, onChain(), admin);
+    expect(names(set)).toEqual(['set_reserve_config']);
+    expect(getSetReserveConfigInstructionDataDecoder().decode(set[0]!.data!).params).toEqual([{ __kind: 'MaxNewCoverPerPeriod', fields: [lower.caps.maxNewCoverPerPeriod] }]);
+    const raise = { ...cfg, caps: { ...cfg.caps, maxNewCoverPerPeriod: cfg.caps.maxNewCoverPerPeriod + 1n } };
+    expect(await composeSetCaps(raise, onChain(), admin)).toEqual([]);
+    expect(names(await composeConfigLoosenings(raise, onChain(), admin))).toEqual(['propose_config_change']);
+    // Turning it off is a loosening too.
+    const off = { ...cfg, caps: { ...cfg.caps, maxNewCoverPerPeriod: 0n } };
+    expect(await composeSetCaps(off, onChain(), admin)).toEqual([]);
+  });
+
   test('loosenings are proposed, never set at once (ADR 0038 d7)', async () => {
     const f = { ...cfg, feeTakeBps: cfg.feeTakeBps + 1, settleGraceSecs: cfg.settleGraceSecs + 1n, caps: { ...cfg.caps, maxTvl: cfg.caps.maxTvl + 1n } };
     expect(await composeSetCaps(f, onChain(), admin)).toEqual([]);
     expect(names(await composeConfigLoosenings(f, onChain(), admin))).toEqual(['propose_config_change', 'propose_config_change']);
+  });
+});
+
+describe('composeSetNewCoverBudget (ADR 0038 d2)', () => {
+  test('sets the file budget after init_reserve; nothing when the file sets 0 (off)', async () => {
+    expect(cfg.caps.maxNewCoverPerPeriod).toBe(1_350_000n * 1_000_000n);
+    const ixs = await composeSetNewCoverBudget(cfg, admin);
+    expect(ixs.length).toBe(1);
+    expect(getSetReserveConfigInstructionDataDecoder().decode(ixs[0]!.data!).params).toEqual([{ __kind: 'MaxNewCoverPerPeriod', fields: [cfg.caps.maxNewCoverPerPeriod] }]);
+    expect(await composeSetNewCoverBudget({ ...cfg, caps: { ...cfg.caps, maxNewCoverPerPeriod: 0n } }, admin)).toEqual([]);
   });
 });
 
@@ -349,6 +374,8 @@ describe('sandboxCaps (plan D6)', () => {
     expect(s.stressBuffer <= s.maxTvl).toBe(true);
     expect(s.maxCoverPerGuarantee).toBe(cfg.caps.maxCoverPerGuarantee);
     expect(s.maxQueueWaitSecs).toBe(0n);
+    // Not an init_reserve field: set unclamped by composeSetNewCoverBudget.
+    expect(s).not.toHaveProperty('maxNewCoverPerPeriod');
   });
 });
 

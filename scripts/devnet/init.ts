@@ -13,7 +13,8 @@
  *   coverage floor, the cover-adjust ceiling and the rent collector.
  * - `product`: `create_product(1, 1)` + `activate_product` (plan D10), admin.
  * - `reserve`: `init_reserve(reserveIndex)` in its sandbox, with the sandbox
- *   caps (plan D6), admin. The admin vault pays the rent (~0.1 SOL).
+ *   caps (plan D6), then `set_reserve_config` of the new-cover budget
+ *   (ADR 0038 d2), admin. The admin vault pays the rent (~0.1 SOL).
  * - `promote`: `promote_reserve`, admin, once verify.ts --sandbox passes.
  *   Then caps.ts raises the caps to the file, roles.ts sets the guardians.
  *
@@ -27,6 +28,7 @@ import {
   composeInitializeProtocol,
   composeInitReserve,
   composePromoteReserve,
+  composeSetNewCoverBudget,
   programDataAddress,
   productV1,
 } from './lib/compose';
@@ -84,7 +86,7 @@ export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitSte
     }
     const mintFailures = checkReserveMint(await accountInfo(rpc, cfg.reserveMint), cfg);
     if (mintFailures.length) throw new Error(`refusing to init the reserve:\n  ${mintFailures.join('\n  ')}`);
-    return { title: `MUTAV: init_reserve(${cfg.reserveIndex}) for ${cfg.reserveMint} (sandbox)`, ixs: [await composeInitReserve(cfg, admin)] };
+    return { title: `MUTAV: init_reserve(${cfg.reserveIndex}) for ${cfg.reserveMint} (sandbox)`, ixs: [await composeInitReserve(cfg, admin), ...(await composeSetNewCoverBudget(cfg, admin))] };
   }
   if (!reserve.exists) throw new Error(`reserve ${cfg.reserveIndex} not found: run --step reserve first`);
   if ((reserve.data.statusFlags & RESERVE_SANDBOX) === 0) throw new Error(`reserve ${cfg.reserveIndex} is already out of its sandbox`);

@@ -150,6 +150,8 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
       minRequest: "1000000000",
       maxRequest: "100000000000",
       maxNavMoveBps: 10_000,
+      // ADR 0038 d2 (founder decision 2026-12-08): R$1.35M per 31 days; the demo registrations (~R$35k) sit far under it.
+      maxNewCoverPerPeriod: "1350000000000",
     },
     allowlist,
   });
@@ -157,6 +159,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   await p.send(rpc, s("admin"), [await p.composeInitializeProtocol(cfg, { upgradeAuthority: s("admin"), payer: s("admin") })]);
   await p.send(rpc, s("admin"), await p.composeCreateProduct(cfg, s("admin")));
   await p.send(rpc, s("admin"), [p.setComputeUnitLimitInstruction(p.INIT_RESERVE_COMPUTE_UNIT_LIMIT), await p.composeInitReserve(cfg, s("admin"))]);
+  await p.send(rpc, s("admin"), await p.composeSetNewCoverBudget(cfg, s("admin")));
   await p.send(rpc, s("admin"), [await p.composePromoteReserve(cfg, s("admin"))]);
   const tree = await buildAllowlist(allowlist);
   await p.send(rpc, s("admin"), [await p.composeSetAllowlistRoot(cfg, tree.root, s("admin"))]);

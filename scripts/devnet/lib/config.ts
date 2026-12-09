@@ -73,6 +73,12 @@ export type DeployConfig = {
     minRequest: bigint;
     maxRequest: bigint;
     maxNavMoveBps: number;
+    /**
+     * New cover per 31 days (ADR 0038 d2), base units; `0` = off. Required, so a
+     * deploy never starts at 0 by omission. `init_reserve` has no field for it:
+     * the reserve step sets it right after (compose `composeSetNewCoverBudget`).
+     */
+    maxNewCoverPerPeriod: bigint;
     /** ADR 0019 carves. Absent: `init_reserve` writes 0 (off) and `caps.ts` keeps the chain's value. */
     stressBuffer?: bigint;
     maxQueueWaitSecs?: bigint;
@@ -177,6 +183,7 @@ export function parseConfig(raw: any): DeployConfig {
       minRequest: big(raw.caps?.minRequest, 'caps.minRequest'),
       maxRequest: big(raw.caps?.maxRequest, 'caps.maxRequest'),
       maxNavMoveBps: bps(raw.caps?.maxNavMoveBps, 'caps.maxNavMoveBps'),
+      maxNewCoverPerPeriod: big(raw.caps?.maxNewCoverPerPeriod, 'caps.maxNewCoverPerPeriod'),
       // ADR 0019 carves; absent means "not set by this file" (see the type).
       stressBuffer: optBig(raw.caps?.stressBuffer, 'caps.stressBuffer'),
       maxQueueWaitSecs: optBig(raw.caps?.maxQueueWaitSecs, 'caps.maxQueueWaitSecs'),
@@ -202,6 +209,7 @@ export function parseConfig(raw: any): DeployConfig {
     throw new Error(`settleGraceSecs must be in [${MIN_SETTLE_GRACE_SECS}, ${MAX_SETTLE_GRACE_SECS}] (7 to 365 days)`);
   }
   if (c.caps.stressBuffer !== undefined && c.caps.stressBuffer > c.caps.maxTvl) throw new Error('caps.stressBuffer must be <= caps.maxTvl');
+  if (c.caps.maxNewCoverPerPeriod < 0n || c.caps.maxNewCoverPerPeriod >= 2n ** 64n) throw new Error('caps.maxNewCoverPerPeriod must fit in a u64');
   if (c.caps.minRequest > c.caps.maxRequest) throw new Error('caps.minRequest must be <= caps.maxRequest');
   const roles = [c.admin, c.operator, c.pauser];
   if (new Set(roles).size !== 3) throw new Error('admin, operator and pauser must be distinct');

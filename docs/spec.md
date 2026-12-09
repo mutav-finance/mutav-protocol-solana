@@ -1198,7 +1198,7 @@ Each reserve's caps live in `ReserveConfig.caps` and are set by the protocol adm
 | `stress_buffer` | `u64` | `coverage_required` (§4; ADR 0022, ADR 0029). `stress_buffer ≤ max_tvl`; `0` = off. A change needs a `refresh` in the same slot | R$19k (ADR 0028) |
 | `max_queue_wait_secs` | `i64` | *Settable, `0` = off, `≥ 0`.* Exit fallback (ADR 0025), built before outside capital | `0` |
 | `max_reinstate_age` | `i64` | *Settable, `≥ 0`.* How long after closing a guarantee may be reinstated (`reinstate_guarantee`, not built); the reserve's `close_delay_secs`, when on, is at least this | `0` |
-| `max_new_cover_per_period` | `u64` | ADR 0038 d2 (PC-43): `register_guarantee` adds the total cover, `finalize_cover_adjustment` the increase, to the 31-day ring of `VaultState`; refused with `NewCoverBudgetExceeded` when `(window units + ceil(added / 10^6)) × 10^6 > cap`. Closes never refund it. `0` = off | `0` (value open, ADR 0038) |
+| `max_new_cover_per_period` | `u64` | ADR 0038 d2 (PC-43): `register_guarantee` adds the total cover, `finalize_cover_adjustment` the increase, to the 31-day ring of `VaultState`; refused with `NewCoverBudgetExceeded` when `(window units + ceil(added / 10^6)) × 10^6 > cap`. Closes never refund it. `0` = off | `0` at `init_reserve` (no field); the deploy sets R$1.35M (`1_350_000 × 10^6`) right after in the same proposal (founder decision 2026-12-08) |
 | `max_open_provisions` | `u64` | ADR 0038 d5: `file_claim` refuses `provisions + amount > cap` (`OpenProvisionsCapExceeded`); never read by `pay_claim`. `0` = off | `0` (value open) |
 | `max_cover_adjust_bps` | `u16` | `adjust_cover`, `finalize_cover_adjustment` through `cap_eff = min(it, P.max_cover_adjust_bps_ceiling)`: the most one adjustment may raise each leg, dated by `R.max_cover_adjust_until` (ADR 0032 decision C). `0` = adjustments off. Not in `CapsInput`: `init_reserve` writes `0`. **Gates before it leaves `0`** (audit #3 NEW-R3-6): the governance watch's pending-adjustment check, the `cancel-cover-adjustment` command with the `/admin` compose path, and the [veto runbook](security/incident-response.md#veto-a-cover-adjustment) | `0` |
 
@@ -1370,7 +1370,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 | PC-38 | Agency loss-ratio gate | Not adopted (pricing tiers stay off-chain) | §12 |
 | PC-40 | Public claims ledger with an SLA clock | Partial: `ClaimFiling` timestamps (`filed_at`, `paid_at`, `settled_at`) and the claim events are public; the SLA clock and per-agency figures are computed off-chain (ADR 0019) | §3.6, §5.4 |
 | PC-42 | Only hashes and amounts on-chain | Adopted | Conventions, §3 |
-| PC-43 | Hard on-chain caps | Partial: TVL, per-guarantee, per-call and per-31-day claim caps adopted; new cover per 31 days (`max_new_cover_per_period`), per-agency exposure (`AgencyBook.exposure_limit`) and open provisions (`max_open_provisions`) built by ADR 0038, values open (0 = off); the settlement floor returns with adapters (ADR 0019); `max_guarantees` TBD | §8 |
+| PC-43 | Hard on-chain caps | Partial: TVL, per-guarantee, per-call and per-31-day claim caps adopted; new cover per 31 days (`max_new_cover_per_period`, R$1.35M at deploy, founder decision 2026-12-08), per-agency exposure (`AgencyBook.exposure_limit`) and open provisions (`max_open_provisions`) built by ADR 0038, the last two off (0); the settlement floor returns with adapters (ADR 0019); `max_guarantees` TBD | §8 |
 
 ## 12. Open questions
 

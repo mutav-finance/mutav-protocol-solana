@@ -42,6 +42,7 @@ export const CONFIG_FIELDS: FieldCheck[] = [
   { field: 'caps.min_request', onChain: R((c) => v(c.caps.minRequest)), expected: (f) => v(f.caps.minRequest) },
   { field: 'caps.max_request', onChain: R((c) => v(c.caps.maxRequest)), expected: (f) => v(f.caps.maxRequest) },
   { field: 'caps.max_nav_move_bps', onChain: R((c) => v(c.caps.maxNavMoveBps)), expected: (f) => v(f.caps.maxNavMoveBps) },
+  { field: 'caps.max_new_cover_per_period', onChain: R((c) => v(c.caps.maxNewCoverPerPeriod)), expected: (f) => v(f.caps.maxNewCoverPerPeriod) },
   { field: 'product_mask', onChain: R((c) => v(c.productMask)), expected: () => PILOT_PRODUCT_MASK },
   { field: 'risk_band_min', onChain: R((c) => v(c.riskBandMin)), expected: () => v(PILOT_RISK_BANDS.min) },
   { field: 'risk_band_max', onChain: R((c) => v(c.riskBandMax)), expected: () => v(PILOT_RISK_BANDS.max) },
@@ -104,6 +105,8 @@ export const DEVNET_LOCKED: LockedValue[] = [
   { field: 'caps.max_request', onChain: R((c) => v(c.caps.maxRequest)), value: 100_000n * BRL },
   { field: 'caps.max_nav_move_bps', onChain: R((c) => v(c.caps.maxNavMoveBps)), value: 10_000n },
   { field: 'caps.stress_buffer', onChain: R((c) => v(c.caps.stressBuffer)), value: 19_000n * BRL },
+  // ADR 0038 d2, founder decision 2026-12-08.
+  { field: 'caps.max_new_cover_per_period', onChain: R((c) => v(c.caps.maxNewCoverPerPeriod)), value: 1_350_000n * BRL },
   { field: 'reserve_decimals', onChain: R((c) => v(c.reserveDecimals)), value: v(RESERVE_DECIMALS) },
 ];
 

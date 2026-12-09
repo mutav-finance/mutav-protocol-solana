@@ -53,7 +53,7 @@ export const CONFIG_FIELD_NOT_EDITED: Record<string, string> = {
   closeDelaySecs: "record reclaim stays off (0) until the reclaim replay test lands (ADR 0036 §6)",
   settleGraceSecs: "the late-settlement grace is set at init_reserve; not tuned from the app",
   disabledOps: "operation switches are an incident tool for the deploy scripts, not the pilot console",
-  maxNewCoverPerPeriod: "the new-cover budget (ADR 0038 d2) stays off (0) until its value is decided; set with the deploy scripts",
+  maxNewCoverPerPeriod: "the new-cover budget (ADR 0038 d2) is R$1.35M per 31 days, set at init_reserve; changed with the deploy scripts (lower at once, raise after the config delay)",
   maxOpenProvisions: "the open-provisions cap (ADR 0038 d5) stays off (0) until its value is decided; set with the deploy scripts",
   configDelaySecs: "the delay of a loosening config change (ADR 0038 d7, 48 h); changed only with the deploy scripts",
 };
