@@ -42,7 +42,7 @@ export function protocolDir(): string {
   }
   throw new Error(
     `no protocol checkout with scripts/devnet/lib/local.ts and target/deploy/mutav.so; tried:\n  ${candidates.join("\n  ")}\n` +
-      "Run `anchor build` at the repo root (or set MUTAV_PROTOCOL_DIR to another checkout).",
+      "Run `anchor build --ignore-keys -p mutav -- --features short-delays` at the repo root (or set MUTAV_PROTOCOL_DIR to another checkout).",
   );
 }
 
@@ -68,6 +68,7 @@ export async function protocolLib() {
     composePromoteReserve: compose.composePromoteReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
     INIT_RESERVE_COMPUTE_UNIT_LIMIT: compute.INIT_RESERVE_COMPUTE_UNIT_LIMIT as number,
     setComputeUnitLimitInstruction: compute.setComputeUnitLimitInstruction as (units: number) => Instruction,
+    composeActivateConfigChange: compose.composeActivateConfigChange as (cfg: unknown, chain: unknown, target: Address, payer: Address) => Promise<Instruction[]>,
     composeSetAllowlistRoot: compose.composeSetAllowlistRoot as (cfg: unknown, root: Uint8Array, admin: KeyPairSigner) => Promise<Instruction>,
     associatedTokenAddress: compose.associatedTokenAddress as (owner: Address, mint: Address) => Promise<Address>,
     TOKEN_PROGRAM: compose.TOKEN_PROGRAM as Address,
