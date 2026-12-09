@@ -16,6 +16,7 @@ import {
   getCancelPendingOperatorInstruction,
   getCreateProductInstruction,
   getProposeAdminInstruction,
+  getProposeConfigChangeInstruction,
   getProposeDestinationInstruction,
   getProposeOperatorInstruction,
   getProposeRoleInstruction,
@@ -474,5 +475,37 @@ describe("NEW-R3-2 Squads config actions: every action decoded with its argument
     expect(squadsPermissions(2)).toBe("Vote (mask 2)");
     expect(squadsPermissions(0)).toBe("none (mask 0)");
     expect(squadsPermissions(9)).toBe("Initiate + unknown bits 0x8 (mask 9)");
+  });
+});
+
+describe("A-R3-1 (#190): propose_config_change shows every pending param from → to", () => {
+  const propose = (target: Address, params: Parameters<typeof getProposeConfigChangeInstruction>[0]["params"]) =>
+    raw(getProposeConfigChangeInstruction({ ...common, admin, payer: admin, pendingConfig: ANY, target, params }, o));
+
+  it("reserve, protocol and agency limit params, each flagged as a loosening after the config delay", () => {
+    const d = decodeInstruction(
+      propose(CONFIG, [
+        { __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }] },
+        { __kind: "AgencyExposureLimit", agencyKey: new Uint8Array(16).fill(1), limit: 0n },
+      ]),
+      ctx(),
+    );
+    expect(d.name).toBe("ProposeConfigChange");
+    expect(detail(d, "target")).toEqual({ label: "target", value: "this reserve's config", warn: false });
+    expect(detail(d, "caps.max_tvl")!.value).toMatch(new RegExp(`^${config.caps.maxTvl} → ${config.caps.maxTvl + 1n}: loosens, applies after config_delay_secs`));
+    expect(detail(d, `agency ${"01".repeat(16)} exposure limit`)!.value).toMatch(/→ 0 \(off\): loosens/);
+    expect(warns(d)).toEqual(["caps.max_tvl", `agency ${"01".repeat(16)} exposure limit`]);
+
+    const p = decodeInstruction(propose(PROTOCOL, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [2_500] }] }]), ctx());
+    expect(detail(p, "target")!.value).toBe("the protocol config");
+    expect(detail(p, "fee_take_bps")).toMatchObject({ value: expect.stringMatching(/^2000 → 2500: loosens/), warn: true });
+    // A tightening the program would refuse is shown as such.
+    const t = decodeInstruction(propose(PROTOCOL, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [1_000] }] }]), ctx());
+    expect(detail(t, "fee_take_bps")!.value).toMatch(/does not loosen/);
+  });
+
+  it("flags a target that is neither this reserve's nor this protocol's config", () => {
+    const d = decodeInstruction(propose(OTHER_CONFIG, [{ __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [1n] }] }]), ctx());
+    expect(detail(d, "target")!.warn).toBe(true);
   });
 });

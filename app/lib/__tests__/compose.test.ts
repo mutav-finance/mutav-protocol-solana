@@ -6,6 +6,7 @@ import { serverEnv } from "../server/env";
 import { acceptAdminRefusal, associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
 import { assertRelayable, COMPUTE_BUDGET_PROGRAM, invokedPrograms, isFullySigned, RelayRefusedError } from "../server/relay";
 import type { ReserveView } from "../view";
+import type { TxRequest } from "../tx-kinds";
 import { config, protocol, state } from "./fixtures";
 
 // No RPC in unit tests, except where a test sets `chain.shares`: then the
@@ -686,6 +687,80 @@ describe("compose: ADR 0038 admin actions", () => {
     }
     await expect(run(100n, 100n)).rejects.toThrow(/already 100/);
     await expect(withChain([], () => composeInstructions({ kind: "set_agency_exposure_limit", agencyKey: KEY, limit: 1n }, WALLET, { reserve: r, env }))).rejects.toThrow(/has no book/);
+  });
+
+  it("A-R3-1 (#190): every admin kind composes to instructions the proposal decoder decodes, each with its arguments", async () => {
+    const { ADMIN_KINDS } = await import("../tx-kinds");
+    const { decodeInstruction } = await import("../proposal-decode");
+    const { filingPda, guaranteePda, productPda, findDepositRequestPda, findRedeemRequestPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const cfg = address(r.addresses.config);
+    r.state = { ...r.state, redeemHead: 0n, nextRedeemSeq: 1n };
+    r.products = [
+      {
+        address: await productPda(1, 1),
+        data: { productId: 1, productVersion: 1, status: 1, kind: 1, legs: [1, 0, 0, 0].map((meaning) => ({ meaning, categoryMask: 1 })), categoryRules: new Uint8Array(32), adjustEnabled: 0, adjustIntervalSecs: 0n, adjustWindowSecs: 0n, adjustDelaySecs: 0n, adjustProposalLifetimeSecs: 0n, claimsTailSecs: 1n, paymentTermSecs: 1n, guarantorNoticeSecs: 1n, termsHash: new Uint8Array(32), endReasonRules: new Uint8Array(8), refSchema: 1 } as never,
+      },
+    ];
+    const notice = new Uint8Array(32).fill(5);
+    const filing = (await filingPda({ reserveConfig: cfg, agencyKey: fromHex(KEY), agencySeq: 1, noticeRefHash: notice })) as string;
+    const g = await guaranteePda(cfg, fromHex(KEY), 1);
+    const [dep] = await findDepositRequestPda({ config: cfg, seq: 3n });
+    const [red] = await findRedeemRequestPda({ config: cfg, seq: 0n });
+    const ledger = {
+      filings: [{ address: filing, data: { guarantee: g, noticeRefHash: notice, leg: 1, status: 0, provision: 15_000n * 1_000_000n, approvedAmount: 0n, revision: 1 } as never }],
+      deposits: [{ address: dep as string, data: { owner: WALLET, status: 0, seq: 3n } as never }],
+      redeems: [{ address: red as string, data: { owner: WALLET, status: 0, seq: 0n } as never }],
+    };
+    const claim = { agencyKey: KEY, agencySeq: 1, filing };
+    const NEW = address("Stake11111111111111111111111111111111111111");
+    // One request per admin kind; the config writes and the exposure limit both ways (at once, and under the delay).
+    const reqs: Record<string, TxRequest[]> = {
+      fulfil_deposits: [{ kind: "fulfil_deposits", count: 1 }],
+      fulfil_redeems: [{ kind: "fulfil_redeems", count: 1, maxAssets: 1n }],
+      unpause: [{ kind: "unpause" }],
+      clear_fulfil_halt: [{ kind: "clear_fulfil_halt" }],
+      set_protocol_config: [{ kind: "set_protocol_config", feeTakeBps: r.protocol.feeTakeBps - 1 }, { kind: "set_protocol_config", feeTakeBps: r.protocol.feeTakeBps + 1 }],
+      set_reserve_config: [{ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl - 1n } }, { kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }],
+      set_allowlist_root: [{ kind: "set_allowlist_root" }],
+      set_roles: [{ kind: "set_roles", operator: NEW, pauser: address("Vote111111111111111111111111111111111111111") }],
+      cancel_pending: [{ kind: "cancel_pending", role: 3 }],
+      propose_admin: [{ kind: "propose_admin", key: NEW }],
+      propose_destination: [{ kind: "propose_destination", destination: 1, account: NEW }],
+      create_product: [{ kind: "create_product", productId: 1, version: 2 }],
+      activate_product: [{ kind: "activate_product", productId: 1, version: 2 }],
+      retire_product: [{ kind: "retire_product", productId: 1, version: 1 }],
+      approve_claim: [{ kind: "approve_claim", ...claim }],
+      approve_claims: [{ kind: "approve_claims", claims: [claim] }],
+      park_deposit: [{ kind: "park_deposit", seq: 3n }],
+      park_redeem: [{ kind: "park_redeem", seq: 0n }],
+      cancel_config_change: [{ kind: "cancel_config_change", target: "reserve" }],
+      withdraw_filing: [{ kind: "withdraw_filing", ...claim }],
+      set_agency_exposure_limit: [{ kind: "set_agency_exposure_limit", agencyKey: KEY, limit: 50n }, { kind: "set_agency_exposure_limit", agencyKey: KEY, limit: 200n }],
+    };
+    expect(Object.keys(reqs).sort()).toEqual([...ADMIN_KINDS].sort());
+    const pend = await pending(r.addresses.config, 5n, [{ __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [9n] }] }]);
+    const dctx = { programId: r.programId, configAddress: r.addresses.config, protocolAddress: r.addresses.protocol, config: { protocol: r.protocol, config: r.config } };
+    const seen = new Set<MutavInstruction>();
+    for (const req of Object.values(reqs).flat()) {
+      const ixs = await withChain([pend, await book(100n)], () => composeInstructions(req, WALLET, { reserve: r, env, allowlist: [WALLET], ledger }));
+      for (const ix of ixs) {
+        const kind = identifyMutavInstruction(ix.data!);
+        seen.add(kind);
+        const d = decodeInstruction({ programId: ix.programAddress, accounts: (ix.accounts ?? []).map((m) => m.address), data: new Uint8Array(ix.data!) }, dctx);
+        const where = `${req.kind} → ${d.name}`;
+        expect(d.details.filter((x) => /not an admin instruction|could not be decoded/.test(x.value)), where).toEqual([]);
+        expect(d.details.filter((x) => x.label === "reserve" || x.label === "protocol"), where).toEqual([]);
+        // Refresh (a bundled crank) takes no arguments; every other instruction shows at least one.
+        if (kind !== MutavInstruction.Refresh) expect(d.details.length, where).toBeGreaterThan(0);
+        if (kind === MutavInstruction.ProposeConfigChange) {
+          expect(d.details.find((x) => x.label === "target")!.warn, where).toBe(false);
+          expect(d.details.filter((x) => x.label !== "target").every((x) => x.warn && /loosens, applies after config_delay_secs/.test(x.value)), where).toBe(true);
+        }
+      }
+    }
+    expect(seen).toContain(MutavInstruction.ProposeConfigChange);
+    expect(seen).toContain(MutavInstruction.SetAgencyExposureLimit);
   });
 
   it("the new kinds sign as their roles say", async () => {

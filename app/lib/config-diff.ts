@@ -43,7 +43,7 @@ function leaves(o: Record<string, unknown>, prefix = ""): [string, unknown][] {
 }
 
 /** `set_protocol_config` params, in program field names (`ProtocolConfig`). */
-const PROTOCOL_FIELD: Record<ProtocolParam["__kind"], string> = {
+export const PROTOCOL_FIELD: Record<ProtocolParam["__kind"], string> = {
   FeeTakeBps: "fee_take_bps",
   MinCoverageRatioBps: "min_coverage_ratio_bps",
   MaxCoverAdjustBpsCeiling: "max_cover_adjust_bps_ceiling",
@@ -51,7 +51,7 @@ const PROTOCOL_FIELD: Record<ProtocolParam["__kind"], string> = {
 };
 
 /** `set_reserve_config` params, in program field names (`ReserveConfig`). */
-const RESERVE_FIELD: Record<ReserveParam["__kind"], string> = {
+export const RESERVE_FIELD: Record<ReserveParam["__kind"], string> = {
   CoverageRatioBps: "coverage_ratio_bps",
   FeatureFlags: "feature_flags",
   MutavCapitalWallet: "mutav_capital_wallet",

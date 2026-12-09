@@ -8,6 +8,12 @@
 import { getAddressDecoder } from "@solana/kit";
 import {
   getActivatePendingDestinationInstructionDataDecoder,
+  getProposeConfigChangeInstructionDataDecoder,
+  getSetAgencyExposureLimitInstructionDataDecoder,
+  getWithdrawFilingInstructionDataDecoder,
+  protocolParamLoosens,
+  reserveParamLoosens,
+  type PendingParam,
   getActivateProductInstructionDataDecoder,
   getAdvanceQueueHeadInstructionDataDecoder,
   getApproveClaimInstructionDataDecoder,
@@ -28,7 +34,7 @@ import {
   MutavInstruction,
   type NavBounds,
 } from "@mutav-finance/mutav-protocol-solana";
-import { configChangeNote, configChangeRisk, setConfigValues, setConfigWrites, type ConfigSnapshot } from "./config-diff";
+import { configChangeNote, configChangeRisk, configFieldValues, PROTOCOL_FIELD, RESERVE_FIELD, setConfigValues, setConfigWrites, type ConfigSnapshot } from "./config-diff";
 import { fmtBrs, fmtDuration, fmtNav } from "./format";
 import { bytesToHex } from "./serde";
 
@@ -153,6 +159,13 @@ const CONFIG_AT = new Map<MutavInstruction, Target>([
   [MutavInstruction.CancelRedeem, { reserve: 3 }],
   [MutavInstruction.Refresh, { reserve: 1 }],
   [MutavInstruction.AdvanceQueueHead, { reserve: 0 }],
+  // ADR 0038 (A-R3-1, #190). Propose always passes the reserve whose event log
+  // records it at 3 (protocol at 2); its `target` argument is checked below.
+  [MutavInstruction.ProposeConfigChange, { reserve: 3 }],
+  [MutavInstruction.CancelConfigChange, { reserve: 2 }],
+  [MutavInstruction.ActivateConfigChange, { reserve: 1 }],
+  [MutavInstruction.SetAgencyExposureLimit, { reserve: 2 }],
+  [MutavInstruction.WithdrawFiling, { reserve: 2 }],
 ]);
 
 /** `propose_destination` kinds (ADR 0034 §7). */
@@ -201,6 +214,21 @@ function moneyAccountDetails(account: string | null, side: "payments" | "treasur
   if (f.closeAuthority) out.push({ label: "close authority", value: f.closeAuthority, warn: true });
   if (f.frozen) out.push({ label: "state", value: "frozen", warn: true });
   return out;
+}
+
+/** One `propose_config_change` param as from → to against the chain now (A-R3-1, #190). */
+function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string): ProposalDetail {
+  if (p.__kind === "AgencyExposureLimit") {
+    const to = p.limit === 0n ? "0 (off)" : fmtBrs(p.limit);
+    return { label: `agency ${bytesToHex(Uint8Array.from(p.agencyKey))} exposure limit`, value: `→ ${to}: loosens, ${delay} (only a raise or off is proposed)`, warn: true };
+  }
+  const param = p.fields[0];
+  const field = p.__kind === "Reserve" ? RESERVE_FIELD[p.fields[0].__kind] : PROTOCOL_FIELD[p.fields[0].__kind];
+  const to = String(param.fields[0]);
+  if (!ctx.config) return { label: field, value: `→ ${to} (on-chain value not read): ${delay}`, warn: true };
+  const from = configFieldValues(ctx.config)[field] ?? "—";
+  const loosens = p.__kind === "Reserve" ? reserveParamLoosens(p.fields[0], ctx.config.config) : protocolParamLoosens(p.fields[0], ctx.config.protocol);
+  return { label: field, value: `${from} → ${to}: ${loosens ? `loosens, ${delay}` : "does not loosen against on-chain now: the program refuses it"}`, warn: true };
 }
 
 function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeContext): ProposalDetail[] {
@@ -330,6 +358,43 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
         { label: "request", value: ix.accounts[5] ?? "not resolvable", warn: !ix.accounts[5] },
         { label: "owner", value: ix.accounts[1] ?? "not resolvable", warn: !ix.accounts[1] },
         { label: "effect", value: "parks the request: nothing moves; only the owner collects the escrow" },
+      ];
+    }
+    case MutavInstruction.ProposeConfigChange: {
+      const a = getProposeConfigChangeInstructionDataDecoder().decode(d);
+      const which =
+        a.target === ctx.protocolAddress ? "the protocol config" : a.target === ctx.configAddress ? "this reserve's config" : `${a.target} (not this protocol's or this reserve's config)`;
+      const known = a.target === ctx.protocolAddress || a.target === ctx.configAddress;
+      const secs = ctx.config?.protocol.configDelaySecs;
+      const delay = `applies after config_delay_secs${secs === undefined ? "" : ` (${fmtDuration(secs)})`}, when anyone activates it; the admin, the pauser or a guardian may veto it`;
+      return [
+        { label: "target", value: which, warn: !known && (!!ctx.protocolAddress || !!ctx.configAddress) },
+        ...a.params.map((p) => pendingParamDetail(p, ctx, delay)),
+      ];
+    }
+    case MutavInstruction.CancelConfigChange:
+      return [
+        { label: "vetoes", value: `the pending config change ${ix.accounts[4] ?? "(not resolvable)"}` },
+        { label: "rent back to", value: ix.accounts[5] ?? "not resolvable" },
+      ];
+    case MutavInstruction.ActivateConfigChange:
+      return [{ label: "applies", value: `the pending config change ${ix.accounts[6] ?? "(not resolvable)"}`, warn: true }];
+    case MutavInstruction.SetAgencyExposureLimit: {
+      const a = getSetAgencyExposureLimitInstructionDataDecoder().decode(d);
+      return [
+        { label: "agency", value: bytesToHex(Uint8Array.from(a.agencyKey)) },
+        // The program refuses a raise or 0 here (it goes through propose_config_change).
+        { label: "exposure limit", value: `→ ${fmtBrs(a.limit)} (a first or lower limit: applies at once)` },
+      ];
+    }
+    case MutavInstruction.WithdrawFiling: {
+      const a = getWithdrawFilingInstructionDataDecoder().decode(d);
+      return [
+        { label: "claim filing", value: ix.accounts[6] ?? "not resolvable", warn: !ix.accounts[6] },
+        { label: "guarantee", value: `${bytesToHex(Uint8Array.from(a.agencyKey))}#${a.agencySeq}` },
+        { label: "notice ref hash", value: bytesToHex(Uint8Array.from(a.noticeRefHash)) },
+        { label: "amount", value: `${fmtBrs(a.amount)} (must equal the filing's provision; released, not paid)` },
+        { label: "expected revision", value: String(a.expectedRevision) },
       ];
     }
     case MutavInstruction.AdvanceQueueHead: {
