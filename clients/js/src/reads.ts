@@ -376,3 +376,31 @@ export async function fetchIncomeInbox(
   const amount = new DataView(data.buffer, data.byteOffset).getBigUint64(TOKEN_AMOUNT_OFFSET, true);
   return { address, exists: true, amount };
 }
+
+/** `skim(account)` (ADR 0024): the reserve token account whose untracked surplus moves to `unsolicited`. */
+export const SKIM_RESERVE = 0;
+export const SKIM_PENDING_DEPOSITS = 1;
+export const SKIM_CLAIMS = 2;
+
+/** `IncomeReceipt.kind` (ADR 0024): `book_unsolicited` writes the last two. */
+export const INCOME_KIND_ISSUER_STATEMENT = 0;
+export const INCOME_KIND_FEE = 1;
+export const INCOME_KIND_UNSOLICITED = 2;
+export const INCOME_KIND_BACKSTOP = 3;
+
+/**
+ * What `skim` would move from each account: its balance above the tracked
+ * total (`brs_balance`, `pending_deposits_total`, `claimable_assets_total`),
+ * or 0. Money here is outside NAV until the protocol admin books it.
+ */
+export function untrackedSurplus(
+  state: Pick<VaultState, 'brsBalance' | 'pendingDepositsTotal' | 'claimableAssetsTotal'>,
+  balances: { reserve: bigint; pendingDeposits: bigint; claims: bigint },
+): { reserve: bigint; pendingDeposits: bigint; claims: bigint } {
+  const over = (b: bigint, t: bigint) => (b > t ? b - t : 0n);
+  return {
+    reserve: over(balances.reserve, state.brsBalance),
+    pendingDeposits: over(balances.pendingDeposits, state.pendingDepositsTotal),
+    claims: over(balances.claims, state.claimableAssetsTotal),
+  };
+}

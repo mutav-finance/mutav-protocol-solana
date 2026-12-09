@@ -188,6 +188,14 @@ export const MUTAV_ERROR__END_BEFORE_REGISTRATION = 0x17c4; // 6084
 export const MUTAV_ERROR__STALE_ROLE_TARGET = 0x17c5; // 6085
 /** CannotVetoOwnRemoval: A vetoer may not veto its own removal */
 export const MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL = 0x17c6; // 6086
+/** NothingToSkim: The account holds nothing above its tracked total */
+export const MUTAV_ERROR__NOTHING_TO_SKIM = 0x17c7; // 6087
+/** InvalidIncomeKind: Only UNSOLICITED or BACKSTOP may be booked */
+export const MUTAV_ERROR__INVALID_INCOME_KIND = 0x17c8; // 6088
+/** UnsolicitedExceedsBalance: The amount exceeds the source's untracked balance */
+export const MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE = 0x17c9; // 6089
+/** InvalidReturnSource: This account may not be the source of a return */
+export const MUTAV_ERROR__INVALID_RETURN_SOURCE = 0x17ca; // 6090
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -235,11 +243,13 @@ export type MutavError =
   | typeof MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL
   | typeof MUTAV_ERROR__INSUFFICIENT_LIQUID_BALANCE
   | typeof MUTAV_ERROR__INVALID_GUARANTEE_STATUS
+  | typeof MUTAV_ERROR__INVALID_INCOME_KIND
   | typeof MUTAV_ERROR__INVALID_INCOME_SOURCE
   | typeof MUTAV_ERROR__INVALID_MINT
   | typeof MUTAV_ERROR__INVALID_PARAMETER
   | typeof MUTAV_ERROR__INVALID_PAYMENTS_ACCOUNT
   | typeof MUTAV_ERROR__INVALID_REQUEST_STATUS
+  | typeof MUTAV_ERROR__INVALID_RETURN_SOURCE
   | typeof MUTAV_ERROR__INVALID_TOKEN_PROGRAM
   | typeof MUTAV_ERROR__INVALID_TREASURY_ACCOUNT
   | typeof MUTAV_ERROR__LIVE_FILINGS
@@ -252,6 +262,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__NO_SHARES_OUTSTANDING
   | typeof MUTAV_ERROR__NOT_ALLOWLISTED
   | typeof MUTAV_ERROR__NOT_ELIGIBLE
+  | typeof MUTAV_ERROR__NOTHING_TO_SKIM
   | typeof MUTAV_ERROR__OPEN_CLAIMS
   | typeof MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED
   | typeof MUTAV_ERROR__PAUSED
@@ -275,6 +286,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__TVL_CAP_EXCEEDED
   | typeof MUTAV_ERROR__UNAUTHORIZED
   | typeof MUTAV_ERROR__UNDER_COVERED
+  | typeof MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE
   | typeof MUTAV_ERROR__UNSUPPORTED_MINT_EXTENSION
   | typeof MUTAV_ERROR__UNSUPPORTED_VERSION;
 
@@ -326,11 +338,13 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL]: `Insufficient free capital`,
     [MUTAV_ERROR__INSUFFICIENT_LIQUID_BALANCE]: `Insufficient liquid balance`,
     [MUTAV_ERROR__INVALID_GUARANTEE_STATUS]: `The guarantee's status does not allow this`,
+    [MUTAV_ERROR__INVALID_INCOME_KIND]: `Only UNSOLICITED or BACKSTOP may be booked`,
     [MUTAV_ERROR__INVALID_INCOME_SOURCE]: `Income source is not the reserve's income inbox`,
     [MUTAV_ERROR__INVALID_MINT]: `Invalid mint`,
     [MUTAV_ERROR__INVALID_PARAMETER]: `Invalid parameter`,
     [MUTAV_ERROR__INVALID_PAYMENTS_ACCOUNT]: `Invalid payments account`,
     [MUTAV_ERROR__INVALID_REQUEST_STATUS]: `Invalid request status`,
+    [MUTAV_ERROR__INVALID_RETURN_SOURCE]: `This account may not be the source of a return`,
     [MUTAV_ERROR__INVALID_TOKEN_PROGRAM]: `Token program is not the reserve's token program`,
     [MUTAV_ERROR__INVALID_TREASURY_ACCOUNT]: `Invalid treasury account`,
     [MUTAV_ERROR__LIVE_FILINGS]: `The guarantee still has claim filings`,
@@ -343,6 +357,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__NO_SHARES_OUTSTANDING]: `No shares are outstanding beyond the locked minimum`,
     [MUTAV_ERROR__NOT_ALLOWLISTED]: `Wallet is not allowlisted`,
     [MUTAV_ERROR__NOT_ELIGIBLE]: `The product or risk band is not eligible on this reserve`,
+    [MUTAV_ERROR__NOTHING_TO_SKIM]: `The account holds nothing above its tracked total`,
     [MUTAV_ERROR__OPEN_CLAIMS]: `Guarantee has open claims`,
     [MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED]: `Open claim provisions would exceed the reserve's cap`,
     [MUTAV_ERROR__PAUSED]: `The reserve is paused`,
@@ -366,6 +381,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__TVL_CAP_EXCEEDED]: `TVL cap exceeded`,
     [MUTAV_ERROR__UNAUTHORIZED]: `Signer is not authorized for this instruction`,
     [MUTAV_ERROR__UNDER_COVERED]: `The reserve is under-covered`,
+    [MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE]: `The amount exceeds the source's untracked balance`,
     [MUTAV_ERROR__UNSUPPORTED_MINT_EXTENSION]: `Mint has an unsupported Token-2022 extension`,
     [MUTAV_ERROR__UNSUPPORTED_VERSION]: `Unsupported account version or status`,
   };

@@ -56,9 +56,9 @@ export type IncomeReceipt = {
   version: number;
   bump: number;
   /**
-   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`) or `INCOME_KIND_FEE`
-   * (`contribute_fees`). `INCOME_KIND_UNSOLICITED` and
-   * `INCOME_KIND_BACKSTOP` are reserved for a later upgrade.
+   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`), `INCOME_KIND_FEE`
+   * (`contribute_fees`), `INCOME_KIND_UNSOLICITED` or
+   * `INCOME_KIND_BACKSTOP` (`book_unsolicited`).
    */
   kind: number;
   /** The reserve it was booked to (ADR 0033). */
@@ -82,9 +82,9 @@ export type IncomeReceiptArgs = {
   version: number;
   bump: number;
   /**
-   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`) or `INCOME_KIND_FEE`
-   * (`contribute_fees`). `INCOME_KIND_UNSOLICITED` and
-   * `INCOME_KIND_BACKSTOP` are reserved for a later upgrade.
+   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`), `INCOME_KIND_FEE`
+   * (`contribute_fees`), `INCOME_KIND_UNSOLICITED` or
+   * `INCOME_KIND_BACKSTOP` (`book_unsolicited`).
    */
   kind: number;
   /** The reserve it was booked to (ADR 0033). */

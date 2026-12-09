@@ -19,6 +19,7 @@ export * from "./pendingDeposits";
 export * from "./pendingRedemptions";
 export * from "./product";
 export * from "./protocol";
+export * from "./receipt";
 export * from "./reserve";
 export * from "./shareMint";
 export * from "./state";

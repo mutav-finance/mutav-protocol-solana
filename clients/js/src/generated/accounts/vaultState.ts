@@ -117,6 +117,13 @@ export type VaultState = {
   /** Unix day of the newest bucket. */
   newCoverDayAnchor: number;
   /**
+   * Unsolicited money booked into `reserve` by `book_unsolicited`
+   * (ADR 0024), lifetime. Carved from `_reserved` (layout pass 2.13).
+   */
+  unsolicitedTotal: bigint;
+  /** MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime. */
+  backstopTotal: bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -198,6 +205,13 @@ export type VaultStateArgs = {
   /** Unix day of the newest bucket. */
   newCoverDayAnchor: number;
   /**
+   * Unsolicited money booked into `reserve` by `book_unsolicited`
+   * (ADR 0024), lifetime. Carved from `_reserved` (layout pass 2.13).
+   */
+  unsolicitedTotal: number | bigint;
+  /** MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime. */
+  backstopTotal: number | bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -263,7 +277,9 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["navGuardBaseline", getU64Encoder()],
       ["newCoverDayBuckets", getArrayEncoder(getU32Encoder(), { size: 31 })],
       ["newCoverDayAnchor", getU32Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 428)],
+      ["unsolicitedTotal", getU64Encoder()],
+      ["backstopTotal", getU64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 412)],
       ["eventSeq", getU64Encoder()],
       ["eventHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["reservedTail", fixEncoderSize(getBytesEncoder(), 24)],
@@ -316,7 +332,9 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["navGuardBaseline", getU64Decoder()],
     ["newCoverDayBuckets", getArrayDecoder(getU32Decoder(), { size: 31 })],
     ["newCoverDayAnchor", getU32Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 428)],
+    ["unsolicitedTotal", getU64Decoder()],
+    ["backstopTotal", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 412)],
     ["eventSeq", getU64Decoder()],
     ["eventHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["reservedTail", fixDecoderSize(getBytesDecoder(), 24)],

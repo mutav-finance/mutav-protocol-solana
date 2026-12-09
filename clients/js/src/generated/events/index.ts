@@ -77,3 +77,7 @@ export * from "./roleProposed";
 export * from "./sharesClaimed";
 export * from "./stateRefreshed";
 export * from "./unpaused";
+export * from "./unsolicitedBooked";
+export * from "./unsolicitedClassified";
+export * from "./unsolicitedReturned";
+export * from "./unsolicitedSkimmed";

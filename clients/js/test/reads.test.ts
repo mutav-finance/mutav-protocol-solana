@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { address, getAddressEncoder, type Address } from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
+  untrackedSurplus,
   bookPda,
   fetchIncomeInbox,
   findIncomeInboxAddress,
@@ -361,5 +362,16 @@ describe('issuer income (ADR 0017)', () => {
     const inbox = await fetchIncomeInbox(rpc as never, r);
     expect(inbox.exists).toBe(true);
     expect(inbox.amount).toBe(1_234_500_000n);
+  });
+});
+
+describe('untrackedSurplus (ADR 0024)', () => {
+  test('balance above the tracked total, never negative', () => {
+    expect(
+      untrackedSurplus(
+        { brsBalance: 100n, pendingDepositsTotal: 50n, claimableAssetsTotal: 9n },
+        { reserve: 107n, pendingDeposits: 50n, claims: 4n },
+      ),
+    ).toEqual({ reserve: 7n, pendingDeposits: 0n, claims: 0n });
   });
 });
