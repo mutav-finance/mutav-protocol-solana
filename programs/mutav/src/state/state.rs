@@ -93,10 +93,15 @@ pub struct VaultState {
     pub new_cover_day_buckets: [u32; CLAIM_WINDOW_DAYS],
     /// Unix day of the newest bucket.
     pub new_cover_day_anchor: u32,
+    /// Unsolicited money booked into `reserve` by `book_unsolicited`
+    /// (ADR 0024), lifetime. Carved from `_reserved` (layout pass 2.13).
+    pub unsolicited_total: u64,
+    /// MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime.
+    pub backstop_total: u64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
     /// the ADR 0012 counters 16, the registry tree and root 64.
-    pub _reserved: [u8; 428],
+    pub _reserved: [u8; 412],
     /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
     /// of this reserve, in emission order; each reserve event carries it.
     /// Appended after `_reserved` so its earmarks and the R9 floor stay.

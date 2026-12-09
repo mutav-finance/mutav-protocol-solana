@@ -188,4 +188,13 @@ pub enum MutavError {
     StaleRoleTarget,
     #[msg("A vetoer may not veto its own removal")]
     CannotVetoOwnRemoval,
+    // -- ADR 0024 (layout pass step 2.13). --
+    #[msg("The account holds nothing above its tracked total")]
+    NothingToSkim,
+    #[msg("Only UNSOLICITED or BACKSTOP may be booked")]
+    InvalidIncomeKind,
+    #[msg("The amount exceeds the source's untracked balance")]
+    UnsolicitedExceedsBalance,
+    #[msg("This account may not be the source of a return")]
+    InvalidReturnSource,
 }

@@ -11,7 +11,7 @@ use mutav_tests::helpers::*;
 /// Top-level `_reserved` length of `ReserveConfig`, `VaultState` and
 /// `ProtocolConfig` (the ADR 0033 layouts).
 const CONFIG_PAD: usize = 496;
-const STATE_PAD: usize = 428;
+const STATE_PAD: usize = 412;
 const PROTOCOL_PAD: usize = 177;
 /// `VaultState._reserved_tail`, after `event_seq` and `event_hash`.
 const STATE_TAIL_PAD: usize = 24;
@@ -148,7 +148,7 @@ fn padding_bytes_are_where_the_layout_says() {
     let c = f.raw(&f.pdas.config);
     assert_eq!(&c[c.len() - CONFIG_PAD..], noise(42, CONFIG_PAD).as_slice());
     let s = f.raw(&f.pdas.state);
-    assert_eq!(&s[692..692 + STATE_PAD], noise(142, STATE_PAD).as_slice());
+    assert_eq!(&s[708..708 + STATE_PAD], noise(142, STATE_PAD).as_slice());
     assert_eq!(
         &s[s.len() - STATE_TAIL_PAD..],
         noise(342, STATE_TAIL_PAD).as_slice()

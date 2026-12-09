@@ -58,8 +58,9 @@ pub const INCOME_SEED: &[u8] = b"income";
 
 /// The `unsolicited` token account (BRS): `["unsolicited", config]`
 /// (ADR 0019, ADR 0024). Holds money sent to the reserve unasked until the
-/// reserve admin books or returns it. Created by `initialize`; the
-/// instructions that move money in and out of it come in a later upgrade.
+/// reserve admin books or returns it. Created by `initialize`; `skim`,
+/// `classify_unsolicited`, `book_unsolicited` and `return_unsolicited` move
+/// money in and out of it (layout pass 2.13).
 pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 
 /// The locked minimum shares' token account: `["locked_shares",
@@ -394,10 +395,16 @@ pub const EVENTS_HASH_TAG: &[u8] = b"mutav:events:v1";
 /// `IncomeReceipt.kind` (ADR 0019).
 pub const INCOME_KIND_ISSUER_STATEMENT: u8 = 0;
 pub const INCOME_KIND_FEE: u8 = 1;
-/// Reserved for the unsolicited-funds instructions of a later upgrade.
+/// Unsolicited money booked by `book_unsolicited` (ADR 0024).
 pub const INCOME_KIND_UNSOLICITED: u8 = 2;
-/// Reserved for MUTAV backstop contributions booked in a later upgrade.
+/// A MUTAV backstop booked by `book_unsolicited` (ADR 0022, ADR 0024).
 pub const INCOME_KIND_BACKSTOP: u8 = 3;
+
+/// `skim(account)`: the reserve token account whose untracked surplus moves
+/// to `unsolicited` (ADR 0024 §2).
+pub const SKIM_RESERVE: u8 = 0;
+pub const SKIM_PENDING_DEPOSITS: u8 = 1;
+pub const SKIM_CLAIMS: u8 = 2;
 
 /// `DepositRequest.status` (spec §3.8).
 pub const DEPOSIT_PENDING: u8 = 0;

@@ -8,11 +8,13 @@ pub mod income;
 pub mod mints;
 pub mod products;
 pub mod refs;
+pub mod unsolicited;
 
 pub use book::*;
 pub use capital::*;
 pub use income::*;
 pub use products::*;
+pub use unsolicited::*;
 
 use std::path::PathBuf;
 
@@ -1497,6 +1499,7 @@ impl Fixture {
     pub fn pilot_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
         let mut out = self.book_instructions();
         out.extend(self.income_instructions());
+        out.extend(self.unsolicited_instructions());
         out.extend(self.capital_instructions());
         out.extend(self.admin_instructions());
         out

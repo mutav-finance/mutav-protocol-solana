@@ -43,6 +43,38 @@ fn assert_covered(name: &str, meta: &litesvm::types::TransactionMetadata, moves:
             assert!(only_transfers && moves.len() == 1, "{name}");
             assert_eq!(transfers(moves), e.amount, "{name}");
         }
+        "skim" => {
+            let ev = events::<UnsolicitedSkimmed>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
+        "classify_unsolicited" => {
+            let ev = events::<UnsolicitedClassified>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
+        "book_unsolicited" => {
+            let ev = events::<UnsolicitedBooked>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
+        "return_unsolicited" => {
+            let ev = events::<UnsolicitedReturned>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
         "pay_claim" => {
             let ev = events::<ClaimPaid>(meta);
             assert_eq!(
@@ -321,6 +353,10 @@ fn every_new_event_decodes_and_every_guarantee_state_hashes_its_record() {
         CoverAdjustmentCancelled,
         FeesContributed,
         IncomeSwept,
+        UnsolicitedSkimmed,
+        UnsolicitedClassified,
+        UnsolicitedBooked,
+        UnsolicitedReturned,
         ClaimFiled,
         ClaimPaid,
         AgencyBookDrift,

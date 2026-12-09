@@ -387,6 +387,88 @@ fn other_admin_calls() -> BTreeMap<String, u64> {
         "clear_fulfil_halt".into(),
         cu(&f.clear_fulfil_halt().expect("clear_fulfil_halt")),
     );
+    out.extend(unsolicited_returns());
+    out
+}
+
+/// `return_unsolicited` by source (ADR 0024): the pilot list runs only
+/// `Unsolicited`.
+fn unsolicited_returns() -> BTreeMap<String, u64> {
+    use mutav::UnsolicitedSource::*;
+    let mut out = BTreeMap::new();
+    let mut f = Fixture::new();
+    f.fund_reserve_to(50_000 * BRL);
+    let inv = f.investor(5_000 * BRL);
+    let list = f.allowlist(&[inv.pubkey()]);
+    f.deposit(&inv, &list, 3_000 * BRL);
+    let ix = anchor_spl::token::spl_token::instruction::transfer(
+        &TOKEN_PROGRAM,
+        &inv.shares,
+        &f.pdas.pending_redemptions,
+        &inv.pubkey(),
+        &[],
+        2 * BRL,
+    )
+    .unwrap();
+    f.send_as(ix, &inv.key).expect("stray shares");
+    let acc = f.return_shares_accounts(Some(inv.shares));
+    let meta = f.return_unsolicited(acc, PendingRedemptionsSurplus, BRL);
+    out.insert(
+        "return_unsolicited, surplus shares".into(),
+        cu(&meta.expect("return shares")),
+    );
+    let meta = f.return_unsolicited(
+        f.return_shares_accounts(None),
+        PendingRedemptionsSurplus,
+        BRL,
+    );
+    out.insert(
+        "return_unsolicited, burn surplus shares".into(),
+        cu(&meta.expect("burn")),
+    );
+
+    let payer = f.payer.insecure_clone();
+    let fa = f.freeze_authority.pubkey();
+    let other = create_brs_mint(&mut f.svm, &payer, &fa);
+    let auth = f.pdas.authority;
+    let held = f.create_ata(&auth, &other, &TOKEN_PROGRAM);
+    litesvm_token::MintTo::new(&mut f.svm, &payer, &other, &held, 50)
+        .send()
+        .unwrap();
+    let to = f.create_ata(&Pubkey::new_unique(), &other, &TOKEN_PROGRAM);
+    let acc = ReturnAccounts {
+        from: held,
+        to: Some(to),
+        mint: Some(other),
+        token_program: Some(TOKEN_PROGRAM),
+    };
+    out.insert(
+        "return_unsolicited, foreign".into(),
+        cu(&f.return_unsolicited(acc, Foreign, 50).expect("foreign")),
+    );
+
+    for (name, from) in [
+        (
+            "return_unsolicited, lamports (program account)",
+            f.pdas.state,
+        ),
+        (
+            "return_unsolicited, lamports (vault authority)",
+            f.pdas.authority,
+        ),
+    ] {
+        f.svm.airdrop(&from, 5_000_000).unwrap();
+        let acc = ReturnAccounts {
+            from,
+            to: Some(Pubkey::new_unique()),
+            mint: None,
+            token_program: None,
+        };
+        out.insert(
+            name.into(),
+            cu(&f.return_unsolicited(acc, Lamports, 1_000_000).expect(name)),
+        );
+    }
     out
 }
 

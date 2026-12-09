@@ -575,4 +575,51 @@ pub mod mutav {
     pub fn cancel_config_change(ctx: Context<CancelConfigChange>) -> Result<()> {
         instructions::admin::config_change::handle_cancel_config_change(ctx)
     }
+
+    /// Move the untracked surplus of `reserve`, `pending_deposits` or
+    /// `claims` (`account`: `SKIM_*`) into `unsolicited` (ADR 0024). Refuses
+    /// a frozen account. Never paused. Anyone.
+    pub fn skim(ctx: Context<Skim>, account: u8) -> Result<()> {
+        instructions::public::skim::handle_skim(ctx, account)
+    }
+
+    /// Move BRS from the income inbox to `unsolicited`, after every issuer
+    /// statement of the period was swept (ADR 0024). Never paused. Protocol
+    /// admin.
+    pub fn classify_unsolicited(ctx: Context<ClassifyUnsolicited>, amount: u64) -> Result<()> {
+        instructions::admin::unsolicited::handle_classify_unsolicited(ctx, amount)
+    }
+
+    /// Book BRS from `unsolicited` into `reserve` as a verified inflow with
+    /// an `IncomeReceipt` of `kind` `UNSOLICITED` or `BACKSTOP`: no take, no
+    /// shares minted. A backstop is accepted at the locked minimum shares
+    /// (wind-down). Never paused. Protocol admin.
+    pub fn book_unsolicited(
+        ctx: Context<BookUnsolicited>,
+        amount: u64,
+        ref_hash: [u8; 32],
+        kind: u8,
+    ) -> Result<()> {
+        instructions::admin::unsolicited::handle_book_unsolicited(ctx, amount, ref_hash, kind)
+    }
+
+    /// Return unsolicited money to the source of the original transfer
+    /// (`ref_hash` commits to it), never from the income inbox or `reserve`;
+    /// or burn surplus shares (`destination` = default key). Never paused.
+    /// Protocol admin.
+    pub fn return_unsolicited(
+        ctx: Context<ReturnUnsolicited>,
+        source: UnsolicitedSource,
+        amount: u64,
+        destination: Pubkey,
+        ref_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::admin::unsolicited::handle_return_unsolicited(
+            ctx,
+            source,
+            amount,
+            destination,
+            ref_hash,
+        )
+    }
 }

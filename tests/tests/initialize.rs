@@ -173,7 +173,8 @@ fn initialize_creates_the_reserve() {
     assert_eq!(s.next_redeem_seq, 0);
     assert!(!s.fulfil_halted);
     assert_eq!((s.income_total, s.inflow_nav), (0, 0));
-    assert_eq!(s._reserved, [0; 428]);
+    assert_eq!((s.unsolicited_total, s.backstop_total), (0, 0));
+    assert_eq!(s._reserved, [0; 412]);
 
     // Share mint: 6 dp, mint and freeze authority = vault authority; the
     // supply is the locked minimum (ADR 0038 d1).

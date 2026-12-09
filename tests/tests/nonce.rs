@@ -24,7 +24,7 @@ use solana_transaction::versioned::VersionedTransaction;
 /// names them (`cancel_pending` and `cancel_pending_destination` signed by
 /// the admin there; a veto by the pauser or a guardian is checked in
 /// `destinations.rs`).
-const N_IN_PILOT_LIST: [&str; 19] = [
+const N_IN_PILOT_LIST: [&str; 22] = [
     "set_reserve_config",
     "set_protocol_config",
     "set_agency_exposure_limit",
@@ -44,6 +44,9 @@ const N_IN_PILOT_LIST: [&str; 19] = [
     "approve_claim",
     "fulfil_deposits",
     "fulfil_redeems",
+    "classify_unsolicited",
+    "book_unsolicited",
+    "return_unsolicited",
 ];
 
 /// A durable nonce account whose authority is the fixture's payer.

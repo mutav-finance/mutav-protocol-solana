@@ -12,6 +12,7 @@ pub mod revoke_operator;
 pub mod roles;
 pub mod set_allowlist_root;
 pub mod set_config;
+pub mod unsolicited;
 pub mod withdraw_filing;
 
 pub use approve_claim::*;
@@ -25,6 +26,7 @@ pub use revoke_operator::*;
 pub use roles::*;
 pub use set_allowlist_root::*;
 pub use set_config::*;
+pub use unsolicited::*;
 pub use withdraw_filing::*;
 
 use anchor_lang::prelude::*;

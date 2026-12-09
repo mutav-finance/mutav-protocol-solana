@@ -1263,6 +1263,67 @@ pub struct ProtocolConfigChangeCancelled {
     pub by: Pubkey,
 }
 
+/// `skim(account)` (ADR 0024 §2): the untracked surplus of `source`
+/// (`reserve`, `pending_deposits` or `claims`) moved to `unsolicited`.
+#[event]
+pub struct UnsolicitedSkimmed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    /// `SKIM_RESERVE`, `SKIM_PENDING_DEPOSITS` or `SKIM_CLAIMS`.
+    pub account: u8,
+    pub source: Pubkey,
+    pub amount: u64,
+    pub unsolicited_after: u64,
+}
+
+/// `classify_unsolicited` (ADR 0024 §3): BRS from the income inbox to
+/// `unsolicited`.
+#[event]
+pub struct UnsolicitedClassified {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub amount: u64,
+    pub inbox_after: u64,
+    pub unsolicited_after: u64,
+}
+
+/// `book_unsolicited` (ADR 0024 §3): BRS from `unsolicited` into `reserve`,
+/// no shares minted, no take.
+#[event]
+pub struct UnsolicitedBooked {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub ref_hash: [u8; 32],
+    /// `INCOME_KIND_UNSOLICITED` or `INCOME_KIND_BACKSTOP`.
+    pub kind: u8,
+    pub amount: u64,
+    /// Running totals after the booking.
+    pub unsolicited_total: u64,
+    pub backstop_total: u64,
+    pub brs_balance: u64,
+}
+
+/// `return_unsolicited` (ADR 0024 §3). `mint` is the default key for a
+/// `Lamports` return; `destination` is the default key when surplus shares
+/// were burned.
+#[event]
+pub struct UnsolicitedReturned {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    /// `UnsolicitedSource` as `u8`: 0 `Unsolicited`, 1
+    /// `PendingRedemptionsSurplus`, 2 `Foreign`, 3 `Lamports`.
+    pub source: u8,
+    pub from: Pubkey,
+    pub mint: Pubkey,
+    pub amount: u64,
+    pub destination: Pubkey,
+    pub ref_hash: [u8; 32],
+}
+
 sequenced!(
     VaultState,
     event_seq:
@@ -1319,6 +1380,10 @@ sequenced!(
     ConfigChangeProposed,
     ConfigChangeActivated,
     ConfigChangeCancelled,
+    UnsolicitedSkimmed,
+    UnsolicitedClassified,
+    UnsolicitedBooked,
+    UnsolicitedReturned,
 );
 sequenced!(
     ProtocolConfig,
