@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// One param of a pending change. Append-only: the Borsh tag is the
-/// variant index. At most 34 bytes each.
+/// variant index. At most 66 bytes each.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingParam {
     Reserve(ReserveParam),
@@ -20,15 +20,32 @@ pub enum PendingParam {
         agency_key: [u8; 16],
         limit: u64,
     },
-    /// `ProtocolConfig.guardians[slot] = key`, the default key empties the
-    /// slot (audit #5 NEW-P2-1): removing or replacing a set guardian waits
-    /// the delay, so the vetoers cannot be emptied in one transaction.
+    /// `ProtocolConfig.guardians[slot]` from `old` to `key`, the default key
+    /// empties the slot (audit #5 NEW-P2-1): removing or replacing a set
+    /// guardian waits the delay, so the vetoers cannot be emptied in one
+    /// transaction. `old` binds the target: activation refuses it once the
+    /// slot holds another key, and `old` may not veto it.
     Guardian {
         slot: u8,
         key: Pubkey,
+        old: Pubkey,
     },
-    /// Clears the pauser and the pending pauser (NEW-P2-1).
-    RevokePauser,
+    /// Clears the pauser `old` and the pending pauser (NEW-P2-1); refused
+    /// once `old` is no longer the pauser, and `old` may not veto it.
+    RevokePauser {
+        old: Pubkey,
+    },
+}
+
+impl PendingParam {
+    /// Takes the vetoer `k` away, so `k` may not cancel it (audit #5 NEW-P2-1).
+    pub fn removes(&self, k: &Pubkey) -> bool {
+        match self {
+            PendingParam::Guardian { key, old, .. } => old == k && key != k,
+            PendingParam::RevokePauser { old } => old == k,
+            _ => false,
+        }
+    }
 }
 
 /// Seeds: `["pending_config", target]`, `target` the `ReserveConfig` or the
@@ -50,8 +67,9 @@ pub struct PendingConfigChange {
     pub params: Vec<PendingParam>,
 }
 
-/// The fixed allocation: up to `MAX_PENDING_PARAMS` params of 34 bytes.
-pub const PENDING_PARAM_MAX_LEN: usize = 34;
+/// The fixed allocation: up to `MAX_PENDING_PARAMS` params of 66 bytes
+/// (`Guardian` with its bound `old` key, audit #5 NEW-P2-1).
+pub const PENDING_PARAM_MAX_LEN: usize = 66;
 
 const _: () = assert!(
     8 + 1 + 1 + 32 + 8 + 8 + 32 + 4 + MAX_PENDING_PARAMS * PENDING_PARAM_MAX_LEN
@@ -80,14 +98,17 @@ mod tests {
             PendingParam::Guardian {
                 slot: 2,
                 key: Pubkey::new_unique(),
+                old: Pubkey::new_unique(),
             },
-            PendingParam::RevokePauser,
+            PendingParam::RevokePauser {
+                old: Pubkey::new_unique(),
+            },
         ];
         for p in widest {
             let mut v = vec![];
             p.serialize(&mut v).unwrap();
             assert!(v.len() <= PENDING_PARAM_MAX_LEN, "{p:?}");
         }
-        assert_eq!(PENDING_CONFIG_SIZE, 366);
+        assert_eq!(PENDING_CONFIG_SIZE, 622);
     }
 }

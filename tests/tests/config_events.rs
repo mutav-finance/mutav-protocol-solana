@@ -187,6 +187,18 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
                 ROLE_PAUSER
             };
             let k = fresh(f);
+            if role == ROLE_PAUSER {
+                // A set pauser changes through its delayed revocation
+                // (audit #5 NEW-P2-1); `propose_role` only fills an empty seat.
+                let (target, old) = (f.pdas.protocol, f.protocol().pauser);
+                return f
+                    .loosen(
+                        target,
+                        vec![mutav::PendingParam::RevokePauser { old }],
+                        None,
+                    )
+                    .expect("revoke the pauser");
+            }
             let ix = f.propose_role_ix(&a, role, k.pubkey());
             f.send(ix, &admin).unwrap();
             let ix = f.accept_role_ix(&k.pubkey(), role);

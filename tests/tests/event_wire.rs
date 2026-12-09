@@ -340,14 +340,6 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
             vec!["ConfigUpdated", "ConfigUpdated", "RoleAccepted"],
         ),
         (
-            "propose_role",
-            vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
-        ),
-        (
-            "cancel_pending",
-            vec!["ProtocolConfigUpdated", "ProtocolHandoverCancelled"],
-        ),
-        (
             "set_guardians",
             vec!["ProtocolConfigUpdated", "GuardiansUpdated"],
         ),
@@ -375,7 +367,8 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
             vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
         ),
         // The pending protocol change also revokes the pauser (audit #5
-        // NEW-P2-1); `revoke_pauser` then finds no pauser to clear.
+        // NEW-P2-1); `revoke_pauser` then finds no pauser to clear, and
+        // `propose_role` appoints into the empty seat.
         (
             "activate_config_change",
             vec![
@@ -386,6 +379,14 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
             ],
         ),
         ("revoke_pauser", vec!["PauserRevoked"]),
+        (
+            "propose_role",
+            vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
+        ),
+        (
+            "cancel_pending",
+            vec!["ProtocolConfigUpdated", "ProtocolHandoverCancelled"],
+        ),
         (
             "activate_pending_destination",
             vec!["ConfigUpdated", "ConfigUpdated", "DestinationActivated"],

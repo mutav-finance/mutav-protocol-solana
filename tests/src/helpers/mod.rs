@@ -1011,9 +1011,19 @@ impl Fixture {
         )
     }
 
-    /// The admin proposes `key` for `role` and `key` accepts.
+    /// The admin proposes `key` for `role` and `key` accepts. A set pauser
+    /// is first revoked through the config delay (audit #5 NEW-P2-1).
     pub fn handover(&mut self, role: u8, key: &Keypair) -> TransactionResult {
         let admin = self.admin.insecure_clone();
+        let old = self.protocol().pauser;
+        if role == ROLE_PAUSER && old != Pubkey::default() {
+            let target = self.pdas.protocol;
+            self.loosen(
+                target,
+                vec![mutav::PendingParam::RevokePauser { old }],
+                None,
+            )?;
+        }
         let ix = self.propose_role_ix(&admin.pubkey(), role, key.pubkey());
         self.send(ix, &admin)?;
         let ix = self.accept_role_ix(&key.pubkey(), role);
@@ -1514,10 +1524,11 @@ impl Fixture {
             c.caps.max_tvl,
         ))];
         // Revoking the pauser waits the config delay too (audit #5
-        // NEW-P2-1); `revoke_pauser` then runs with no pauser set.
+        // NEW-P2-1); `revoke_pauser` and `propose_role` then run with no
+        // pauser set.
         let loosen_protocol = vec![
             mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(p.fee_take_bps)),
-            mutav::PendingParam::RevokePauser,
+            mutav::PendingParam::RevokePauser { old: p.pauser },
         ];
 
         // A payments proposal is vetoed; a treasury proposal is activated
@@ -1569,16 +1580,6 @@ impl Fixture {
                 "accept_operator",
                 self.accept_role_ix(&op.pubkey(), ROLE_OPERATOR),
                 op.insecure_clone(),
-            ),
-            (
-                "propose_role",
-                self.propose_role_ix(&a, ROLE_PAUSER, pa.pubkey()),
-                admin.insecure_clone(),
-            ),
-            (
-                "cancel_pending",
-                self.cancel_pending_ix(&a, ROLE_PAUSER),
-                admin.insecure_clone(),
             ),
             (
                 "set_guardians",
@@ -1633,6 +1634,16 @@ impl Fixture {
             (
                 "revoke_pauser",
                 self.revoke_pauser_ix(&a),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_role",
+                self.propose_role_ix(&a, ROLE_PAUSER, pa.pubkey()),
+                admin.insecure_clone(),
+            ),
+            (
+                "cancel_pending",
+                self.cancel_pending_ix(&a, ROLE_PAUSER),
                 admin.insecure_clone(),
             ),
             (

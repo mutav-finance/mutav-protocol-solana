@@ -210,6 +210,8 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   const g = nonDefault(p.guardians);
   const gw = nonDefault(pe.guardians);
   if (JSON.stringify(g) !== JSON.stringify(gw)) out.push(crit(`guardians are [${g.join(', ')}], expected [${gw.join(', ')}]`));
+  // Audit #5 NEW-P2-1: a vetoer may not veto its own removal, so off localnet at least one guardian must be set.
+  if (e.cluster !== 'localnet' && g.length === 0) out.push(crit(`no guardian is set: ${e.cluster} needs at least one, so a pauser removal has a vetoer besides the admin`));
   if (p.pendingAdmin !== DEFAULT_PUBKEY) {
     out.push(pending(check, 'admin handover', p.pendingAdmin, { readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt }, nowSecs, 'the pauser or a guardian cancels it with cancel_pending(ROLE_ADMIN) before ready_at'));
   }
@@ -296,8 +298,9 @@ async function pendingConfigChange(src: WatchSource, e: ExpectedState, target: A
   const p = getPendingConfigChangeDecoder().decode(acc.data);
   const params = p.params.map((x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? v.toString() : v))).join(', ');
   // A guardian removal or replacement, or the pauser's revocation, takes a vetoer away (audit #5 NEW-P2-1).
-  const vetoers = p.params.flatMap((x) => (x.__kind === 'Guardian' ? [`guardian slot ${x.slot} → ${x.key}`] : x.__kind === 'RevokePauser' ? ['pauser revoked'] : []));
-  const roles = vetoers.length ? `; changes the vetoers (${vetoers.join(', ')})` : '';
+  // The removed key may not veto it: another guardian, the pauser or the admin must.
+  const vetoers = p.params.flatMap((x) => (x.__kind === 'Guardian' ? [`guardian slot ${x.slot} ${x.old} → ${x.key}`] : x.__kind === 'RevokePauser' ? [`pauser ${x.old} revoked`] : []));
+  const roles = vetoers.length ? `; changes the vetoers (${vetoers.join(', ')}; only the others can veto)` : '';
   const f = pending(check, `${label} config change [${params}]${roles}`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, VETO_CONFIG);
   return [f];
 }

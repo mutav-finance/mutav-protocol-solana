@@ -446,6 +446,18 @@ describe('checkProtocol', () => {
     }
   });
 
+  test('off localnet, no guardian set is CRITICAL even when expected (audit #5 NEW-P2-1)', async () => {
+    for (const cluster of ['devnet', 'localnet'] as const) {
+      const e = { ...expected(), cluster };
+      e.protocol = { ...e.protocol, guardians: [] };
+      const f = await matching(e);
+      f.accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e) });
+      const out = await checkProtocol(source(f), e, NOW);
+      if (cluster === 'localnet') expect(out).toEqual([]);
+      else expect(out.map((x) => [x.severity, x.message])).toEqual([['CRITICAL', `protocol ${e.protocol.address}: no guardian is set: devnet needs at least one, so a pauser removal has a vetoer besides the admin`]]);
+    }
+  });
+
   test('a pending admin names ready_at and the expiry; READY NOW once open; HIGH once expired', async () => {
     const o = { pendingAdmin: A, pendingAdminReadyAt: BigInt(NOW + 5), pendingAdminExpiresAt: BigInt(NOW + 10) };
     const m = (await run(o))[0]!.message;
@@ -840,13 +852,13 @@ describe('pending config change (ADR 0038 d7)', () => {
         readyAt: BigInt(NOW + 3_600),
         expiresAt: BigInt(NOW + 3_600 + 72 * 3_600),
         payer: A,
-        params: [{ __kind: 'Guardian', slot: 1, key: A }, { __kind: 'RevokePauser' }],
+        params: [{ __kind: 'Guardian', slot: 1, key: A, old: e.protocol.guardians[0]! }, { __kind: 'RevokePauser', old: e.protocol.pauser }],
       }),
     );
     f.accounts.set(at, { owner: e.program.id, data });
     const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
     expect(live).toHaveLength(1);
     expect(live[0]!.severity).toBe('CRITICAL');
-    expect(live[0]!.message).toContain(`changes the vetoers (guardian slot 1 → ${A}, pauser revoked)`);
+    expect(live[0]!.message).toContain(`changes the vetoers (guardian slot 1 ${e.protocol.guardians[0]} → ${A}, pauser ${e.protocol.pauser} revoked; only the others can veto)`);
   });
 });

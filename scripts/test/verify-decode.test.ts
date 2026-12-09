@@ -143,12 +143,12 @@ describe('MUTAV (Codama client)', () => {
       eventAuthority: testAddress(8),
       program: MUTAV_PROGRAM_ADDRESS,
       target: A,
-      params: [{ __kind: 'Guardian', slot: 2, key: DEFAULT_KEY }, { __kind: 'RevokePauser' }],
+      params: [{ __kind: 'Guardian', slot: 2, key: DEFAULT_KEY, old: B }, { __kind: 'RevokePauser', old: C }],
     });
     const d = roundTrip(ix);
     expect(d.name).toBe('propose_config_change');
     expect(d.risks.map((r) => r.level)).toEqual(['critical', 'critical']);
-    expect(d.risks[1]!.note).toBe(`changes the vetoers of every pending change: guardian slot 2 → ${DEFAULT_KEY}, pauser revoked`);
+    expect(d.risks[1]!.note).toBe(`changes the vetoers of every pending change: guardian slot 2 ${B} → ${DEFAULT_KEY}, pauser ${C} revoked; the removed key cannot veto it`);
     expect(d.fatal).toBeUndefined();
   });
 

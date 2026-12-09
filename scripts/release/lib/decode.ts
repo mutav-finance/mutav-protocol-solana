@@ -139,7 +139,7 @@ const MUTAV_RISK: Record<string, Risk> = {
   initialize_protocol: { level: 'critical', note: 'creates the protocol config: names the admin, the pauser, the fee take and the rent collector' },
   propose_admin: { level: 'critical', note: 'hands the protocol admin to a new key once it accepts (24 h later)' },
   accept_admin: { level: 'critical', note: 'accepts the protocol admin: the vault becomes the admin' },
-  propose_role: { level: 'high', note: 'appoints a new pauser once it accepts' },
+  propose_role: { level: 'high', note: 'appoints a new pauser once it accepts; only when none is set (replacing one is a delayed RevokePauser first)' },
   cancel_pending: { level: 'caution', note: 'clears a pending pauser or admin handover' },
   propose_operator: { level: 'high', note: "appoints a new operator of the reserve once it accepts" },
   cancel_pending_operator: { level: 'caution', note: 'clears a pending operator handover' },
@@ -180,10 +180,11 @@ export const INSTRUCTIONS_SYSVAR = address('Sysvar1nstructions111111111111111111
 /** A proposal that removes or replaces a guardian or revokes the pauser takes a vetoer away (audit #5 NEW-P2-1). */
 function vetoerRisk(name: string, args: Record<string, unknown>): Risk[] {
   if (name !== 'propose_config_change') return [];
-  const roles = (args.params as { __kind: string; slot?: number; key?: string }[]).flatMap((p) =>
-    p.__kind === 'Guardian' ? [`guardian slot ${p.slot} → ${p.key}`] : p.__kind === 'RevokePauser' ? ['pauser revoked'] : [],
+  const roles = (args.params as { __kind: string; slot?: number; key?: string; old?: string }[]).flatMap((p) =>
+    p.__kind === 'Guardian' ? [`guardian slot ${p.slot} ${p.old} → ${p.key}`] : p.__kind === 'RevokePauser' ? [`pauser ${p.old} revoked`] : [],
   );
-  return roles.length ? [{ level: 'critical', note: `changes the vetoers of every pending change: ${roles.join(', ')}` }] : [];
+  // The removed key may not veto it; the other vetoers and the admin may.
+  return roles.length ? [{ level: 'critical', note: `changes the vetoers of every pending change: ${roles.join(', ')}; the removed key cannot veto it` }] : [];
 }
 
 function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts: Omit<DecodedAccount, 'name'>[]): Body {

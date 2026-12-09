@@ -1415,9 +1415,12 @@ impl<'a> H<'a> {
                     // Behind the config delay (audit #5 NEW-P2-1).
                     let raws = self.raws();
                     let target = self.f.pdas.protocol;
-                    let res = self
-                        .f
-                        .loosen(target, vec![mutav::PendingParam::RevokePauser], None);
+                    let old = self.f.protocol().pauser;
+                    let res = self.f.loosen(
+                        target,
+                        vec![mutav::PendingParam::RevokePauser { old }],
+                        None,
+                    );
                     self.expect("revoke_pauser", Ok(()), res, raws)?;
                     self.m.pauser_set = false;
                 }
@@ -1438,6 +1441,7 @@ impl<'a> H<'a> {
                         vec![mutav::PendingParam::Guardian {
                             slot: 1,
                             key: Default::default(),
+                            old: self.f.protocol().guardians[1],
                         }],
                         None,
                     );

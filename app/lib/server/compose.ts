@@ -778,7 +778,10 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         const live = p.pendingPauser !== DEFAULT_KEY && r.now <= p.pendingPauserExpiresAt;
         if (live && p.pendingPauser === req.pauser) throw new ComposeError(`the pauser key ${req.pauser} is already proposed, awaiting accept_role`);
         if (live) out.push(getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_PAUSER }, o));
-        out.push(await withReserveConfigs(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o), p.reserveCount, o));
+        // Replacing a set pauser takes a vetoer away (audit #5 NEW-P2-1): its revocation is proposed with the
+        // config delay, vetoable by the guardians and the admin but not by it; the new key is proposed once it activates.
+        if (p.pauser !== DEFAULT_KEY) out.push(await proposeConfigChange(a.protocol, [{ __kind: "RevokePauser", old: p.pauser }]));
+        else out.push(await withReserveConfigs(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o), p.reserveCount, o));
       }
       if (out.length === 0) throw new ComposeError("operator and pauser already hold these keys");
       return out;
@@ -888,6 +891,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     case "cancel_config_change":
     case "veto_config_change": {
       const { pendingConfig, data: p } = await pendingOf(req.target);
+      // Others veto a vetoer's removal, not that vetoer (audit #5 NEW-P2-1): the program refuses it until expiry.
+      const own = p.params.some((x) => (x.__kind === "Guardian" && x.old === signerAddress && x.key !== signerAddress) || (x.__kind === "RevokePauser" && x.old === signerAddress));
+      if (own && r.now < p.expiresAt) throw new ComposeError("this change removes your key: another guardian, the pauser or the admin may veto it, not you");
       return [getCancelConfigChangeInstruction({ ...both, authority: signer, pendingConfig, payer: p.payer }, o)];
     }
     case "withdraw_filing": {

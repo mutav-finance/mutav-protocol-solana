@@ -5,7 +5,8 @@
 //! `HANDOVER_WINDOW_SECS` (72 h).
 //!
 //! - `propose_role(ROLE_PAUSER, key)` / `accept_role(ROLE_PAUSER)`: the
-//!   pauser, on `ProtocolConfig`.
+//!   pauser, on `ProtocolConfig`, when none is set; a set pauser is first
+//!   revoked after the config delay (`PendingParam::RevokePauser`).
 //! - `propose_admin(key)` / `accept_admin()`: the admin (the Squads vault),
 //!   on `ProtocolConfig`. The new admin may accept only 24 h after the
 //!   proposal (ADR 0034 decision 7), so a veto has time to land.
@@ -149,6 +150,10 @@ pub struct AdminRoleUpdate<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
+/// Appoints a pauser when none is set. Replacing a set pauser takes a vetoer
+/// away, so it is `LooseningNeedsDelay`: the admin proposes
+/// `PendingParam::RevokePauser`, then appoints the new key here once it
+/// activates (audit #5 NEW-P2-1).
 pub fn handle_propose_role(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     require!(role == ROLE_PAUSER, MutavError::InvalidParameter);
@@ -164,6 +169,13 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
     let protocol = &mut ctx.accounts.protocol;
     validate_role_key(protocol, role, &key)?;
     refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
+    if role == ROLE_PAUSER {
+        require_keys_eq!(
+            protocol.pauser,
+            Pubkey::default(),
+            MutavError::LooseningNeedsDelay
+        );
+    }
     let ts = Clock::get()?.unix_timestamp;
     let mut ch = ConfigChanges::default();
     let (ready_at, expires_at) = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;

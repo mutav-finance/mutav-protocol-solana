@@ -370,7 +370,7 @@ fn accounts_use_fixed_size_types_only() {
         let name = acc["name"].as_str().unwrap();
         // ADR 0038 d7: the transient pending config change keeps its params as
         // a Borsh `Vec<PendingParam>` in an allocation fixed at the maximum
-        // (8 × 34 bytes), so the guardians can read on-chain what they may
+        // (8 × 66 bytes), so the guardians can read on-chain what they may
         // veto. Transient: never migrated, closed on activate or cancel.
         if name == "PendingConfigChange" {
             continue;

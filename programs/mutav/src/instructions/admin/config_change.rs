@@ -14,9 +14,12 @@
 //!
 //! - Role params (audit #5 NEW-P2-1): removing or replacing a set guardian
 //!   (`Guardian`) and revoking the pauser (`RevokePauser`) take a vetoer
-//!   away, so they wait here too; any vetoer may cancel, its own removal
-//!   included. With a `Guardian` param, activation takes every
-//!   `ReserveConfig` as remaining accounts (`refuse_operator_keys`).
+//!   away, so they wait here too. Each binds the key it removes (`old`):
+//!   activation refuses it once that key is no longer in place
+//!   (`StaleRoleTarget`), and that key may not cancel it
+//!   (`CannotVetoOwnRemoval`); the admin and every other vetoer may. With a
+//!   `Guardian` param, activation takes every `ReserveConfig` as remaining
+//!   accounts (`refuse_operator_keys`).
 //!
 //! `set_reserve_config` / `set_protocol_config` apply tightening params at
 //! once and refuse loosening ones (`LooseningNeedsDelay`). One slot per
@@ -49,9 +52,10 @@ struct Split {
     reserve: Vec<ReserveParam>,
     protocol: Vec<ProtocolParam>,
     exposure: Option<([u8; 16], u64)>,
-    /// `(slot, key)` of the protocol's guardians (audit #5 NEW-P2-1).
-    guardians: Vec<(u8, Pubkey)>,
-    revoke_pauser: bool,
+    /// `(slot, old, key)` of the protocol's guardians (audit #5 NEW-P2-1).
+    guardians: Vec<(u8, Pubkey, Pubkey)>,
+    /// The pauser to revoke.
+    revoke_pauser: Option<Pubkey>,
 }
 
 fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
@@ -64,7 +68,7 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
         protocol: vec![],
         exposure: None,
         guardians: vec![],
-        revoke_pauser: false,
+        revoke_pauser: None,
     };
     for p in params {
         match (*p, protocol_target) {
@@ -74,17 +78,17 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
                 require!(s.exposure.is_none(), MutavError::DuplicateParam);
                 s.exposure = Some((agency_key, limit));
             }
-            (PendingParam::Guardian { slot, key }, true) => {
+            (PendingParam::Guardian { slot, key, old }, true) => {
                 require!((slot as usize) < 3, MutavError::InvalidParameter);
                 require!(
-                    !s.guardians.iter().any(|(x, _)| *x == slot),
+                    !s.guardians.iter().any(|(x, _, _)| *x == slot),
                     MutavError::DuplicateParam
                 );
-                s.guardians.push((slot, key));
+                s.guardians.push((slot, old, key));
             }
-            (PendingParam::RevokePauser, true) => {
-                require!(!s.revoke_pauser, MutavError::DuplicateParam);
-                s.revoke_pauser = true;
+            (PendingParam::RevokePauser { old }, true) => {
+                require!(s.revoke_pauser.is_none(), MutavError::DuplicateParam);
+                s.revoke_pauser = Some(old);
             }
             _ => return err!(MutavError::InvalidParameter),
         }
@@ -94,10 +98,15 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
 
 /// Applies the role params of a protocol proposal: the pauser revoked, then
 /// each guardian slot set, then the guardians re-checked against the
-/// resulting admin and pauser (ADR 0020). The operator keys (plan 2.11c) are
+/// resulting admin and pauser (ADR 0020). Each param's `old` key must still
+/// be in place (`StaleRoleTarget`). The operator keys (plan 2.11c) are
 /// checked by the caller, which has the reserves.
 fn apply_role_params(p: &mut ProtocolConfig, s: &Split, ch: &mut ConfigChanges) -> Result<()> {
-    if s.revoke_pauser {
+    if let Some(old) = s.revoke_pauser {
+        require!(
+            old != Pubkey::default() && p.pauser == old,
+            MutavError::StaleRoleTarget
+        );
         ch.set(field::PAUSER, &mut p.pauser, Pubkey::default());
         ch.set(
             field::PENDING_PAUSER,
@@ -107,7 +116,8 @@ fn apply_role_params(p: &mut ProtocolConfig, s: &Split, ch: &mut ConfigChanges) 
         p.pending_pauser_expires_at = 0;
     }
     let ids = [field::GUARDIAN_0, field::GUARDIAN_1, field::GUARDIAN_2];
-    for &(slot, key) in &s.guardians {
+    for &(slot, old, key) in &s.guardians {
+        require_keys_eq!(p.guardians[slot as usize], old, MutavError::StaleRoleTarget);
         ch.set(ids[slot as usize], &mut p.guardians[slot as usize], key);
     }
     check_guardians(p, &p.guardians)
@@ -341,7 +351,7 @@ pub fn handle_activate_config_change(mut ctx: Context<ActivateConfigChange>) -> 
         emit_config_changes(&a.event_authority, &mut **a.protocol, target, now, &ch)?;
         let admin = a.protocol.admin;
         let guardians = a.protocol.guardians;
-        if s.revoke_pauser {
+        if s.revoke_pauser.is_some() {
             emit_protocol_event!(
                 ctx,
                 PauserRevoked {
@@ -429,7 +439,8 @@ pub fn handle_activate_config_change(mut ctx: Context<ActivateConfigChange>) -> 
 #[event_cpi]
 #[derive(Accounts)]
 pub struct CancelConfigChange<'info> {
-    /// The protocol admin, the pauser or a guardian; anyone once expired.
+    /// The protocol admin, the pauser or a guardian (not the one a role
+    /// param removes); anyone once expired.
     pub authority: Signer<'info>,
 
     #[account(
@@ -475,10 +486,14 @@ pub fn handle_cancel_config_change(ctx: Context<CancelConfigChange>) -> Result<(
     let a = &ctx.accounts;
     let by = a.authority.key();
     let expired = now >= a.pending_config.expires_at;
-    require!(
-        expired || by == a.protocol.admin || a.protocol.can_veto(&by),
-        MutavError::Unauthorized
-    );
+    if !expired && by != a.protocol.admin {
+        require!(a.protocol.can_veto(&by), MutavError::Unauthorized);
+        // Others veto a vetoer's removal, not that vetoer (audit #5 NEW-P2-1).
+        require!(
+            !a.pending_config.params.iter().any(|p| p.removes(&by)),
+            MutavError::CannotVetoOwnRemoval
+        );
+    }
     let target = a.pending_config.target;
     if is_protocol_target(&target, &a.protocol.key(), &a.reserve_config.key())? {
         emit_protocol_event!(

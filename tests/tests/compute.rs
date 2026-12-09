@@ -357,6 +357,14 @@ fn other_admin_calls() -> BTreeMap<String, u64> {
     let a = admin.pubkey();
     let (pa, op) = (Keypair::new(), Keypair::new());
     f.svm.airdrop(&pa.pubkey(), 1_000_000_000).unwrap();
+    // A set pauser is revoked through the config delay first (audit #5 NEW-P2-1).
+    let (target, old) = (f.pdas.protocol, f.protocol().pauser);
+    f.loosen(
+        target,
+        vec![mutav::PendingParam::RevokePauser { old }],
+        None,
+    )
+    .expect("revoke the pauser");
     f.send(f.propose_role_ix(&a, ROLE_PAUSER, pa.pubkey()), &admin)
         .expect("propose pauser");
     let ix = f.accept_role_ix(&pa.pubkey(), ROLE_PAUSER);

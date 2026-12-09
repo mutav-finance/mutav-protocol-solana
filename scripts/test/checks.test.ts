@@ -51,6 +51,15 @@ describe('postDeployChecks', () => {
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, guardians: [OTHER] })[0]).toContain(`expected [${OTHER}]`);
   });
 
+  test('off localnet at least one guardian is set (audit #5 NEW-P2-1)', () => {
+    const c = (guardians: Address[]) => chain({ guardians });
+    expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, cluster: 'devnet' })).toEqual([
+      'no guardian is set: a devnet deploy needs at least one (set_guardians), so a pauser removal has a vetoer besides the admin',
+    ]);
+    expect(postDeployChecks(programData(VAULT), c([D, OTHER, D]), { ...e, cluster: 'devnet' })).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, cluster: 'localnet' })).toEqual([]);
+  });
+
   test('any pending handover fails, live or expired', () => {
     for (const [c, label] of [
       [chain({}, { pendingOperator: OTHER }), 'pending operator'],

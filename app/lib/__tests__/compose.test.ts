@@ -39,6 +39,7 @@ function tokenAccount(amount: bigint) {
 
 const MINT = address("BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4");
 const WALLET = address("9b4N73CtqN6PWE9tvocRvGjJnSfiy94oev4wbR31xMeU");
+const DEFAULT_KEY = address("11111111111111111111111111111111");
 const TREASURY = address("HnDdop5PFqvVKZNujsuakwm2K5GskAUk1GxzbDSdGuMo");
 const PAYMENTS = address("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
 
@@ -129,8 +130,14 @@ describe("compose", () => {
     // Expired: simply replaced.
     expect(await kinds(pendingFor(other, 99n))).toEqual([MutavInstruction.ProposeOperator]);
     expect(await kinds(pendingFor(op, 99n))).toEqual([MutavInstruction.ProposeOperator]);
-    // The pauser is the protocol's: propose_role.
-    expect(await kinds({ ...pendingFor(op, 99n), protocol: protocol({ admin: WALLET, pauser: other }) })).toEqual([MutavInstruction.ProposeOperator, MutavInstruction.ProposeRole]);
+    // The pauser is the protocol's: propose_role into an empty seat.
+    expect(await kinds({ ...pendingFor(op, 99n), protocol: protocol({ admin: WALLET, pauser: DEFAULT_KEY }) })).toEqual([MutavInstruction.ProposeOperator, MutavInstruction.ProposeRole]);
+    // A set pauser is first revoked with the config delay (audit #5 NEW-P2-1).
+    const v = { ...pendingFor(op, 99n), protocol: protocol({ admin: WALLET, pauser: other }) };
+    expect(await kinds(v)).toEqual([MutavInstruction.ProposeOperator, MutavInstruction.ProposeConfigChange]);
+    const { getProposeConfigChangeInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const ixs = await composeInstructions(req, WALLET, { reserve: v });
+    expect(getProposeConfigChangeInstructionDataDecoder().decode(ixs[1]!.data!).params).toEqual([{ __kind: "RevokePauser", old: other }]);
   });
 
   it("clear_fulfil_halt defaults to bounds around the published NAV, fills around the conversion NAV", async () => {
@@ -645,7 +652,7 @@ describe("compose: ADR 0038 admin actions", () => {
 
   it("activate_config_change of a protocol guardian change carries every reserve config (audit #5 NEW-P2-1)", async () => {
     const r = { ...(await reserve()), now: 1_000n };
-    const p = await pending(r.addresses.protocol, 1_000n, [{ __kind: "Guardian", slot: 0, key: PAYER }]);
+    const p = await pending(r.addresses.protocol, 1_000n, [{ __kind: "Guardian", slot: 0, key: PAYER, old: DEFAULT_KEY }]);
     const ixs = await withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "protocol" }, WALLET, { reserve: r, env }));
     expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.ActivateConfigChange]);
     const acc = describeInstructions(ixs)[0]!.accounts.map((a) => a.address);
@@ -664,6 +671,18 @@ describe("compose: ADR 0038 admin actions", () => {
       const acc = describeInstructions([ix!])[0]!.accounts;
       expect(acc.filter((a) => a.signer).map((a) => a.address)).toEqual([WALLET]);
       expect(acc.map((a) => a.address)).toContain(PAYER);
+    }
+  });
+
+  it("veto_config_change refuses the key a role param removes until expiry (audit #5 NEW-P2-1)", async () => {
+    const r = { ...(await reserve()), now: 10n };
+    const other = address("BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4");
+    for (const param of [{ __kind: "Guardian", slot: 1, key: DEFAULT_KEY, old: WALLET }, { __kind: "RevokePauser", old: WALLET }]) {
+      const p = await pending(r.addresses.protocol, 5n, [param]);
+      const veto = (signer: Address, now = 10n) => withChain([p], () => composeInstructions({ kind: "veto_config_change", target: "protocol" }, signer, { reserve: { ...r, now }, env }));
+      await expect(veto(WALLET)).rejects.toThrow(/removes your key/);
+      expect(await veto(other)).toHaveLength(1);
+      expect(await veto(WALLET, 5n + 259_200n)).toHaveLength(1);
     }
   });
 

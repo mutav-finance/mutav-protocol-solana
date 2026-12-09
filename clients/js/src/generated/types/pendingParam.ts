@@ -24,8 +24,6 @@ import {
   getU64Encoder,
   getU8Decoder,
   getU8Encoder,
-  getUnitDecoder,
-  getUnitEncoder,
   type Address,
   type Codec,
   type Decoder,
@@ -47,7 +45,7 @@ import {
 
 /**
  * One param of a pending change. Append-only: the Borsh tag is the
- * variant index. At most 34 bytes each.
+ * variant index. At most 66 bytes each.
  */
 export type PendingParam =
   | { __kind: "Reserve"; fields: readonly [ReserveParam] }
@@ -57,8 +55,8 @@ export type PendingParam =
       agencyKey: ReadonlyUint8Array;
       limit: bigint;
     }
-  | { __kind: "Guardian"; slot: number; key: Address }
-  | { __kind: "RevokePauser" };
+  | { __kind: "Guardian"; slot: number; key: Address; old: Address }
+  | { __kind: "RevokePauser"; old: Address };
 
 export type PendingParamArgs =
   | { __kind: "Reserve"; fields: readonly [ReserveParamArgs] }
@@ -68,8 +66,8 @@ export type PendingParamArgs =
       agencyKey: ReadonlyUint8Array;
       limit: number | bigint;
     }
-  | { __kind: "Guardian"; slot: number; key: Address }
-  | { __kind: "RevokePauser" };
+  | { __kind: "Guardian"; slot: number; key: Address; old: Address }
+  | { __kind: "RevokePauser"; old: Address };
 
 export function getPendingParamEncoder(): Encoder<PendingParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -97,9 +95,10 @@ export function getPendingParamEncoder(): Encoder<PendingParamArgs> {
       getStructEncoder([
         ["slot", getU8Encoder()],
         ["key", getAddressEncoder()],
+        ["old", getAddressEncoder()],
       ]),
     ],
-    ["RevokePauser", getUnitEncoder()],
+    ["RevokePauser", getStructEncoder([["old", getAddressEncoder()]])],
   ]);
 }
 
@@ -129,9 +128,10 @@ export function getPendingParamDecoder(): Decoder<PendingParam> {
       getStructDecoder([
         ["slot", getU8Decoder()],
         ["key", getAddressDecoder()],
+        ["old", getAddressDecoder()],
       ]),
     ],
-    ["RevokePauser", getUnitDecoder()],
+    ["RevokePauser", getStructDecoder([["old", getAddressDecoder()]])],
   ]);
 }
 
@@ -178,6 +178,11 @@ export function pendingParam(
 ): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "Guardian">;
 export function pendingParam(
   kind: "RevokePauser",
+  data: GetDiscriminatedUnionVariantContent<
+    PendingParamArgs,
+    "__kind",
+    "RevokePauser"
+  >,
 ): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "RevokePauser">;
 export function pendingParam<K extends PendingParamArgs["__kind"], Data>(
   kind: K,

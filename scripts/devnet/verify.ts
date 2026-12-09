@@ -71,6 +71,7 @@ export async function main(args: Args) {
     allowlistRoot: (await buildAllowlist(cfg.allowlist)).root,
     guardians: cfg.guardians ?? [],
     sandboxed,
+    cluster: cfg.cluster,
   });
   failures.push(...checkProgramHash(pd, expectedHash));
   failures.push(...checkReserveMint(await accountInfo(rpc, cfg.reserveMint), cfg));

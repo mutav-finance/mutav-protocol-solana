@@ -141,7 +141,10 @@ export type CancelConfigChangeAsyncInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The protocol admin, the pauser or a guardian; anyone once expired. */
+  /**
+   * The protocol admin, the pauser or a guardian (not the one a role
+   * param removes); anyone once expired.
+   */
   authority: TAccountAuthority;
   protocol?: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
@@ -336,7 +339,10 @@ export type CancelConfigChangeInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The protocol admin, the pauser or a guardian; anyone once expired. */
+  /**
+   * The protocol admin, the pauser or a guardian (not the one a role
+   * param removes); anyone once expired.
+   */
   authority: TAccountAuthority;
   protocol: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
@@ -506,7 +512,10 @@ export type ParsedCancelConfigChangeInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    /** The protocol admin, the pauser or a guardian; anyone once expired. */
+    /**
+     * The protocol admin, the pauser or a guardian (not the one a role
+     * param removes); anyone once expired.
+     */
     authority: TAccountMetas[0];
     protocol: TAccountMetas[1];
     reserveConfig: TAccountMetas[2];

@@ -184,4 +184,8 @@ pub enum MutavError {
     // -- Audit #5. --
     #[msg("The liability end is before the guarantee's registration day")]
     EndBeforeRegistration,
+    #[msg("The key this change removes is no longer in place")]
+    StaleRoleTarget,
+    #[msg("A vetoer may not veto its own removal")]
+    CannotVetoOwnRemoval,
 }

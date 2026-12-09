@@ -113,6 +113,10 @@ const kinds = (ixs: readonly Instruction[]) =>
   ixs.map((ix) => {
     if (is(ix, PROPOSE_OPERATOR_DISCRIMINATOR)) return `propose:${ROLE_OPERATOR}:${getProposeOperatorInstructionDataDecoder().decode(ix.data!).key}`;
     if (is(ix, CANCEL_PENDING_OPERATOR_DISCRIMINATOR)) return `cancel:${ROLE_OPERATOR}`;
+    if (is(ix, PROPOSE_CONFIG_CHANGE_DISCRIMINATOR)) {
+      const [p] = getProposeConfigChangeInstructionDataDecoder().decode(ix.data!).params;
+      return p?.__kind === 'RevokePauser' ? `revoke:${p.old}` : `config:${p?.__kind}`;
+    }
     try {
       const d = getProposeRoleInstructionDataDecoder().decode(ix.data!);
       return `propose:${d.role}:${d.key}`;
@@ -122,9 +126,11 @@ const kinds = (ixs: readonly Instruction[]) =>
   });
 
 describe('composeProposeRoles', () => {
-  test('nothing pending: one propose per changed role', async () => {
+  test('nothing pending: one propose per changed role; a set pauser is revoked first, with the config delay (audit #5 NEW-P2-1)', async () => {
     const ixs = await composeProposeRoles(cfg, chain(), admin, NOW);
-    expect(kinds(ixs)).toEqual([`propose:${ROLE_OPERATOR}:${cfg.operator}`, `propose:${ROLE_PAUSER}:${cfg.pauser}`]);
+    expect(kinds(ixs)).toEqual([`propose:${ROLE_OPERATOR}:${cfg.operator}`, `revoke:${testAddress(201)}`]);
+    const empty = await composeProposeRoles(cfg, chain({ pauser: DEFAULT }), admin, NOW);
+    expect(kinds(empty)).toEqual([`propose:${ROLE_OPERATOR}:${cfg.operator}`, `propose:${ROLE_PAUSER}:${cfg.pauser}`]);
   });
 
   test('the requested key already pending is refused', async () => {
@@ -133,7 +139,7 @@ describe('composeProposeRoles', () => {
   });
 
   test('another unexpired pending key is cancelled first, in the same proposal', async () => {
-    const c = chain({ pendingPauser: testAddress(210), pendingPauserExpiresAt: NOW });
+    const c = chain({ pauser: DEFAULT, pendingPauser: testAddress(210), pendingPauserExpiresAt: NOW });
     const ixs = await composeProposeRoles(cfg, c, admin, NOW);
     expect(kinds(ixs)).toEqual([
       `propose:${ROLE_OPERATOR}:${cfg.operator}`,
@@ -146,6 +152,7 @@ describe('composeProposeRoles', () => {
     const c = chain({
       pendingOperator: cfg.operator as Address,
       pendingOperatorExpiresAt: NOW - 1n,
+      pauser: DEFAULT,
       pendingPauser: testAddress(210),
       pendingPauserExpiresAt: NOW - 1n,
     });
@@ -215,17 +222,17 @@ describe('guardians', () => {
     const ixs = await composeSetGuardians({ ...cfg, guardians: [testAddress(220), testAddress(221)] }, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
     expect(ixs).toHaveLength(2);
     expect(getSetGuardiansInstructionDataDecoder().decode(ixs[0]!.data!).guardians).toEqual([testAddress(222), testAddress(221), DEFAULT]);
-    expect(proposed(ixs[1]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: testAddress(220) }]);
+    expect(proposed(ixs[1]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: testAddress(220), old: testAddress(222) }]);
   });
   test('no guardians in the config proposes clearing the set ones; moving a guardian waits too', async () => {
     const ixs = await composeSetGuardians(cfg, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
     expect(ixs).toHaveLength(1);
-    expect(proposed(ixs[0]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: DEFAULT }]);
+    expect(proposed(ixs[0]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: DEFAULT, old: testAddress(222) }]);
     const moved = await composeSetGuardians({ ...cfg, guardians: [testAddress(223), testAddress(222)] }, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
     expect(moved).toHaveLength(1);
     expect(proposed(moved[0]!)).toEqual([
-      { __kind: 'Guardian', slot: 0, key: testAddress(223) },
-      { __kind: 'Guardian', slot: 1, key: testAddress(222) },
+      { __kind: 'Guardian', slot: 0, key: testAddress(223), old: testAddress(222) },
+      { __kind: 'Guardian', slot: 1, key: testAddress(222), old: DEFAULT },
     ]);
   });
   test('the config refuses more than 3, duplicates, the default key and role keys', () => {
@@ -268,7 +275,7 @@ describe('protocol-role instructions carry every reserve config (plan 2.11c)', (
     expect(ix.accounts!.slice(-n).map((m) => m.address)).toEqual(want);
   };
   test('propose_role(PAUSER), accept_role, set_guardians, propose_admin, accept_admin', async () => {
-    const proposed = await composeProposeRoles({ ...cfg, operator: testAddress(200) }, chain(), admin, NOW);
+    const proposed = await composeProposeRoles({ ...cfg, operator: testAddress(200) }, chain({ pauser: DEFAULT }), admin, NOW);
     expect(proposed).toHaveLength(1);
     await tail(proposed[0]!, 1);
     await tail(await composeAcceptRole(cfg, chain().reserve, ROLE_PAUSER, createNoopSigner(cfg.pauser), 3), 3);

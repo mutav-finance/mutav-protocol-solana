@@ -511,16 +511,24 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from �
     expect(detail(t, "fee_take_bps")!.value).toMatch(/does not loosen/);
   });
 
-  it("guardian and pauser removals show from → to, after the config delay (audit #5 NEW-P2-1)", () => {
+  it("guardian and pauser removals show the bound key → new, after the config delay, not vetoable by the removed key (audit #5 NEW-P2-1)", () => {
     const c = ctx({ config: { ...snap, protocol: protocol({ pauser: OPERATOR, guardians: [OWNER, ANY, ANY] }) } });
     const d = decodeInstruction(
-      propose(PROTOCOL, [{ __kind: "Guardian", slot: 0, key: ANY }, { __kind: "Guardian", slot: 2, key: NEW_KEY }, { __kind: "RevokePauser" }]),
+      propose(PROTOCOL, [
+        { __kind: "Guardian", slot: 0, key: ANY, old: OWNER },
+        { __kind: "Guardian", slot: 2, key: NEW_KEY, old: ANY },
+        { __kind: "RevokePauser", old: OPERATOR },
+      ]),
       c,
     );
-    expect(detail(d, "guardian slot 0")!.value).toMatch(new RegExp(`^${OWNER} → empty: removes or replaces a vetoer, applies after config_delay_secs`));
+    expect(detail(d, "guardian slot 0")!.value).toMatch(new RegExp(`^${OWNER} → empty: removes or replaces a vetoer, applies after config_delay_secs.*the removed key may not veto it`));
     expect(detail(d, "guardian slot 2")!.value).toMatch(new RegExp(`^empty → ${NEW_KEY}`));
-    expect(detail(d, "pauser")!.value).toMatch(new RegExp(`^${OPERATOR} → empty .*removes a vetoer`));
+    expect(detail(d, "pauser")!.value).toMatch(new RegExp(`^${OPERATOR} → empty .*removes a vetoer.*the pauser may not veto it`));
     expect(warns(d)).toEqual(["guardian slot 0", "guardian slot 2", "pauser"]);
+    // A bound key no longer in place: activation will refuse it.
+    const stale = decodeInstruction(propose(PROTOCOL, [{ __kind: "Guardian", slot: 1, key: NEW_KEY, old: OWNER }, { __kind: "RevokePauser", old: OWNER }]), c);
+    expect(detail(stale, "guardian slot 1")!.value).toMatch(/the slot now holds empty: activation will refuse it/);
+    expect(detail(stale, "pauser")!.value).toMatch(new RegExp(`the pauser is now ${OPERATOR}: activation will refuse it`));
   });
 
   it("flags a target that is neither this reserve's nor this protocol's config", () => {

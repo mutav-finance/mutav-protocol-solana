@@ -84,6 +84,8 @@ export type Expected = {
   guardians?: Address[];
   /** Whether the reserve should still be in its sandbox (before `promote_reserve`). Unchecked when absent. */
   sandboxed?: boolean;
+  /** The config's cluster: any but localnet needs at least one guardian (audit #5 NEW-P2-1). Unchecked when absent. */
+  cluster?: string;
 };
 
 /** `ReserveConfig.status_flags` bit set by `init_reserve`, cleared by `promote_reserve` (ADR 0033 §7). */
@@ -133,6 +135,11 @@ export function postDeployChecks(
     if (JSON.stringify(got) !== JSON.stringify(want)) {
       out.push(`guardians are [${got.join(', ')}], expected [${want.join(', ')}]`);
     }
+  }
+  // Audit #5 NEW-P2-1: the pauser may not veto its own removal, so without a guardian nobody but the admin
+  // vetoes it. The program cannot know the cluster: the deploy checks enforce it.
+  if (e.cluster && e.cluster !== 'localnet' && !p.guardians.some((g) => g !== DEFAULT_ADDRESS)) {
+    out.push(`no guardian is set: a ${e.cluster} deploy needs at least one (set_guardians), so a pauser removal has a vetoer besides the admin`);
   }
   if (p.paused) out.push('protocol is paused');
   if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);

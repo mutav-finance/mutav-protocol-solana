@@ -494,7 +494,16 @@ fn only_the_admin_cancels_a_pending_pauser_and_strangers_veto_nothing() {
     let stranger = funded(&mut f);
     let operator = f.operator.insecure_clone();
 
-    // A pauser never cancels its own replacement; nor does a guardian.
+    // A pauser never cancels its own replacement; nor does a guardian. The
+    // seat is emptied first (audit #5 NEW-P2-1): the old pauser stays a
+    // stranger to the pending one.
+    let (target, old) = (f.pdas.protocol, f.protocol().pauser);
+    f.loosen(
+        target,
+        vec![mutav::PendingParam::RevokePauser { old }],
+        None,
+    )
+    .unwrap();
     let next = Pubkey::new_unique();
     let ix = f.propose_role_ix(&a, ROLE_PAUSER, next);
     f.send(ix, &admin).unwrap();

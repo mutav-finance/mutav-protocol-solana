@@ -216,8 +216,10 @@ function paramText(x: PendingConfigRow["data"]["params"][number]): string {
   const json = (v: unknown) => JSON.stringify(v, (_, y) => (typeof y === "bigint" ? y.toString() : y));
   if (x.__kind === "AgencyExposureLimit") return `agency ${bytesToHex(new Uint8Array(x.agencyKey))} exposure limit → ${x.limit === 0n ? "off" : fmtBrs(x.limit)}`;
   // Role params take a vetoer away (audit #5 NEW-P2-1).
-  if (x.__kind === "Guardian") return `guardian slot ${x.slot} → ${x.key === "11111111111111111111111111111111" ? "empty" : x.key}`;
-  if (x.__kind === "RevokePauser") return "pauser → empty (revoked)";
+  // The removed key may not veto its own removal; the others may.
+  const k = (a: string) => (a === "11111111111111111111111111111111" ? "empty" : a);
+  if (x.__kind === "Guardian") return `guardian slot ${x.slot} ${k(x.old)} → ${k(x.key)} (not vetoable by ${k(x.old)})`;
+  if (x.__kind === "RevokePauser") return `pauser ${x.old} → empty (revoked; not vetoable by it)`;
   const [inner] = x.fields as unknown as [{ __kind: string; fields: unknown[] }];
   return `${x.__kind.toLowerCase()} ${inner.__kind} → ${json(inner.fields[0])}`;
 }

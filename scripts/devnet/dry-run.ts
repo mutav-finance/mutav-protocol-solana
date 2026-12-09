@@ -10,7 +10,8 @@
  *
  * deploy (deploy.ts) → initialize_protocol → create_product(1, 1) +
  * activate_product → init_reserve(0) (sandbox) → promote_reserve →
- * propose_operator / propose_role(PAUSER) and their accepts →
+ * propose_operator and its accept (a set pauser is replaced only after
+ * the config delay, audit #5 NEW-P2-1, so the pauser stays) →
  * set_reserve_config (caps out of the sandbox) → set_allowlist_root →
  * post-deploy checks, plus one allowlisted `request_deposit` to prove the
  * root and proofs match the program (plan §7.2).
@@ -54,7 +55,6 @@ import {
   composeSetAllowlistRoot,
   composeSetCaps,
   ROLE_OPERATOR,
-  ROLE_PAUSER,
   programDataAddress,
   TOKEN_PROGRAM,
 } from './lib/compose';
@@ -116,7 +116,7 @@ export async function dryRun(programKeypair?: string) {
     console.log(`validator pid ${validator.pid} at ${URL}`);
 
     // Stand-ins: the Squads vault, roles, money-account owners, investor.
-    const [vault, op1, pause1, op2, pause2, capital, treasuryOwner, paymentsOwner, investor] = await newSigners(9);
+    const [vault, op1, pause1, op2, capital, treasuryOwner, paymentsOwner, investor] = await newSigners(8);
     for (const s of [vault!, investor!]) await airdrop(rpc, s.address, 10);
 
     step('test BRS mint (classic SPL, 6 dp) and money accounts');
@@ -195,13 +195,13 @@ export async function dryRun(programKeypair?: string) {
     step('promote_reserve');
     await sendAs(vault!, [await composePromoteReserve(cfg, vault!)]);
 
-    step('propose_operator / propose_role(PAUSER) + accepts (rotate both, ADR 0020)');
-    const rotated = { ...cfg, operator: op2!.address, pauser: pause2!.address };
+    // The pauser is not rotated: replacing a set pauser waits the config delay (audit #5 NEW-P2-1).
+    step('propose_operator + accept (rotate the operator, ADR 0020)');
+    const rotated = { ...cfg, operator: op2!.address };
     const before = await fetchChain(rpc, cfg);
     await sendAs(vault!, await composeProposeRoles(rotated, before, vault!));
-    for (const s of [op2!, pause2!]) await airdrop(rpc, s.address, 1);
+    await airdrop(rpc, op2!.address, 1);
     await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!, before.protocol.reserveCount)]);
-    await sendAs(pause2!, [await composeAcceptRole(rotated, before.reserve, ROLE_PAUSER, pause2!, before.protocol.reserveCount)]);
 
     step('set_reserve_config (sparse: the sandbox caps to the file, max_tvl raised)');
     const raised = { ...cfg, caps: { ...cfg.caps, maxTvl: 100_000n * BRL } };
@@ -218,7 +218,7 @@ export async function dryRun(programKeypair?: string) {
       upgradeAuthority: vault!.address,
       admin: vault!.address,
       operator: op2!.address,
-      pauser: pause2!.address,
+      pauser: pause1!.address,
       allowlistRoot: tree.root,
       sandboxed: false,
     });

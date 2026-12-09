@@ -225,15 +225,17 @@ function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string):
     const to = p.limit === 0n ? "0 (off)" : fmtBrs(p.limit);
     return { label: `agency ${bytesToHex(Uint8Array.from(p.agencyKey))} exposure limit`, value: `→ ${to}: loosens, ${delay} (only a raise or off is proposed)`, warn: true };
   }
-  // Role params take a vetoer away (audit #5 NEW-P2-1).
-  const unread = "(on-chain value not read)";
+  // Role params take a vetoer away (audit #5 NEW-P2-1). Each binds the key it removes (`old`): that key may not
+  // veto it, and activation refuses it once the chain holds another key there.
   if (p.__kind === "Guardian") {
-    const from = ctx.config ? keyOrEmpty(ctx.config.protocol.guardians[p.slot] ?? DEFAULT_KEY) : unread;
-    return { label: `guardian slot ${p.slot}`, value: `${from} → ${keyOrEmpty(p.key)}: removes or replaces a vetoer, ${delay}`, warn: true };
+    const now = ctx.config?.protocol.guardians[p.slot];
+    const stale = now !== undefined && now !== p.old ? ` (the slot now holds ${keyOrEmpty(now)}: activation will refuse it)` : "";
+    return { label: `guardian slot ${p.slot}`, value: `${keyOrEmpty(p.old)} → ${keyOrEmpty(p.key)}${stale}: removes or replaces a vetoer, ${delay}; the removed key may not veto it`, warn: true };
   }
   if (p.__kind === "RevokePauser") {
-    const from = ctx.config ? keyOrEmpty(ctx.config.protocol.pauser) : unread;
-    return { label: "pauser", value: `${from} → empty (the pending pauser is cleared too): removes a vetoer, ${delay}`, warn: true };
+    const now = ctx.config?.protocol.pauser;
+    const stale = now !== undefined && now !== p.old ? ` (the pauser is now ${keyOrEmpty(now)}: activation will refuse it)` : "";
+    return { label: "pauser", value: `${keyOrEmpty(p.old)} → empty${stale} (the pending pauser is cleared too): removes a vetoer, ${delay}; the pauser may not veto it`, warn: true };
   }
   const param = p.fields[0];
   const field = p.__kind === "Reserve" ? RESERVE_FIELD[p.fields[0].__kind] : PROTOCOL_FIELD[p.fields[0].__kind];
@@ -253,6 +255,10 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
         { label: "role", value: roleName(a.role) },
         // A role key is authority: shown open and flagged (A-R3-3).
         { label: "new key", value: a.key, warn: true },
+        // Only into an empty seat: replacing a set pauser waits the config delay (audit #5 NEW-P2-1).
+        ...(ctx.config && ctx.config.protocol.pauser !== DEFAULT_KEY
+          ? [{ label: "effect", value: `the pauser ${ctx.config.protocol.pauser} is set: the program refuses this (revoke it first with propose_config_change, after the config delay)`, warn: true }]
+          : []),
       ];
     }
     case MutavInstruction.CancelPending:

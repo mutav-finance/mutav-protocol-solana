@@ -320,7 +320,10 @@ export async function composePromoteReserve(cfg: DeployConfig, admin: Transactio
  * - the operator (one per reserve): `propose_operator` when the reserve's
  *   key differs from the file; another unexpired pending key gets
  *   `cancel_pending_operator` first. The pauser (protocol-wide): the same
- *   with `propose_role(ROLE_PAUSER)` / `cancel_pending(ROLE_PAUSER)`. A
+ *   with `propose_role(ROLE_PAUSER)` / `cancel_pending(ROLE_PAUSER)`; a set
+ *   pauser is first revoked by `propose_config_change([RevokePauser])`,
+ *   after the config delay (audit #5 NEW-P2-1): run it again once that
+ *   activates to propose the new key. A
  *   handover already pending for the requested key is refused ("awaiting
  *   accept"). When the key already matches, any pending handover of that
  *   role is one the file does not ask for: cancelled.
@@ -368,7 +371,14 @@ export async function composeRoleChanges(
       expiresAt: p.pendingPauserExpiresAt,
       cancel: () => getCancelPendingInstruction({ ...base, authority: admin, role: ROLE_PAUSER }, opts(cfg)),
       // Every reserve config rides along: the program refuses a pauser that is any reserve's operator (plan 2.11c).
-      propose: () => withReserveConfigs(getProposeRoleInstruction({ ...base, admin, role: ROLE_PAUSER, key: cfg.pauser }, opts(cfg)), p.reserveCount, opts(cfg)),
+      // A set pauser is first revoked after the config delay (audit #5 NEW-P2-1); the new key is proposed once that activates.
+      propose: async () =>
+        p.pauser !== DEFAULT_ADDRESS
+          ? getProposeConfigChangeInstruction(
+              { admin, payer: admin, ...onReserve, pendingConfig: await pendingConfigPda(a.protocol, opts(cfg)), target: a.protocol, params: [{ __kind: 'RevokePauser', old: p.pauser }] },
+              opts(cfg),
+            )
+          : withReserveConfigs(getProposeRoleInstruction({ ...base, admin, role: ROLE_PAUSER, key: cfg.pauser }, opts(cfg)), p.reserveCount, opts(cfg)),
     },
   ];
   for (const x of roles) {
@@ -456,7 +466,8 @@ export async function composeSetGuardians(cfg: DeployConfig, protocol: ProtocolC
           program: cfg.programId,
           pendingConfig: await pendingConfigPda(a.protocol, opts(cfg)),
           target: a.protocol,
-          params: delayed.map((i) => ({ __kind: 'Guardian', slot: i, key: want[i]! }) as PendingParam),
+          // `old` binds each slot's current key: stale at activation once it changes, and that key may not veto (audit #5 NEW-P2-1).
+          params: delayed.map((i) => ({ __kind: 'Guardian', slot: i, key: want[i]!, old: have[i]! }) as PendingParam),
         },
         opts(cfg),
       ),

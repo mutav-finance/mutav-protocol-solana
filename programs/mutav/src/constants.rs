@@ -433,7 +433,7 @@ pub const DEPOSIT_REQUEST_SIZE: usize = 187;
 pub const REDEEM_REQUEST_SIZE: usize = 187;
 pub const INCOME_RECEIPT_SIZE: usize = 143;
 /// Transient (ADR 0038 d7): no `_reserved`.
-pub const PENDING_CONFIG_SIZE: usize = 366;
+pub const PENDING_CONFIG_SIZE: usize = 622;
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated.field` ids (spec §9). Append-only. Top-level fields use
