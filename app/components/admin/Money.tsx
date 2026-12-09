@@ -261,7 +261,7 @@ function Unsolicited({ mode }: { mode: Mode }) {
             <TextField id="adm-book-ref" label="Ref hash (hex): sha256(&quot;mutav:unsolicited:&quot; ‖ base58 transfer signature)" value={bookRef} onChange={setBookRef} hint={bookRef && !ref(bookRef) ? "64 hex characters" : undefined} />
           </Grid>
         </AdminAction>
-        <AdminAction title="Book a MUTAV backstop" label="book_unsolicited" mode={mode} request={bs && ref(backstopRef) ? { kind: "book_unsolicited", amount: bs, refHash: ref(backstopRef)!, backstop: true } : null} note="MUTAV money, no shares. Needs both founders' written decision first; the ref hash is sha256("mutav:backstop:" ‖ hex sha256 of the record). Accepted during a wind-down too. Disclosed on the transparency page.">
+        <AdminAction title="Book a MUTAV backstop" label="book_unsolicited" mode={mode} request={bs && ref(backstopRef) ? { kind: "book_unsolicited", amount: bs, refHash: ref(backstopRef)!, backstop: true } : null} note="MUTAV money, no shares. Needs both founders' written decision first; the ref hash is sha256(&quot;mutav:backstop:&quot; ‖ hex sha256 of the record). Accepted during a wind-down too. Disclosed on the transparency page.">
           <Grid>
             <TextField id="adm-backstop-amount" label="Amount (BRS)" value={backstop} onChange={setBackstop} numeric />
             <TextField id="adm-backstop-ref" label="Ref hash (hex): sha256(&quot;mutav:backstop:&quot; ‖ hex sha256 of the decision record)" value={backstopRef} onChange={setBackstopRef} hint={backstopRef && !ref(backstopRef) ? "64 hex characters" : undefined} />
