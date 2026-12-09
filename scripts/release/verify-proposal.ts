@@ -7,6 +7,7 @@
  *   bun scripts/release/verify-proposal.ts --cluster <devnet|localnet> --rpc <url> \
  *     --multisig <pubkey> --index <n> --intent governance/intents/<cluster>/<ms>/<n>.json \
  *     [--so target/deploy/mutav.so]   # required for upgrades
+ *     [--transfer-sig <sig>]          # required for a return_unsolicited (audit #5 R5T-2)
  *
  * It reads the Multisig, the VaultTransaction or ConfigTransaction at the
  * index, and the Proposal from the RPC; decodes every instruction or config
@@ -25,7 +26,8 @@ import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } fro
 import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compose';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
-import { decodeInstruction, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type Risk } from './lib/decode';
+import { decodeInstruction, independentVetoersAfter, isRoleParam, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
+import { getProtocolConfigDecoder, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
   decodeConfigTransaction,
@@ -49,12 +51,18 @@ const readLocal = (p: string) => new Uint8Array(readFileSync(p));
 export type VerifyDeps = {
   genesis: GenesisSource;
   account: (url: string, a: Address) => Promise<Account>;
+  /** `getTransaction` (`encoding: 'json'`) of the transfer a return names. */
+  transaction: (url: string, signature: string) => Promise<TransferTransaction | null>;
   readLocal: (path: string) => Uint8Array;
   print: (line: string) => void;
 };
 const defaultDeps: VerifyDeps = {
   genesis: rpcGenesis,
   account: (url, a) => accountInfo(rpcFor(url), a, { commitment: 'confirmed' }),
+  transaction: async (url, sig) =>
+    (await rpcFor(url)
+      .getTransaction(sig as never, { encoding: 'json', maxSupportedTransactionVersion: 0, commitment: 'confirmed' } as never)
+      .send()) as unknown as TransferTransaction | null,
   readLocal,
   print: (l) => console.log(l),
 };
@@ -120,6 +128,8 @@ export async function verify(p: {
   index: bigint;
   read: (a: Address) => Promise<Account>;
   so?: Uint8Array;
+  /** The original transfer a `return_unsolicited` names, and the clock to date it. */
+  transfer?: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number };
 }): Promise<VerifyResult> {
   const { intent, multisig, index } = p;
   const out: string[] = [];
@@ -212,6 +222,8 @@ export async function verify(p: {
     if (fatal.some((d) => d.fatal === NONCE_FATAL)) out.push('!!!!!!!! DURABLE NONCE INSTRUCTION IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     if (fatal.some((d) => d.fatal !== NONCE_FATAL)) out.push('!!!!!!!! MALFORMED INSTRUCTION FOR A KNOWN PROGRAM IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
+    failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out)));
+    failures.push(...(await checkReturns(decoded, p.transfer, out)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault));
     // Selected by program id, not decoded family: a loader instruction that did not decode must still fail here.
     if (decoded.some((d) => d.programId === BPF_LOADER_UPGRADEABLE) || intent.upgrade) {
@@ -244,6 +256,70 @@ export async function verify(p: {
   }
   proposalFacts(proposal, ms, index, out, warnings);
   return done(digestHex, digestBase58);
+}
+
+/**
+ * `propose_config_change` (audit #5 R5P-1, R5T-5): at most one per message
+ * (two would both create the pending account and fail after the vote), and
+ * a role param may not take away the last vetoer other than the admin.
+ */
+async function checkConfigChanges(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[]): Promise<string[]> {
+  const proposals = decoded.filter((d) => d.family === 'mutav' && d.name === 'propose_config_change');
+  const failures: string[] = [];
+  if (proposals.length > 1) failures.push(`${proposals.length} propose_config_change in one transaction: the second would fail on the pending account after the vote; one per proposal`);
+  for (const d of proposals) {
+    const params = d.args.params as RoleParam[];
+    if (!params.some(isRoleParam)) continue;
+    const at = d.accounts.find((a) => a.name === 'protocol')?.address;
+    const acc = at ? await read(at) : null;
+    if (!acc || acc.owner !== programId) {
+      failures.push(`propose_config_change: the protocol config ${at ?? '(missing)'} cannot be read to count the vetoers left`);
+      continue;
+    }
+    const left = independentVetoersAfter(getProtocolConfigDecoder().decode(acc.data), params);
+    out.push(`  vetoers left besides the admin after it activates: ${left.length ? left.join(', ') : 'none'}`);
+    if (left.length === 0) failures.push('propose_config_change removes the last vetoer besides the admin: nobody independent could veto the next change; appoint another guardian first (set_guardians fills an empty slot at once)');
+  }
+  return failures;
+}
+
+/**
+ * `return_unsolicited` (audit #5 R5T-2): `ref_hash` must be sha256 of the
+ * `--transfer-sig` signature, and that transfer must check out (sent by the
+ * destination, at least the amount, at most 30 days old; a burn only needs
+ * the shares it brought in).
+ */
+async function checkReturns(decoded: DecodedInstruction[], transfer: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number } | undefined, out: string[]): Promise<string[]> {
+  const returns = decoded.filter((d) => d.family === 'mutav' && d.name === 'return_unsolicited');
+  if (!returns.length) return [];
+  if (!transfer) return ['return_unsolicited: pass --transfer-sig <signature of the original transfer> so the destination, amount and age are checked'];
+  const failures: string[] = [];
+  let want: string;
+  try {
+    want = Buffer.from(await returnRefHash(transfer.signature)).toString('hex');
+  } catch (e) {
+    return [`--transfer-sig: ${(e as Error).message}`];
+  }
+  const tx = await transfer.read(transfer.signature);
+  for (const d of returns) {
+    const r = d.args.refHash;
+    const got = typeof r === 'string' ? r : Buffer.from((r as number[]) ?? []).toString('hex');
+    if (got !== want) failures.push(`return_unsolicited: ref_hash ${got} is not sha256 of --transfer-sig (${want})`);
+    const acct = (n: string) => d.accounts.find((a) => a.name === n)?.address;
+    const lamports = Number(d.args.source) === 3;
+    const burn = d.args.destination === '11111111111111111111111111111111';
+    const mint = acct('mint');
+    const problems = returnTransferProblems(tx, {
+      destination: burn ? '' : String(d.args.destination),
+      amount: BigInt(d.args.amount as string),
+      ...(lamports || !mint ? {} : { mint }),
+      received: lamports ? [acct('from') ?? ''] : [acct('vaultAuthority') ?? ''],
+      nowSecs: transfer.nowSecs,
+    });
+    out.push(`  return_unsolicited: transfer ${transfer.signature} ${problems.length ? 'does NOT check out' : 'checks out (sender, amount, 30 days)'}`);
+    failures.push(...problems.map((x) => `return_unsolicited: ${x}`));
+  }
+  return failures;
 }
 
 export function parseIndex(v: string): bigint {
@@ -279,7 +355,9 @@ export async function main(args: Args, deps: VerifyDeps = defaultDeps): Promise<
     print(`verify-proposal: ${cluster}, multisig ${multisig}, index ${index}`);
     print(`intent file ${intentFile} sha256 ${sha256(intentBytes).toString('hex')}`);
     if (!intentFile.replaceAll('\\', '/').endsWith(intentPath(intent))) print(`warning: intent files belong at ${intentPath(intent)} (committed before the proposal is created)`);
-    const r = await verify({ intent, multisig, index, read: (a) => deps.account(guarded.url, a), ...(so ? { so } : {}) });
+    const sig = opt(args, 'transfer-sig');
+    const transfer = sig === undefined ? undefined : { signature: sig, read: (s: string) => deps.transaction(guarded.url, s), nowSecs: Math.floor(Date.now() / 1000) };
+    const r = await verify({ intent, multisig, index, read: (a) => deps.account(guarded.url, a), ...(so ? { so } : {}), ...(transfer ? { transfer } : {}) });
     for (const l of r.lines) print(l);
     print('');
     if (r.digestHex) print(`transaction account digest (sha256 of its data): hex ${r.digestHex}  base58 ${r.digestBase58}`);

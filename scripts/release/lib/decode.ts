@@ -197,10 +197,31 @@ function unsolicitedRisk(name: string, args: Record<string, unknown>): Risk[] {
 /** The instructions sysvar every admin instruction reads for the durable-nonce refusal (ADR 0034 §3). */
 export const INSTRUCTIONS_SYSVAR = address('Sysvar1nstructions1111111111111111111111111');
 
+const DEFAULT_KEY_STR = '11111111111111111111111111111111';
+export type RoleParam = { __kind: string; slot?: number; key?: string; old?: string };
+export const isRoleParam = (p: RoleParam) => p.__kind === 'Guardian' || p.__kind === 'RevokePauser';
+
+/** The program refuses a role param mixed with any other (VetoerChangeMustStandAlone, audit #5 R5P-1). */
+export const MIXED_VETOER_FATAL = 'mixed vetoer change: a Guardian or RevokePauser param must be the only param of its proposal; the program refuses it (VetoerChangeMustStandAlone)';
+
+/**
+ * The vetoers other than the admin left once `params` apply to `p` (audit #5
+ * R5P-1): the pauser unless revoked, and each guardian slot as set. Empty
+ * means only the admin, the key the vetoes guard against, could veto.
+ */
+export function independentVetoersAfter(p: { admin: string; pauser: string; guardians: readonly string[] }, params: readonly RoleParam[]): string[] {
+  let pauser = p.pauser;
+  const g = [...p.guardians];
+  for (const x of params) {
+    if (x.__kind === 'RevokePauser') pauser = DEFAULT_KEY_STR;
+    if (x.__kind === 'Guardian' && x.slot !== undefined && x.slot < 3) g[x.slot] = x.key!;
+  }
+  return [...new Set([pauser, ...g])].filter((k) => k !== DEFAULT_KEY_STR && k !== p.admin);
+}
 /** A proposal that removes or replaces a guardian or revokes the pauser takes a vetoer away (audit #5 NEW-P2-1). */
 function vetoerRisk(name: string, args: Record<string, unknown>): Risk[] {
   if (name !== 'propose_config_change') return [];
-  const roles = (args.params as { __kind: string; slot?: number; key?: string; old?: string }[]).flatMap((p) =>
+  const roles = (args.params as RoleParam[]).flatMap((p) =>
     p.__kind === 'Guardian' ? [`guardian slot ${p.slot} ${p.old} → ${p.key}`] : p.__kind === 'RevokePauser' ? [`pauser ${p.old} revoked`] : [],
   );
   // The removed key may not veto it; the other vetoers and the admin may.
@@ -222,12 +243,15 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
   const { discriminator: _d, ...args } = (parsed as unknown as { data: Record<string, unknown> }).data;
   const n = named(accounts, names);
   const sysvar = n.accounts.find((a) => a.name === 'instructionsSysvar');
+  const params = name === 'propose_config_change' ? (args.params as RoleParam[]) : [];
+  const mixed = params.length > 1 && params.some(isRoleParam);
   return {
     name,
     args: toJson(args) as Record<string, Json>,
     ...n,
     risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args)],
     // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
+    ...(mixed ? { fatal: MIXED_VETOER_FATAL } : {}),
     ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),
   };
 }

@@ -152,7 +152,10 @@ describe('MUTAV (Codama client)', () => {
     expect(d.name).toBe('propose_config_change');
     expect(d.risks.map((r) => r.level)).toEqual(['critical', 'critical']);
     expect(d.risks[1]!.note).toBe(`changes the vetoers of every pending change: guardian slot 2 ${B} → ${DEFAULT_KEY}, pauser ${C} revoked; the removed key cannot veto it`);
-    expect(d.fatal).toBeUndefined();
+    // Two role params in one proposal: the program refuses it, so it is fatal (audit #5 R5P-1).
+    expect(d.fatal).toContain('VetoerChangeMustStandAlone');
+    const lone = roundTrip(getProposeConfigChangeInstruction({ admin, payer: admin, protocol: A, reserveConfig: B, state: C, pendingConfig: testAddress(21), eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS, target: A, params: [{ __kind: 'RevokePauser', old: C }] }));
+    expect(lone.fatal).toBeUndefined();
   });
 
   test('book_unsolicited BACKSTOP and return_unsolicited carry their ADR 0024 notes', () => {

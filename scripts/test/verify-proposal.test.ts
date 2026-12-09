@@ -2,8 +2,18 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountRole, address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from '@solana/kit';
-import { getSetReserveConfigInstruction } from '../../clients/js/src';
-import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM } from '../devnet/lib/compose';
+import {
+  getProposeConfigChangeInstruction,
+  getProtocolConfigEncoder,
+  getReturnUnsolicitedInstruction,
+  getSetReserveConfigInstruction,
+  MUTAV_PROGRAM_ADDRESS,
+  returnRefHash,
+  UnsolicitedSource,
+  type TransferTransaction,
+} from '../../clients/js/src';
+import { blankProtocol } from './fixtures';
+import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM, TOKEN_PROGRAM } from '../devnet/lib/compose';
 import { DEVNET_GENESIS, MAINNET_GENESIS } from '../devnet/lib/cluster';
 import { BUFFER_HEADER, executableHash } from '../devnet/lib/hash';
 import { squadsVaultAddress, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
@@ -51,6 +61,7 @@ async function transfer(lamports = 1n): Promise<Instruction> {
 }
 
 type Chain = {
+  txs?: Record<string, TransferTransaction>;
   index?: bigint;
   multisig?: Uint8Array;
   tx?: Uint8Array | null;
@@ -74,6 +85,7 @@ async function run(intent: unknown, chain: Chain, args: Record<string, string> =
   const deps: VerifyDeps = {
     genesis: { genesisHash: async () => chain.genesis ?? 'LocalGenesis11111111111111111111111111111111' },
     account: async (_url, a) => reads.get(a) ?? null,
+    transaction: async (_url, s) => chain.txs?.[s] ?? null,
     readLocal: (p) => {
       const f = files[p];
       if (!f) throw new Error(`ENOENT ${p}`);
@@ -575,5 +587,66 @@ describe('intent validation', () => {
     const got: DecodedInstruction = { family: 'compute-budget', programId: address('ComputeBudget111111111111111111111111111111'), name: 'SetComputeUnitLimit', args: { units: 1000 }, accounts: [], remaining: [], dataHex: '', dataSha256: '', risks: [] };
     expect(compareVault(t.instructions, [{ ...got, args: { units: 1000 } }], MS)).toEqual([]);
     expect(compareVault(t.instructions, [{ ...got, args: { units: true } as never }], MS).length).toBe(1);
+  });
+});
+
+describe('audit #5 follow-up checks', () => {
+  const intent = example('set-reserve-config-max-tvl.json');
+  const PROTO = testAddress(90);
+  const [G0, G1, PAUSER] = [testAddress(91), testAddress(92), testAddress(93)];
+  const DEFAULT = address('11111111111111111111111111111111');
+  const protocolAccount = async (guardians: Address[], pauser: Address): Promise<[Address, Account]> => [
+    PROTO,
+    { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getProtocolConfigEncoder().encode({ ...blankProtocol(), admin: await squadsVaultAddress(MS, 0), pauser, guardians })) },
+  ];
+  const propose = async (params: never[]) => {
+    const admin = createNoopSigner(await squadsVaultAddress(MS, 0));
+    return getProposeConfigChangeInstruction(
+      { admin, payer: admin, protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), pendingConfig: testAddress(96), eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, target: PROTO, params },
+      { programAddress: MUTAV_PROGRAM_ADDRESS },
+    );
+  };
+
+  test('removing the last vetoer besides the admin fails; with another left it is reported (R5P-1)', async () => {
+    const remove = await propose([{ __kind: 'Guardian', slot: 0, key: DEFAULT, old: G0 }] as never);
+    let r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], DEFAULT)] });
+    expect(r.out).toContain('removes the last vetoer besides the admin');
+    r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, G1, DEFAULT], PAUSER)] });
+    expect(r.out).not.toContain('removes the last vetoer');
+    expect(r.out).toContain(`vetoers left besides the admin after it activates: ${PAUSER}, ${G1}`);
+  });
+
+  test('two propose_config_change in one message fail (R5T-5)', async () => {
+    const one = await propose([{ __kind: 'RevokePauser', old: PAUSER }] as never);
+    const r = await run(intent, { tx: await vaultTx([one, one]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], PAUSER)] });
+    expect(r.out).toContain('2 propose_config_change in one transaction');
+  });
+
+  test('a return needs --transfer-sig; its ref_hash and transfer are checked (R5T-2)', async () => {
+    const { getBase58Decoder } = await import('@solana/kit');
+    const sig = getBase58Decoder().decode(new Uint8Array(64).fill(9));
+    const vault = await squadsVaultAddress(MS, 0);
+    const [AUTH, FROM, MINT, SENDER] = [testAddress(100), testAddress(101), testAddress(102), testAddress(103)];
+    const ret = (refHash: Uint8Array) =>
+      getReturnUnsolicitedInstruction(
+        { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to: SENDER, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 5n, destination: SENDER, refHash },
+        { programAddress: MUTAV_PROGRAM_ADDRESS },
+      );
+    const bal = (i: number, owner: Address, amount: string) => ({ accountIndex: i, mint: MINT, owner, uiTokenAmount: { amount } });
+    const tx: TransferTransaction = {
+      blockTime: Math.floor(Date.now() / 1000) - 3_600,
+      meta: { err: null, preBalances: [0, 0], postBalances: [0, 0], preTokenBalances: [bal(0, SENDER, '9'), bal(1, AUTH, '0')], postTokenBalances: [bal(0, SENDER, '0'), bal(1, AUTH, '9')] },
+      transaction: { message: { accountKeys: [testAddress(104), testAddress(105)] } },
+    };
+    const good = await vaultTx([ret(await returnRefHash(sig))]);
+    let r = await run(intent, { tx: good });
+    expect(r.out).toContain('pass --transfer-sig');
+    r = await run(intent, { tx: good, txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain('checks out (sender, amount, 30 days)');
+    expect(r.out).not.toContain('return_unsolicited: ref_hash');
+    r = await run(intent, { tx: await vaultTx([ret(new Uint8Array(32))]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain('is not sha256 of --transfer-sig');
+    r = await run(intent, { tx: good, txs: {} }, { 'transfer-sig': sig });
+    expect(r.out).toContain('the transfer transaction was not found');
   });
 });
