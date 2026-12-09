@@ -554,6 +554,41 @@ export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSe
 }
 
 /**
+ * Walks `address`'s signatures newest first back to `since`, at most
+ * `pageSize × maxPages`, and hands every successful transaction's MUTAV
+ * events to `on`. Returns false when it stopped at the bound.
+ */
+async function scanEvents(
+  src: WatchSource,
+  programId: Address,
+  address: Address,
+  since: number,
+  o: { pageSize?: number; maxPages?: number },
+  on: (ev: { name: string; event: Record<string, unknown> }, signature: string) => void,
+): Promise<boolean> {
+  const pageSize = o.pageSize ?? 100;
+  const maxPages = o.maxPages ?? 5;
+  let before: string | undefined;
+  for (let page = 0; page < maxPages; page++) {
+    const sigs = await src.signatures(address, { before, limit: pageSize });
+    for (const s of sigs) {
+      if (s.blockTime !== null && s.blockTime < since) return true;
+      if (s.err) continue;
+      for (const ev of await src.mutavEvents(s.signature, programId)) on(ev, s.signature);
+    }
+    if (sigs.length < pageSize) return true;
+    before = sigs.at(-1)?.signature;
+  }
+  return false;
+}
+
+const boundHit = (check: string, label: string, o: { pageSize?: number; maxPages?: number }, what: string): Finding => ({
+  severity: 'HIGH',
+  check,
+  message: `${label}: more than ${(o.pageSize ?? 100) * (o.maxPages ?? 5)} transactions in the window; the scan for ${what} stopped at the bound`,
+});
+
+/**
  * Unsolicited money moved by the admin (audit #5 R5P-2): `classify_unsolicited`
  * and `return_unsolicited` act at once, outside the config delay, so every
  * `UnsolicitedClassified` and `UnsolicitedReturned` in the last
@@ -569,37 +604,61 @@ export async function checkUnsolicitedMoves(
   o: { pageSize?: number; maxPages?: number } = {},
 ): Promise<Finding[]> {
   const check = 'unsolicited moves';
-  const pageSize = o.pageSize ?? 100;
-  const maxPages = o.maxPages ?? 5;
-  const since = nowSecs - e.reserve.outflowWindowSecs;
   const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
   const label = `reserve ${e.reserveConfig.reserveIndex}`;
   const out: Finding[] = [];
-  let before: string | undefined;
-  let done = false;
-  for (let page = 0; page < maxPages && !done; page++) {
-    const sigs = await src.signatures(at.state, { before, limit: pageSize });
-    for (const s of sigs) {
-      if (s.blockTime !== null && s.blockTime < since) {
-        done = true;
-        break;
-      }
-      if (s.err) continue;
-      for (const ev of await src.mutavEvents(s.signature, e.program.id)) {
-        const x = ev.event;
-        if (ev.name === 'UnsolicitedClassified') {
-          out.push({ severity: 'HIGH', check, message: `${label}: classify_unsolicited moved ${x.amount} base units from the income inbox to unsolicited (${s.signature}); confirm every issuer statement of the period was swept first` });
-        } else if (ev.name === 'UnsolicitedReturned') {
-          const burn = x.destination === DEFAULT_PUBKEY;
-          const what = burn ? `burned ${x.amount} surplus shares` : `returned ${x.amount} (source ${x.source}, mint ${x.mint}) to ${x.destination}`;
-          out.push({ severity: 'HIGH', check, message: `${label}: return_unsolicited ${what} (${s.signature}); confirm it with the return runbook (sender screened, ref_hash = sha256 of the original transfer's signature)` });
-        }
-      }
+  const done = await scanEvents(src, e.program.id, at.state, nowSecs - e.reserve.outflowWindowSecs, o, (ev, sig) => {
+    const x = ev.event;
+    if (ev.name === 'UnsolicitedClassified') {
+      out.push({ severity: 'HIGH', check, message: `${label}: classify_unsolicited moved ${x.amount} base units from the income inbox to unsolicited (${sig}); confirm every issuer statement of the period was swept first` });
+    } else if (ev.name === 'UnsolicitedReturned') {
+      const burn = x.destination === DEFAULT_PUBKEY;
+      const what = burn ? `burned ${x.amount} surplus shares` : `returned ${x.amount} (source ${x.source}, mint ${x.mint}) to ${x.destination}`;
+      out.push({ severity: 'HIGH', check, message: `${label}: return_unsolicited ${what} (${sig}); confirm it with the return runbook (sender screened, ref_hash = sha256 of the original transfer's signature)` });
     }
-    if (sigs.length < pageSize) done = true;
-    before = sigs.at(-1)?.signature;
-  }
-  if (!done) out.push({ severity: 'HIGH', check, message: `${label}: more than ${pageSize * maxPages} reserve transactions in the window; the scan for classify/return stopped at the bound` });
+  });
+  if (!done) out.push(boundHit(check, label, o, 'classify/return'));
+  return out;
+}
+
+/** `Product.status` ACTIVE. */
+const PRODUCT_ACTIVE = 1;
+
+/**
+ * Loosenings that take effect at once by design (audit #5 NEW-P2-2; spec
+ * §5.10, known limitations): `promote_reserve` (`ReservePromoted`) and
+ * `set_allowlist_root` (`AllowlistRootUpdated`) on the reserve state,
+ * `unpause` (`Unpaused`) and `activate_product` (`ProductStatusChanged` to
+ * ACTIVE) on the `ProtocolConfig`. Each one in the last
+ * `reserve.outflowWindowSecs` is HIGH: confirm it was a planned admin act.
+ * Same bounded scan as `checkUnsolicitedMoves`.
+ */
+export async function checkImmediateLoosenings(
+  src: WatchSource,
+  e: ExpectedState,
+  nowSecs: number,
+  o: { pageSize?: number; maxPages?: number } = {},
+): Promise<Finding[]> {
+  const check = 'immediate loosenings';
+  const since = nowSecs - e.reserve.outflowWindowSecs;
+  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  const label = `reserve ${e.reserveConfig.reserveIndex}`;
+  const confirm = 'takes effect at once, without the config delay: confirm it was a planned admin act (an intent file), else pause and treat as an admin compromise';
+  const out: Finding[] = [];
+  const high = (message: string) => out.push({ severity: 'HIGH', check, message });
+  const reserveDone = await scanEvents(src, e.program.id, at.state, since, o, (ev, sig) => {
+    if (ev.name === 'ReservePromoted') high(`${label}: promote_reserve (${sig}) ${confirm}`);
+    else if (ev.name === 'AllowlistRootUpdated') high(`${label}: set_allowlist_root to ${Buffer.from(ev.event.root as Uint8Array).toString('hex')} (${sig}) ${confirm}`);
+  });
+  if (!reserveDone) out.push(boundHit(check, label, o, 'promote/allowlist'));
+  const protocolDone = await scanEvents(src, e.program.id, e.protocol.address, since, o, (ev, sig) => {
+    const x = ev.event;
+    if (ev.name === 'Unpaused') high(`protocol: unpause by ${x.by} (${sig}) ${confirm}`);
+    else if (ev.name === 'ProductStatusChanged' && Number(x.status) === PRODUCT_ACTIVE) {
+      high(`protocol: activate_product ${x.productId} v${x.productVersion} (${x.product}) by ${x.by} (${sig}) ${confirm}`);
+    }
+  });
+  if (!protocolDone) out.push(boundHit(check, 'protocol', o, 'unpause/activate_product'));
   return out;
 }
 

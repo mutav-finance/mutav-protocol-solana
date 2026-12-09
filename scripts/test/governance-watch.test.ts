@@ -43,6 +43,7 @@ import {
   checkLimits,
   checkUnsolicited,
   checkUnsolicitedMoves,
+  checkImmediateLoosenings,
   checkMultisig,
   checkNonces,
   checkOutflows,
@@ -981,5 +982,39 @@ describe('checkUnsolicitedMoves (audit #5 R5P-2)', () => {
     f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
     const out = await checkUnsolicitedMoves(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
     expect(out[0]!.message).toContain('stopped at the bound');
+  });
+});
+
+describe('checkImmediateLoosenings (audit #5 NEW-P2-2)', () => {
+  test('promote, allowlist root, unpause and a product activation in the window are HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // The fixture returns the same signatures for the reserve state and the protocol.
+    f.sigs = [
+      { signature: 'p', blockTime: NOW - 60, err: null },
+      { signature: 'u', blockTime: NOW - 120, err: null },
+      { signature: 'x', blockTime: NOW - 130, err: { failed: true } },
+      { signature: 'old', blockTime: NOW - e.reserve.outflowWindowSecs - 1, err: null },
+    ];
+    f.events = {
+      p: [{ name: 'ReservePromoted', event: {} }, { name: 'AllowlistRootUpdated', event: { root: new Uint8Array(32).fill(0xab) } }],
+      u: [{ name: 'Unpaused', event: { by: A } }, { name: 'ProductStatusChanged', event: { product: B, productId: 2, productVersion: 1, status: 1, by: A } }, { name: 'ProductStatusChanged', event: { status: 2 } }],
+      x: [{ name: 'Unpaused', event: { by: A } }],
+      old: [{ name: 'ReservePromoted', event: {} }],
+    };
+    const out = await checkImmediateLoosenings(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH', 'HIGH']);
+    expect(out[0]!.message).toContain('promote_reserve (p)');
+    expect(out[1]!.message).toContain(`set_allowlist_root to ${'ab'.repeat(32)}`);
+    expect(out[2]!.message).toContain(`unpause by ${A} (u)`);
+    expect(out[3]!.message).toContain(`activate_product 2 v1 (${B})`);
+  });
+
+  test('a scan stopped at its bound is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkImmediateLoosenings(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out.map((x) => x.message.includes('stopped at the bound'))).toEqual([true, true]);
   });
 });
