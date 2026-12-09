@@ -286,7 +286,8 @@ Seeds: `["guarantee", reserve_config, agency_key, agency_seq: u32 LE]` (ADR 0036
 | 161 | `closed_at` | `u32` | `0` until `CLOSED` |
 | 165 | `cover_anniversary_at` | `u32` | The first finalized adjustment's proposal time: anchor of the yearly windows (ADR 0032). `0` until then |
 | 169 | `cover_adjusted_at` | `u32` | When the cover was last set: the registration time (ADR 0038 d6, #143), then the proposal time of each finalized adjustment |
-| 173 | `_reserved` | `[u8; 19]` | Zeroed. The last byte is earmarked for `payer_slot` (ADR 0036 §6) |
+| 173 | `registered_day` | `u16` | UTC day of registration, `now / 86_400` (audit #5 L-P1-1): the lower bound of a stated liability end. A day, not a second, so R9 keeps 16 bytes after the `payer_slot` earmark |
+| 175 | `_reserved` | `[u8; 17]` | Zeroed. The last byte is earmarked for `payer_slot` (ADR 0036 §6) |
 
 Timestamps are `u32` Unix seconds: every write is `u32::try_from(now)` (`MathOverflow` past 2106). `remaining_cover(g) = Σ (cover − paid)`, checked. `valor_afiancado(g) = Σ cover`; only `finalize_cover_adjustment` changes it after registration, and only upward (ADR 0032).
 
@@ -298,7 +299,7 @@ The ADR 0012 rental fields of the pilot design (`contract_cap_hash`, `landlord_m
 
 #### 3.5.1 Lifecycle
 
-ADR 0012 as generalised by ADR 0036 decision 1. `notify_exoneration` and `record_keys_returned` are one instruction, `record_liability_end(reason, ts)`, whose effect comes from the product's `end_reason_rules[reason]`: `END_BY_GUARANTOR_NOTICE` sets the end to `now + product.guarantor_notice_secs` (`ts` ignored), any other defined reason takes `0 < ts ≤ now`; `END_RETURNS_ASSET` sets `RETURNED`.
+ADR 0012 as generalised by ADR 0036 decision 1. `notify_exoneration` and `record_keys_returned` are one instruction, `record_liability_end(reason, ts)`, whose effect comes from the product's `end_reason_rules[reason]`: `END_BY_GUARANTOR_NOTICE` sets the end to `now + product.guarantor_notice_secs` (`ts` ignored), any other defined reason takes `0 < ts ≤ now` and `ts ≥ registered_day × 86_400` (`EndBeforeRegistration`, audit #5 L-P1-1: a backdated end would start the claims tail in the past and release the guarantee at once); `END_RETURNS_ASSET` sets `RETURNED`.
 
 ```text
 ACTIVE | ENDING | ENDED          ── record_liability_end (end > now) ───────────────▶ ENDING
@@ -801,7 +802,7 @@ ADR 0034 §7: a destination changes only after a delay that the pauser and the g
   5. `total ≤ caps.max_cover_per_guarantee` (`GuaranteeCapExceeded`).
   6. **Coverage post-condition:** `coverage_required_after ≤ stable_assets`, the §4 `coverage_required` with `c_eff` and `remaining_cover_total + total` (`InsufficientFreeCapital`). In phase 2 the check adds `earmark_eff_before` (invariant 16).
   7. **Exposure and budget** (ADR 0038 d3, d2): `book.exposure_limit = 0` or `book.remaining_cover_sum + total ≤ exposure_limit` (`AgencyExposureLimitExceeded`); `total` is added to the 31-day new-cover ring, refused beyond `caps.max_new_cover_per_period` when it is set (`NewCoverBudgetExceeded`, §8).
-- **Effects:** the guarantee: `ACTIVE`, product id and version, `agency_seq`, leg covers, `refs_root`, `cover_adjusted_at = now` (starts the claim cooldown, ADR 0038 d6). `S.remaining_cover_total += total`, `coverage_required` recomputed, `active_guarantees += 1`, `guarantees_created += 1`, `mutation_seq += 1`. Book: `next_agency_seq += 1`, `guarantee_count += 1`, `remaining_cover_sum += total` (checked).
+- **Effects:** the guarantee: `ACTIVE`, product id and version, `agency_seq`, leg covers, `refs_root`, `cover_adjusted_at = now` (starts the claim cooldown, ADR 0038 d6), `registered_day = now / 86_400` (audit #5 L-P1-1). `S.remaining_cover_total += total`, `coverage_required` recomputed, `active_guarantees += 1`, `guarantees_created += 1`, `mutation_seq += 1`. Book: `next_agency_seq += 1`, `guarantee_count += 1`, `remaining_cover_sum += total` (checked).
 - **Off-chain precondition:** mutav-app registers only when the covers equal the signed instrument's cap schedule, a leaf of `refs_root`; it keeps `guarantee_id → (agency_key, agency_seq)` unique and serialises registrations per agency (one in flight, retry on `AgencySeqMismatch`).
 - **Errors:** `Unauthorized`, `InvalidParameter`, `AgencySeqMismatch`, `Paused`, `ReserveSandboxed`, `UnderCovered`, `ReserveFrozen`, `ProductNotActive`, `NotEligible`, `GuaranteeCapExceeded`, `AgencyExposureLimitExceeded`, `NewCoverBudgetExceeded`, `InsufficientFreeCapital`, `MathOverflow`, `ConstraintSeeds` (a foreign book).
 - **Events:** `GuaranteeRegistered { guarantee_id, agency_key, agency_seq, creation_index, product_id, product_version, risk_band, refs_root, covers, remaining_cover_total, coverage_required, active_guarantees }` (`creation_index` = `guarantees_created` before the increment), then `GuaranteeState`.
@@ -837,7 +838,7 @@ ADR 0036 decision 1: one instruction for the guarantor's notice and the asset's 
 
 - **Signer:** operator, once MUTAV's written notice has reached the landlord (end reason "guarantor notice", LI 40 X) or the agency reports the key handover or repossession with evidence (end reason "asset returned", LI 39, 66).
 - **Accounts:** `R`, `S` (writable), the book (read), the guarantee (writable), `product`.
-- **Rules:** operator; status `ACTIVE`, `ENDING` or `ENDED` (`GuaranteeNotActive`); `1 ≤ reason ≤ 7` and `product.end_reason_rules[reason]` has `END_DEFINED` (`InvalidParameter`); `product.claims_tail_secs ≠ 0` (`ClaimsTailNotSet`); the new end is `now + guarantor_notice_secs` for `END_BY_GUARANTOR_NOTICE` (`ts` ignored), otherwise `ts` with `0 < ts ≤ now` (`InvalidParameter`).
+- **Rules:** operator; status `ACTIVE`, `ENDING` or `ENDED` (`GuaranteeNotActive`); `1 ≤ reason ≤ 7` and `product.end_reason_rules[reason]` has `END_DEFINED` (`InvalidParameter`); `product.claims_tail_secs ≠ 0` (`ClaimsTailNotSet`); the new end is `now + guarantor_notice_secs` for `END_BY_GUARANTOR_NOTICE` (`ts` ignored), otherwise `ts` with `0 < ts ≤ now` (`InvalidParameter`) and `ts ≥ registered_day × 86_400` (`EndBeforeRegistration`, audit #5 L-P1-1).
 - **Effects:** `liability_end_ts = new` if it was `0`, else `min(old, new)`; `end_reason = reason` when the end moved; `G_FLAG_RETURNED` set for `END_RETURNS_ASSET`; `status = ENDING` if the end is after now, else `ENDED`; `mutation_seq += 1`. **Cover is unchanged** (invariant 18). Never paused, never coverage-gated.
 - **Events:** `LiabilityEnded { agency_key, agency_seq, reason, liability_end_ts, claims_tail_until, returned, status }`, `GuaranteeState`.
 
@@ -1676,7 +1677,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 | `VaultState` | 1,184 | 564, plus a 24-byte tail after `event_seq` / `event_hash` | Phase-2 `InstantExitState` 88 and earmark 8; `pending_notices` 4; ADR 0012 counters 16; ADR 0034 d4 new-cover ring and anchor 256; registry tree and root 64 | 128 |
 | `Product` | 353 | 127 | None (immutable) | 127 (exception) |
 | `AgencyBook` | 256 | 194 | None | 194 (≥ ⅓) |
-| `Guarantee` | 192 | 19 (last byte earmarked `payer_slot`) | `payer_slot` 1 | 18 |
+| `Guarantee` | 192 | 17 (last byte earmarked `payer_slot`; `registered_day` took 2, audit #5 L-P1-1) | `payer_slot` 1 | 16 |
 | `ClaimFiling` | 160 | 24 | None | 24 |
 | `PendingAdjustment` | 142 | none (transient) | — | — |
 | `IncomeReceipt` | 143 | 32 | None | 32 (exception) |

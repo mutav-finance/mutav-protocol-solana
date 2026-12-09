@@ -246,6 +246,8 @@ pub fn handle_register_guarantee(
     // means "when the cover was last set", so close VOID and re-register
     // with a higher cover cannot skip `approve_claim`.
     g.cover_adjusted_at = u32::try_from(now).map_err(|_| MutavError::MathOverflow)?;
+    g.registered_day =
+        u16::try_from(now / SECONDS_PER_DAY).map_err(|_| MutavError::MathOverflow)?;
 
     let mut record = [0u8; GUARANTEE_RECORD_LEN];
     g.serialize(&mut record.as_mut_slice())?;

@@ -116,6 +116,11 @@ pub fn handle_record_liability_end(
         u32::try_from(end).map_err(|_| MutavError::MathOverflow)?
     } else {
         require!(ts > 0 && i64::from(ts) <= now, MutavError::InvalidParameter);
+        // A backdated end would start the claims tail in the past (L-P1-1).
+        require!(
+            i64::from(ts) >= i64::from(g.registered_day) * SECONDS_PER_DAY,
+            MutavError::EndBeforeRegistration
+        );
         ts
     };
 

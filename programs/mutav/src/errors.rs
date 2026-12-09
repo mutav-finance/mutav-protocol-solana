@@ -181,4 +181,7 @@ pub enum MutavError {
     LooseningNeedsDelay,
     #[msg("The pending config change's delay has not passed")]
     ConfigChangeNotReady,
+    // -- Audit #5. --
+    #[msg("The liability end is before the guarantee's registration day")]
+    EndBeforeRegistration,
 }

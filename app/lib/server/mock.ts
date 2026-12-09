@@ -100,7 +100,8 @@ async function build() {
       closedAt: 0,
       coverAnniversaryAt: 0,
       coverAdjustedAt: 0,
-      reserved: zeros(16),
+      registeredDay: 0,
+      reserved: zeros(17),
       ...rest,
     };
     return { address: await guaranteePda(addresses.config, agencyKey, agencySeq, { programAddress: PROGRAM }), agencyKey: k, data } satisfies GuaranteeRow;

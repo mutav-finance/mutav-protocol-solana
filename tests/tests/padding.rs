@@ -223,7 +223,7 @@ fn record_tail_pad(data: &[u8]) -> Option<usize> {
     [
         (Product::DISCRIMINATOR, 128),
         (AgencyBook::DISCRIMINATOR, 186),
-        (Guarantee::DISCRIMINATOR, 19),
+        (Guarantee::DISCRIMINATOR, 17),
         (ClaimFiling::DISCRIMINATOR, 24),
     ]
     .into_iter()

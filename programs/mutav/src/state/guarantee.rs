@@ -64,9 +64,13 @@ pub struct Guarantee {
     pub closed_at: u32,
     pub cover_anniversary_at: u32,
     pub cover_adjusted_at: u32,
+    /// UTC day of registration (`unix_ts / 86_400`), the lower bound of a
+    /// recorded liability end (audit #5 L-P1-1). A day, not a second, so R9
+    /// keeps 16 bytes after the `payer_slot` earmark.
+    pub registered_day: u16,
     /// Zeroed. Never read or written by logic. The last byte is earmarked
     /// for `payer_slot`.
-    pub _reserved: [u8; 19],
+    pub _reserved: [u8; 17],
 }
 
 const _: () = assert!(8 + Guarantee::INIT_SPACE == GUARANTEE_SIZE);

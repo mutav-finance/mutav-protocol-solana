@@ -232,6 +232,34 @@ fn record_liability_end_refusals() {
         .expect("ts == now");
 }
 
+/// Audit #5 L-P1-1: a stated end may not predate the registration day, so a
+/// backdated end cannot start the claims tail in the past and release the
+/// guarantee at once. The bound is the UTC day (`registered_day`), so an end
+/// earlier on the registration day is accepted.
+#[test]
+fn a_stated_end_before_registration_is_refused() {
+    let (mut f, k, s) = setup();
+    let day_start = T0 - T0 % DAY;
+    assert_eq!(f.record(&k, s).registered_day as i64, T0 / DAY);
+    set_time(&mut f.svm, T0 + DAY);
+    let before = snap(&f, &k, s);
+    for ts in [1u32, (day_start - 1) as u32] {
+        assert_mutav_err(
+            f.record_liability_end(k, s, KEYS_RETURNED, ts),
+            MutavError::EndBeforeRegistration,
+        );
+    }
+    assert_eq!(snap(&f, &k, s), before);
+    // The guarantor-notice path is unaffected (its end is now + notice).
+    f.record_liability_end(k, s, NOTICE, 0).expect("notice");
+    // At the registration day's start, and at registration itself: fine.
+    f.record_liability_end(k, s, KEYS_RETURNED, T0 as u32)
+        .expect("ts == registration");
+    f.record_liability_end(k, s, KEYS_RETURNED, day_start as u32)
+        .expect("ts == registration day");
+    assert_eq!(f.record(&k, s).liability_end_ts as i64, day_start);
+}
+
 #[test]
 fn record_liability_end_refuses_closed_and_exhausted_guarantees() {
     let (mut f, k, s) = setup();

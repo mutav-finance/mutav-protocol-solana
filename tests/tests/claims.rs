@@ -1339,13 +1339,13 @@ fn claim_padding_is_preserved_in_place() {
     let mut x = f.claim_filing(&c);
     x._reserved = [0x3c; 24];
     f.write_claim_filing(&c, &x);
-    edit_record(&mut f, &k, |g| g._reserved = [0xc3; 19]);
+    edit_record(&mut f, &k, |g| g._reserved = [0xc3; 17]);
     let mut b = f.book(&k);
     b._reserved = [0x5a; 186];
     f.write_book(&b);
     f.pay_claim(c).unwrap();
     assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 24]);
-    assert_eq!(f.record(&k, 0)._reserved, [0xc3; 19]);
+    assert_eq!(f.record(&k, 0)._reserved, [0xc3; 17]);
     assert_eq!(f.book(&k)._reserved, [0x5a; 186]);
     let mut p = f.claim_filing(&c);
     p._reserved = [0x77; 24];
@@ -1353,8 +1353,8 @@ fn claim_padding_is_preserved_in_place() {
     f.settle_payout(c, unique_hash()).unwrap();
     assert_eq!(f.claim_filing(&c)._reserved, [0x77; 24]);
     // A filing keeps its own padding through `file_claim` of another.
-    edit_record(&mut f, &k, |g| g._reserved = [0x11; 19]);
+    edit_record(&mut f, &k, |g| g._reserved = [0x11; 17]);
     f.file_claim(on(k, BRL)).unwrap();
-    assert_eq!(f.record(&k, 0)._reserved, [0x11; 19]);
+    assert_eq!(f.record(&k, 0)._reserved, [0x11; 17]);
     assert_eq!(f.book(&k)._reserved, [0x5a; 186]);
 }

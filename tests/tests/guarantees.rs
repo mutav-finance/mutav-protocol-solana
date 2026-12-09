@@ -167,7 +167,7 @@ fn register_creates_the_record_and_moves_book_and_state() {
         // Registration starts the claim cooldown (ADR 0038 d6).
         (0, 0, 0, clock(&f.svm).unix_timestamp as u32)
     );
-    assert_eq!(g._reserved, [0; 19]);
+    assert_eq!(g._reserved, [0; 17]);
 
     let b = f.book(&k);
     assert_eq!(
@@ -1045,19 +1045,19 @@ fn guarantee_padding_is_zero_at_init_and_preserved() {
     let ag = agency();
     let args = f.registered(guarantee_args(ag, 1_000 * BRL, 0));
     let (k, sq) = (args.k, args.seq());
-    assert_eq!(f.record(&k, sq)._reserved, [0; 19]);
+    assert_eq!(f.record(&k, sq)._reserved, [0; 17]);
 
     let mut g = f.record(&k, sq);
-    g._reserved = [0xa5; 19];
+    g._reserved = [0xa5; 17];
     f.write_record(&k, sq, &g);
 
     // A liability end and a close update the account in place.
     set_time(&mut f.svm, 1_700_000_000);
     f.record_liability_end(k, sq, 1, 1_700_000_000).unwrap();
-    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 17]);
     set_time(&mut f.svm, 1_700_000_000 + product_v1().claims_tail_secs);
     f.close_guarantee(k, sq, CLOSE_RELEASED).unwrap();
-    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 17]);
 }
 
 #[test]
@@ -1075,7 +1075,7 @@ fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
     let args = f.registered(guarantee_args(agency(), 1_000 * BRL, 0));
     let (k, sq) = (args.k, args.seq());
     let mut g = f.record(&k, sq);
-    g._reserved = [0xa5; 19];
+    g._reserved = [0xa5; 17];
     f.write_record(&k, sq, &g);
     let up = |n: u64| AdjustCoverArgs {
         agency_key: k,
@@ -1086,10 +1086,10 @@ fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
 
     // Propose → cancel.
     f.adjust_cover(up(1)).unwrap();
-    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 17]);
     let op = f.operator.insecure_clone();
     f.cancel_cover_adjustment(&op, k, sq).unwrap();
-    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 19]);
+    assert_eq!(f.record(&k, sq)._reserved, [0xa5; 17]);
 
     // Propose → finalize.
     f.adjust_cover(up(2)).unwrap();
@@ -1098,7 +1098,7 @@ fn guarantee_padding_is_preserved_across_adjust_finalize_and_cancel() {
     let x = f.record(&k, sq);
     assert_eq!(
         (x.legs[0].cover, x._reserved),
-        (1_000 * BRL + 2, [0xa5; 19])
+        (1_000 * BRL + 2, [0xa5; 17])
     );
 }
 

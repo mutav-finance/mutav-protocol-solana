@@ -237,7 +237,8 @@ pub const GUARANTEE: OffsetTable = &[
     ("closed_at", 161, 4),
     ("cover_anniversary_at", 165, 4),
     ("cover_adjusted_at", 169, 4),
-    ("_reserved", 173, 19),
+    ("registered_day", 173, 2),
+    ("_reserved", 175, 17),
 ];
 
 /// Offsets within `Leg`.
@@ -550,7 +551,8 @@ fn offsets_match_plan_section_2() {
         "extensions" => extensions, "agency_seq" => agency_seq, "legs" => legs,
         "refs_root" => refs_root, "liability_end_ts" => liability_end_ts,
         "closed_at" => closed_at, "cover_anniversary_at" => cover_anniversary_at,
-        "cover_adjusted_at" => cover_adjusted_at, "_reserved" => _reserved,
+        "cover_adjusted_at" => cover_adjusted_at, "registered_day" => registered_day,
+        "_reserved" => _reserved,
     );
     assert_eq!(account(guarantee), GUARANTEE.to_vec());
     let leg = spans!(Leg; "cover" => cover, "paid" => paid, "provision" => provision);
@@ -741,7 +743,7 @@ fn padding_holds_every_planned_carve() {
     assert_eq!(zeroed::<VaultState>()._reserved.len(), 428);
     assert_eq!(zeroed::<Product>()._reserved.len(), 127);
     assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 186);
-    assert_eq!(zeroed::<Guarantee>()._reserved.len(), 19);
+    assert_eq!(zeroed::<Guarantee>()._reserved.len(), 17);
     assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 24);
     assert_eq!(zeroed::<IncomeReceipt>()._reserved.len(), 32);
 }
