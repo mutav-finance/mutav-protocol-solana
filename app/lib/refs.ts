@@ -28,6 +28,10 @@ export const REF = {
   invoice: (invoice: string) => refHex(`mutav:invoice:${invoice}`),
   /** An issuer income statement (ADR 0017). */
   income: (statement: string) => refHex(`mutav:income:${statement}`),
+  /** Unsolicited money booked into the reserve: the original transfer's base58 signature (audit #5 R5P-7). */
+  unsolicited: (signature: string) => refHex(`mutav:unsolicited:${signature}`),
+  /** A MUTAV backstop: the hex sha256 of the founders' signed decision record file (audit #5 R5P-7). */
+  backstop: (recordSha256Hex: string) => refHex(`mutav:backstop:${recordSha256Hex.toLowerCase()}`),
   pixE2e: (e2eId: string) => refHex(`pix:e2e:${e2eId}`),
 };
 

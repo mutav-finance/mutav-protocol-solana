@@ -12,7 +12,7 @@ This page describes the tools the program gives MUTAV in an incident and the run
 | `fulfil_deposits`, `fulfil_redeems` | `close_guarantee` (and, *later*, `reinstate_guarantee`) |
 | `register_guarantee` | `contribute_fees`, `sweep_income` |
 | | `cancel_deposit` and `cancel_redeem` (the owner collects; the admin parks, [ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)), `claim_shares`, `claim_assets` |
-| | *Later:* `skim`, `classify_unsolicited`, `book_unsolicited` (both kinds, backstop included), `return_unsolicited` (every source) |
+| | `skim`, `classify_unsolicited`, `book_unsolicited` (both kinds, backstop included), `return_unsolicited` (every source) |
 | | `refresh`, `advance_queue_head` |
 | | Admin configuration, `propose_role` / `accept_role`, `propose_admin` / `accept_admin`, `cancel_pending`, `set_guardians`, `revoke_operator`, `revoke_pauser`, `clear_fulfil_halt` |
 
@@ -82,7 +82,7 @@ The BRS issuer can freeze any BRS account, the reserve's included.
 | `register_guarantee` | Counts it as 0 BRS; refuses with `ReserveFrozen`. |
 | `fulfil_deposits`, `fulfil_redeems` | Refuse with `ReserveFrozen`. |
 | `clear_fulfil_halt` | Refuses with `ReserveFrozen`. |
-| `skim` (*later*) | Refuses when the source or `unsolicited` is frozen. |
+| `skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited` | Refuse with `ReserveFrozen` when the source or the destination account of the reserve is frozen. |
 | `pay_claim` | Cannot transfer. MUTAV pays the agency by Pix from its own bank and the reserve reimburses the payments account after the freeze lifts. |
 
 The reserve's money is split across separate token accounts, so one freeze does not trap every balance. Owners can still cancel requests and claim from accounts that are not frozen.
@@ -106,19 +106,32 @@ Money that arrives outside a booking path does not move NAV. It is held apart in
 Runbook for BRS in `unsolicited`:
 
 1. Screen the source before any return or booking.
-2. If the sender is identified and asks within 30 days, `return_unsolicited` (source `Unsolicited`) sends it back to the source of the original transfer. The transaction signature is committed in `ref_hash` and checked when the proposal is composed.
-3. Otherwise, after the 30 days, `book_unsolicited` books it into the reserve with receipt kind `UNSOLICITED`, `ref_hash` committing to the original transfer. It raises NAV, counts in the NAV guard's inflows and mints no shares. It is refused while only the locked minimum shares exist; the money waits in `unsolicited`.
+2. If the sender is identified and asks within 30 days, `return_unsolicited` (source `Unsolicited`) sends it back to the account that sent it. `/admin` takes the original transfer's signature, reads the transaction and checks that the destination is the token account that sent it or that account's owner, that the amount is at most what it sent and that the transfer is at most 30 days old; it sets `ref_hash = sha256(signature bytes)` (the 64 bytes the base58 signature decodes to). Every signer runs the same check with `verify-proposal --transfer-sig <signature>`, which also recomputes `ref_hash`.
+3. Otherwise, after the 30 days, `book_unsolicited` books it into the reserve with receipt kind `UNSOLICITED`, `ref_hash = sha256("mutav:unsolicited:" ‖ base58 signature)` ([reference hashes](#reference-hashes)). It raises NAV, counts in the NAV guard's inflows and mints no shares. It is refused while only the locked minimum shares exist; the money waits in `unsolicited`.
 4. Dust below R$10 is booked directly, without waiting. The threshold is a runbook and app value; there is no on-chain field.
 5. Surplus shares in `pending_redemptions`: return them to the sender within the 30 days, or burn them (`destination` = the default key), which raises NAV for every holder.
 
-A return never leaves from the income inbox or from `reserve`, so issuer income can never be "returned". The program cannot prove where a transfer came from: `/admin` checks that `destination` is the source of the transaction named by `ref_hash`, and every signer checks it again with `verify-proposal`. The governance watch alerts on an untracked surplus in a reserve token account and on any `unsolicited` balance older than 30 days.
+A return never leaves from the income inbox or from `reserve`, so issuer income can never be "returned". The program cannot prove where a transfer came from: `/admin` checks that `destination` sent the transfer whose signature `ref_hash` hashes, and every signer checks it again with `verify-proposal --transfer-sig`. A `Lamports` return takes SOL only from this reserve's config, state or vault authority. A burn of surplus shares needs a `refresh` in the same transaction. The governance watch alerts on an untracked surplus above R$10 in a reserve token account, on any `unsolicited` balance older than 30 days (inflows below R$10 never date it; more than 100 transfers into `unsolicited` push older money out of its scan and are reported as older than the scan), and on every `classify_unsolicited` and `return_unsolicited` since its last run (HIGH): both act at once, outside the config delay, so each one is checked against this runbook.
+
+### Reference hashes
+
+Each receipt kind forms its `ref_hash` from a domain-separated UTF-8 input (a `mutav:<kind>:` prefix, as every app reference in `app/lib/refs.ts`), so one kind's reference can never take another's receipt (the kinds `ISSUER_STATEMENT`, `UNSOLICITED` and `BACKSTOP` share the `"income"` seed; audit #5 R5P-7):
+
+| Use | `ref_hash` |
+|---|---|
+| `sweep_income` (`ISSUER_STATEMENT`) | `sha256("mutav:income:" ‖ the statement reference)` (the app's `REF.income`) |
+| `book_unsolicited` (`UNSOLICITED`) | `sha256("mutav:unsolicited:" ‖ the original transfer's base58 signature)` (`REF.unsolicited`) |
+| `book_unsolicited` (`BACKSTOP`) | `sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record file)` (`REF.backstop`) |
+| `return_unsolicited` (no receipt) | `sha256(the original transfer's signature bytes)` |
+
+The program checks only that a receipt's reference is new; the forms are a runbook rule, checked by `/admin` for returns and by every signer. A reference formed otherwise can pre-empt a later statement's or transfer's receipt: refuse it.
 
 ### Booking a backstop
 
 A backstop is MUTAV's own money booked into the reserve with no shares issued. The business rules (when it may and may not be used, who decides, disclosure) are in the mutav repo, `docs/operation/45-reserve-backstop.md`. The protocol steps:
 
 1. **Written decision.** Both founders, the multisig signers, sign a decision record stating the cause, the amount, the evidence (the claims or losses it repairs, by reference) and the paying entity. No record, no booking.
-2. **Reference hash.** `ref_hash = sha256(decision record)`. The receipt at `["income", reserve, ref_hash]` makes the record book once; anyone holding the record can check it.
+2. **Reference hash.** `ref_hash = sha256("mutav:backstop:" ‖ hex sha256 of the decision record file)` ([reference hashes](#reference-hashes)). The receipt at `["income", reserve, ref_hash]` makes the record book once; anyone holding the record can check it.
 3. **Screening.** The paying account is screened like any inflow before money moves.
 4. **Transfer.** MUTAV sends the BRS to `unsolicited` (or to `reserve`, then anyone runs `skim`).
 5. **Proposal.** `/admin` composes `book_unsolicited(amount, ref_hash, BACKSTOP)`; `verify-proposal` shows "MUTAV money, no shares". Squads approves and executes. No fee take; the booking counts as a verified inflow, so the NAV-move guard does not halt fills.

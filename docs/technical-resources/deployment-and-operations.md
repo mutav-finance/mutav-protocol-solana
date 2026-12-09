@@ -163,7 +163,7 @@ The exit fallback (any signer may fill the head redemption after `max_queue_wait
 |---|---|---|
 | `refresh` | Anyone; the MUTAV app in practice | Regularly, so the published NAV, mode and coverage stay current. The cadence is not yet set ([open questions](../meta/open-questions.md#possible-improvements)). Fills evaluate the NAV guard inline, so they do not depend on a fresh `refresh`. |
 | `advance_queue_head(queue, max)` | Anyone; the MUTAV app in practice | Before every admin fill, once per queue, so the batch starts at a live head. Moves no money. |
-| `skim` (later upgrade) | Anyone; a monitor | Not in this binary. Once it ships: whenever a tracked account holds more than its tracked total, it moves the surplus into `unsolicited`. |
+| `skim(account)` | Anyone; a monitor | Whenever `reserve`, `pending_deposits` or `claims` holds more than its tracked total (the governance watch alerts above R$10): it moves the surplus into `unsolicited`, outside NAV ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)). |
 
 ### Monitoring and alerts
 
@@ -172,7 +172,8 @@ The exit fallback (any signer may fill the head redemption after `max_queue_wait
 | Under-coverage | `ModeChanged { to: MODE_UNDER_COVERED, deficit }` | New guarantees and redemption fills stop. Claims keep being paid. Deposit fills still run. The admin decides on capital or a backstop. |
 | NAV halt | `FulfilHaltRaised`; a fill refused with `FulfilHalted` before any `refresh` latched it | Fills stop. The admin investigates, then runs `clear_fulfil_halt(nav_bounds)`. |
 | Frozen reserve account | `ReserveFrozenDetected { token_account }` | Contact the issuer. A frozen reserve blocks `pay_claim`, so MUTAV pays agencies by Pix from its own bank and the reserve reimburses the payments account later. |
-| Untracked balance | Token balance above the tracked total, or a non-zero inbox outside a statement | Record it. It stays outside NAV until the unsolicited-money instructions ship. |
+| Untracked balance | Token balance above the tracked total, or a non-zero inbox outside a statement; any `unsolicited` balance older than 30 days | Run `skim`; inbox money on no issuer statement is classified; then return or book it ([unsolicited money](#unsolicited-money)). |
+| Unsolicited moves | Every `UnsolicitedClassified` and `UnsolicitedReturned` since the last watch run (HIGH) | Check each against the runbook: classify only after every statement of the period was swept; a return only to the sender of the transfer its `ref_hash` names. |
 | Payments account owner change | Watcher on the payments token account | Investigate before the next `pay_claim`. |
 | Operator activity | Feed of registrations, closes, filings, payments and settlements in the last 24 h | Early detection of unexpected operator actions. |
 | Pending proposals | Scan of every live Squads proposal of both multisigs | Reject or cancel stale or unexpected proposals. A `set_config` proposal must not carry stale values over a newer one. |
@@ -210,20 +211,20 @@ A pauser key can revoke the operator, which stops claim payments until the admin
 
 To settle for less than filed, the operator will amend the claim down first with the later `amend_claim`. An amendment resets the approval.
 
-### Unsolicited money (later upgrade)
+### Unsolicited money
 
-The instructions below are not in this binary. Until they ship, unsolicited BRS stays where it landed, outside NAV and coverage. Planned runbook:
+Built in the layout pass ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), spec §5.3b). Unsolicited money stays outside NAV and coverage until it is returned or booked; the full runbook is in [incident response](../security/incident-response.md#unsolicited-money-and-backstops).
 
-1. Run `skim` on tracked accounts; the admin runs `classify_unsolicited` for inbox money that is on no issuer statement.
+1. Anyone runs `skim` on a tracked account; the admin runs `classify_unsolicited` for inbox money that is on no issuer statement, only after every statement of the period was swept.
 2. Screen the source.
-3. If the sender is identified and asks within 30 days, the admin returns the money to the original source with `return_unsolicited` (source `Unsolicited`).
+3. If the sender is identified and asks within 30 days, the admin returns the money with `return_unsolicited` (source `Unsolicited`). `/admin` takes the original transfer's signature, checks that the destination sent it (the token account or its owner), that the amount is at most what it sent and that it is at most 30 days old, and sets `ref_hash = sha256(signature bytes)`; every signer checks the same with `verify-proposal --transfer-sig`.
 4. Otherwise the admin books it with `book_unsolicited` (kind `UNSOLICITED`). Amounts below R$10 are booked directly; the threshold is a runbook and app value, not an on-chain field.
-5. Foreign classic SPL tokens go back with `return_unsolicited` (source `Foreign`), SOL above the rent-exempt minimum with source `Lamports`. Foreign tokens are never listed in the app.
-6. Surplus shares in `pending_redemptions` go back with source `PendingRedemptionsSurplus`, or the admin burns them.
+5. Foreign classic SPL tokens go back with `return_unsolicited` (source `Foreign`), SOL above the rent-exempt minimum of this reserve's config, state or vault authority with source `Lamports`. Foreign tokens are never listed in the app.
+6. Surplus shares in `pending_redemptions` go back with source `PendingRedemptionsSurplus`, or the admin burns them (a `refresh` first in the same transaction).
 
 ### Underwater reserve
 
-The reserve is underwater when NAV per share falls below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse with `ReserveUnderwater`; `cancel_deposit` and `cancel_redeem` stay open. Interim recovery ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)): MUTAV recapitalises through `contribute_fees`, signed by the operator with a fresh `invoice_ref_hash` recorded as a backstop. No shares are minted, so the money raises NAV for every holder. The fee take applies, so MUTAV sends `needed / (1 − take)`. Booking backstop money with `book_unsolicited` (kind `BACKSTOP`) comes with a later upgrade.
+The reserve is underwater when NAV per share falls below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse with `ReserveUnderwater`; `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop: the protocol admin books MUTAV's money with `book_unsolicited` (kind `BACKSTOP`, `ref_hash` committing to the founders' signed decision record). No shares are minted and there is no fee take, so the whole amount raises NAV for every holder; it counts as a verified inflow, so the NAV guard does not halt fills. A backstop is accepted even at the locked minimum shares, so a wound-down reserve can pay its last claims. `contribute_fees` is not a backstop path: it takes the fee take and is refused there ([booking a backstop](../security/incident-response.md#booking-a-backstop)).
 
 ### Stuck queue head
 

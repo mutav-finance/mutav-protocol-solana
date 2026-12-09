@@ -181,7 +181,7 @@ const MUTAV_RISK: Record<string, Risk> = {
 /** Arg-dependent notes for the ADR 0024 instructions. */
 function unsolicitedRisk(name: string, args: Record<string, unknown>): Risk[] {
   if (name === 'book_unsolicited' && Number(args.kind) === 3) {
-    return [{ level: 'high', note: "BACKSTOP: MUTAV money, no shares; ref_hash must be sha256 of the founders' signed decision record" }];
+    return [{ level: 'high', note: `BACKSTOP: MUTAV money, no shares; ref_hash must be sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record)` }];
   }
   if (name === 'return_unsolicited') {
     const src = (args.source as number | { __kind?: string }) ?? '';

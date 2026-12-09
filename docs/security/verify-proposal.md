@@ -71,6 +71,8 @@ solana-verify get-executable-hash target/deploy/mutav.so
 
 then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
+For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the destination is the token account that sent the money or its owner (for SOL, the system account that sent it), the amount is at most what it sent, and the transfer is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
+
 ## What it checks
 
 - The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets `minTimeLockSecs`; no `SetTimeLock` action goes below it.
@@ -81,6 +83,8 @@ then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 - The proposal: status, approvals against the threshold, who approved, and when it becomes executable. A stale, rejected, cancelled or executed proposal is a warning: it can no longer be approved.
 
 Every instruction is printed with every argument and account and a risk flag (`CRITICAL`: authority or code change; `HIGH`: moves money or changes reserve rules; `CAUTION`: worth a second look).
+
+- Config changes (audit #5 R5P-1, R5T-5): a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other is fatal (the program refuses it); one that leaves no vetoer besides the admin fails (the tool reads the protocol config and prints the vetoers left); two `propose_config_change` in one transaction fail.
 
 ## What MATCH means
 

@@ -476,7 +476,7 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
         { label: "amount", value: `${fmtBrs(a.amount)} into the reserve: raises NAV for every holder, no fee take` },
         {
           label: "ref hash",
-          value: `${bytesToHex(Uint8Array.from(a.refHash))} (${a.kind === 3 ? "sha256 of the founders' signed decision record" : "commits to the original transfer"})`,
+          value: `${bytesToHex(Uint8Array.from(a.refHash))} (${a.kind === 3 ? `sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record)` : `sha256("mutav:unsolicited:" ‖ the original transfer's base58 signature)`})`,
         },
       ];
     }
