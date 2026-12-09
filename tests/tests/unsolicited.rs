@@ -249,6 +249,44 @@ fn unsolicited_waits_for_shares_and_a_backstop_does_not() {
     assert_mutav_err(res, MutavError::NoSharesOutstanding);
 }
 
+/// A wound-down reserve (only the locked shares) with an open provision it
+/// cannot pay: MUTAV books a backstop and the claim is paid. The same
+/// amount as unsolicited money, and guarantee fees, stay refused there.
+#[test]
+fn a_wound_down_reserve_takes_a_backstop_and_pays_its_last_claim() {
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, 1_760_000_000);
+    // Partial coverage (c = 0.25): 4,000 BRS back 10,000 of cover.
+    let mut c = f.config();
+    c.coverage_ratio_bps = 2_500;
+    f.write_config(&c);
+    f.fund_reserve_brs(4_000 * BRL);
+    let k = unique_agency_key();
+    f.ready_to_register(k);
+    f.register_layout(layout_args(k, 0, [10_000 * BRL, 0, 0, 0]))
+        .expect("register");
+    assert_eq!(f.state().shares_outstanding, LOCKED_MIN_SHARES);
+    // Past the post-registration claim cooldown.
+    set_time(&mut f.svm, 1_770_000_000);
+    let c = Claim::at(k, 0, 5_000 * BRL);
+    f.file_claim(c).expect("file");
+    assert_mutav_err(f.pay_claim(c), MutavError::InsufficientLiquidBalance);
+
+    let short = 5_000 * BRL - f.state().brs_balance;
+    f.fund_unsolicited(2 * short);
+    let (res, _) = f.book_unsolicited(short, INCOME_KIND_UNSOLICITED);
+    assert_mutav_err(res, MutavError::NoSharesOutstanding);
+    let (res, _) = f.contribute(short);
+    assert_mutav_err(res, MutavError::NoSharesOutstanding);
+    let (res, _) = f.book_unsolicited(short, INCOME_KIND_BACKSTOP);
+    res.expect("a backstop at the lock");
+    assert_eq!(f.state().backstop_total, short);
+    f.pay_claim(c).expect("the last claim is paid");
+    let s = f.state();
+    assert_eq!((s.brs_balance, s.provisions), (0, 0));
+    assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES);
+}
+
 #[test]
 fn book_refuses_other_kinds_bad_amounts_strangers_and_freezes() {
     let mut f = funded();
