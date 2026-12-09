@@ -62,6 +62,8 @@ export type DeployConfig = {
   maxCoverAdjustBpsCeiling: number;
   /** `ProtocolConfig.rent_collector` (plan D29); the default key leaves reclaim off. */
   rentCollector: Address;
+  /** `ProtocolConfig.config_delay_secs` (ADR 0038 d7); verify.ts compares it (audit #5 S-R4-4). */
+  configDelaySecs: bigint;
   /** `ReserveConfig.settle_grace_secs` (plan D8; 30 days). */
   settleGraceSecs: bigint;
   caps: Omit<CapsInputArgs, 'stressBuffer' | 'maxQueueWaitSecs' | 'maxReinstateAge'> & {
@@ -174,6 +176,7 @@ export function parseConfig(raw: any): DeployConfig {
     minCoverageRatioBps: int(raw.minCoverageRatioBps, 'minCoverageRatioBps', 65_535),
     maxCoverAdjustBpsCeiling: int(raw.maxCoverAdjustBpsCeiling, 'maxCoverAdjustBpsCeiling', 65_535),
     rentCollector: addr(raw.rentCollector, 'rentCollector'),
+    configDelaySecs: big(raw.configDelaySecs, 'configDelaySecs'),
     settleGraceSecs: big(raw.settleGraceSecs, 'settleGraceSecs'),
     caps: {
       maxTvl: big(raw.caps?.maxTvl, 'caps.maxTvl'),

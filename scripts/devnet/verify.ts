@@ -7,11 +7,13 @@
  * - upgrade authority == the config's `upgradeAuthority`;
  * - `feature_flags == 0`;
  * - admin, operator, pauser and the allowlist root as configured, with no
- *   pending operator, pauser or admin handover and no pending destination;
+ *   pending operator, pauser or admin handover, no pending destination and
+ *   no pending config change on the protocol or the reserve (audit #5 S-R4-4);
  *   the guardians are exactly the config's `guardians` (none when absent);
  *   not paused, no disabled op, no reserve admin (plan D5);
  * - every other `ProtocolConfig` / `ReserveConfig` field equals the config
- *   file (fee take, floor, ceiling, rent collector, index, jurisdiction, c,
+ *   file (fee take, floor, ceiling, rent collector, config delay, reserve
+ *   count, index, jurisdiction, c, open-provisions and cover-adjust caps off,
  *   every cap including the NAV-move guard, product mask and risk bands of
  *   the pilot, settle grace, reclaim off, decimals 6, mint, token program,
  *   money accounts, capital wallet);

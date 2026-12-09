@@ -32,6 +32,13 @@ export const CONFIG_FIELDS: FieldCheck[] = [
   { field: 'min_coverage_ratio_bps', onChain: P((p) => v(p.minCoverageRatioBps)), expected: (f) => v(f.minCoverageRatioBps) },
   { field: 'max_cover_adjust_bps_ceiling', onChain: P((p) => v(p.maxCoverAdjustBpsCeiling)), expected: (f) => v(f.maxCoverAdjustBpsCeiling) },
   { field: 'rent_collector', onChain: P((p) => p.rentCollector), expected: (f) => f.rentCollector },
+  // Audit #5 S-R4-4.
+  { field: 'config_delay_secs', onChain: P((p) => v(p.configDelaySecs)), expected: (f) => v(f.configDelaySecs) },
+  { field: 'reserve_count', onChain: P((p) => v(p.reserveCount)), expected: (f) => v(f.reserveIndex + 1) },
+  // Off at deploy (ADR 0038 values off by default; cover adjustments off until set through governance, ADR 0032).
+  { field: 'caps.max_open_provisions', onChain: R((c) => v(c.caps.maxOpenProvisions)), expected: () => 0n },
+  { field: 'caps.max_cover_adjust_bps', onChain: R((c) => v(c.caps.maxCoverAdjustBps)), expected: () => 0n },
+  { field: 'max_cover_adjust_until', onChain: R((c) => v(c.maxCoverAdjustUntil)), expected: () => 0n },
   { field: 'reserve_index', onChain: R((c) => v(c.reserveIndex)), expected: (f) => v(f.reserveIndex) },
   { field: 'jurisdiction', onChain: R((c) => new TextDecoder().decode(c.jurisdiction as Uint8Array)), expected: (f) => f.jurisdiction },
   { field: 'coverage_ratio_bps', onChain: R((c) => v(c.coverageRatioBps)), expected: (f) => v(f.coverageRatioBps) },

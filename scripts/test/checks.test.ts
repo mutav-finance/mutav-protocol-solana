@@ -60,6 +60,14 @@ describe('postDeployChecks', () => {
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, cluster: 'localnet' })).toEqual([]);
   });
 
+  test('a pending config change on either target fails (audit #5 S-R4-4)', () => {
+    for (const t of ['protocol', 'reserve'] as const) {
+      const c = { ...chain(), pendingConfig: { protocol: t === 'protocol', reserve: t === 'reserve' } };
+      expect(postDeployChecks(programData(VAULT), c, e)).toEqual([`a ${t} config change is pending (["pending_config", ${t} config]): activate or cancel_config_change it first`]);
+    }
+    expect(postDeployChecks(programData(VAULT), { ...chain(), pendingConfig: { protocol: false, reserve: false } }, e)).toEqual([]);
+  });
+
   test('any pending handover fails, live or expired', () => {
     for (const [c, label] of [
       [chain({}, { pendingOperator: OTHER }), 'pending operator'],

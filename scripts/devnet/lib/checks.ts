@@ -94,11 +94,14 @@ export const RESERVE_SANDBOX = 1;
 /** Returns the failed checks; empty means all pass. */
 export function postDeployChecks(
   programData: Uint8Array,
-  chain: { protocol: ProtocolConfig; reserve: ReserveConfig },
+  chain: { protocol: ProtocolConfig; reserve: ReserveConfig; pendingConfig?: { protocol: boolean; reserve: boolean } },
   e: Expected,
 ): string[] {
   const { protocol: p, reserve: r } = chain;
   const out: string[] = [];
+  for (const t of ['protocol', 'reserve'] as const) {
+    if (chain.pendingConfig?.[t]) out.push(`a ${t} config change is pending (["pending_config", ${t} config]): activate or cancel_config_change it first`);
+  }
   const ua = programDataUpgradeAuthority(programData);
   if (ua !== e.upgradeAuthority) out.push(`upgrade authority is ${ua ?? 'none (immutable)'}, expected ${e.upgradeAuthority}`);
   if (r.featureFlags !== 0n) out.push(`feature_flags is ${r.featureFlags}, expected 0`);
