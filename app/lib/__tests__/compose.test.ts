@@ -593,6 +593,111 @@ describe("compose: approve_claim (ADR 0021)", () => {
   });
 });
 
+describe("compose: ADR 0038 admin actions", () => {
+  const KEY = "0d".repeat(16);
+  const PAYER = address("HnDdop5PFqvVKZNujsuakwm2K5GskAUk1GxzbDSdGuMo");
+  /** Runs `f` with the fake chain holding `raw` accounts. */
+  async function withChain<T>(raw: [string, Uint8Array][], f: () => Promise<T>): Promise<T> {
+    chain.shares = new Map();
+    for (const [k, v] of raw) chain.raw.set(k, v);
+    try {
+      return await f();
+    } finally {
+      chain.shares = undefined;
+      chain.raw.clear();
+    }
+  }
+  async function pending(target: string, readyAt: bigint, params: unknown[]) {
+    const { getPendingConfigChangeEncoder, pendingConfigPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const at = await pendingConfigPda(address(target));
+    const data = new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: address(target), readyAt, expiresAt: readyAt + 259_200n, payer: PAYER, params: params as never }));
+    return [at as string, data] as [string, Uint8Array];
+  }
+  async function book(limit: bigint) {
+    const { bookPda, getAgencyBookEncoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const at = await bookPda(address(r.addresses.config), fromHex(KEY));
+    const data = new Uint8Array(
+      getAgencyBookEncoder().encode({ version: 1, bump: 255, agencyKey: fromHex(KEY), guaranteeCount: 1, nextAgencySeq: 1, remainingCoverSum: 5n, provisionsSum: 0n, claimsFiledCount: 0, claimsPaidSum: 0n, exposureLimit: limit, reserved: new Uint8Array(186) } as never),
+    );
+    return [at as string, data] as [string, Uint8Array];
+  }
+  const env = serverEnv({});
+
+  it("activate_config_change: once ready and before expiry, a refresh first for a reserve change, rent back to its payer", async () => {
+    const r = { ...(await reserve()), now: 1_000n };
+    const p = await pending(r.addresses.config, 1_000n, [{ __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [9n] }] }]);
+    const ixs = await withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "reserve" }, WALLET, { reserve: r, env }));
+    expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.Refresh, MutavInstruction.ActivateConfigChange]);
+    const acc = describeInstructions([ixs[1]!])[0]!.accounts.map((a) => a.address);
+    expect(acc).toContain(p[0]);
+    expect(acc).toContain(PAYER);
+    await expect(withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "reserve" }, WALLET, { reserve: { ...r, now: 999n }, env }))).rejects.toThrow(/ready at 1000/);
+    await expect(withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "reserve" }, WALLET, { reserve: { ...r, now: 1_000n + 259_201n }, env }))).rejects.toThrow(/expired/);
+    await expect(withChain([], () => composeInstructions({ kind: "activate_config_change", target: "protocol" }, WALLET, { reserve: r, env }))).rejects.toThrow(/no protocol config change is pending/);
+    // An agency limit names its book.
+    const { bookPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const q = await pending(r.addresses.config, 1_000n, [{ __kind: "AgencyExposureLimit", agencyKey: fromHex(KEY), limit: 0n }]);
+    const [, ix] = await withChain([q], () => composeInstructions({ kind: "activate_config_change", target: "reserve" }, WALLET, { reserve: r, env }));
+    expect(describeInstructions([ix!])[0]!.accounts.map((a) => a.address)).toContain(await bookPda(address(r.addresses.config), fromHex(KEY)));
+  });
+
+  it("cancel_config_change (admin, Squads) and veto_config_change (pauser or guardian, direct): the signer vetoes, the payer gets the rent", async () => {
+    const r = await reserve();
+    const p = await pending(r.addresses.protocol, 5n, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [1] }] }]);
+    for (const kind of ["cancel_config_change", "veto_config_change"] as const) {
+      const [ix] = await withChain([p], () => composeInstructions({ kind, target: "protocol" }, WALLET, { reserve: r, env }));
+      expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.CancelConfigChange);
+      const acc = describeInstructions([ix!])[0]!.accounts;
+      expect(acc.filter((a) => a.signer).map((a) => a.address)).toEqual([WALLET]);
+      expect(acc.map((a) => a.address)).toContain(PAYER);
+    }
+  });
+
+  it("withdraw_filing binds the amount to the provision and the revision; a paid claim is refused", async () => {
+    const { filingPda, guaranteePda, getWithdrawFilingInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const notice = new Uint8Array(32).fill(3);
+    const cfg = (await findReserveAddresses(0)).config;
+    const filing = (await filingPda({ reserveConfig: cfg, agencyKey: fromHex(KEY), agencySeq: 1, noticeRefHash: notice })) as string;
+    const row = (status: number) => ({ address: filing, data: { guarantee: await_g, noticeRefHash: notice, leg: 1, status, provision: 7n, approvedAmount: 0n, revision: 4 } as never });
+    const await_g = await guaranteePda(cfg, fromHex(KEY), 1);
+    const [ix] = await composeInstructions({ kind: "withdraw_filing", agencyKey: KEY, agencySeq: 1, filing }, WALLET, { reserve: r, ledger: { filings: [row(0)] } });
+    const d = getWithdrawFilingInstructionDataDecoder().decode(ix!.data!);
+    expect([d.amount, d.expectedRevision, d.agencySeq]).toEqual([7n, 4, 1]);
+    await expect(composeInstructions({ kind: "withdraw_filing", agencyKey: KEY, agencySeq: 1, filing }, WALLET, { reserve: r, ledger: { filings: [row(1)] } })).rejects.toThrow(/only a filed, unpaid claim/);
+    await expect(composeInstructions({ kind: "withdraw_filing", agencyKey: KEY, agencySeq: 2, filing }, WALLET, { reserve: r, ledger: { filings: [row(0)] } })).rejects.toThrow(/belongs to guarantee/);
+  });
+
+  it("set_agency_exposure_limit: a first or lower limit is set at once; a raise or 0 is proposed under delay", async () => {
+    const { getSetAgencyExposureLimitInstructionDataDecoder, getProposeConfigChangeInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const r = await reserve();
+    const run = async (limit: bigint, current: bigint) => withChain([await book(current)], () => composeInstructions({ kind: "set_agency_exposure_limit", agencyKey: KEY, limit }, WALLET, { reserve: r, env }));
+    const [first] = await run(100n, 0n);
+    expect(identifyMutavInstruction(first!.data!)).toBe(MutavInstruction.SetAgencyExposureLimit);
+    expect(getSetAgencyExposureLimitInstructionDataDecoder().decode(first!.data!).limit).toBe(100n);
+    const [lower] = await run(50n, 100n);
+    expect(identifyMutavInstruction(lower!.data!)).toBe(MutavInstruction.SetAgencyExposureLimit);
+    for (const loose of [200n, 0n]) {
+      const [ix] = await run(loose, 100n);
+      expect(identifyMutavInstruction(ix!.data!)).toBe(MutavInstruction.ProposeConfigChange);
+      const p = getProposeConfigChangeInstructionDataDecoder().decode(ix!.data!).params[0]!;
+      expect(p.__kind === "AgencyExposureLimit" && p.limit).toBe(loose);
+    }
+    await expect(run(100n, 100n)).rejects.toThrow(/already 100/);
+    await expect(withChain([], () => composeInstructions({ kind: "set_agency_exposure_limit", agencyKey: KEY, limit: 1n }, WALLET, { reserve: r, env }))).rejects.toThrow(/has no book/);
+  });
+
+  it("the new kinds sign as their roles say", async () => {
+    const { expectedSigner } = await import("../tx-kinds");
+    const { roleOf } = await import("../roles");
+    expect(["cancel_config_change", "withdraw_filing", "set_agency_exposure_limit"].map((k) => expectedSigner(k as never))).toEqual(["admin", "admin", "admin"]);
+    expect(expectedSigner("activate_config_change")).toBe("anyone");
+    expect(expectedSigner("veto_config_change")).toBe("admin, pauser or guardian");
+    expect(roleOf("veto_config_change")).toBe("admin");
+  });
+});
+
 describe("compose: approve_claims, the daily batch", () => {
   const KEY = "0c".repeat(16);
   async function row(seq: number) {

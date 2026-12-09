@@ -23,7 +23,7 @@ import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/
 import { claimCap, claimCapRefusal } from "@/lib/operator";
 import { incomeSummary } from "@/lib/reserve-assets";
 import type { Role } from "@/lib/roles";
-import { capitalQueue, CLAIM_STAGE_LABEL, claimsTimeline, fmtPeriod, withPause } from "@/lib/view";
+import { capitalQueue, CLAIM_STAGE_LABEL, claimsTimeline, fmtPeriod, isUnpaid, withPause } from "@/lib/view";
 
 const m = (x: ReactNode) => <Mono style={{ fontSize: 12 }}>{x}</Mono>;
 
@@ -252,6 +252,7 @@ function Claims({ mode }: { mode: Mode }) {
   const overCap = claimsTimeline(ledger, c.caps.maxClaimPerCall).filter((x) => x.stage === "needs_approval" || x.stage === "approved");
   const waiting = overCap.filter((x) => x.stage === "needs_approval" && x.agencyKey !== null && x.agencySeq !== null).sort((a, b) => (a.filedAt < b.filedAt ? -1 : a.filedAt > b.filedAt ? 1 : 0));
   const batch = waiting.slice(0, MAX_APPROVALS_PER_PROPOSAL);
+  const unpaid = claimsTimeline(ledger, c.caps.maxClaimPerCall).filter((x) => isUnpaid(x.stage));
   return (
     <Sub id="money-claims" title="Claim payments" badge={<RoleTag role="operator" prefix="paid by the" />}>
       <Contexts>
@@ -276,6 +277,25 @@ function Claims({ mode }: { mode: Mode }) {
           does="Bound what the operator key can pay: per pay_claim and over any 31 days (a sliding window, ADR 0019). They bound a compromised key, not MUTAV's liability; a payment above the per-call one needs the admin's approve_claim below."
         />
       </Cards>
+      {unpaid.length > 0 && (
+        <Cards>
+          {unpaid.map((x) => (
+            <AdminAction
+              key={`w-${x.filing}`}
+              title={`Withdraw claim ${x.guaranteeId.slice(0, 8)}… · ${x.leg}`}
+              label="withdraw_filing"
+              mode={mode}
+              request={x.agencyKey !== null && x.agencySeq !== null ? { kind: "withdraw_filing", agencyKey: x.agencyKey, agencySeq: x.agencySeq, filing: x.filing } : null}
+            >
+              <Facts
+                now={m(`${CLAIM_STAGE_LABEL[x.stage]} · provision ${fmtBrs(x.provision)} · filed ${fmtTime(x.filedAt)}`)}
+                bound={m("a filed, unpaid claim; at its provision and revision")}
+                does="The reverse gear (ADR 0038 d5): releases exactly this claim's provision from the guarantee, its agency book and the reserve, and pays nothing. For a notice filed in error or withdrawn by the agency."
+              />
+            </AdminAction>
+          ))}
+        </Cards>
+      )}
       {overCap.length === 0 ? (
         <Note>No filed claim above the operator&apos;s limit per payment ({fmtBrs(c.caps.maxClaimPerCall)}).</Note>
       ) : (

@@ -88,7 +88,12 @@ export type PublicTx =
    * seqs (parked or closed requests). No signer; the connected wallet pays the fee.
    * `max`: request accounts read, 1–24 (default 16).
    */
-  | { kind: "advance_queue_head"; queue: "deposit" | "redeem"; max?: number };
+  | { kind: "advance_queue_head"; queue: "deposit" | "redeem"; max?: number }
+  /** Applies the pending config change of `target` once ready, before it expires (ADR 0038 d7). Any wallet. */
+  | { kind: "activate_config_change"; target: ConfigTarget };
+
+/** Which config a pending change applies to: the `ProtocolConfig` or this reserve's `ReserveConfig`. */
+export type ConfigTarget = "protocol" | "reserve";
 
 /**
  * The veto of a pending cover adjustment (ADR 0032; audit #3 NEW-R3-6),
@@ -114,7 +119,13 @@ export type RoleTx = { kind: "accept_role"; role: 1 | 2 } | { kind: "accept_admi
 export type DestinationKind = 1 | 2 | 3;
 export type DestinationTx =
   | { kind: "activate_destination"; destination: DestinationKind }
-  | { kind: "cancel_destination"; destination: DestinationKind };
+  | { kind: "cancel_destination"; destination: DestinationKind }
+  /**
+   * The direct veto of a pending config change (ADR 0038 d7) by the pauser
+   * key or a guardian: `cancel_config_change`, signed by the connected
+   * wallet. The admin's veto is the Squads proposal `cancel_config_change`.
+   */
+  | { kind: "veto_config_change"; target: ConfigTarget };
 
 /** `PriceParams` fields the admin may change through `set_config` (spec §7). Addresses travel as base58. */
 export type PriceDraft = Partial<{
@@ -201,7 +212,21 @@ export type AdminTx =
    * collects the escrow later.
    */
   | { kind: "park_deposit"; seq: bigint }
-  | { kind: "park_redeem"; seq: bigint };
+  | { kind: "park_redeem"; seq: bigint }
+  /** Veto the pending config change of `target` (ADR 0038 d7); its rent goes back to its payer. */
+  | { kind: "cancel_config_change"; target: ConfigTarget }
+  /**
+   * Withdraw a filed, unpaid claim (ADR 0038 d5): releases exactly its
+   * provision, pays nothing. The server binds the amount and revision to the
+   * filing on chain.
+   */
+  | ({ kind: "withdraw_filing"; filing: string } & GuaranteeKey)
+  /**
+   * One agency's exposure limit (ADR 0038 d3), in base units. A first limit
+   * or a lower one applies at once; a raise or `0` (off) is proposed with
+   * `propose_config_change` and waits the config delay.
+   */
+  | { kind: "set_agency_exposure_limit"; agencyKey: string; limit: bigint };
 
 export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx | CoverVetoTx | DestinationTx;
 export type TxKind = TxRequest["kind"];
@@ -225,6 +250,9 @@ export const ADMIN_KINDS: ReadonlySet<TxKind> = new Set([
   "approve_claims",
   "park_deposit",
   "park_redeem",
+  "cancel_config_change",
+  "withdraw_filing",
+  "set_agency_exposure_limit",
 ]);
 export const OPERATOR_KINDS: ReadonlySet<TxKind> = new Set([
   "register_guarantee",
@@ -242,8 +270,8 @@ export const OPERATOR_KINDS: ReadonlySet<TxKind> = new Set([
 export function expectedSigner(kind: TxKind): "operator" | "admin" | "pauser-or-admin" | "operator, pauser or guardian" | "admin, pauser or guardian" | "investor" | "anyone" | "proposed key" {
   if (kind === "accept_role" || kind === "accept_admin") return "proposed key";
   if (kind === "cancel_cover_adjustment") return "operator, pauser or guardian";
-  if (kind === "cancel_destination") return "admin, pauser or guardian";
-  if (kind === "activate_destination") return "anyone";
+  if (kind === "cancel_destination" || kind === "veto_config_change") return "admin, pauser or guardian";
+  if (kind === "activate_destination" || kind === "activate_config_change") return "anyone";
   if (OPERATOR_KINDS.has(kind)) return "operator";
   if (ADMIN_KINDS.has(kind)) return "admin";
   if (kind === "pause" || kind === "revoke_operator") return "pauser-or-admin";
@@ -291,6 +319,12 @@ export const IX_LABEL: Record<string, string> = {
   approve_claim: "Approve claim",
   approve_claims: "Approve claims",
   cancel_cover_adjustment: "Veto cover adjustment",
+  propose_config_change: "Propose config change",
+  activate_config_change: "Apply config change",
+  cancel_config_change: "Veto config change",
+  veto_config_change: "Veto config change",
+  withdraw_filing: "Withdraw claim",
+  set_agency_exposure_limit: "Set agency exposure limit",
 };
 
 /** The human label for an instruction name, or the name itself. */

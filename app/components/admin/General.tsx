@@ -25,12 +25,12 @@ import { SquadsPanel, type SquadsResp } from "@/components/admin/Squads";
 import { IN_APP_APPROVAL } from "@/lib/flags";
 import { VERIFY_COMMAND, VERIFY_PROPOSAL_DOC } from "@/lib/squads-link";
 import { rolesError } from "@/lib/admin";
-import { fmtBrs, fmtPct, fmtTime } from "@/lib/format";
+import { fmtBrs, fmtPct, fmtTime, parseBrs } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
 import { useWallet } from "@/components/WalletProvider";
 import { ACCOUNT_ROLES } from "@/lib/roles";
 import { operatorDay } from "@/lib/operator";
-import { paymentsAlerts } from "@/lib/view";
+import { paymentsAlerts, type PendingConfigRow } from "@/lib/view";
 import { ProductRules } from "@/components/reserve/ProductRules";
 import { bytesToHex } from "@/lib/serde";
 
@@ -206,6 +206,88 @@ function CoverageTable() {
         ["Feature flags", m(`0x${c.featureFlags.toString(16)}${c.featureFlags === 0n ? " (none: pilot)" : ""}`)],
       ]}
     />
+  );
+}
+
+// ── ADR 0038: pending config changes and agency exposure limits ─────────────
+
+/** A pending param, readable: `MaxTvl 5000000000`, `agency 0b0b… limit 1000`. */
+function paramText(x: PendingConfigRow["data"]["params"][number]): string {
+  const json = (v: unknown) => JSON.stringify(v, (_, y) => (typeof y === "bigint" ? y.toString() : y));
+  if (x.__kind === "AgencyExposureLimit") return `agency ${bytesToHex(new Uint8Array(x.agencyKey))} exposure limit → ${x.limit === 0n ? "off" : fmtBrs(x.limit)}`;
+  const [inner] = x.fields as unknown as [{ __kind: string; fields: unknown[] }];
+  return `${x.__kind.toLowerCase()} ${inner.__kind} → ${json(inner.fields[0])}`;
+}
+
+/**
+ * Loosenings under delay (ADR 0038 d7): set_reserve_config and
+ * set_protocol_config propose them (propose_config_change) when a change
+ * raises a risk limit. Anyone applies one once ready, until it expires; the
+ * admin vetoes it with a proposal, the pauser or a guardian directly.
+ */
+function PendingConfigs({ mode }: { mode: Mode }) {
+  const { reserve } = useLive();
+  const rows = reserve.pendingConfigs ?? [];
+  const delay = reserve.protocol.configDelaySecs;
+  if (rows.length === 0) {
+    return <Note>No config change is pending. A change that raises a risk limit (a higher cap, a lower c, an agency limit raised or cleared) is proposed with propose_config_change and waits {m(`${delay} s`)} before anyone can apply it; tightening applies at once.</Note>;
+  }
+  return (
+    <>
+      {rows.map((p) => {
+        const now = reserve.now;
+        const ready = now >= p.data.readyAt && now <= p.data.expiresAt;
+        const expired = now > p.data.expiresAt;
+        return (
+          <AdminAction key={p.address} title={`Pending ${p.scope} config change`} label="cancel_config_change" mode={mode} request={{ kind: "cancel_config_change", target: p.scope }}>
+            <Facts
+              now={m(p.data.params.map(paramText).join(" · "))}
+              bound={m(`ready ${fmtTime(p.data.readyAt)} · expires ${fmtTime(p.data.expiresAt)}`)}
+              does="Raises a risk limit once applied. Until then the admin, the pauser or a guardian can veto it (cancel_config_change); its rent goes back to the wallet that proposed it."
+            />
+            {expired && <Note tone="warn">Expired: it can no longer be applied. Veto it to clear the slot, then propose it again if still wanted.</Note>}
+            <Action label={ixLabel("activate_config_change")} ix="activate_config_change" request={ready ? { kind: "activate_config_change", target: p.scope } : null} disabled={!ready} />
+            <Action label={ixLabel("veto_config_change")} ix="veto_config_change" request={{ kind: "veto_config_change", target: p.scope }} variant="destructive-outline" />
+            <Note tone="dim">Apply: any wallet, once ready. Veto: the pauser key or a guardian signs directly (above); the admin proposes the veto (below).</Note>
+          </AdminAction>
+        );
+      })}
+    </>
+  );
+}
+
+/** One agency's exposure limit (ADR 0038 d3): the most its remaining cover may reach with new cover. */
+function ExposureLimits({ mode }: { mode: Mode }) {
+  const { ledger } = useLive();
+  const [agency, setAgency] = useState("");
+  const [limit, setLimit] = useState("");
+  const key = agency.trim().toLowerCase();
+  const book = ledger.books.find((b) => bytesToHex(new Uint8Array(b.data.agencyKey)) === key);
+  const value = limit.trim() === "" ? null : limit.trim() === "0" ? 0n : parseBrs(limit);
+  let bad: string | null = null;
+  if (key && !/^[0-9a-f]{32}$/.test(key)) bad = "32 hex characters";
+  else if (key && !book) bad = "no book for this agency in this reserve";
+  const old = book?.data.exposureLimit ?? 0n;
+  const loosens = value !== null && old !== 0n && (value === 0n || value > old);
+  const limited = ledger.books.filter((b) => b.data.exposureLimit > 0n);
+  return (
+    <AdminAction
+      title="Agency exposure limit"
+      label={loosens ? "propose_config_change" : "set_agency_exposure_limit"}
+      mode={mode}
+      request={book && !bad && value !== null && value !== old ? { kind: "set_agency_exposure_limit", agencyKey: key, limit: value } : null}
+    >
+      <Facts
+        now={m(limited.length ? limited.map((b) => `${bytesToHex(new Uint8Array(b.data.agencyKey)).slice(0, 8)}… ${fmtBrs(b.data.remainingCoverSum)} of ${fmtBrs(b.data.exposureLimit)}`).join(" · ") : "no agency has a limit")}
+        bound={m("a first or lower limit applies at once; a raise or 0 (off) waits the config delay")}
+        does="Caps one agency's remaining cover: register_guarantee and cover raises past it are refused. Below the current exposure it stops new cover for the agency and touches nothing existing."
+      />
+      {book && <Note>{m(`now: ${fmtBrs(book.data.remainingCoverSum)} remaining cover, limit ${old === 0n ? "off" : fmtBrs(old)}${loosens ? " · this raises it: proposed under delay" : ""}`)}</Note>}
+      <Grid>
+        <TextField id="adm-exposure-agency" label="Agency key (hex)" value={agency} onChange={setAgency} hint={bad ?? undefined} />
+        <TextField id="adm-exposure-limit" label="Limit (BRS, 0 = off)" value={limit} onChange={setLimit} numeric hint={limit && value === null ? "a BRS amount" : undefined} />
+      </Grid>
+    </AdminAction>
   );
 }
 
@@ -501,6 +583,10 @@ export function General({ mode, sq, sqError, onSquadsDone }: { mode: Mode; sq: S
         </div>
         <Cards>
           <ProtocolControl mode={mode} />
+          <ExposureLimits mode={mode} />
+        </Cards>
+        <Cards>
+          <PendingConfigs mode={mode} />
         </Cards>
       </Sub>
       <Sub id="general-products" title="Products">

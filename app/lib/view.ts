@@ -11,6 +11,7 @@ import type {
   Guarantee,
   IncomeReceipt,
   Leg,
+  PendingConfigChange,
   Product,
   ProtocolConfig,
   RedeemRequest,
@@ -145,7 +146,15 @@ export type ReserveView = {
   incomeInbox: { address: string; exists: boolean; amount: bigint };
   /** The payments token account's SPL facts, for the watcher alert (absent in older reads and tests). */
   payments?: PaymentsFacts;
+  /**
+   * Live pending config changes (ADR 0038 d7) of the protocol and of this
+   * reserve: at most one per target (absent in older reads and tests).
+   */
+  pendingConfigs?: PendingConfigRow[];
 };
+
+/** A pending config change and the config it applies to. */
+export type PendingConfigRow = Row<PendingConfigChange> & { scope: "protocol" | "reserve" };
 
 /** SPL facts of the payments token account (where pay_claim sends BRS). */
 export type PaymentsFacts = {
@@ -195,6 +204,7 @@ export const GUARANTEE_STATUS_LABEL: Record<number, string> = { 0: "active", 1: 
 
 export const CLAIM_FILED = 0;
 export const CLAIM_PAID = 1;
+export const CLAIM_WITHDRAWN = 2;
 export const CLAIM_SETTLED = 3;
 /** `ClaimFiling.flags`: paid on the protocol admin's approval. */
 export const PAYOUT_ADMIN_PATH = 1;
@@ -346,7 +356,7 @@ export function reconcileListing(
  *   Reserve Admin has not approved it (ADR 0021).
  * - `approved`: the admin approved exactly its provision; pay_claim pays it.
  */
-export type ClaimStage = "filed" | "needs_approval" | "approved" | "paid" | "settled";
+export type ClaimStage = "filed" | "needs_approval" | "approved" | "paid" | "settled" | "withdrawn";
 
 export const CLAIM_STAGE_LABEL: Record<ClaimStage, string> = {
   filed: "filed",
@@ -354,6 +364,7 @@ export const CLAIM_STAGE_LABEL: Record<ClaimStage, string> = {
   approved: "approved",
   paid: "paid",
   settled: "settled",
+  withdrawn: "withdrawn",
 };
 
 /** Filed and not paid yet, whatever its approval. */
@@ -366,6 +377,8 @@ export const isUnpaid = (s: ClaimStage) => s === "filed" || s === "needs_approva
 export function claimStage(f: Pick<ClaimFiling, "status" | "provision" | "approvedAmount">, maxClaimPerCall?: bigint): ClaimStage {
   if (f.status === CLAIM_SETTLED) return "settled";
   if (f.status === CLAIM_PAID) return "paid";
+  // ADR 0038 d5: the protocol admin withdrew it; its provision is released, nothing is paid.
+  if (f.status === CLAIM_WITHDRAWN) return "withdrawn";
   // pay_claim checks `approved_amount == amount` above the cap, and the amount is the provision.
   if (f.approvedAmount > 0n && f.approvedAmount === f.provision) return "approved";
   if (maxClaimPerCall !== undefined && f.provision > maxClaimPerCall) return "needs_approval";

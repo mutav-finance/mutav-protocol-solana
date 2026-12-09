@@ -19,6 +19,8 @@ import {
   INCOME_RECEIPT_DISCRIMINATOR,
   fetchIncomeInbox,
   getAgencyBookDecoder,
+  getPendingConfigChangeDecoder,
+  pendingConfigPda,
   getIncomeReceiptDecoder,
   fetchAllMaybeDepositRequest,
   fetchAllMaybeRedeemRequest,
@@ -188,8 +190,10 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   const productAddrs = await Promise.all(
     productIds.flatMap((id) => Array.from({ length: MAX_PRODUCT_VERSIONS }, (_, v) => productPda(id, v + 1, o))),
   );
-  const [[mintAcc, reserveAcc, paymentsAcc, ...productAccs], inbox] = await Promise.all([
-    fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...productAddrs.slice(0, 97)], READ),
+  // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
+  const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
+  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, ...productAccs], inbox] = await Promise.all([
+    fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, ...productAddrs.slice(0, 95)], READ),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
   ]);
@@ -210,6 +214,9 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
     token: tokenFacts(config.reserveMint, mintAcc!, reserveAcc!),
     incomeInbox: { address: inbox.address, exists: inbox.exists, amount: inbox.amount },
     payments: paymentsFacts(env, paymentsAcc!),
+    pendingConfigs: ([["protocol", protoPending!], ["reserve", reservePending!]] as const).flatMap(([scope, a]) =>
+      a.exists && a.programAddress === env.programId ? [{ scope, address: a.address as string, data: getPendingConfigChangeDecoder().decode(a.data as Uint8Array) }] : [],
+    ),
   };
 }
 

@@ -38,6 +38,11 @@ import {
   type PendingParam,
   conversionNav,
   fetchMaybeAgencyBook,
+  fetchMaybePendingConfigChange,
+  getActivateConfigChangeInstruction,
+  getCancelConfigChangeInstruction,
+  getSetAgencyExposureLimitInstruction,
+  getWithdrawFilingInstruction,
   fetchPendingAdjustment,
   filingPda,
   getAcceptAdminInstruction,
@@ -112,7 +117,7 @@ import { capsError, generalConfigError, rolesError } from "../admin";
 import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
 import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
-import type { GuaranteeKey, TxRequest } from "../tx-kinds";
+import type { ConfigTarget, GuaranteeKey, TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS, MAX_APPROVALS_PER_PROPOSAL } from "../tx-kinds";
 import type { Ledger, ReserveView } from "../view";
 import { READ, rpcFor } from "./chain";
@@ -321,6 +326,16 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       { ...both, admin: signer, guarantee: g.guarantee, claimFiling, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash, amount: f.provision, expectedRevision: f.revision },
       o,
     );
+  };
+
+  /** The live pending config change of `target`, re-read from the chain. */
+  const pendingOf = async (target: ConfigTarget) => {
+    if (target !== "protocol" && target !== "reserve") throw new ComposeError("target must be protocol or reserve");
+    const t = target === "protocol" ? a.protocol : config;
+    const pendingConfig = await pendingConfigPda(t, o);
+    const p = await fetchMaybePendingConfigChange(rpcFor(ctx.env ?? serverEnv()), pendingConfig, READ);
+    if (!p.exists) throw new ComposeError(`no ${target} config change is pending`);
+    return { pendingConfig, data: p.data };
   };
 
   switch (req.kind) {
@@ -854,6 +869,54 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const out: Instruction[] = [];
       for (const c of req.claims) out.push(await approveClaim(c));
       return out;
+    }
+    case "activate_config_change": {
+      // Permissionless once ready, before it expires (ADR 0038 d7); the program re-runs every check.
+      const { pendingConfig, data: p } = await pendingOf(req.target);
+      if (r.now < p.readyAt) throw new ComposeError(`the ${req.target} config change is ready at ${p.readyAt} (now ${r.now})`);
+      if (r.now > p.expiresAt) throw new ComposeError(`the ${req.target} config change expired at ${p.expiresAt}; the admin proposes it again`);
+      const exposure = p.params.find((x) => x.__kind === "AgencyExposureLimit");
+      const book = exposure && exposure.__kind === "AgencyExposureLimit" ? await bookPda(config, exposure.agencyKey, o) : undefined;
+      const ix = getActivateConfigChangeInstruction(
+        { ...both, treasuryAccount: r.config.treasuryAccount, paymentsAccount: r.config.paymentsAccount, book, pendingConfig, payer: p.payer },
+        o,
+      );
+      // A reserve change may move the coverage figures: refresh first, as the set_config bundle does.
+      return req.target === "reserve" ? [refreshIx(), ix] : [ix];
+    }
+    case "cancel_config_change":
+    case "veto_config_change": {
+      const { pendingConfig, data: p } = await pendingOf(req.target);
+      return [getCancelConfigChangeInstruction({ ...both, authority: signer, pendingConfig, payer: p.payer }, o)];
+    }
+    case "withdraw_filing": {
+      // ADR 0038 d5: releases exactly the provision of a filed, unpaid claim, at the revision read here.
+      const g = await keyed(req);
+      const f = (await claimFilingAccount(ctx, req.filing)).data;
+      if (f.guarantee !== g.guarantee) throw new ComposeError(`filing ${req.filing} belongs to guarantee ${f.guarantee}, not ${g.guarantee}`);
+      const noticeRefHash = Uint8Array.from(f.noticeRefHash);
+      const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
+      if (claimFiling !== req.filing) throw new ComposeError(`${req.filing} is not the claim filing PDA of its guarantee and notice`);
+      if (f.status !== CLAIM_FILED) throw new ComposeError("only a filed, unpaid claim can be withdrawn");
+      return [
+        getWithdrawFilingInstruction(
+          { ...both, admin: signer, book: g.book, guarantee: g.guarantee, claimFiling, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash, amount: f.provision, expectedRevision: f.revision },
+          o,
+        ),
+      ];
+    }
+    case "set_agency_exposure_limit": {
+      // ADR 0038 d3: a first or lower limit applies at once; a raise or 0 (off) waits the config delay.
+      const agencyKey = agencyKeyBytes(req.agencyKey);
+      if (typeof req.limit !== "bigint" || req.limit < 0n || req.limit > 0xffff_ffff_ffff_ffffn) throw new ComposeError("limit must be a u64 in base units");
+      const book = await bookPda(config, agencyKey, o);
+      const b = await fetchMaybeAgencyBook(rpcFor(ctx.env ?? serverEnv()), book, READ);
+      if (!b.exists) throw new ComposeError(`agency ${req.agencyKey} has no book in this reserve`);
+      const old = b.data.exposureLimit;
+      if (req.limit === old) throw new ComposeError(`the limit is already ${old}`);
+      const loosens = old !== 0n && (req.limit === 0n || req.limit > old);
+      if (loosens) return [await proposeConfigChange(config, [{ __kind: "AgencyExposureLimit", agencyKey, limit: req.limit }])];
+      return [getSetAgencyExposureLimitInstruction({ ...both, admin: signer, book, agencyKey, limit: req.limit }, o)];
     }
     case "park_deposit": {
       // ADR 0030: the admin's cancel parks the request; `owner` is the
