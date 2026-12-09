@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { getBase58Decoder } from '@solana/kit';
-import { RETURN_WINDOW_SECS, returnRefHash, returnTransferProblems, type TransferTransaction } from '../src';
+import { RETURN_WINDOW_SECS, returnDestination, returnRefHash, returnTransferProblems, type TransferTransaction } from '../src';
 
 const NOW = 1_800_000_000;
 const MINT = 'BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4';
@@ -35,19 +35,33 @@ describe('return_unsolicited transfer check (audit #5 R5T-2)', () => {
     await expect(returnRefHash(getBase58Decoder().decode(new Uint8Array(32)))).rejects.toThrow('64 bytes');
   });
 
-  test('to the sending token account or its owner, up to what it sent', () => {
+  test('to the sending token account only, up to what it sent', () => {
     expect(returnTransferProblems(tokenTx(), { ...token, destination: SENDER_TA, amount: 7n })).toEqual([]);
-    expect(returnTransferProblems(tokenTx(), { ...token, destination: SENDER, amount: 7n })).toEqual([]);
-    expect(returnTransferProblems(tokenTx(), { ...token, destination: SENDER, amount: 8n })[0]).toContain('above what');
+    expect(returnTransferProblems(tokenTx(), { ...token, destination: SENDER_TA, amount: 8n })[0]).toContain('above what');
+    // The program's `to` must be a token account: the owner wallet is refused, naming the token account.
+    expect(returnTransferProblems(tokenTx(), { ...token, destination: SENDER, amount: 7n })).toEqual([
+      `${SENDER} is the owner wallet, not a token account: the return goes to the token account that sent the money (${SENDER_TA})`,
+    ]);
     expect(returnTransferProblems(tokenTx(), { ...token, destination: RESERVE_TA, amount: 1n })[0]).toContain('sent nothing');
+  });
+
+  test('returnDestination resolves the owner wallet to the token account that sent', () => {
+    expect(returnDestination(tokenTx(), SENDER, MINT)).toBe(SENDER_TA);
+    expect(returnDestination(tokenTx(), SENDER_TA, MINT)).toBe(SENDER_TA);
+    // Another mint, lamports, a burn, a missing transfer, or a receiver: unchanged (the check refuses what is wrong).
+    expect(returnDestination(tokenTx(), SENDER, VAULT)).toBe(SENDER);
+    expect(returnDestination(tokenTx(), SENDER, undefined)).toBe(SENDER);
+    expect(returnDestination(tokenTx(), '', MINT)).toBe('');
+    expect(returnDestination(null, SENDER, MINT)).toBe(SENDER);
+    expect(returnDestination(tokenTx(), VAULT, MINT)).toBe(VAULT);
   });
 
   test('refuses an old, failed, missing or unrelated transfer', () => {
     const old = tokenTx({ blockTime: NOW - RETURN_WINDOW_SECS - 1 });
-    expect(returnTransferProblems(old, { ...token, destination: SENDER, amount: 1n })[0]).toContain('older than 30 days');
+    expect(returnTransferProblems(old, { ...token, destination: SENDER_TA, amount: 1n })[0]).toContain('older than 30 days');
     expect(returnTransferProblems(tokenTx({ err: { x: 1 } }), { ...token, destination: SENDER, amount: 1n })).toEqual(['the transfer transaction failed']);
     expect(returnTransferProblems(null, { ...token, destination: SENDER, amount: 1n })).toEqual(['the transfer transaction was not found']);
-    expect(returnTransferProblems(tokenTx(), { ...token, received: [SENDER_TA], destination: SENDER, amount: 1n })[0]).toContain("credited none of the reserve's accounts");
+    expect(returnTransferProblems(tokenTx(), { ...token, received: [SENDER_TA], destination: SENDER_TA, amount: 1n })[0]).toContain("credited none of the reserve's accounts");
   });
 
   test('a burn needs no destination or window, only the shares brought in', () => {

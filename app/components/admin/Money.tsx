@@ -272,11 +272,11 @@ function Unsolicited({ mode }: { mode: Mode }) {
           label="return_unsolicited"
           mode={mode}
           request={r && SIG.test(retSig.trim()) && retTo.trim() ? { kind: "return_unsolicited", source: "unsolicited", amount: r, destination: retTo.trim(), transferSig: retSig.trim() } : null}
-          note="Only to the account that sent it (its token account or owner), at most what it sent, within 30 days and after screening: the server reads the transfer and checks all three; ref_hash is sha256 of the signature. Shares, foreign tokens and SOL are returned through the same instruction, composed by hand."
+          note="Only to the token account that sent it (enter its owner wallet and the server resolves it to that token account; check the proposal's destination), at most what it sent, within 30 days and after screening: the server reads the transfer and checks all three; ref_hash is sha256 of the signature. Shares, foreign tokens and SOL are returned through the same instruction, composed by hand."
         >
           <Grid>
             <TextField id="adm-ret-amount" label="Amount (BRS)" value={ret} onChange={setRet} numeric />
-            <TextField id="adm-ret-to" label="Sender's BRS token account (or its owner)" value={retTo} onChange={setRetTo} />
+            <TextField id="adm-ret-to" label="Sender's BRS token account (or its owner wallet, resolved)" value={retTo} onChange={setRetTo} />
             <TextField id="adm-ret-sig" label="Signature of the original transfer" value={retSig} onChange={setRetSig} hint={retSig && !SIG.test(retSig.trim()) ? "a base58 transaction signature" : undefined} />
           </Grid>
         </AdminAction>

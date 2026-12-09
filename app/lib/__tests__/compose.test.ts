@@ -825,6 +825,21 @@ describe("compose: ADR 0038 admin actions", () => {
     }
     expect(seen).toContain(MutavInstruction.ProposeConfigChange);
     expect(seen).toContain(MutavInstruction.SetAgencyExposureLimit);
+    // Audit #5 follow-up, return destination: the program's `to` must be a token account, so the
+    // owner wallet NEW resolves to the token account it sent from; SOL goes to the system account.
+    const { getReturnUnsolicitedInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const TA = address("Vote111111111111111111111111111111111111111");
+    const ret = async (q: TxRequest) => (await withChain([await book(100n)], () => composeInstructions(q, WALLET, { reserve: r, env, allowlist: [WALLET], ledger })))[0]!;
+    type Ret = Extract<TxRequest, { kind: "return_unsolicited" }>;
+    const [brs, , sol] = reqs.return_unsolicited! as Ret[];
+    const cases: [string, Ret, string][] = [["owner wallet", brs!, TA], ["token account", { ...brs!, destination: TA }, TA], ["lamports", sol!, NEW]];
+    for (const [what, q, to] of cases) {
+      const ix = await ret(q);
+      expect(getReturnUnsolicitedInstructionDataDecoder().decode(ix.data!).destination, what).toBe(to);
+      expect(ix.accounts![6]!.address, what).toBe(to);
+    }
+    // A wallet that sent nothing is still refused, naming the sender.
+    await expect(ret({ ...brs!, destination: WALLET })).rejects.toThrow(/sent nothing in this transfer/);
     // Audit #5 R5T-5: a second proposal for the same target would fail after the vote; refused, naming the pending one.
     await expect(withChain([pend], () => composeInstructions(reqs.set_reserve_config![1]!, WALLET, { reserve: r, env }))).rejects.toThrow(/reserve config change is already pending \(ready_at 1970-01-01 00:00:05 UTC/);
     const prot = await pending(r.addresses.protocol, 7n, [{ __kind: "RevokePauser", old: PAYER }]);

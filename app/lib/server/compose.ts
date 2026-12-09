@@ -34,6 +34,7 @@ import {
   MAX_PENDING_PARAMS,
   pendingConfigPda,
   returnRefHash,
+  returnDestination,
   returnTransferProblems,
   type TransferTransaction,
   protocolParamLoosens,
@@ -391,9 +392,12 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     case "return_unsolicited": {
       // ADR 0024: never from the income inbox or `reserve`. Audit #5 R5T-2: the
       // original transfer is read here and the destination must be the
-      // account that sent it (or its owner), the amount at most what it sent,
-      // the transfer at most 30 days old; `ref_hash = sha256(signature)`.
-      // verify-proposal --transfer-sig runs the same check.
+      // account that sent it, the amount at most what it sent, the transfer
+      // at most 30 days old; `ref_hash = sha256(signature)`. The program's
+      // `to` must be a token account of the source's mint, so an owner wallet
+      // is resolved to the token account it sent from (audit #5 follow-up,
+      // shown as the proposal's destination). verify-proposal --transfer-sig
+      // runs the same check.
       if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
       let refHash: Uint8Array;
       try {
@@ -404,7 +408,6 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const burn = req.destination === "";
       if (burn && req.source !== "pending_redemptions_surplus") throw new ComposeError("only surplus shares may be burned; every other return needs the original sender as destination");
       if (!burn && !isAddress(req.destination)) throw new ComposeError("destination must be an address");
-      const destination = burn ? SYSTEM_PROGRAM : address(req.destination);
       const own = (x: string | undefined, what: string) => {
         if (!x || !isAddress(x)) throw new ComposeError(`${what} must be an address`);
         return address(x);
@@ -420,6 +423,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const tx = (await rpcFor(ctx.env ?? serverEnv())
         .getTransaction(req.transferSig as never, { encoding: "json", maxSupportedTransactionVersion: 0, ...READ } as never)
         .send()) as unknown as TransferTransaction | null;
+      const destination = burn ? SYSTEM_PROGRAM : address(returnDestination(tx, req.destination, src.mint));
       const problems = returnTransferProblems(tx, {
         destination: burn ? "" : destination,
         amount: req.amount,

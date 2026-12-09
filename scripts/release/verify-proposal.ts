@@ -286,7 +286,7 @@ async function checkConfigChanges(decoded: DecodedInstruction[], programId: Addr
 /**
  * `return_unsolicited` (audit #5 R5T-2): `ref_hash` must be sha256 of the
  * `--transfer-sig` signature, and that transfer must check out (sent by the
- * destination, at least the amount, at most 30 days old; a burn only needs
+ * destination token account, not its owner; at least the amount, at most 30 days old; a burn only needs
  * the shares it brought in).
  */
 async function checkReturns(decoded: DecodedInstruction[], transfer: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number } | undefined, out: string[]): Promise<string[]> {

@@ -626,17 +626,18 @@ describe('audit #5 follow-up checks', () => {
     const { getBase58Decoder } = await import('@solana/kit');
     const sig = getBase58Decoder().decode(new Uint8Array(64).fill(9));
     const vault = await squadsVaultAddress(MS, 0);
-    const [AUTH, FROM, MINT, SENDER] = [testAddress(100), testAddress(101), testAddress(102), testAddress(103)];
-    const ret = (refHash: Uint8Array) =>
+    // SENDER owns SENDER_TA, the token account that sent the 9 BRS.
+    const [AUTH, FROM, MINT, SENDER, SENDER_TA] = [testAddress(100), testAddress(101), testAddress(102), testAddress(103), testAddress(104)];
+    const ret = (refHash: Uint8Array, to: Address = SENDER_TA) =>
       getReturnUnsolicitedInstruction(
-        { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to: SENDER, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 5n, destination: SENDER, refHash },
+        { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 5n, destination: to, refHash },
         { programAddress: MUTAV_PROGRAM_ADDRESS },
       );
     const bal = (i: number, owner: Address, amount: string) => ({ accountIndex: i, mint: MINT, owner, uiTokenAmount: { amount } });
     const tx: TransferTransaction = {
       blockTime: Math.floor(Date.now() / 1000) - 3_600,
       meta: { err: null, preBalances: [0, 0], postBalances: [0, 0], preTokenBalances: [bal(0, SENDER, '9'), bal(1, AUTH, '0')], postTokenBalances: [bal(0, SENDER, '0'), bal(1, AUTH, '9')] },
-      transaction: { message: { accountKeys: [testAddress(104), testAddress(105)] } },
+      transaction: { message: { accountKeys: [SENDER_TA, testAddress(105)] } },
     };
     const good = await vaultTx([ret(await returnRefHash(sig))]);
     let r = await run(intent, { tx: good });
@@ -646,6 +647,9 @@ describe('audit #5 follow-up checks', () => {
     expect(r.out).not.toContain('return_unsolicited: ref_hash');
     r = await run(intent, { tx: await vaultTx([ret(new Uint8Array(32))]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
     expect(r.out).toContain('is not sha256 of --transfer-sig');
+    // Audit #5 follow-up: the owner wallet as `to` would fail at execution; refused, naming the token account.
+    r = await run(intent, { tx: await vaultTx([ret(await returnRefHash(sig), SENDER)]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain(`${SENDER} is the owner wallet, not a token account: the return goes to the token account that sent the money (${SENDER_TA})`);
     r = await run(intent, { tx: good, txs: {} }, { 'transfer-sig': sig });
     expect(r.out).toContain('the transfer transaction was not found');
   });

@@ -6,8 +6,10 @@
  *
  * - the transfer succeeded and credited one of the reserve's accounts
  *   (`received`: the vault authority as token owner, or the lamport source);
- * - the account it debited is the return's `destination`: the token account
- *   itself or its owner, or for SOL the system account;
+ * - the account it debited is the return's `destination`: for a token, that
+ *   token account itself (the program's `to` must be a token account of the
+ *   mint, so an owner wallet fails at execution: resolve it first with
+ *   `returnDestination`); for SOL, the system account;
  * - the return is at most what that account sent;
  * - the transfer is at most 30 days old (not for a burn of surplus shares,
  *   which returns nothing to anyone).
@@ -38,7 +40,7 @@ export type TransferTransaction = {
 };
 
 export type ReturnTransferExpect = {
-  /** Return the money to this account (a token account or its owner; for SOL, the system account). Empty for a burn. */
+  /** Return the money to this account (the sending token account; for SOL, the system account). Empty for a burn. */
   destination: string;
   amount: bigint;
   /** The token mint returned; absent for lamports. */
@@ -53,6 +55,30 @@ export async function returnRefHash(signature: string): Promise<Uint8Array> {
   const sig = getBase58Encoder().encode(signature);
   if (sig.length !== 64) throw new Error(`a transaction signature is 64 bytes, got ${sig.length}`);
   return sha256(sig);
+}
+
+/** The token accounts of `mint` in the transfer, with their owners and how much each sent (negative: received). */
+function tokenDebits(tx: TransferTransaction, mint: string): { account: string; owner: string; sent: bigint }[] {
+  const m = tx.meta!;
+  const keys = [...tx.transaction.message.accountKeys, ...(m.loadedAddresses?.writable ?? []), ...(m.loadedAddresses?.readonly ?? [])];
+  const at = (xs: readonly TokenBalance[] | null | undefined, i: number) => BigInt(xs?.find((b) => b.accountIndex === i)?.uiTokenAmount.amount ?? '0');
+  const rows = new Map<number, TokenBalance>();
+  for (const b of [...(m.preTokenBalances ?? []), ...(m.postTokenBalances ?? [])]) if (b.mint === mint) rows.set(b.accountIndex, b);
+  return [...rows].map(([i, b]) => ({ account: keys[i] ?? '', owner: b.owner ?? '', sent: at(m.preTokenBalances, i) - at(m.postTokenBalances, i) }));
+}
+
+/**
+ * The account a token return must name: when `destination` is the owner
+ * wallet of exactly one token account of `mint` the transfer debited, that
+ * token account; otherwise `destination` unchanged (lamports, burns and
+ * anything the check will refuse).
+ */
+export function returnDestination(tx: TransferTransaction | null, destination: string, mint: string | undefined): string {
+  if (!tx?.meta || mint === undefined || destination === '') return destination;
+  const debits = tokenDebits(tx, mint).filter((d) => d.sent > 0n);
+  if (debits.some((d) => d.account === destination)) return destination;
+  const owned = debits.filter((d) => d.owner === destination);
+  return owned.length === 1 ? owned[0]!.account : destination;
 }
 
 /** Every problem with returning `e.amount` to `e.destination` for the transfer `tx`; empty when it checks out. */
@@ -76,21 +102,18 @@ export function returnTransferProblems(tx: TransferTransaction | null, e: Return
       if (k === e.destination && d < 0n) sent += -d;
     });
   } else {
-    const at = (xs: readonly TokenBalance[] | null | undefined, i: number) => BigInt(xs?.find((b) => b.accountIndex === i)?.uiTokenAmount.amount ?? '0');
-    const rows = new Map<number, TokenBalance>();
-    for (const b of [...(m.preTokenBalances ?? []), ...(m.postTokenBalances ?? [])]) if (b.mint === e.mint) rows.set(b.accountIndex, b);
-    for (const [i, b] of rows) {
-      const d = at(m.postTokenBalances, i) - at(m.preTokenBalances, i);
-      const owner = b.owner ?? '';
-      if (e.received.includes(owner) && d > 0n) credited += d;
-      if ((keys[i] === e.destination || owner === e.destination) && d < 0n) sent += -d;
+    for (const d of tokenDebits(tx, e.mint)) {
+      if (e.received.includes(d.owner) && d.sent < 0n) credited -= d.sent;
+      if (d.account === e.destination && d.sent > 0n) sent += d.sent;
     }
   }
   if (credited === 0n) out.push(`the transfer credited none of the reserve's accounts${e.mint ? ` in mint ${e.mint}` : ''}`);
   if (burn) {
     if (e.amount > credited) out.push(`the burn (${e.amount}) is above what the transfer brought in (${credited})`);
   } else if (sent === 0n) {
-    out.push(`${e.destination} sent nothing in this transfer: a return goes only to the account that sent the money`);
+    const owned = e.mint === undefined ? [] : tokenDebits(tx, e.mint).filter((d) => d.owner === e.destination && d.sent > 0n);
+    if (owned.length) out.push(`${e.destination} is the owner wallet, not a token account: the return goes to the token account that sent the money (${owned.map((d) => d.account).join(' or ')})`);
+    else out.push(`${e.destination} sent nothing in this transfer: a return goes only to the account that sent the money`);
   } else if (e.amount > sent) {
     out.push(`the return (${e.amount}) is above what ${e.destination} sent (${sent})`);
   }
