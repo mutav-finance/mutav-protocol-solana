@@ -38,8 +38,8 @@ pub enum UnsolicitedSource {
     /// Tokens of a classic SPL Token mint other than the reserve and share
     /// mints, in a token account owned by the vault authority.
     Foreign,
-    /// SOL above the rent-exempt minimum of an account owned by the program,
-    /// or of the vault authority.
+    /// SOL above the rent-exempt minimum of this reserve's `ReserveConfig`
+    /// or `VaultState`, or of its vault authority (audit #5 R5P-6).
     Lamports,
 }
 
@@ -404,7 +404,9 @@ pub fn handle_return_unsolicited(
     if source == UnsolicitedSource::Lamports {
         let from = a.from.to_account_info();
         let to = a.to.as_ref().unwrap().to_account_info();
-        let program_owned = *from.owner == crate::ID;
+        // This reserve's own accounts only, so the event's `reserve` is the
+        // account's owner (audit #5 R5P-6).
+        let program_owned = from.key() == config || from.key() == a.state.key();
         require!(
             program_owned || from.key() == a.vault_authority.key(),
             MutavError::InvalidReturnSource
@@ -527,8 +529,14 @@ pub fn handle_return_unsolicited(
     if burn_shares {
         // Burning raises NAV per share for every holder, like a booking
         // (ADR 0024 §3): credit the guard with the rise at the published
-        // NAV, `nav × b / (S − b)`, rounded up.
+        // NAV, `nav × b / (S − b)`, rounded up. The NAV must be this slot's
+        // (`refresh` first, in the same transaction; audit #5 R5P-3), so
+        // the credit matches the rise the next refresh sees.
         let state = &mut ctx.accounts.state;
+        require!(
+            state.last_refresh_slot == Clock::get()?.slot,
+            MutavError::RefreshRequired
+        );
         let left = state
             .shares_outstanding
             .checked_sub(amount)
@@ -540,7 +548,12 @@ pub fn handle_return_unsolicited(
         let rise = mul_div(state.nav_per_share, amount, left, Rounding::Up).unwrap_or(u64::MAX);
         state.inflow_nav = state.inflow_nav.saturating_add(rise);
         state.shares_outstanding = left;
+        state.burned_surplus_shares_total = state
+            .burned_surplus_shares_total
+            .checked_add(amount)
+            .ok_or(MutavError::MathOverflow)?;
     }
+    let burned_surplus_shares_total = ctx.accounts.state.burned_surplus_shares_total;
 
     emit_event!(
         ctx,
@@ -553,6 +566,7 @@ pub fn handle_return_unsolicited(
             amount,
             destination,
             ref_hash,
+            burned_surplus_shares_total,
         }
     );
     Ok(())

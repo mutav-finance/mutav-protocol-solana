@@ -424,12 +424,36 @@ fn surplus_shares_go_back_and_escrow_stays() {
 fn burning_surplus_shares_raises_nav_for_every_holder() {
     let (mut f, _inv, _) = shares_sent_to_escrow();
     f.refresh().expect("refresh");
-    let (s0, supply) = (f.state(), f.share_supply());
+    // The guard credit is priced at this slot's NAV (audit #5 R5P-3): a
+    // refresh of an earlier slot is refused.
     let acc = f.return_shares_accounts(None);
-    f.return_unsolicited(acc, PendingRedemptionsSurplus, 1_000 * BRL)
+    let mut c = clock(&f.svm);
+    c.slot += 1;
+    f.svm.set_sysvar(&c);
+    assert_mutav_err(
+        f.return_unsolicited(acc, PendingRedemptionsSurplus, 1_000 * BRL),
+        MutavError::RefreshRequired,
+    );
+    f.refresh().expect("refresh");
+    let (s0, supply) = (f.state(), f.share_supply());
+    let meta = f
+        .return_unsolicited(acc, PendingRedemptionsSurplus, 1_000 * BRL)
         .expect("burn");
     let s = f.state();
     assert_eq!(s.shares_outstanding, s0.shares_outstanding - 1_000 * BRL);
+    // The lifetime counter keeps the share identity (audit #5 R5P-4).
+    assert_eq!(s.burned_surplus_shares_total, 1_000 * BRL);
+    assert_eq!(
+        s.shares_outstanding + s.burned_surplus_shares_total,
+        s0.shares_outstanding + s0.burned_surplus_shares_total,
+        "minted − redeemed − burned reconciles"
+    );
+    assert_eq!(
+        (s.minted_shares_total, s.redeemed_shares_total),
+        (s0.minted_shares_total, s0.redeemed_shares_total)
+    );
+    let ev = events::<UnsolicitedReturned>(&meta);
+    assert_eq!(ev[0].burned_surplus_shares_total, 1_000 * BRL);
     assert_eq!(f.share_supply(), supply - 1_000 * BRL);
     assert!(f.nav() > s0.nav_per_share);
     assert!(s.inflow_nav > s0.inflow_nav);
@@ -519,8 +543,8 @@ fn lamports_go_back_above_the_rent_exempt_minimum() {
         mint: None,
         token_program: None,
     };
-    // A program-owned account (the reserve's state) and the vault authority.
-    for from in [f.pdas.state, f.pdas.authority] {
+    // This reserve's config and state, and its vault authority.
+    for from in [f.pdas.config, f.pdas.state, f.pdas.authority] {
         f.svm.airdrop(&from, 5_000_000).unwrap();
         let acc = f.svm.get_account(&from).unwrap();
         let min = f.svm.minimum_balance_for_rent_exemption(acc.data.len());
@@ -535,10 +559,13 @@ fn lamports_go_back_above_the_rent_exempt_minimum() {
         assert_eq!(f.svm.get_account(&dest).unwrap().lamports, before + spare);
         assert_eq!(f.svm.get_account(&from).unwrap().lamports, min);
     }
-    // Token accounts and strangers' accounts are not lamport sources.
+    // Token accounts, strangers' accounts and other program accounts (the
+    // protocol config, attributed to no reserve; audit #5 R5P-6) are not
+    // lamport sources.
     let stranger = Pubkey::new_unique();
     f.svm.airdrop(&stranger, 5_000_000).unwrap();
-    for from in [f.pdas.reserve, stranger] {
+    f.svm.airdrop(&f.pdas.protocol, 5_000_000).unwrap();
+    for from in [f.pdas.reserve, stranger, f.pdas.protocol] {
         assert_mutav_err(
             f.return_unsolicited(none(from), Lamports, 1),
             MutavError::InvalidReturnSource,

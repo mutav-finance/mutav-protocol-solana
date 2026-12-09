@@ -217,7 +217,8 @@ Seeds: `["state", reserve_config]`. One reserve's internal accounting. Created b
 | 556 | `nav_guard_baseline` | `u64` | The NAV-move guard's baseline (ADR 0038 d4): `NAV_SCALE` at `init_reserve`; re-anchored only by a protocol-admin fill inside its `nav_bounds` and by `clear_fulfil_halt`; `refresh` never writes it (§7) |
 | 692 | `unsolicited_total` | `u64` | Unsolicited money booked by `book_unsolicited` (kind `UNSOLICITED`), lifetime (ADR 0024; carved in layout pass 2.13) |
 | 700 | `backstop_total` | `u64` | MUTAV backstops booked (kind `BACKSTOP`), lifetime (ADR 0022, ADR 0024) |
-| 708 | `_reserved` | `[u8; 412]` | Zeroed. Planned: phase-2 `InstantExitState` 88 and the buffer earmark 8, `pending_notices` 4, the ADR 0012 counters 16, the registry tree and root 64 (180), leaving 232 |
+| 708 | `burned_surplus_shares_total` | `u64` | Surplus shares burned by `return_unsolicited`, lifetime (audit #5 R5P-4), so `minted_shares_total − redeemed_shares_total − burned_surplus_shares_total` reconciles with `shares_outstanding` |
+| 716 | `_reserved` | `[u8; 404]` | Zeroed. Planned: phase-2 `InstantExitState` 88 and the buffer earmark 8, `pending_notices` 4, the ADR 0012 counters 16, the registry tree and root 64 (180), leaving 224 |
 | 1120 | `event_seq` | `u64` | Reserve event sequence (ADR 0036 decision 14a): `+= 1` per reserve event, in emission order; every reserve event carries it (§9). Appended after `_reserved` so the earmarks above and the R9 floor stay |
 | 1128 | `event_hash` | `[u8; 32]` | Running hash of the reserve's events (decision 14b): `event_hash = sha256("mutav:events:v1" ‖ event_hash ‖ event_seq_le ‖ sha256(event bytes))`, where the event bytes are the self-CPI instruction data `emit_cpi!` sends: Anchor's event tag, the event discriminator and the Borsh body |
 | 1160 | `_reserved_tail` | `[u8; 24]` | Zeroed |
@@ -925,10 +926,10 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
 #### `return_unsolicited(source, amount, destination, ref_hash)` **N**
 
 - **Signer:** protocol admin. **Accounts:** `P`, `R`, `S` (writable), vault authority (writable), `from`, `to` (optional), `mint` (optional), `token_program` (optional), system program, instructions sysvar.
-- **`source`** (`UnsolicitedSource`): `Unsolicited` (BRS from the `unsolicited` PDA), `PendingRedemptionsSurplus` (shares in `pending_redemptions` above `pending_redeem_shares`), `Foreign` (a classic SPL Token mint, never Token-2022, not the BRS or share mint, in a token account owned by the vault authority; a reserve with adapters fails closed with `FeatureNotSupported` until adapter mints can be checked), `Lamports` (SOL above the rent-exempt minimum of a program-owned account or of the vault authority). A token account is never a lamport source.
+- **`source`** (`UnsolicitedSource`): `Unsolicited` (BRS from the `unsolicited` PDA), `PendingRedemptionsSurplus` (shares in `pending_redemptions` above `pending_redeem_shares`), `Foreign` (a classic SPL Token mint, never Token-2022, not the BRS or share mint, in a token account owned by the vault authority; a reserve with adapters fails closed with `FeatureNotSupported` until adapter mints can be checked), `Lamports` (SOL above the rent-exempt minimum of this reserve's `ReserveConfig` or `VaultState`, or of its vault authority; audit #5 R5P-6: any other account, the `ProtocolConfig` and other reserves' accounts included, is `InvalidReturnSource`, so the event's `reserve` owns the source). A token account is never a lamport source.
 - **Rules:** `amount > 0`; `to` equals `destination` (`InvalidParameter`); `destination` = the default key means **burn** and is allowed only for `PendingRedemptionsSurplus` with no `to`; the source account, mint and token program match the source (`InvalidReturnSource`, `InvalidMint`, `InvalidTokenProgram`); `amount ≤` the source's untracked balance (`UnsolicitedExceedsBalance`); a frozen source is `ReserveFrozen`. **Never from the income inbox or `reserve`.** That `destination` is the source of the original transfer (committed by `ref_hash`) is checked by `/admin` and the runbook, not on-chain.
-- **Effects:** transfer (or burn) `amount`. A burn: `shares_outstanding −= amount` (never below `LOCKED_MIN_SHARES`) and `inflow_nav += ceil(nav_per_share × amount / shares_after)`, so it raises NAV per share like a booking without tripping the guard.
-- **Event:** `UnsolicitedReturned { source, from, mint, amount, destination, ref_hash }` (`mint` default for `Lamports`; `destination` default for a burn).
+- **Effects:** transfer (or burn) `amount`. A burn needs `last_refresh_slot == now's slot` (`refresh` first in the same transaction; `RefreshRequired`, audit #5 R5P-3), then `shares_outstanding −= amount` (never below `LOCKED_MIN_SHARES`), `burned_surplus_shares_total += amount` and `inflow_nav += ceil(nav_per_share × amount / shares_after)` at that slot's NAV, so it raises NAV per share like a booking without tripping the guard.
+- **Event:** `UnsolicitedReturned { source, from, mint, amount, destination, ref_hash, burned_surplus_shares_total }` (`mint` default for `Lamports`; `destination` default for a burn; the counter after the instruction).
 
 ### 5.4 Claims and payouts (operator)
 
@@ -1315,7 +1316,7 @@ Emitted with `emit_cpi!` for every token movement and every state change the mut
 | `UnsolicitedSkimmed` | `account: u8, source, amount, unsolicited_after` (ADR 0024) |
 | `UnsolicitedClassified` | `amount, inbox_after, unsolicited_after` |
 | `UnsolicitedBooked` | `ref_hash, kind: u8, amount, unsolicited_total, backstop_total, brs_balance` |
-| `UnsolicitedReturned` | `source: u8, from, mint, amount, destination, ref_hash` (`mint` default for lamports, `destination` default for a burn) |
+| `UnsolicitedReturned` | `source: u8, from, mint, amount, destination, ref_hash, burned_surplus_shares_total` (`mint` default for lamports, `destination` default for a burn) |
 | `ClaimFiled` | `agency_key, agency_seq, leg, category, amount, notice_ref_hash, accrued_until_ts, request_complete_ts, debt_calc_hash, provisions_after, coverage_required_after` |
 | `ClaimApproved` | `agency_key, agency_seq, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call` |
 | `ClaimWithdrawn` | `agency_key, agency_seq, leg, notice_ref_hash, amount, revision, by, provisions_after` (ADR 0038 d5) |

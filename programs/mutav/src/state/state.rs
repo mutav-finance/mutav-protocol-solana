@@ -98,10 +98,14 @@ pub struct VaultState {
     pub unsolicited_total: u64,
     /// MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime.
     pub backstop_total: u64,
+    /// Surplus shares burned by `return_unsolicited` (ADR 0024 §3),
+    /// lifetime, so `minted − redeemed − burned` reconciles with
+    /// `shares_outstanding` (audit #5 R5P-4). Carved from `_reserved`.
+    pub burned_surplus_shares_total: u64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
     /// the ADR 0012 counters 16, the registry tree and root 64.
-    pub _reserved: [u8; 412],
+    pub _reserved: [u8; 404],
     /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
     /// of this reserve, in emission order; each reserve event carries it.
     /// Appended after `_reserved` so its earmarks and the R9 floor stay.

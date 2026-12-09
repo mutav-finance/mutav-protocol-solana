@@ -417,6 +417,7 @@ fn unsolicited_returns() -> BTreeMap<String, u64> {
         "return_unsolicited, surplus shares".into(),
         cu(&meta.expect("return shares")),
     );
+    f.refresh().expect("refresh");
     let meta = f.return_unsolicited(
         f.return_shares_accounts(None),
         PendingRedemptionsSurplus,

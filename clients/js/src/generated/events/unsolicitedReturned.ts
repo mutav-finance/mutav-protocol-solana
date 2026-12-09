@@ -57,6 +57,11 @@ export type UnsolicitedReturnedEvent = {
   amount: bigint;
   destination: Address;
   refHash: ReadonlyUint8Array;
+  /**
+   * `VaultState.burned_surplus_shares_total` after the instruction
+   * (audit #5 R5P-4): moves only on a burn.
+   */
+  burnedSurplusSharesTotal: bigint;
 };
 
 export type UnsolicitedReturnedEventArgs = {
@@ -73,6 +78,11 @@ export type UnsolicitedReturnedEventArgs = {
   amount: number | bigint;
   destination: Address;
   refHash: ReadonlyUint8Array;
+  /**
+   * `VaultState.burned_surplus_shares_total` after the instruction
+   * (audit #5 R5P-4): moves only on a burn.
+   */
+  burnedSurplusSharesTotal: number | bigint;
 };
 
 /** Gets the encoder for {@link UnsolicitedReturnedEventArgs} event data. */
@@ -88,6 +98,7 @@ export function getUnsolicitedReturnedEventEncoder(): FixedSizeEncoder<Unsolicit
       ["amount", getU64Encoder()],
       ["destination", getAddressEncoder()],
       ["refHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["burnedSurplusSharesTotal", getU64Encoder()],
     ]),
     [getConstantEncoder(UNSOLICITED_RETURNED_EVENT_DISCRIMINATOR)],
   );
@@ -106,6 +117,7 @@ export function getUnsolicitedReturnedEventDecoder(): FixedSizeDecoder<Unsolicit
       ["amount", getU64Decoder()],
       ["destination", getAddressDecoder()],
       ["refHash", fixDecoderSize(getBytesDecoder(), 32)],
+      ["burnedSurplusSharesTotal", getU64Decoder()],
     ]),
     [getConstantDecoder(UNSOLICITED_RETURNED_EVENT_DISCRIMINATOR)],
   );

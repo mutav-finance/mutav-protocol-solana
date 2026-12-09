@@ -1322,6 +1322,9 @@ pub struct UnsolicitedReturned {
     pub amount: u64,
     pub destination: Pubkey,
     pub ref_hash: [u8; 32],
+    /// `VaultState.burned_surplus_shares_total` after the instruction
+    /// (audit #5 R5P-4): moves only on a burn.
+    pub burned_surplus_shares_total: u64,
 }
 
 sequenced!(

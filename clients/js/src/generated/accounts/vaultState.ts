@@ -124,6 +124,12 @@ export type VaultState = {
   /** MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime. */
   backstopTotal: bigint;
   /**
+   * Surplus shares burned by `return_unsolicited` (ADR 0024 §3),
+   * lifetime, so `minted − redeemed − burned` reconciles with
+   * `shares_outstanding` (audit #5 R5P-4). Carved from `_reserved`.
+   */
+  burnedSurplusSharesTotal: bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -212,6 +218,12 @@ export type VaultStateArgs = {
   /** MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime. */
   backstopTotal: number | bigint;
   /**
+   * Surplus shares burned by `return_unsolicited` (ADR 0024 §3),
+   * lifetime, so `minted − redeemed − burned` reconciles with
+   * `shares_outstanding` (audit #5 R5P-4). Carved from `_reserved`.
+   */
+  burnedSurplusSharesTotal: number | bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -279,7 +291,8 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["newCoverDayAnchor", getU32Encoder()],
       ["unsolicitedTotal", getU64Encoder()],
       ["backstopTotal", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 412)],
+      ["burnedSurplusSharesTotal", getU64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 404)],
       ["eventSeq", getU64Encoder()],
       ["eventHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["reservedTail", fixEncoderSize(getBytesEncoder(), 24)],
@@ -334,7 +347,8 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["newCoverDayAnchor", getU32Decoder()],
     ["unsolicitedTotal", getU64Decoder()],
     ["backstopTotal", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 412)],
+    ["burnedSurplusSharesTotal", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 404)],
     ["eventSeq", getU64Decoder()],
     ["eventHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["reservedTail", fixDecoderSize(getBytesDecoder(), 24)],
