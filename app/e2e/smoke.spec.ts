@@ -41,7 +41,8 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(views.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("status", { name: /Coverage status: COVERED/ })).toBeVisible();
     // The hero splits the figure across spans (smaller decimals, US$ hint), so match the text content.
-    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,500.00");
+    // R$ 29,510 includes the 10 BRS locked at init_reserve (ADR 0038 decision 1).
+    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,510.00");
     await expect(page.getByRole("heading", { name: "Where the capital sits" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Recent activity" })).toBeVisible();
     await expect(page.getByText("Claim payments are never blocked by required coverage.")).toBeVisible();
@@ -59,7 +60,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
       route.fulfill({ status: 503, headers: { "content-type": "application/json", "retry-after": "10" }, body: JSON.stringify({ error: "Chain busy: the RPC is rate limiting, retrying shortly", busy: true, retryAfter: 10 }) }),
     );
     await page.goto("/reserve");
-    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,500.00");
+    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,510.00");
     await expect(page.getByRole("status", { name: /Coverage status: COVERED/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Where the capital sits" })).toBeVisible();
     // Only the history panel waits, inside the side column.
@@ -76,7 +77,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(page.getByText("Chain busy, retrying…")).toBeVisible();
 
     await page.goto("/capital");
-    await expect(page.getByRole("group", { name: "Reserve figures" })).toContainText("R$ 29,500.00");
+    await expect(page.getByRole("group", { name: "Reserve figures" })).toContainText("R$ 29,510.00");
     await expect(page.getByRole("heading", { name: "Your requests" })).toBeVisible();
   });
 
@@ -214,7 +215,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(page.getByText("READ-ONLY · NO WALLET CONNECTED")).toBeVisible();
     const stats = page.getByTestId("reserve-stats");
     for (const label of ["Reserve balance", "Coverage required", "Free capital", "Set aside for claims", "Share price"]) await expect(stats).toContainText(label);
-    await expect(stats).toContainText("R$ 29,500.00");
+    await expect(stats).toContainText("R$ 29,510.00");
     await expect(stats).toContainText("MODE · NORMAL");
     await expect(page.getByRole("button", { name: "Refresh on-chain" })).toBeVisible();
 
