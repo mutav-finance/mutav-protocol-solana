@@ -31,6 +31,7 @@ import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, programDataHash } from '../../devnet/lib/hash';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
+import { independentVetoersAfter } from '../../release/lib/decode';
 import { intentPath, type ExpectedMultisig, type ExpectedState } from './expected';
 import type { TxBalances, WatchSource } from './source';
 
@@ -226,7 +227,7 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   eq('min_coverage_ratio_bps', p.minCoverageRatioBps, pe.minCoverageRatioBps, high);
   eq('max_cover_adjust_bps_ceiling', p.maxCoverAdjustBpsCeiling, pe.maxCoverAdjustBpsCeiling, high);
   eq('config_delay_secs', p.configDelaySecs, pe.configDelaySecs, crit);
-  out.push(...(await pendingConfigChange(src, e, pe.address, 'protocol', nowSecs)));
+  out.push(...(await pendingConfigChange(src, e, pe.address, 'protocol', nowSecs, p)));
   return out;
 }
 
@@ -289,7 +290,14 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
  * still activate (it raises a risk limit after the delay unless vetoed),
  * HIGH once expired. Read from the transient `["pending_config", target]`.
  */
-async function pendingConfigChange(src: WatchSource, e: ExpectedState, target: Address, label: string, nowSecs: number): Promise<Finding[]> {
+async function pendingConfigChange(
+  src: WatchSource,
+  e: ExpectedState,
+  target: Address,
+  label: string,
+  nowSecs: number,
+  protocol?: { admin: string; pauser: string; guardians: readonly string[] },
+): Promise<Finding[]> {
   const check = 'pending config';
   const at = await pendingConfigPda(target, { programAddress: e.program.id });
   const acc = await src.account(at);
@@ -301,8 +309,16 @@ async function pendingConfigChange(src: WatchSource, e: ExpectedState, target: A
   // The removed key may not veto it: another guardian, the pauser or the admin must.
   const vetoers = p.params.flatMap((x) => (x.__kind === 'Guardian' ? [`guardian slot ${x.slot} ${x.old} → ${x.key}`] : x.__kind === 'RevokePauser' ? [`pauser ${x.old} revoked`] : []));
   const roles = vetoers.length ? `; changes the vetoers (${vetoers.join(', ')}; only the others can veto)` : '';
-  const f = pending(check, `${label} config change [${params}]${roles}`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, VETO_CONFIG);
-  return [f];
+  // R5T-8: name who may veto, never the key being removed.
+  const removed = p.params.flatMap((x) => (x.__kind === 'Guardian' && x.old !== DEFAULT_PUBKEY && x.old !== x.key ? [`guardian ${x.old}`] : x.__kind === 'RevokePauser' ? [`the pauser ${x.old}`] : []));
+  const veto = removed.length ? `the admin or a vetoer other than ${removed.join(', ')} vetoes it with cancel_config_change before ready_at` : VETO_CONFIG;
+  const f = pending(check, `${label} config change [${params}]${roles}`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, veto);
+  const out = [f];
+  // Audit #5 R5P-1: the last vetoer besides the admin going is CRITICAL on its own line.
+  if (protocol && vetoers.length && f.severity === 'CRITICAL' && independentVetoersAfter(protocol, p.params as never).length === 0) {
+    out.push({ severity: 'CRITICAL', check, message: `${label} config change removes the last vetoer besides the admin: after it, nobody independent can veto a change; veto it (${veto}) unless another guardian is appointed first` });
+  }
+  return out;
 }
 
 /** sha256 of a `Product` account with `status` (byte 15) and `activated_at` (24..32) zeroed: the immutable bytes. */
@@ -484,7 +500,13 @@ const tokenAmount = (data: Uint8Array) => new DataView(data.buffer, data.byteOff
  * above `UNSOLICITED_ALERT_UNITS` in `reserve`, `pending_deposits` or
  * `claims` (run `skim`), and a balance in `unsolicited` older than 30 days
  * (return or book it). The age assumes the oldest money leaves first: the
- * newest inflows are walked back until they cover the balance.
+ * newest inflows are walked back until they cover the balance. Inflows below
+ * the R$10 dust line count toward the balance but never date it, and an
+ * undated remainder at or below the dust line is not reported (audit #5
+ * R5T-6). Limits: the scan reads the last `UNSOLICITED_SCAN_LIMIT`
+ * transactions, so more transfers than that (dust spam included) push older
+ * money out of view and report it as older than the scan; and money that
+ * left newest-first makes the age look younger than it is.
  */
 export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
   const check = 'unsolicited';
@@ -517,15 +539,67 @@ export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSe
     const tx = await src.transaction(sig.signature);
     const d = tx ? balanceDelta(tx, at.unsolicited) : 0n;
     if (d <= 0n) continue;
-    oldest = sig.blockTime;
+    if (d > UNSOLICITED_ALERT_UNITS) oldest = sig.blockTime;
     left -= d;
     if (left <= 0n) break;
   }
+  // Only dust left undated: nothing to return or book by hand.
+  if (oldest === null && left <= UNSOLICITED_ALERT_UNITS) return out;
   const age = oldest === null ? null : nowSecs - oldest;
-  if (left > 0n || age === null || age > UNSOLICITED_MAX_AGE_SECS) {
-    const since = left > 0n || oldest === null ? `older than the last ${UNSOLICITED_SCAN_LIMIT} transactions` : `since ${iso(oldest)}`;
+  if (left > UNSOLICITED_ALERT_UNITS || age === null || age > UNSOLICITED_MAX_AGE_SECS) {
+    const since = left > UNSOLICITED_ALERT_UNITS || oldest === null ? `older than the last ${UNSOLICITED_SCAN_LIMIT} transactions` : `since ${iso(oldest)}`;
     out.push({ severity: 'HIGH', check, message: `${label}: unsolicited ${at.unsolicited} holds money ${since}, past the 30-day return window; book it (book_unsolicited) or return it (return_unsolicited)` });
   }
+  return out;
+}
+
+/**
+ * Unsolicited money moved by the admin (audit #5 R5P-2): `classify_unsolicited`
+ * and `return_unsolicited` act at once, outside the config delay, so every
+ * `UnsolicitedClassified` and `UnsolicitedReturned` in the last
+ * `reserve.outflowWindowSecs` (longer than the 6 h schedule, so each run
+ * covers the time since the last) is HIGH: check it against the runbook.
+ * Bounded read: the reserve state's signatures, at most `pageSize ×
+ * maxPages`; a scan stopped at the bound is HIGH too.
+ */
+export async function checkUnsolicitedMoves(
+  src: WatchSource,
+  e: ExpectedState,
+  nowSecs: number,
+  o: { pageSize?: number; maxPages?: number } = {},
+): Promise<Finding[]> {
+  const check = 'unsolicited moves';
+  const pageSize = o.pageSize ?? 100;
+  const maxPages = o.maxPages ?? 5;
+  const since = nowSecs - e.reserve.outflowWindowSecs;
+  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  const label = `reserve ${e.reserveConfig.reserveIndex}`;
+  const out: Finding[] = [];
+  let before: string | undefined;
+  let done = false;
+  for (let page = 0; page < maxPages && !done; page++) {
+    const sigs = await src.signatures(at.state, { before, limit: pageSize });
+    for (const s of sigs) {
+      if (s.blockTime !== null && s.blockTime < since) {
+        done = true;
+        break;
+      }
+      if (s.err) continue;
+      for (const ev of await src.mutavEvents(s.signature, e.program.id)) {
+        const x = ev.event;
+        if (ev.name === 'UnsolicitedClassified') {
+          out.push({ severity: 'HIGH', check, message: `${label}: classify_unsolicited moved ${x.amount} base units from the income inbox to unsolicited (${s.signature}); confirm every issuer statement of the period was swept first` });
+        } else if (ev.name === 'UnsolicitedReturned') {
+          const burn = x.destination === DEFAULT_PUBKEY;
+          const what = burn ? `burned ${x.amount} surplus shares` : `returned ${x.amount} (source ${x.source}, mint ${x.mint}) to ${x.destination}`;
+          out.push({ severity: 'HIGH', check, message: `${label}: return_unsolicited ${what} (${s.signature}); confirm it with the return runbook (sender screened, ref_hash = sha256 of the original transfer's signature)` });
+        }
+      }
+    }
+    if (sigs.length < pageSize) done = true;
+    before = sigs.at(-1)?.signature;
+  }
+  if (!done) out.push({ severity: 'HIGH', check, message: `${label}: more than ${pageSize * maxPages} reserve transactions in the window; the scan for classify/return stopped at the bound` });
   return out;
 }
 

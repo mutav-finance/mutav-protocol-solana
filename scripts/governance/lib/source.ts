@@ -6,6 +6,8 @@
 import { address, getBase58Decoder, getBase64Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
+  decodeMutavEvents,
+  type JsonTransactionResult,
   getAgencyBookDecoder,
   getAgencyBookSize,
   getPendingAdjustmentDecoder,
@@ -51,6 +53,8 @@ export interface WatchSource {
   /** Newest first, as `getSignaturesForAddress` returns them. */
   signatures(a: Address, o: { before?: string; limit: number }): Promise<SignatureInfo[]>;
   transaction(signature: string): Promise<TxBalances | null>;
+  /** The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies. */
+  mutavEvents(signature: string, programId: Address): Promise<{ name: string; event: Record<string, unknown> }[]>;
   /**
    * Every `PendingAdjustment` of the program: one `getProgramAccounts` read
    * filtered by discriminator and data size. Bounded: the accounts are
@@ -130,6 +134,12 @@ export function kitSource(url: string): WatchSource {
         pre: balances(tx.meta.preTokenBalances),
         post: balances(tx.meta.postTokenBalances),
       };
+    },
+    async mutavEvents(signature, programId) {
+      const tx = (await rpc
+        .getTransaction(signature as never, { encoding: 'json', maxSupportedTransactionVersion: 0 } as never)
+        .send()) as unknown as JsonTransactionResult | null;
+      return tx ? decodeMutavEvents(tx, { programAddress: programId }) : [];
     },
     pendingAdjustments: (programId) => byDiscriminator(programId, getPendingAdjustmentSize(), PENDING_ADJUSTMENT_DISCRIMINATOR, getPendingAdjustmentDecoder()),
     agencyBooks: (programId) => byDiscriminator(programId, getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, getAgencyBookDecoder()),

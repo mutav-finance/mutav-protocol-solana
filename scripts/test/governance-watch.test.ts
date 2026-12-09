@@ -42,6 +42,7 @@ import {
   checkBeneficiaryChanges,
   checkLimits,
   checkUnsolicited,
+  checkUnsolicitedMoves,
   checkMultisig,
   checkNonces,
   checkOutflows,
@@ -182,6 +183,7 @@ type Fake = {
   nonces: Record<string, Address[]>;
   sigs: SignatureInfo[];
   txs: Record<string, TxBalances>;
+  events?: Record<string, { name: string; event: Record<string, unknown> }[]>;
   adjustments?: { address: Address; data: PendingAdjustment }[];
   books?: { address: Address; data: AgencyBook }[];
   failOn?: keyof WatchSource;
@@ -212,6 +214,10 @@ function source(f: Fake): WatchSource {
     async transaction(s) {
       guard('transaction');
       return f.txs[s] ?? null;
+    },
+    async mutavEvents(s) {
+      guard('mutavEvents');
+      return f.events?.[s] ?? [];
     },
     async pendingAdjustments() {
       guard('pendingAdjustments');
@@ -851,27 +857,36 @@ describe('pending config change (ADR 0038 d7)', () => {
     const expired = (await checkReserveConfig(source(f), e, NOW + 3_600 + 72 * 3_600 + 1)).filter((x) => x.check === 'pending config');
     expect(expired[0]!.severity).toBe('HIGH');
   });
-  test('a pending guardian or pauser removal on the protocol is CRITICAL and names the vetoers (audit #5 NEW-P2-1)', async () => {
-    const e = expected();
-    const f = await matching(e);
+  const pendingRole = async (e: ExpectedState, params: never[]) => {
     const at = await pendingConfigPda(e.protocol.address, { programAddress: e.program.id });
     const data = new Uint8Array(
-      getPendingConfigChangeEncoder().encode({
-        version: 1,
-        bump: 255,
-        target: e.protocol.address,
-        readyAt: BigInt(NOW + 3_600),
-        expiresAt: BigInt(NOW + 3_600 + 72 * 3_600),
-        payer: A,
-        params: [{ __kind: 'Guardian', slot: 1, key: A, old: e.protocol.guardians[0]! }, { __kind: 'RevokePauser', old: e.protocol.pauser }],
-      }),
+      getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: e.protocol.address, readyAt: BigInt(NOW + 3_600), expiresAt: BigInt(NOW + 3_600 + 72 * 3_600), payer: A, params }),
     );
-    f.accounts.set(at, { owner: e.program.id, data });
+    return [at, { owner: e.program.id, data }] as const;
+  };
+  test('a pending pauser removal on the protocol is CRITICAL and names who may veto (audit #5 NEW-P2-1, R5T-8)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const [at, acc] = await pendingRole(e, [{ __kind: 'RevokePauser', old: e.protocol.pauser }] as never);
+    f.accounts.set(at, acc);
     const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
     expect(live).toHaveLength(1);
     expect(live[0]!.severity).toBe('CRITICAL');
-    expect(live[0]!.message).toContain(`changes the vetoers (guardian slot 1 ${e.protocol.guardians[0]} → ${A}, pauser ${e.protocol.pauser} revoked; only the others can veto)`);
+    expect(live[0]!.message).toContain(`changes the vetoers (pauser ${e.protocol.pauser} revoked; only the others can veto)`);
+    expect(live[0]!.message).toContain(`the admin or a vetoer other than the pauser ${e.protocol.pauser} vetoes it`);
+    expect(live[0]!.message).not.toContain('the pauser, a guardian or the admin');
   });
+  test('removing the last vetoer besides the admin is its own CRITICAL (audit #5 R5P-1)', async () => {
+    const e = expected();
+    e.protocol = { ...e.protocol, pauser: DEFAULT_PUBKEY, guardians: [e.protocol.guardians[0]!] };
+    const f = await matching(e);
+    const [at, acc] = await pendingRole(e, [{ __kind: 'Guardian', slot: 0, key: DEFAULT_PUBKEY, old: e.protocol.guardians[0]! }] as never);
+    f.accounts.set(at, acc);
+    const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live.map((x) => x.severity)).toEqual(['CRITICAL', 'CRITICAL']);
+    expect(live[1]!.message).toContain('removes the last vetoer besides the admin');
+  });
+
 });
 
 describe('checkUnsolicited (ADR 0024)', () => {
@@ -901,22 +916,70 @@ describe('checkUnsolicited (ADR 0024)', () => {
   });
 
   test('unsolicited money older than 30 days is HIGH, dated oldest-first', async () => {
-    const { e, f, at } = await chain({ unsolicited: 5n * BRS });
-    // Newest first: 3 BRS 1 day ago, 4 BRS 40 days ago; the 5 BRS left needs both.
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    // Newest first: 30 BRS 1 day ago, 40 BRS 40 days ago; the 50 BRS left needs both.
     f.sigs = [
       { signature: 'new', blockTime: NOW - 86_400, err: null },
       { signature: 'old', blockTime: NOW - 40 * 86_400, err: null },
     ];
-    f.txs = { new: inflow(at.unsolicited, 3n * BRS), old: inflow(at.unsolicited, 4n * BRS) };
+    f.txs = { new: inflow(at.unsolicited, 30n * BRS), old: inflow(at.unsolicited, 40n * BRS) };
     const [x] = await checkUnsolicited(source(f), e, NOW);
     expect(x?.message).toContain('past the 30-day return window');
     // Covered by the recent inflow alone: within the window.
-    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(3n * BRS) });
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(30n * BRS) });
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
   });
 
   test('a balance the scanned history does not cover is HIGH', async () => {
-    const { e, f } = await chain({ unsolicited: BRS });
+    const { e, f } = await chain({ unsolicited: 11n * BRS });
     expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 100 transactions');
+  });
+
+  test('dust inflows never date the balance; undated dust alone is not reported (audit #5 R5T-6)', async () => {
+    const { e, f, at } = await chain({ unsolicited: 25n * BRS });
+    // Newest first: 5 BRS of dust today, then 20 BRS 40 days ago.
+    f.sigs = [
+      { signature: 'dust', blockTime: NOW - 3_600, err: null },
+      { signature: 'old', blockTime: NOW - 40 * 86_400, err: null },
+    ];
+    f.txs = { dust: inflow(at.unsolicited, 5n * BRS), old: inflow(at.unsolicited, 20n * BRS) };
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('past the 30-day return window');
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(5n * BRS) });
+    f.sigs = [f.sigs[0]!];
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+  });
+});
+
+describe('checkUnsolicitedMoves (audit #5 R5P-2)', () => {
+  test('every classify and return in the window is HIGH; older ones and other events are not', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [
+      { signature: 'c', blockTime: NOW - 60, err: null },
+      { signature: 'r', blockTime: NOW - 120, err: null },
+      { signature: 'b', blockTime: NOW - 180, err: null },
+      { signature: 'x', blockTime: NOW - 180, err: { failed: true } },
+      { signature: 'old', blockTime: NOW - e.reserve.outflowWindowSecs - 1, err: null },
+    ];
+    f.events = {
+      c: [{ name: 'UnsolicitedClassified', event: { amount: 7n } }],
+      r: [{ name: 'UnsolicitedReturned', event: { amount: 5n, source: 0, mint: A, destination: B } }],
+      b: [{ name: 'UnsolicitedReturned', event: { amount: 3n, source: 1, mint: A, destination: DEFAULT_PUBKEY } }, { name: 'StateRefreshed', event: {} }],
+      x: [{ name: 'UnsolicitedClassified', event: { amount: 1n } }],
+      old: [{ name: 'UnsolicitedClassified', event: { amount: 9n } }],
+    };
+    const out = await checkUnsolicitedMoves(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH']);
+    expect(out[0]!.message).toContain('classify_unsolicited moved 7 base units');
+    expect(out[1]!.message).toContain(`returned 5 (source 0, mint ${A}) to ${B}`);
+    expect(out[2]!.message).toContain('burned 3 surplus shares');
+  });
+
+  test('a scan stopped at its bound is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkUnsolicitedMoves(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out[0]!.message).toContain('stopped at the bound');
   });
 });
