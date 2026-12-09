@@ -62,8 +62,8 @@ export type ClaimFiling = {
   /** Category code, a bit of the leg's `category_mask`. */
   category: number;
   /**
-   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_SETTLED` (`CLAIM_WITHDRAWN`
-   * reserved and refused).
+   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` (ADR 0038 d5) /
+   * `CLAIM_SETTLED`.
    */
   status: number;
   /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
@@ -92,8 +92,8 @@ export type ClaimFilingArgs = {
   /** Category code, a bit of the leg's `category_mask`. */
   category: number;
   /**
-   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_SETTLED` (`CLAIM_WITHDRAWN`
-   * reserved and refused).
+   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` (ADR 0038 d5) /
+   * `CLAIM_SETTLED`.
    */
   status: number;
   /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */

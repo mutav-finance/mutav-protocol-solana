@@ -2,7 +2,7 @@
  * Config helpers. Pure functions; nothing here signs.
  */
 import type { Address } from '@solana/kit';
-import type { Caps, CapsInput, NavBounds, ReserveParam } from './generated';
+import type { Caps, CapsInput, NavBounds, ProtocolConfig, ProtocolParam, ReserveConfig, ReserveParam } from './generated';
 
 /**
  * The `CapsInput` that reproduces `caps` as stored, with `overrides` on top:
@@ -51,6 +51,8 @@ export type SettableConfig = {
     | 'maxQueueWaitSecs'
     | 'maxReinstateAge'
     | 'maxCoverAdjustBps'
+    | 'maxNewCoverPerPeriod'
+    | 'maxOpenProvisions'
   >;
 };
 
@@ -83,6 +85,8 @@ const ORDER: ([ 'top', TopKey ] | [ 'cap', CapKey ])[] = [
   ['top', 'closeDelaySecs'],
   ['top', 'settleGraceSecs'],
   ['top', 'disabledOps'],
+  ['cap', 'maxNewCoverPerPeriod'],
+  ['cap', 'maxOpenProvisions'],
 ];
 
 /**
@@ -127,3 +131,64 @@ export function navBoundsAround(nav: bigint, toleranceBps: number): NavBounds {
   const max = nav + delta;
   return { min: nav > delta ? nav - delta : 0n, max: max > ANY_NAV.max ? ANY_NAV.max : max };
 }
+
+/** `ReserveConfig.disabled_ops` bit 1: redemptions (any change is delayed). */
+const DISABLED_OP_REDEEMS = 2;
+
+/** A cap whose `0` means off loosens when turned off or raised (ADR 0038 d2, d3, d5). */
+export const offCapLoosens = (from: bigint, to: bigint) => from !== 0n && (to === 0n || to > from);
+
+/**
+ * `true` when `param` increases risk against `c`, the mirror of the
+ * program's `ReserveParam::loosens` (ADR 0038 d7): `set_reserve_config`
+ * refuses it with `LooseningNeedsDelay`; compose `propose_config_change`
+ * instead, and `activate_config_change` once `config_delay_secs` passed.
+ */
+export function reserveParamLoosens(param: ReserveParam, c: ReserveConfig): boolean {
+  const k = c.caps;
+  const v = param.fields[0] as never;
+  switch (param.__kind) {
+    case 'CoverageRatioBps': return (v as number) < c.coverageRatioBps;
+    case 'FeatureFlags': return (v as bigint) !== c.featureFlags;
+    case 'MutavCapitalWallet': return (v as Address) !== c.mutavCapitalWallet;
+    case 'MaxTvl': return (v as bigint) > k.maxTvl;
+    case 'MaxCoverPerGuarantee': return (v as bigint) > k.maxCoverPerGuarantee;
+    case 'MaxClaimPerCall': return (v as bigint) > k.maxClaimPerCall;
+    case 'MaxClaimPerPeriod': return (v as bigint) > k.maxClaimPerPeriod;
+    case 'MinRequest': return (v as bigint) < k.minRequest;
+    case 'MaxRequest': return (v as bigint) > k.maxRequest;
+    case 'MaxNavMoveBps': return (v as number) > k.maxNavMoveBps;
+    case 'StressBuffer': return (v as bigint) < k.stressBuffer;
+    case 'MaxQueueWaitSecs': return (v as bigint) !== k.maxQueueWaitSecs;
+    case 'MaxReinstateAge': return (v as bigint) !== k.maxReinstateAge;
+    case 'MaxCoverAdjustBps': return (v as number) > k.maxCoverAdjustBps;
+    case 'MaxCoverAdjustUntil': return (v as bigint) > c.maxCoverAdjustUntil;
+    case 'ProductMask': return ((v as bigint) & ~c.productMask) !== 0n;
+    case 'RiskBandMin': return (v as number) < c.riskBandMin;
+    case 'RiskBandMax': return (v as number) > c.riskBandMax;
+    case 'CloseDelaySecs': return (v as bigint) !== c.closeDelaySecs;
+    case 'SettleGraceSecs': return (v as bigint) !== c.settleGraceSecs;
+    case 'DisabledOps': {
+      const to = v as number;
+      return (c.disabledOps & ~to) !== 0 || ((to ^ c.disabledOps) & DISABLED_OP_REDEEMS) !== 0;
+    }
+    case 'MaxNewCoverPerPeriod': return offCapLoosens(k.maxNewCoverPerPeriod, v as bigint);
+    case 'MaxOpenProvisions': return offCapLoosens(k.maxOpenProvisions, v as bigint);
+  }
+}
+
+/** The mirror of `ProtocolParam::loosens` (ADR 0038 d7). */
+export function protocolParamLoosens(param: ProtocolParam, p: ProtocolConfig): boolean {
+  const v = param.fields[0] as never;
+  switch (param.__kind) {
+    case 'FeeTakeBps': return (v as number) > p.feeTakeBps;
+    case 'MinCoverageRatioBps': return (v as number) < p.minCoverageRatioBps;
+    case 'MaxCoverAdjustBpsCeiling': return (v as number) > p.maxCoverAdjustBpsCeiling;
+    case 'ConfigDelaySecs': return (v as bigint) < p.configDelaySecs;
+  }
+}
+
+/** Most params of one pending config change (`MAX_PENDING_PARAMS`). */
+export const MAX_PENDING_PARAMS = 8;
+/** Program floor of `config_delay_secs` (24 h). */
+export const MIN_CONFIG_DELAY_SECS = 86_400n;

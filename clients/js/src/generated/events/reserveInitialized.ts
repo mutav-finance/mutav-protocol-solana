@@ -74,6 +74,11 @@ export type ReserveInitializedEvent = {
   riskBandMax: number;
   closeDelaySecs: bigint;
   settleGraceSecs: bigint;
+  /**
+   * Shares minted to `["locked_shares", reserve]` and BRS booked at par
+   * (ADR 0038 d1).
+   */
+  lockedShares: bigint;
 };
 
 export type ReserveInitializedEventArgs = {
@@ -97,6 +102,11 @@ export type ReserveInitializedEventArgs = {
   riskBandMax: number;
   closeDelaySecs: number | bigint;
   settleGraceSecs: number | bigint;
+  /**
+   * Shares minted to `["locked_shares", reserve]` and BRS booked at par
+   * (ADR 0038 d1).
+   */
+  lockedShares: number | bigint;
 };
 
 /** Gets the encoder for {@link ReserveInitializedEventArgs} event data. */
@@ -123,6 +133,7 @@ export function getReserveInitializedEventEncoder(): FixedSizeEncoder<ReserveIni
       ["riskBandMax", getU8Encoder()],
       ["closeDelaySecs", getI64Encoder()],
       ["settleGraceSecs", getI64Encoder()],
+      ["lockedShares", getU64Encoder()],
     ]),
     [getConstantEncoder(RESERVE_INITIALIZED_EVENT_DISCRIMINATOR)],
   );
@@ -152,6 +163,7 @@ export function getReserveInitializedEventDecoder(): FixedSizeDecoder<ReserveIni
       ["riskBandMax", getU8Decoder()],
       ["closeDelaySecs", getI64Decoder()],
       ["settleGraceSecs", getI64Decoder()],
+      ["lockedShares", getU64Decoder()],
     ]),
     [getConstantDecoder(RESERVE_INITIALIZED_EVENT_DISCRIMINATOR)],
   );

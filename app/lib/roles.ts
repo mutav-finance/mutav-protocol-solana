@@ -104,6 +104,14 @@ export const INSTRUCTION_ROLE = {
   clear_fulfil_halt: "admin",
   // Approves the exact amount of a claim above the per-call cap (ADR 0021).
   approve_claim: "admin",
+  // ADR 0038: the reverse gear for a filing, one agency's exposure limit,
+  // and a loosening config change under delay (anyone activates it; the
+  // admin, the pauser or a guardian vetoes; anyone clears an expired one).
+  withdraw_filing: "admin",
+  set_agency_exposure_limit: "admin",
+  propose_config_change: "admin",
+  activate_config_change: "anyone",
+  cancel_config_change: "admin",
   unpause: "admin",
   fulfil_deposits: "admin",
   fulfil_redeems: "admin",

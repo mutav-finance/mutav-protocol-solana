@@ -12,6 +12,7 @@ export * from "./depositRequest";
 export * from "./guarantee";
 export * from "./incomeReceipt";
 export * from "./pendingAdjustment";
+export * from "./pendingConfigChange";
 export * from "./product";
 export * from "./protocolConfig";
 export * from "./redeemRequest";

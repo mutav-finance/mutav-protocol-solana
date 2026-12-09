@@ -15,9 +15,11 @@ import { getAddressEncoder, getProgramDerivedAddress, getU64Encoder, getUtf8Enco
 import {
   findReserveAddresses,
   getGuaranteeDecoder,
+  getPendingConfigChangeDecoder,
   getProductDecoder,
   getProtocolConfigDecoder,
   getReserveConfigDecoder,
+  pendingConfigPda,
   productPda,
   protocolPda,
   type Guarantee,
@@ -155,6 +157,7 @@ export async function checkProgram(src: WatchSource, e: ExpectedState['program']
 const nonDefault = (xs: readonly Address[]) => xs.filter((x) => x !== DEFAULT_PUBKEY).sort();
 const iso = (secs: bigint | number) => new Date(Number(secs) * 1000).toISOString();
 const VETO_DESTINATION = 'the pauser or a guardian vetoes it with cancel_pending_destination before ready_at';
+const VETO_CONFIG = 'the pauser, a guardian or the admin vetoes it with cancel_config_change before ready_at';
 
 /** Reads and decodes one MUTAV account, or throws (a run error). */
 async function read<T>(src: WatchSource, a: Address, programId: Address, decode: (b: Uint8Array) => T, what: string): Promise<T> {
@@ -218,6 +221,8 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   eq('fee_take_bps', p.feeTakeBps, pe.feeTakeBps, high);
   eq('min_coverage_ratio_bps', p.minCoverageRatioBps, pe.minCoverageRatioBps, high);
   eq('max_cover_adjust_bps_ceiling', p.maxCoverAdjustBpsCeiling, pe.maxCoverAdjustBpsCeiling, high);
+  eq('config_delay_secs', p.configDelaySecs, pe.configDelaySecs, crit);
+  out.push(...(await pendingConfigChange(src, e, pe.address, 'protocol', nowSecs)));
   return out;
 }
 
@@ -271,7 +276,25 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
   eq('settle_grace_secs', r.settleGraceSecs, re.settleGraceSecs, high);
   eq('disabled_ops', r.disabledOps, re.disabledOps, high);
   for (const k of Object.keys(re.caps) as (keyof typeof re.caps)[]) eq(`caps.${k}`, r.caps[k], re.caps[k], high);
+  out.push(...(await pendingConfigChange(src, e, re.address, `reserve ${re.reserveIndex}`, nowSecs)));
   return out;
+}
+
+/**
+ * A pending config change (ADR 0038 d7) on `target`: CRITICAL while it can
+ * still activate (it raises a risk limit after the delay unless vetoed),
+ * HIGH once expired. Read from the transient `["pending_config", target]`.
+ */
+async function pendingConfigChange(src: WatchSource, e: ExpectedState, target: Address, label: string, nowSecs: number): Promise<Finding[]> {
+  const check = 'pending config';
+  const at = await pendingConfigPda(target, { programAddress: e.program.id });
+  const acc = await src.account(at);
+  if (!acc) return [];
+  if (acc.owner !== e.program.id) return [{ severity: 'CRITICAL', check, message: `${label}: ${at} owned by ${acc.owner}, not the program` }];
+  const p = getPendingConfigChangeDecoder().decode(acc.data);
+  const params = p.params.map((x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? v.toString() : v))).join(', ');
+  const f = pending(check, `${label} config change [${params}]`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, VETO_CONFIG);
+  return [f];
 }
 
 /** sha256 of a `Product` account with `status` (byte 15) and `activated_at` (24..32) zeroed: the immutable bytes. */

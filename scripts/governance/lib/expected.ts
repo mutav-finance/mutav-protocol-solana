@@ -33,6 +33,10 @@ export type ExpectedCaps = {
   maxReinstateAge: bigint;
   /** Field 113 (ADR 0032): `0` = cover adjustments off; any change alerts. */
   maxCoverAdjustBps: number;
+  /** ADR 0038 d2: new cover per 31 days; `0` = off. */
+  maxNewCoverPerPeriod: bigint;
+  /** ADR 0038 d5: open claim provisions; `0` = off. */
+  maxOpenProvisions: bigint;
 };
 
 export type ExpectedState = {
@@ -49,6 +53,8 @@ export type ExpectedState = {
     feeTakeBps: number;
     minCoverageRatioBps: number;
     maxCoverAdjustBpsCeiling: number;
+    /** ADR 0038 d7: the delay of a loosening config change. */
+    configDelaySecs: bigint;
     /** The default key = unset (reclaim off). */
     rentCollector: Address;
   };
@@ -170,6 +176,8 @@ function caps(v: unknown, at: string): ExpectedCaps {
     maxQueueWaitSecs: u64(c.maxQueueWaitSecs, `${at}.maxQueueWaitSecs`),
     maxReinstateAge: u64(c.maxReinstateAge, `${at}.maxReinstateAge`),
     maxCoverAdjustBps: int(c.maxCoverAdjustBps, `${at}.maxCoverAdjustBps`, 0xffff),
+    maxNewCoverPerPeriod: u64(c.maxNewCoverPerPeriod, `${at}.maxNewCoverPerPeriod`),
+    maxOpenProvisions: u64(c.maxOpenProvisions, `${at}.maxOpenProvisions`),
   };
 }
 
@@ -213,6 +221,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       feeTakeBps: int(pc.feeTakeBps, 'protocol.feeTakeBps', 0xffff),
       minCoverageRatioBps: int(pc.minCoverageRatioBps, 'protocol.minCoverageRatioBps', 0xffff),
       maxCoverAdjustBpsCeiling: int(pc.maxCoverAdjustBpsCeiling, 'protocol.maxCoverAdjustBpsCeiling', 0xffff),
+      configDelaySecs: u64(pc.configDelaySecs, 'protocol.configDelaySecs'),
       rentCollector: addr(pc.rentCollector, 'protocol.rentCollector'),
     },
     reserveConfig: {

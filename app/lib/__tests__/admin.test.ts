@@ -40,8 +40,8 @@ describe("config field homes", () => {
     const key = (id: string) =>
       id === "EXIT_BARRED_0" ? "barred" : id.replace(/^(CAPS|PRICE|EXIT)_/, "").toLowerCase().replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase());
     const fields = [...written].map(key).sort();
-    // 21 set_reserve_config fields + 3 set_protocol_config fields (ADR 0033).
-    expect(fields.length).toBe(24);
+    // 23 set_reserve_config fields + 4 set_protocol_config fields (ADR 0033, ADR 0038).
+    expect(fields.length).toBe(27);
     const covered = [...Object.keys(CONFIG_FIELD_HOME), ...Object.keys(CONFIG_FIELD_NOT_EDITED)];
     expect(new Set(covered).size).toBe(covered.length);
     expect(covered.sort()).toEqual(fields);

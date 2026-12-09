@@ -112,9 +112,11 @@ export type ProtocolConfig = {
   /** `pending_rent_collector_at` + 72 h (as `pending_admin_expires_at`). */
   pendingRentCollectorExpiresAt: bigint;
   /**
-   * Zeroed. Never read or written by logic. Planned: the program time
-   * lock (spec §12 Q15, 8 bytes).
+   * Delay of a loosening config change (ADR 0038 d7, spec §12 Q15): at
+   * least `MIN_CONFIG_DELAY_SECS`; lowering it is itself a loosening.
    */
+  configDelaySecs: bigint;
+  /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -172,9 +174,11 @@ export type ProtocolConfigArgs = {
   /** `pending_rent_collector_at` + 72 h (as `pending_admin_expires_at`). */
   pendingRentCollectorExpiresAt: number | bigint;
   /**
-   * Zeroed. Never read or written by logic. Planned: the program time
-   * lock (spec §12 Q15, 8 bytes).
+   * Delay of a loosening config change (ADR 0038 d7, spec §12 Q15): at
+   * least `MIN_CONFIG_DELAY_SECS`; lowering it is itself a loosening.
    */
+  configDelaySecs: number | bigint;
+  /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -204,7 +208,8 @@ export function getProtocolConfigEncoder(): FixedSizeEncoder<ProtocolConfigArgs>
       ["pendingRentCollectorAt", getI64Encoder()],
       ["configSeq", getU64Encoder()],
       ["pendingRentCollectorExpiresAt", getI64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 185)],
+      ["configDelaySecs", getI64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 177)],
     ]),
     (value) => ({ ...value, discriminator: PROTOCOL_CONFIG_DISCRIMINATOR }),
   );
@@ -235,7 +240,8 @@ export function getProtocolConfigDecoder(): FixedSizeDecoder<ProtocolConfig> {
     ["pendingRentCollectorAt", getI64Decoder()],
     ["configSeq", getU64Decoder()],
     ["pendingRentCollectorExpiresAt", getI64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 185)],
+    ["configDelaySecs", getI64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 177)],
   ]);
 }
 

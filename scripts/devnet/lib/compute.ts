@@ -14,8 +14,8 @@ export const COMPUTE_BUDGET_PROGRAM = address('ComputeBudget11111111111111111111
 /** The most a transaction can request. */
 export const MAX_COMPUTE_UNIT_LIMIT = 1_400_000;
 
-/** `init_reserve` signed directly (local dry run, fork test): worst case 170,711 CU. */
-export const INIT_RESERVE_COMPUTE_UNIT_LIMIT = 260_000;
+/** `init_reserve` signed directly (local dry run, fork test): worst case 189,617 CU (with the locked minimum shares, ADR 0038 d1). */
+export const INIT_RESERVE_COMPUTE_UNIT_LIMIT = 285_000;
 
 /**
  * `pay_claim`: worst case 96,657 CU (approved, exhausting, both book totals

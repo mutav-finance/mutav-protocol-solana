@@ -159,9 +159,14 @@ export function navPerShare(netAssets: bigint, sharesOutstanding: bigint): bigin
  */
 export function publishedNav(netAssets: bigint, sharesOutstanding: bigint): bigint {
   if (u64(sharesOutstanding) === 0n) return 0n;
-  const nav = navPerShare(netAssets, sharesOutstanding);
+  // Saturates at u64::MAX (ADR 0038 d1), as the program publishes.
+  const raw = (u64(netAssets) * NAV_SCALE) / u64(sharesOutstanding);
+  const nav = raw > U64_MAX ? U64_MAX : raw;
   return nav > 1n ? nav : 1n;
 }
+
+/** Shares minted to `["locked_shares", reserve]` at `init_reserve` and never redeemed (ADR 0038 d1). */
+export const LOCKED_MIN_SHARES = 10_000_000n;
 
 export type CoverageInputs = {
   brsBalance: bigint;

@@ -102,10 +102,24 @@ export type VaultState = {
   /** `+= 1` on every guarantee mutation; carried by `GuaranteeState`. */
   mutationSeq: bigint;
   /**
+   * The NAV-move guard's baseline (ADR 0038 d4, #140): `NAV_SCALE` at
+   * `init_reserve`; re-anchored only by a protocol-admin fill inside its
+   * `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads it, never
+   * writes it.
+   */
+  navGuardBaseline: bigint;
+  /**
+   * New cover per UTC day over the last 31 days (ADR 0038 d2), in whole
+   * reserve-mint units, each addition rounded up. Recorded always; checked
+   * against `caps.max_new_cover_per_period` when that is non-zero.
+   */
+  newCoverDayBuckets: Array<number>;
+  /** Unix day of the newest bucket. */
+  newCoverDayAnchor: number;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
-   * the ADR 0012 counters 16, the ADR 0034 d4 new-cover ring 256, the
-   * registry tree and root 64.
+   * the ADR 0012 counters 16, the registry tree and root 64.
    */
   reserved: ReadonlyUint8Array;
   /**
@@ -169,10 +183,24 @@ export type VaultStateArgs = {
   /** `+= 1` on every guarantee mutation; carried by `GuaranteeState`. */
   mutationSeq: number | bigint;
   /**
+   * The NAV-move guard's baseline (ADR 0038 d4, #140): `NAV_SCALE` at
+   * `init_reserve`; re-anchored only by a protocol-admin fill inside its
+   * `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads it, never
+   * writes it.
+   */
+  navGuardBaseline: number | bigint;
+  /**
+   * New cover per UTC day over the last 31 days (ADR 0038 d2), in whole
+   * reserve-mint units, each addition rounded up. Recorded always; checked
+   * against `caps.max_new_cover_per_period` when that is non-zero.
+   */
+  newCoverDayBuckets: Array<number>;
+  /** Unix day of the newest bucket. */
+  newCoverDayAnchor: number;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
-   * the ADR 0012 counters 16, the ADR 0034 d4 new-cover ring 256, the
-   * registry tree and root 64.
+   * the ADR 0012 counters 16, the registry tree and root 64.
    */
   reserved: ReadonlyUint8Array;
   /**
@@ -232,7 +260,10 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["closedHistoryRoot", fixEncoderSize(getBytesEncoder(), 32)],
       ["closedHistoryCount", getU64Encoder()],
       ["mutationSeq", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 564)],
+      ["navGuardBaseline", getU64Encoder()],
+      ["newCoverDayBuckets", getArrayEncoder(getU32Encoder(), { size: 31 })],
+      ["newCoverDayAnchor", getU32Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 428)],
       ["eventSeq", getU64Encoder()],
       ["eventHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["reservedTail", fixEncoderSize(getBytesEncoder(), 24)],
@@ -282,7 +313,10 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["closedHistoryRoot", fixDecoderSize(getBytesDecoder(), 32)],
     ["closedHistoryCount", getU64Decoder()],
     ["mutationSeq", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 564)],
+    ["navGuardBaseline", getU64Decoder()],
+    ["newCoverDayBuckets", getArrayDecoder(getU32Decoder(), { size: 31 })],
+    ["newCoverDayAnchor", getU32Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 428)],
     ["eventSeq", getU64Decoder()],
     ["eventHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["reservedTail", fixDecoderSize(getBytesDecoder(), 24)],

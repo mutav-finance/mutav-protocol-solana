@@ -94,10 +94,14 @@ describe("compose", () => {
 
   it("set_config is sparse: one param per changed field, a refresh before and after when c changes", async () => {
     const r = await reserve();
-    const ixs = await composeInstructions({ kind: "set_reserve_config", coverageRatioBps: 5_000 }, WALLET, { reserve: r });
+    const nav = r.config.caps.maxNavMoveBps - 1;
+    const ixs = await composeInstructions({ kind: "set_reserve_config", maxNavMoveBps: nav }, WALLET, { reserve: r });
     expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.Refresh, MutavInstruction.SetReserveConfig, MutavInstruction.Refresh]);
     const d = getSetConfigInstructionDataDecoder().decode(ixs[1]!.data!);
-    expect(d.params).toEqual([{ __kind: "CoverageRatioBps", fields: [5_000] }]);
+    expect(d.params).toEqual([{ __kind: "MaxNavMoveBps", fields: [nav] }]);
+    // A lower c is a loosening (ADR 0038 d7): proposed, not set.
+    const lower = await composeInstructions({ kind: "set_reserve_config", coverageRatioBps: r.protocol.minCoverageRatioBps }, WALLET, { reserve: r });
+    expect(lower.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.ProposeConfigChange]);
     // A change that needs no refresh is set_reserve_config alone.
     const only = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: 1n } }, WALLET, { reserve: r });
     expect(only.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.SetReserveConfig]);
@@ -180,9 +184,9 @@ describe("compose", () => {
 
   it("set_reserve_config writes each flow's own fields and refuses merged caps out of bound; the fee take is protocol-wide", async () => {
     const r = await reserve();
-    const [ix] = await composeInstructions({ kind: "set_reserve_config", caps: { maxClaimPerPeriod: 30_000_000_000n } }, WALLET, { reserve: r });
+    const [ix] = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl - 1n } }, WALLET, { reserve: r });
     const d = getSetConfigInstructionDataDecoder().decode(ix!.data!);
-    expect(d.params).toEqual([{ __kind: "MaxClaimPerPeriod", fields: [30_000_000_000n] }]);
+    expect(d.params).toEqual([{ __kind: "MaxTvl", fields: [r.config.caps.maxTvl - 1n] }]);
     const [p] = await composeInstructions({ kind: "set_protocol_config", feeTakeBps: 1_500, minCoverageRatioBps: 1_000 }, WALLET, { reserve: r });
     expect(identifyMutavInstruction(p!.data!)).toBe(MutavInstruction.SetProtocolConfig);
     // Sparse: the floor already holds 1_000, so only the take is written.
@@ -197,7 +201,7 @@ describe("compose", () => {
     for (const caps of [{ maxCoverAdjustBps: 450 }, { stressBuffer: 1n }, { maxQueueWaitSecs: 1n }, { maxReinstateAge: 1n }]) {
       await expect(composeInstructions({ kind: "set_reserve_config", caps } as never, WALLET, { reserve: r })).rejects.toThrow(/not editable from the app/);
     }
-    const [ix] = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
+    const [ix] = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl - 1n } }, WALLET, { reserve: r });
     expect(getSetConfigInstructionDataDecoder().decode(ix!.data!).params.map((p) => p.__kind)).toEqual(["MaxTvl"]);
   });
 
@@ -215,9 +219,9 @@ describe("compose", () => {
 
   it("set_config shows approvers exactly which fields differ from on-chain", async () => {
     const r = await reserve();
-    const ixs = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl + 1n } }, WALLET, { reserve: r });
+    const ixs = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: r.config.caps.maxTvl - 1n } }, WALLET, { reserve: r });
     const [d] = describeInstructions(ixs, r);
-    expect(d!.changes).toEqual([{ field: "caps.max_tvl", from: String(r.config.caps.maxTvl), to: String(r.config.caps.maxTvl + 1n) }]);
+    expect(d!.changes).toEqual([{ field: "caps.max_tvl", from: String(r.config.caps.maxTvl), to: String(r.config.caps.maxTvl - 1n) }]);
     // Nothing to change: refused, so no empty proposal is made.
     await expect(composeInstructions({ kind: "set_reserve_config" }, WALLET, { reserve: r })).rejects.toThrow(/nothing to change/);
     // Other instructions carry no diff.

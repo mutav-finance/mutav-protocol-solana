@@ -112,6 +112,9 @@ export const filingPda = (
 /** `PendingAdjustment` of a guarantee: `["adjustment", guarantee]`. */
 export const adjustmentPda = (guarantee: Address, o: ProgramOpt = {}) => first(findPendingPda({ guarantee }, o));
 
+/** A pending config change of `target` (a `ReserveConfig` or the `ProtocolConfig`): `["pending_config", target]` (ADR 0038 d7). */
+export const pendingConfigPda = (target: Address, o: ProgramOpt = {}) => first(pda(['pending_config', addr.encode(target)], o));
+
 /** Anchor's `emit_cpi!` authority: `["__event_authority"]`. */
 export const eventAuthorityPda = (o: ProgramOpt = {}) => first(pda(['__event_authority'], o));
 
@@ -128,6 +131,8 @@ export type ReserveAddresses = {
   claims: Address;
   /** Money sent to the reserve unasked (ADR 0024). */
   unsolicited: Address;
+  /** The locked minimum shares (ADR 0038 d1): a share token account owned by its own PDA. */
+  lockedShares: Address;
   /** Anchor's `emit_cpi!` authority. */
   eventAuthority: Address;
   /** The `ProtocolConfig` every reserve belongs to. */
@@ -138,9 +143,9 @@ export async function findReserveAddresses(reserveIndex: number, o: ProgramOpt =
   const config = await reservePda(reserveIndex, o);
   const c = addr.encode(config);
   const one = async (seed: string) => (await pda([seed, c], o))[0];
-  const [state, vaultAuthority, shareMint, reserve, pendingDeposits, pendingRedemptions, claims, unsolicited] =
+  const [state, vaultAuthority, shareMint, reserve, pendingDeposits, pendingRedemptions, claims, unsolicited, lockedShares] =
     await Promise.all(
-      ['state', 'authority', 'share_mint', 'reserve', 'pending_deposits', 'pending_redemptions', 'claims', 'unsolicited'].map(
+      ['state', 'authority', 'share_mint', 'reserve', 'pending_deposits', 'pending_redemptions', 'claims', 'unsolicited', 'locked_shares'].map(
         one,
       ),
     );
@@ -154,6 +159,7 @@ export async function findReserveAddresses(reserveIndex: number, o: ProgramOpt =
     pendingRedemptions: pendingRedemptions!,
     claims: claims!,
     unsolicited: unsolicited!,
+    lockedShares: lockedShares!,
     eventAuthority: await eventAuthorityPda(o),
     protocol: await protocolPda(o),
   };

@@ -104,7 +104,7 @@ export const MUTAV_ERROR__REFRESH_REQUIRED = 0x179a; // 6042
 export const MUTAV_ERROR__PRICE_LIMIT_NOT_MET = 0x179b; // 6043
 /** ReserveUnderwater: NAV per share is below the smallest published unit while shares are outstanding */
 export const MUTAV_ERROR__RESERVE_UNDERWATER = 0x179c; // 6044
-/** NoSharesOutstanding: No shares are outstanding */
+/** NoSharesOutstanding: No shares are outstanding beyond the locked minimum */
 export const MUTAV_ERROR__NO_SHARES_OUTSTANDING = 0x179d; // 6045
 /** ClaimRevisionMismatch: The claim filing changed since the approval was proposed */
 export const MUTAV_ERROR__CLAIM_REVISION_MISMATCH = 0x179e; // 6046
@@ -172,12 +172,23 @@ export const MUTAV_ERROR__DESTINATION_NOT_READY = 0x17bc; // 6076
 export const MUTAV_ERROR__HANDOVER_NOT_READY = 0x17bd; // 6077
 /** RefsRootMismatch: The guarantee's refs_root is not the expected one */
 export const MUTAV_ERROR__REFS_ROOT_MISMATCH = 0x17be; // 6078
+/** NewCoverBudgetExceeded: New cover in the last 31 days would exceed the reserve's budget */
+export const MUTAV_ERROR__NEW_COVER_BUDGET_EXCEEDED = 0x17bf; // 6079
+/** AgencyExposureLimitExceeded: The agency's exposure limit would be exceeded */
+export const MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED = 0x17c0; // 6080
+/** OpenProvisionsCapExceeded: Open claim provisions would exceed the reserve's cap */
+export const MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED = 0x17c1; // 6081
+/** LooseningNeedsDelay: This change increases risk: propose it with propose_config_change */
+export const MUTAV_ERROR__LOOSENING_NEEDS_DELAY = 0x17c2; // 6082
+/** ConfigChangeNotReady: The pending config change's delay has not passed */
+export const MUTAV_ERROR__CONFIG_CHANGE_NOT_READY = 0x17c3; // 6083
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
   | typeof MUTAV_ERROR__ADJUSTMENT_EXPIRED
   | typeof MUTAV_ERROR__ADJUSTMENT_NOT_READY
   | typeof MUTAV_ERROR__ADJUSTMENT_PENDING
+  | typeof MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED
   | typeof MUTAV_ERROR__AGENCY_SEQ_MISMATCH
   | typeof MUTAV_ERROR__ASSET_NOT_RETURNED
   | typeof MUTAV_ERROR__CATEGORY_NOT_ALLOWED
@@ -191,6 +202,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__CLAIMS_TAIL_NOT_SET
   | typeof MUTAV_ERROR__CLAIMS_TAIL_OPEN
   | typeof MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED
+  | typeof MUTAV_ERROR__CONFIG_CHANGE_NOT_READY
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OFF
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS
@@ -223,14 +235,17 @@ export type MutavError =
   | typeof MUTAV_ERROR__INVALID_TOKEN_PROGRAM
   | typeof MUTAV_ERROR__INVALID_TREASURY_ACCOUNT
   | typeof MUTAV_ERROR__LIVE_FILINGS
+  | typeof MUTAV_ERROR__LOOSENING_NEEDS_DELAY
   | typeof MUTAV_ERROR__MATH_OVERFLOW
   | typeof MUTAV_ERROR__NAV_OUT_OF_BOUNDS
+  | typeof MUTAV_ERROR__NEW_COVER_BUDGET_EXCEEDED
   | typeof MUTAV_ERROR__NO_PENDING_DESTINATION
   | typeof MUTAV_ERROR__NO_PENDING_HANDOVER
   | typeof MUTAV_ERROR__NO_SHARES_OUTSTANDING
   | typeof MUTAV_ERROR__NOT_ALLOWLISTED
   | typeof MUTAV_ERROR__NOT_ELIGIBLE
   | typeof MUTAV_ERROR__OPEN_CLAIMS
+  | typeof MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED
   | typeof MUTAV_ERROR__PAUSED
   | typeof MUTAV_ERROR__PAYOUT_ALREADY_SETTLED
   | typeof MUTAV_ERROR__POST_CPI_CHECK_FAILED
@@ -261,6 +276,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__ADJUSTMENT_EXPIRED]: `The pending cover adjustment is older than its 30-day lifetime; cancel it`,
     [MUTAV_ERROR__ADJUSTMENT_NOT_READY]: `No pending cover adjustment, or its delay has not passed`,
     [MUTAV_ERROR__ADJUSTMENT_PENDING]: `A cover adjustment is already pending on this guarantee`,
+    [MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED]: `The agency's exposure limit would be exceeded`,
     [MUTAV_ERROR__AGENCY_SEQ_MISMATCH]: `agency_seq is not the agency book's next sequence`,
     [MUTAV_ERROR__ASSET_NOT_RETURNED]: `This claim category needs the asset returned first`,
     [MUTAV_ERROR__CATEGORY_NOT_ALLOWED]: `The claim category is not allowed on this leg of the product`,
@@ -274,6 +290,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__CLAIMS_TAIL_NOT_SET]: `The product has no claims tail, so an ended guarantee could never be released`,
     [MUTAV_ERROR__CLAIMS_TAIL_OPEN]: `The claims tail of this guarantee is still open`,
     [MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED]: `The reserve's close delay has not passed since the guarantee closed`,
+    [MUTAV_ERROR__CONFIG_CHANGE_NOT_READY]: `The pending config change's delay has not passed`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED]: `The cover adjustment cap is undated or its date has passed`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_OFF]: `Cover adjustments are off`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS]: `New cover is below the current cover or above the adjustment cap`,
@@ -306,14 +323,17 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__INVALID_TOKEN_PROGRAM]: `Token program is not the reserve's token program`,
     [MUTAV_ERROR__INVALID_TREASURY_ACCOUNT]: `Invalid treasury account`,
     [MUTAV_ERROR__LIVE_FILINGS]: `The guarantee still has claim filings`,
+    [MUTAV_ERROR__LOOSENING_NEEDS_DELAY]: `This change increases risk: propose it with propose_config_change`,
     [MUTAV_ERROR__MATH_OVERFLOW]: `Math overflow`,
     [MUTAV_ERROR__NAV_OUT_OF_BOUNDS]: `NAV per share is outside the given bounds`,
+    [MUTAV_ERROR__NEW_COVER_BUDGET_EXCEEDED]: `New cover in the last 31 days would exceed the reserve's budget`,
     [MUTAV_ERROR__NO_PENDING_DESTINATION]: `No destination of this kind is pending`,
     [MUTAV_ERROR__NO_PENDING_HANDOVER]: `No handover is pending for this role`,
-    [MUTAV_ERROR__NO_SHARES_OUTSTANDING]: `No shares are outstanding`,
+    [MUTAV_ERROR__NO_SHARES_OUTSTANDING]: `No shares are outstanding beyond the locked minimum`,
     [MUTAV_ERROR__NOT_ALLOWLISTED]: `Wallet is not allowlisted`,
     [MUTAV_ERROR__NOT_ELIGIBLE]: `The product or risk band is not eligible on this reserve`,
     [MUTAV_ERROR__OPEN_CLAIMS]: `Guarantee has open claims`,
+    [MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED]: `Open claim provisions would exceed the reserve's cap`,
     [MUTAV_ERROR__PAUSED]: `The reserve is paused`,
     [MUTAV_ERROR__PAYOUT_ALREADY_SETTLED]: `Payout already settled`,
     [MUTAV_ERROR__POST_CPI_CHECK_FAILED]: `Post-CPI check failed`,

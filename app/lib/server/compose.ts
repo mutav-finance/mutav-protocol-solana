@@ -30,6 +30,12 @@ import {
   capsInputFromConfig,
   configParamsDiff,
   configParamsNeedRefresh,
+  getProposeConfigChangeInstruction,
+  MAX_PENDING_PARAMS,
+  pendingConfigPda,
+  protocolParamLoosens,
+  reserveParamLoosens,
+  type PendingParam,
   conversionNav,
   fetchMaybeAgencyBook,
   fetchPendingAdjustment,
@@ -237,6 +243,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
   const both = { protocol: a.protocol, ...reserveAcc };
   /** Accounts of a protocol-level instruction. */
   const proto = { protocol: a.protocol, ...ev };
+  /** `propose_config_change` of a loosening (ADR 0038 d7): the signer's vault pays the rent and gets it back. */
+  const proposeConfigChange = async (target: Address, params: PendingParam[]) =>
+    getProposeConfigChangeInstruction({ ...both, admin: signer, payer: signer, pendingConfig: await pendingConfigPda(target, o), target, params }, o);
   const refreshIx = () =>
     getRefreshInstruction(
       { ...both, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims },
@@ -877,7 +886,12 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         params.push({ __kind: "MaxCoverAdjustBpsCeiling", fields: [req.maxCoverAdjustBpsCeiling] });
       }
       if (params.length === 0) throw new ComposeError("nothing to change: every field already has this value");
-      return [getSetProtocolConfigInstruction({ ...proto, admin: signer, params }, o)];
+      // ADR 0038 d7: tightening at once; loosening proposed, active after config_delay_secs unless vetoed.
+      const tight = params.filter((x) => !protocolParamLoosens(x, p));
+      const loose = params.filter((x) => protocolParamLoosens(x, p));
+      const out: Instruction[] = tight.length ? [getSetProtocolConfigInstruction({ ...proto, admin: signer, params: tight }, o)] : [];
+      if (loose.length) out.push(await proposeConfigChange(a.protocol, loose.map((x) => ({ __kind: "Protocol", fields: [x] }) as PendingParam)));
+      return out;
     }
     case "set_reserve_config": {
       // Write only what changed; carry every other field over as it is on-chain.
@@ -899,11 +913,20 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         caps: { ...caps, ...(req.caps ?? {}), ...(req.maxNavMoveBps !== undefined ? { maxNavMoveBps: req.maxNavMoveBps } : {}) },
       });
       if (params.length === 0) throw new ComposeError("nothing to change: every field already has this value");
-      const setConfig = getSetReserveConfigInstruction({ ...both, admin: signer, treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount, params }, o);
-      // c, the NAV-move bound and the stress buffer need a refresh in the same
-      // slot before set_reserve_config, and one after it so the mode reflects
-      // the new values at once.
-      return configParamsNeedRefresh(params) ? [refreshIx(), setConfig, refreshIx()] : [setConfig];
+      // ADR 0038 d7: tightening at once; loosening proposed, active after config_delay_secs unless vetoed.
+      const tight = params.filter((x) => !reserveParamLoosens(x, c));
+      const loose = params.filter((x) => reserveParamLoosens(x, c));
+      if (loose.length > MAX_PENDING_PARAMS) throw new ComposeError(`at most ${MAX_PENDING_PARAMS} risk-increasing fields per proposal`);
+      const out: Instruction[] = [];
+      if (tight.length) {
+        const setConfig = getSetReserveConfigInstruction({ ...both, admin: signer, treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount, params: tight }, o);
+        // c, the NAV-move bound and the stress buffer need a refresh in the same
+        // slot before set_reserve_config, and one after it so the mode reflects
+        // the new values at once.
+        out.push(...(configParamsNeedRefresh(tight) ? [refreshIx(), setConfig, refreshIx()] : [setConfig]));
+      }
+      if (loose.length) out.push(await proposeConfigChange(config, loose.map((x) => ({ __kind: "Reserve", fields: [x] }) as PendingParam)));
+      return out;
     }
     case "set_allowlist_root": {
       // A9: the root comes from the server's ALLOWLIST, the same list the
@@ -1015,7 +1038,12 @@ function settable(c: ReserveConfig) {
     closeDelaySecs: c.closeDelaySecs,
     settleGraceSecs: c.settleGraceSecs,
     disabledOps: c.disabledOps,
-    caps: { ...capsInputFromConfig(c.caps), maxCoverAdjustBps: c.caps.maxCoverAdjustBps },
+    caps: {
+      ...capsInputFromConfig(c.caps),
+      maxCoverAdjustBps: c.caps.maxCoverAdjustBps,
+      maxNewCoverPerPeriod: c.caps.maxNewCoverPerPeriod,
+      maxOpenProvisions: c.caps.maxOpenProvisions,
+    },
   };
 }
 

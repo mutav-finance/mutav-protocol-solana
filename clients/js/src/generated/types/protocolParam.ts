@@ -10,15 +10,17 @@ import {
   combineCodec,
   getDiscriminatedUnionDecoder,
   getDiscriminatedUnionEncoder,
+  getI64Decoder,
+  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getTupleDecoder,
   getTupleEncoder,
   getU16Decoder,
   getU16Encoder,
-  type FixedSizeCodec,
-  type FixedSizeDecoder,
-  type FixedSizeEncoder,
+  type Codec,
+  type Decoder,
+  type Encoder,
   type GetDiscriminatedUnionVariant,
   type GetDiscriminatedUnionVariantContent,
 } from "@solana/kit";
@@ -27,11 +29,16 @@ import {
 export type ProtocolParam =
   | { __kind: "FeeTakeBps"; fields: readonly [number] }
   | { __kind: "MinCoverageRatioBps"; fields: readonly [number] }
-  | { __kind: "MaxCoverAdjustBpsCeiling"; fields: readonly [number] };
+  | { __kind: "MaxCoverAdjustBpsCeiling"; fields: readonly [number] }
+  | { __kind: "ConfigDelaySecs"; fields: readonly [bigint] };
 
-export type ProtocolParamArgs = ProtocolParam;
+export type ProtocolParamArgs =
+  | { __kind: "FeeTakeBps"; fields: readonly [number] }
+  | { __kind: "MinCoverageRatioBps"; fields: readonly [number] }
+  | { __kind: "MaxCoverAdjustBpsCeiling"; fields: readonly [number] }
+  | { __kind: "ConfigDelaySecs"; fields: readonly [number | bigint] };
 
-export function getProtocolParamEncoder(): FixedSizeEncoder<ProtocolParamArgs> {
+export function getProtocolParamEncoder(): Encoder<ProtocolParamArgs> {
   return getDiscriminatedUnionEncoder([
     [
       "FeeTakeBps",
@@ -45,10 +52,14 @@ export function getProtocolParamEncoder(): FixedSizeEncoder<ProtocolParamArgs> {
       "MaxCoverAdjustBpsCeiling",
       getStructEncoder([["fields", getTupleEncoder([getU16Encoder()])]]),
     ],
-  ]) as FixedSizeEncoder<ProtocolParamArgs>;
+    [
+      "ConfigDelaySecs",
+      getStructEncoder([["fields", getTupleEncoder([getI64Encoder()])]]),
+    ],
+  ]);
 }
 
-export function getProtocolParamDecoder(): FixedSizeDecoder<ProtocolParam> {
+export function getProtocolParamDecoder(): Decoder<ProtocolParam> {
   return getDiscriminatedUnionDecoder([
     [
       "FeeTakeBps",
@@ -62,10 +73,14 @@ export function getProtocolParamDecoder(): FixedSizeDecoder<ProtocolParam> {
       "MaxCoverAdjustBpsCeiling",
       getStructDecoder([["fields", getTupleDecoder([getU16Decoder()])]]),
     ],
-  ]) as FixedSizeDecoder<ProtocolParam>;
+    [
+      "ConfigDelaySecs",
+      getStructDecoder([["fields", getTupleDecoder([getI64Decoder()])]]),
+    ],
+  ]);
 }
 
-export function getProtocolParamCodec(): FixedSizeCodec<
+export function getProtocolParamCodec(): Codec<
   ProtocolParamArgs,
   ProtocolParam
 > {
@@ -105,6 +120,14 @@ export function protocolParam(
   "__kind",
   "MaxCoverAdjustBpsCeiling"
 >;
+export function protocolParam(
+  kind: "ConfigDelaySecs",
+  data: GetDiscriminatedUnionVariantContent<
+    ProtocolParamArgs,
+    "__kind",
+    "ConfigDelaySecs"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ProtocolParamArgs, "__kind", "ConfigDelaySecs">;
 export function protocolParam<K extends ProtocolParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,

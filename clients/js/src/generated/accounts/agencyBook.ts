@@ -66,6 +66,12 @@ export type AgencyBook = {
   claimsFiledCount: number;
   /** Claim payments made (`pay_claim`, saturating: never refuses). */
   claimsPaidSum: bigint;
+  /**
+   * The most `remaining_cover_sum` new cover may reach (ADR 0038 d3).
+   * `0` = off. May sit below the current exposure: that stops new cover
+   * for the agency and touches nothing existing.
+   */
+  exposureLimit: bigint;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -88,6 +94,12 @@ export type AgencyBookArgs = {
   claimsFiledCount: number;
   /** Claim payments made (`pay_claim`, saturating: never refuses). */
   claimsPaidSum: number | bigint;
+  /**
+   * The most `remaining_cover_sum` new cover may reach (ADR 0038 d3).
+   * `0` = off. May sit below the current exposure: that stops new cover
+   * for the agency and touches nothing existing.
+   */
+  exposureLimit: number | bigint;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -106,7 +118,8 @@ export function getAgencyBookEncoder(): FixedSizeEncoder<AgencyBookArgs> {
       ["provisionsSum", getU64Encoder()],
       ["claimsFiledCount", getU32Encoder()],
       ["claimsPaidSum", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 194)],
+      ["exposureLimit", getU64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 186)],
     ]),
     (value) => ({ ...value, discriminator: AGENCY_BOOK_DISCRIMINATOR }),
   );
@@ -125,7 +138,8 @@ export function getAgencyBookDecoder(): FixedSizeDecoder<AgencyBook> {
     ["provisionsSum", getU64Decoder()],
     ["claimsFiledCount", getU32Decoder()],
     ["claimsPaidSum", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 194)],
+    ["exposureLimit", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 186)],
   ]);
 }
 

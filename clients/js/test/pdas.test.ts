@@ -39,6 +39,7 @@ describe('PDA derivation matches the program', () => {
       pendingRedemptions: expected.pendingRedemptions,
       claims: expected.claims,
       unsolicited: expected.unsolicited,
+      lockedShares: expected.lockedShares,
       eventAuthority: expected.eventAuthority,
       protocol: expected.protocol,
     });

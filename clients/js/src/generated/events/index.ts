@@ -8,12 +8,17 @@
 
 export * from "./agencyBookDrift";
 export * from "./agencyBookOpened";
+export * from "./agencyExposureLimitSet";
 export * from "./allowlistRootUpdated";
 export * from "./assetsClaimed";
 export * from "./claimApproved";
 export * from "./claimFiled";
 export * from "./claimFilingFinalized";
 export * from "./claimPaid";
+export * from "./claimWithdrawn";
+export * from "./configChangeActivated";
+export * from "./configChangeCancelled";
+export * from "./configChangeProposed";
 export * from "./configUpdated";
 export * from "./coverAdjusted";
 export * from "./coverAdjustmentCancelled";
@@ -45,6 +50,9 @@ export * from "./pauserRevoked";
 export * from "./payoutSettled";
 export * from "./productCreated";
 export * from "./productStatusChanged";
+export * from "./protocolConfigChangeActivated";
+export * from "./protocolConfigChangeCancelled";
+export * from "./protocolConfigChangeProposed";
 export * from "./protocolConfigUpdated";
 export * from "./protocolDestinationActivated";
 export * from "./protocolDestinationCancelled";

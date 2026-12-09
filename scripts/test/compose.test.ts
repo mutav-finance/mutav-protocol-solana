@@ -13,6 +13,7 @@ import {
   CANCEL_PENDING_DESTINATION_DISCRIMINATOR,
   PROPOSE_OPERATOR_DISCRIMINATOR,
   REFRESH_DISCRIMINATOR,
+  PROPOSE_CONFIG_CHANGE_DISCRIMINATOR,
   SET_PROTOCOL_CONFIG_DISCRIMINATOR,
   SET_RESERVE_CONFIG_DISCRIMINATOR,
   getProposeRoleInstructionDataDecoder,
@@ -27,6 +28,7 @@ import {
   composeProposeAdmin,
   composeProposeRoles,
   composeRoleChanges,
+  composeConfigLoosenings,
   composeSetCaps,
   composeSetGuardians,
   acceptAdminRefusal,
@@ -276,7 +278,15 @@ describe('composeSetCaps', () => {
   };
   const names = (ixs: readonly Instruction[]) =>
     ixs.map((ix) =>
-      is(ix, SET_RESERVE_CONFIG_DISCRIMINATOR) ? 'set_reserve_config' : is(ix, REFRESH_DISCRIMINATOR) ? 'refresh' : is(ix, SET_PROTOCOL_CONFIG_DISCRIMINATOR) ? 'set_protocol_config' : disc(ix),
+      is(ix, SET_RESERVE_CONFIG_DISCRIMINATOR)
+        ? 'set_reserve_config'
+        : is(ix, REFRESH_DISCRIMINATOR)
+          ? 'refresh'
+          : is(ix, SET_PROTOCOL_CONFIG_DISCRIMINATOR)
+            ? 'set_protocol_config'
+            : is(ix, PROPOSE_CONFIG_CHANGE_DISCRIMINATOR)
+              ? 'propose_config_change'
+              : disc(ix),
     );
 
   test('a chain that matches: nothing', async () => {
@@ -300,12 +310,12 @@ describe('composeSetCaps', () => {
   });
 
   test('a change that needs none is set_reserve_config alone', async () => {
-    const ixs = await composeSetCaps({ ...cfg, caps: { ...cfg.caps, maxTvl: cfg.caps.maxTvl + 1n } }, onChain(), admin);
+    const ixs = await composeSetCaps({ ...cfg, caps: { ...cfg.caps, maxTvl: cfg.caps.maxTvl - 1n } }, onChain(), admin);
     expect(names(ixs)).toEqual(['set_reserve_config']);
   });
 
   test('the fee take, floor and ceiling go to set_protocol_config first', async () => {
-    const ixs = await composeSetCaps({ ...cfg, feeTakeBps: 1_500, maxCoverAdjustBpsCeiling: 4_000, settleGraceSecs: cfg.settleGraceSecs + 1n }, onChain(), admin);
+    const ixs = await composeSetCaps({ ...cfg, feeTakeBps: 1_500, maxCoverAdjustBpsCeiling: 4_000, caps: { ...cfg.caps, maxTvl: cfg.caps.maxTvl - 1n } }, onChain(), admin);
     expect(names(ixs)).toEqual(['set_protocol_config', 'set_reserve_config']);
     expect(getSetProtocolConfigInstructionDataDecoder().decode(ixs[0]!.data!).params).toEqual([
       { __kind: 'FeeTakeBps', fields: [1_500] },
@@ -318,6 +328,15 @@ describe('composeSetCaps', () => {
     c.reserve.caps = { ...c.reserve.caps, ...sandboxCaps(cfg) };
     const ixs = await composeSetCaps(cfg, c, admin);
     expect(names(ixs)).toEqual(['refresh', 'set_reserve_config', 'refresh']);
+    // Raising them is a loosening (ADR 0038 d7): proposed, activated after the delay.
+    const loose = await composeConfigLoosenings(cfg, c, admin);
+    expect(names(loose)).toEqual(['propose_config_change']);
+  });
+
+  test('loosenings are proposed, never set at once (ADR 0038 d7)', async () => {
+    const f = { ...cfg, feeTakeBps: cfg.feeTakeBps + 1, settleGraceSecs: cfg.settleGraceSecs + 1n, caps: { ...cfg.caps, maxTvl: cfg.caps.maxTvl + 1n } };
+    expect(await composeSetCaps(f, onChain(), admin)).toEqual([]);
+    expect(names(await composeConfigLoosenings(f, onChain(), admin))).toEqual(['propose_config_change', 'propose_config_change']);
   });
 });
 

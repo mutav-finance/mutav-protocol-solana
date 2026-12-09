@@ -137,6 +137,7 @@ async function build() {
           provisionsSum: live.reduce((t, x) => t + x.data.legs.reduce((u, l) => u + l.provision, 0n), 0n),
           claimsFiledCount: mine.reduce((t, x) => t + x.data.liveFilings, 0),
           claimsPaidSum: mine.reduce((t, x) => t + x.data.legs.reduce((u, l) => u + l.paid, 0n), 0n),
+          exposureLimit: 0n,
           reserved: zeros(32),
         },
       };

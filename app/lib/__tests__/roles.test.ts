@@ -43,6 +43,10 @@ const SOURCE: Record<string, { file: string; struct: string }> = {
   adjust_cover: { file: "adjust_cover", struct: "AdjustCover" },
   finalize_cover_adjustment: { file: "adjust_cover", struct: "FinalizeCoverAdjustment" },
   cancel_cover_adjustment: { file: "adjust_cover", struct: "CancelCoverAdjustment" },
+  set_agency_exposure_limit: { file: "config_change", struct: "SetAgencyExposureLimit" },
+  propose_config_change: { file: "config_change", struct: "ProposeConfigChange" },
+  activate_config_change: { file: "config_change", struct: "ActivateConfigChange" },
+  cancel_config_change: { file: "config_change", struct: "CancelConfigChange" },
 };
 
 /**
@@ -54,6 +58,7 @@ const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
   cancel_pending_destination: "admin-or-veto",
   activate_product: "admin-or-veto",
   retire_product: "admin-or-veto",
+  cancel_config_change: "admin-or-veto",
 };
 
 function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "owner" | "upgrade-authority" | "proposed" | "none" {
@@ -108,7 +113,7 @@ describe("role map", () => {
   it("lists each role's instructions", () => {
     expect(instructionsBy("operator")).toEqual(["open_agency_book", "register_guarantee", "adjust_cover", "cancel_cover_adjustment", "record_liability_end", "amend_refs", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "record_late_settlement"]);
     expect(instructionsBy("investor")).toEqual(["request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets"]);
-    expect(instructionsBy("anyone")).toEqual(["activate_pending_destination", "refresh", "advance_queue_head", "finalize_cover_adjustment", "close_claim_filing", "close_guarantee_account", "withdraw_excess_rent"]);
+    expect(instructionsBy("anyone")).toEqual(["activate_pending_destination", "activate_config_change", "refresh", "advance_queue_head", "finalize_cover_adjustment", "close_claim_filing", "close_guarantee_account", "withdraw_excess_rent"]);
   });
 
   it("maps a wallet to its configured roles; the pauser counts as the admin side", () => {

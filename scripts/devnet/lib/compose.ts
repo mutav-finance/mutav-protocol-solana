@@ -20,6 +20,20 @@ import {
   configParamsDiff,
   configParamsNeedRefresh,
   findIncomeInboxAddress,
+  findOwnerTokenAddress,
+  bookPda,
+  filingPda,
+  getActivateConfigChangeInstruction,
+  getCancelConfigChangeInstruction,
+  getProposeConfigChangeInstruction,
+  getSetAgencyExposureLimitInstruction,
+  getWithdrawFilingInstruction,
+  guaranteePda,
+  MAX_PENDING_PARAMS,
+  pendingConfigPda,
+  protocolParamLoosens,
+  reserveParamLoosens,
+  type PendingParam,
   findReserveAddresses,
   getAcceptAdminInstruction,
   getAcceptOperatorInstruction,
@@ -49,6 +63,7 @@ import {
   type ProtocolConfig,
   type ProtocolParam,
   type ReserveConfig,
+  type ReserveParam,
 } from '../../../clients/js/src';
 import type { DeployConfig } from './config';
 
@@ -228,6 +243,15 @@ export async function composeInitReserve(cfg: DeployConfig, admin: TransactionSi
       incomeInbox: await findIncomeInboxAddress({
         vaultAuthority: a.vaultAuthority,
         reserveMint: cfg.reserveMint,
+        tokenProgram: cfg.reserveTokenProgram,
+      }),
+      // ADR 0038 d1: the locked minimum shares, paid at par from the payer's
+      // (the admin vault's) reserve-mint associated token account, which
+      // must hold LOCKED_MIN_SHARES (10 BRS) before the proposal executes.
+      lockedShares: a.lockedShares,
+      lockedSource: await findOwnerTokenAddress({
+        owner: admin.address,
+        mint: cfg.reserveMint,
         tokenProgram: cfg.reserveTokenProgram,
       }),
       treasuryAccount: cfg.treasuryAccount,
@@ -533,7 +557,8 @@ export async function composeSetCaps(cfg: DeployConfig, chain: Chain, admin: Tra
   const { protocol: p, reserve: current } = chain;
   const a = await reserveOf(cfg);
   const out: Instruction[] = [];
-  const pparams = protocolParamsDiff(cfg, p);
+  // ADR 0038 d7: only the tightening params go here; `composeConfigLoosenings` proposes the rest.
+  const pparams = protocolParamsDiff(cfg, p).filter((x) => !protocolParamLoosens(x, p));
   if (pparams.length) {
     out.push(getSetProtocolConfigInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, params: pparams }, opts(cfg)));
   }
@@ -551,7 +576,7 @@ export async function composeSetCaps(cfg: DeployConfig, chain: Chain, admin: Tra
       // Not in the deploy file: the posted index is its own proposal (ADR 0032).
       maxCoverAdjustBps: current.caps.maxCoverAdjustBps,
     },
-  });
+  }).filter((x) => !reserveParamLoosens(x, current));
   if (params.length === 0) return out;
   const setConfig = getSetReserveConfigInstruction(
     {
@@ -583,6 +608,116 @@ export async function composeSetCaps(cfg: DeployConfig, chain: Chain, admin: Tra
     opts(cfg),
   );
   return [...out, refresh, setConfig, refresh];
+}
+
+/** The file's reserve params that `composeSetCaps` would write, all of them (tightening and loosening). */
+function fileReserveParams(cfg: DeployConfig, current: ReserveConfig): ReserveParam[] {
+  return configParamsDiff(current, {
+    ...current,
+    coverageRatioBps: cfg.coverageRatioBps,
+    settleGraceSecs: cfg.settleGraceSecs,
+    caps: {
+      ...current.caps,
+      ...cfg.caps,
+      stressBuffer: cfg.caps.stressBuffer ?? current.caps.stressBuffer,
+      maxQueueWaitSecs: cfg.caps.maxQueueWaitSecs ?? current.caps.maxQueueWaitSecs,
+      maxReinstateAge: cfg.caps.maxReinstateAge ?? current.caps.maxReinstateAge,
+      maxCoverAdjustBps: current.caps.maxCoverAdjustBps,
+    },
+  });
+}
+
+/**
+ * The loosening half of the file's config (ADR 0038 d7): one
+ * `propose_config_change` for the protocol and one for the reserve, each
+ * activated by `composeActivateConfigChange` after `config_delay_secs`
+ * (vetoable by the pauser, a guardian or the admin). Empty when nothing
+ * loosens. At most `MAX_PENDING_PARAMS` per target.
+ */
+export async function composeConfigLoosenings(cfg: DeployConfig, chain: Chain, admin: TransactionSigner): Promise<Instruction[]> {
+  const { protocol: p, reserve: current } = chain;
+  const a = await reserveOf(cfg);
+  const out: Instruction[] = [];
+  const base = { admin, payer: admin, protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId };
+  const pp = protocolParamsDiff(cfg, p).filter((x) => protocolParamLoosens(x, p));
+  if (pp.length) {
+    out.push(
+      getProposeConfigChangeInstruction(
+        { ...base, pendingConfig: await pendingConfigPda(a.protocol, opts(cfg)), target: a.protocol, params: pp.map((x) => ({ __kind: 'Protocol', fields: [x] }) as PendingParam) },
+        opts(cfg),
+      ),
+    );
+  }
+  const rp = fileReserveParams(cfg, current).filter((x) => reserveParamLoosens(x, current));
+  if (rp.length > MAX_PENDING_PARAMS) throw new Error(`${rp.length} loosening reserve params; at most ${MAX_PENDING_PARAMS} per proposal`);
+  if (rp.length) {
+    out.push(
+      getProposeConfigChangeInstruction(
+        { ...base, pendingConfig: await pendingConfigPda(a.config, opts(cfg)), target: a.config, params: rp.map((x) => ({ __kind: 'Reserve', fields: [x] }) as PendingParam) },
+        opts(cfg),
+      ),
+    );
+  }
+  return out;
+}
+
+/** `refresh` + `activate_config_change` of `target`'s pending change. Permissionless; the rent goes back to `payer`. */
+export async function composeActivateConfigChange(cfg: DeployConfig, chain: Chain, target: Address, payer: Address, book?: Address): Promise<Instruction[]> {
+  const a = await reserveOf(cfg);
+  const refresh = getRefreshInstruction(
+    { protocol: a.protocol, reserveConfig: a.config, state: a.state, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims, eventAuthority: a.eventAuthority, program: cfg.programId },
+    opts(cfg),
+  );
+  const activate = getActivateConfigChangeInstruction(
+    {
+      protocol: a.protocol,
+      reserveConfig: a.config,
+      state: a.state,
+      treasuryAccount: chain.reserve.treasuryAccount,
+      paymentsAccount: chain.reserve.paymentsAccount,
+      book,
+      pendingConfig: await pendingConfigPda(target, opts(cfg)),
+      payer,
+      eventAuthority: a.eventAuthority,
+      program: cfg.programId,
+    },
+    opts(cfg),
+  );
+  return [refresh, activate];
+}
+
+/** `cancel_config_change` of `target`: the veto (admin, pauser or a guardian). */
+export async function composeCancelConfigChange(cfg: DeployConfig, target: Address, authority: TransactionSigner, payer: Address): Promise<Instruction> {
+  const a = await reserveOf(cfg);
+  return getCancelConfigChangeInstruction(
+    { authority, protocol: a.protocol, reserveConfig: a.config, state: a.state, pendingConfig: await pendingConfigPda(target, opts(cfg)), payer, eventAuthority: a.eventAuthority, program: cfg.programId },
+    opts(cfg),
+  );
+}
+
+/** `withdraw_filing` (ADR 0038 d5): the protocol admin releases a filed claim's provision exactly. */
+export async function composeWithdrawFiling(
+  cfg: DeployConfig,
+  admin: TransactionSigner,
+  f: { agencyKey: Uint8Array; agencySeq: number; noticeRefHash: Uint8Array; amount: bigint; expectedRevision: number },
+): Promise<Instruction> {
+  const a = await reserveOf(cfg);
+  const book = await bookPda(a.config, f.agencyKey, opts(cfg));
+  const guarantee = await guaranteePda(a.config, f.agencyKey, f.agencySeq, opts(cfg));
+  const claimFiling = await filingPda({ reserveConfig: a.config, agencyKey: f.agencyKey, agencySeq: f.agencySeq, noticeRefHash: f.noticeRefHash }, opts(cfg));
+  return getWithdrawFilingInstruction(
+    { admin, protocol: a.protocol, reserveConfig: a.config, state: a.state, book, guarantee, claimFiling, eventAuthority: a.eventAuthority, program: cfg.programId, ...f },
+    opts(cfg),
+  );
+}
+
+/** `set_agency_exposure_limit` (ADR 0038 d3): a first limit or a lower one. Protocol admin. */
+export async function composeSetAgencyExposureLimit(cfg: DeployConfig, admin: TransactionSigner, agencyKey: Uint8Array, limit: bigint): Promise<Instruction> {
+  const a = await reserveOf(cfg);
+  return getSetAgencyExposureLimitInstruction(
+    { admin, protocol: a.protocol, reserveConfig: a.config, state: a.state, book: await bookPda(a.config, agencyKey, opts(cfg)), eventAuthority: a.eventAuthority, program: cfg.programId, agencyKey, limit },
+    opts(cfg),
+  );
 }
 
 /** `set_allowlist_root(root)`. Admin. */

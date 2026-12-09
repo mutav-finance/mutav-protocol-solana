@@ -8,7 +8,12 @@ import {
   getCapsInputEncoder,
   getReserveParamEncoder,
   navBoundsAround,
+  offCapLoosens,
+  protocolParamLoosens,
+  reserveParamLoosens,
   type Caps,
+  type ProtocolConfig,
+  type ReserveConfig,
   type SettableConfig,
 } from '../src';
 
@@ -24,7 +29,9 @@ const caps: Caps = {
   maxQueueWaitSecs: 12n,
   maxReinstateAge: 13n,
   maxCoverAdjustBps: 450,
-  reserved: new Uint8Array(30),
+  maxNewCoverPerPeriod: 0n,
+  maxOpenProvisions: 0n,
+  reserved: new Uint8Array(14),
 };
 
 describe('capsInputFromConfig', () => {
@@ -131,5 +138,47 @@ describe('navBoundsAround', () => {
     expect(navBoundsAround(0n, 100)).toEqual({ min: 0n, max: 0n });
     expect(navBoundsAround(ANY_NAV.max, 100).max).toBe(ANY_NAV.max);
     expect(() => navBoundsAround(1n, -1)).toThrow();
+  });
+});
+
+describe('loosening directions (ADR 0038 d7, mirror of the program)', () => {
+  const c = {
+    coverageRatioBps: 5_000,
+    featureFlags: 0n,
+    mutavCapitalWallet: address('11111111111111111111111111111111'),
+    caps: { ...caps, maxNewCoverPerPeriod: 10n, maxOpenProvisions: 0n },
+    maxCoverAdjustUntil: 0n,
+    productMask: 1n,
+    riskBandMin: 1,
+    riskBandMax: 200,
+    closeDelaySecs: 0n,
+    settleGraceSecs: 10n,
+    disabledOps: 1,
+  } as unknown as ReserveConfig;
+  const l = (p: unknown) => reserveParamLoosens(p as never, c);
+  test('reserve params', () => {
+    expect(l({ __kind: 'MaxTvl', fields: [2n] })).toBe(true);
+    expect(l({ __kind: 'MaxTvl', fields: [1n] })).toBe(false);
+    expect(l({ __kind: 'CoverageRatioBps', fields: [4_999] })).toBe(true);
+    expect(l({ __kind: 'CoverageRatioBps', fields: [5_001] })).toBe(false);
+    expect(l({ __kind: 'MinRequest', fields: [6n] })).toBe(true);
+    expect(l({ __kind: 'ProductMask', fields: [3n] })).toBe(true);
+    expect(l({ __kind: 'ProductMask', fields: [0n] })).toBe(false);
+    expect(l({ __kind: 'DisabledOps', fields: [0] })).toBe(true);
+    expect(l({ __kind: 'DisabledOps', fields: [3] })).toBe(true);
+    expect(l({ __kind: 'DisabledOps', fields: [5] })).toBe(false);
+    expect(l({ __kind: 'SettleGraceSecs', fields: [9n] })).toBe(true);
+    expect(l({ __kind: 'MaxNewCoverPerPeriod', fields: [0n] })).toBe(true);
+    expect(l({ __kind: 'MaxNewCoverPerPeriod', fields: [5n] })).toBe(false);
+    expect(l({ __kind: 'MaxOpenProvisions', fields: [5n] })).toBe(false);
+  });
+  test('protocol params and off caps', () => {
+    const p = { feeTakeBps: 2_000, minCoverageRatioBps: 1_000, maxCoverAdjustBpsCeiling: 5_000, configDelaySecs: 172_800n } as unknown as ProtocolConfig;
+    expect(protocolParamLoosens({ __kind: 'FeeTakeBps', fields: [2_001] }, p)).toBe(true);
+    expect(protocolParamLoosens({ __kind: 'ConfigDelaySecs', fields: [86_400n] }, p)).toBe(true);
+    expect(protocolParamLoosens({ __kind: 'MinCoverageRatioBps', fields: [1_500] }, p)).toBe(false);
+    expect(offCapLoosens(0n, 5n)).toBe(false);
+    expect(offCapLoosens(5n, 0n)).toBe(true);
+    expect(offCapLoosens(5n, 6n)).toBe(true);
   });
 });

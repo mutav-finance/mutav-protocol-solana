@@ -126,6 +126,7 @@ function protocolBytes(e: ExpectedState, o: Partial<ProtocolConfig> = {}) {
       feeTakeBps: p.feeTakeBps,
       minCoverageRatioBps: p.minCoverageRatioBps,
       maxCoverAdjustBpsCeiling: p.maxCoverAdjustBpsCeiling,
+      configDelaySecs: p.configDelaySecs,
       rentCollector: p.rentCollector,
       ...o,
     }),

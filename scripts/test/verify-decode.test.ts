@@ -98,6 +98,8 @@ describe('MUTAV (Codama client)', () => {
           reserve: testAddress(15),
           pendingDeposits: testAddress(16),
           pendingRedemptions: testAddress(17),
+          lockedShares: testAddress(31),
+          lockedSource: testAddress(32),
           claims: testAddress(18),
           unsolicited: testAddress(19),
           incomeInbox: testAddress(20),

@@ -57,7 +57,9 @@ export type ReserveParam =
   | { __kind: "RiskBandMax"; fields: readonly [number] }
   | { __kind: "CloseDelaySecs"; fields: readonly [bigint] }
   | { __kind: "SettleGraceSecs"; fields: readonly [bigint] }
-  | { __kind: "DisabledOps"; fields: readonly [number] };
+  | { __kind: "DisabledOps"; fields: readonly [number] }
+  | { __kind: "MaxNewCoverPerPeriod"; fields: readonly [bigint] }
+  | { __kind: "MaxOpenProvisions"; fields: readonly [bigint] };
 
 export type ReserveParamArgs =
   | { __kind: "CoverageRatioBps"; fields: readonly [number] }
@@ -80,7 +82,9 @@ export type ReserveParamArgs =
   | { __kind: "RiskBandMax"; fields: readonly [number] }
   | { __kind: "CloseDelaySecs"; fields: readonly [number | bigint] }
   | { __kind: "SettleGraceSecs"; fields: readonly [number | bigint] }
-  | { __kind: "DisabledOps"; fields: readonly [number] };
+  | { __kind: "DisabledOps"; fields: readonly [number] }
+  | { __kind: "MaxNewCoverPerPeriod"; fields: readonly [number | bigint] }
+  | { __kind: "MaxOpenProvisions"; fields: readonly [number | bigint] };
 
 export function getReserveParamEncoder(): Encoder<ReserveParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -167,6 +171,14 @@ export function getReserveParamEncoder(): Encoder<ReserveParamArgs> {
     [
       "DisabledOps",
       getStructEncoder([["fields", getTupleEncoder([getU8Encoder()])]]),
+    ],
+    [
+      "MaxNewCoverPerPeriod",
+      getStructEncoder([["fields", getTupleEncoder([getU64Encoder()])]]),
+    ],
+    [
+      "MaxOpenProvisions",
+      getStructEncoder([["fields", getTupleEncoder([getU64Encoder()])]]),
     ],
   ]);
 }
@@ -256,6 +268,14 @@ export function getReserveParamDecoder(): Decoder<ReserveParam> {
     [
       "DisabledOps",
       getStructDecoder([["fields", getTupleDecoder([getU8Decoder()])]]),
+    ],
+    [
+      "MaxNewCoverPerPeriod",
+      getStructDecoder([["fields", getTupleDecoder([getU64Decoder()])]]),
+    ],
+    [
+      "MaxOpenProvisions",
+      getStructDecoder([["fields", getTupleDecoder([getU64Decoder()])]]),
     ],
   ]);
 }
@@ -453,6 +473,30 @@ export function reserveParam(
     "DisabledOps"
   >["fields"],
 ): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "DisabledOps">;
+export function reserveParam(
+  kind: "MaxNewCoverPerPeriod",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "MaxNewCoverPerPeriod"
+  >["fields"],
+): GetDiscriminatedUnionVariant<
+  ReserveParamArgs,
+  "__kind",
+  "MaxNewCoverPerPeriod"
+>;
+export function reserveParam(
+  kind: "MaxOpenProvisions",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "MaxOpenProvisions"
+  >["fields"],
+): GetDiscriminatedUnionVariant<
+  ReserveParamArgs,
+  "__kind",
+  "MaxOpenProvisions"
+>;
 export function reserveParam<K extends ReserveParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,

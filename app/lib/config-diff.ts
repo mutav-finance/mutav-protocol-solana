@@ -47,6 +47,7 @@ const PROTOCOL_FIELD: Record<ProtocolParam["__kind"], string> = {
   FeeTakeBps: "fee_take_bps",
   MinCoverageRatioBps: "min_coverage_ratio_bps",
   MaxCoverAdjustBpsCeiling: "max_cover_adjust_bps_ceiling",
+  ConfigDelaySecs: "config_delay_secs",
 };
 
 /** `set_reserve_config` params, in program field names (`ReserveConfig`). */
@@ -72,6 +73,8 @@ const RESERVE_FIELD: Record<ReserveParam["__kind"], string> = {
   CloseDelaySecs: "close_delay_secs",
   SettleGraceSecs: "settle_grace_secs",
   DisabledOps: "disabled_ops",
+  MaxNewCoverPerPeriod: "caps.max_new_cover_per_period",
+  MaxOpenProvisions: "caps.max_open_provisions",
 };
 
 /**
@@ -83,6 +86,7 @@ export function configFieldValues(s: ConfigSnapshot): Record<string, string> {
   out.fee_take_bps = show(s.protocol.feeTakeBps);
   out.min_coverage_ratio_bps = show(s.protocol.minCoverageRatioBps);
   out.max_cover_adjust_bps_ceiling = show(s.protocol.maxCoverAdjustBpsCeiling);
+  out.config_delay_secs = show(s.protocol.configDelaySecs);
   return out;
 }
 
@@ -128,7 +132,9 @@ export function setConfigChanges(data: Uint8Array, s: ConfigSnapshot): ConfigCha
  */
 const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "max_cover_adjust_bps_ceiling", "risk_band_max", "close_delay_secs", "settle_grace_secs", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until"]);
 /** Risk settings a cut loosens (A-R3-3). `caps.min_request`: smaller requests, more of them in the queue. */
-const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "min_coverage_ratio_bps", "caps.stress_buffer", "caps.min_request"]);
+const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "min_coverage_ratio_bps", "caps.stress_buffer", "caps.min_request", "config_delay_secs"]);
+/** Caps whose `0` means off (ADR 0038 d2, d5): turning one off or raising it loosens. */
+const OFF_WHEN_ZERO = new Set(["caps.max_new_cover_per_period", "caps.max_open_provisions"]);
 /**
  * Fields flagged on any change: a wallet, the feature switches, and the carved
  * fields whose `0` means off (a change from 0 turns on the exit fallback,
@@ -165,6 +171,14 @@ export function configChangeRisk(field: string, from: string | null, to: string,
   if (pastAdjustDate(field, to, nowSecs)) return null;
   const any = FLAG_ANY_CHANGE[field];
   if (any) return from === to ? null : any;
+  if (OFF_WHEN_ZERO.has(field)) {
+    const f = from === null ? null : big(from);
+    const t = big(to);
+    if (f === null || t === null) return "risk cap: on-chain value not compared";
+    if (f !== 0n && t === 0n) return "turns a risk cap off (0 = off)";
+    if (f !== 0n && t > f) return "loosens a risk cap (raised)";
+    return null;
+  }
   const higher = LOOSER_WHEN_HIGHER.has(field);
   const lower = LOOSER_WHEN_LOWER.has(field);
   if (!higher && !lower) return null;
