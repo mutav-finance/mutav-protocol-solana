@@ -347,6 +347,13 @@ export function reconcileListing(
   const cover = books.reduce((s, b) => s + b.data.remainingCoverSum, 0n);
   if (live !== state.activeGuarantees) problems.push(`the books count ${live} live guarantees, the reserve ${state.activeGuarantees}`);
   if (cover !== state.remainingCoverTotal) problems.push(`the books sum ${cover} of remaining cover, the reserve ${state.remainingCoverTotal}`);
+  problems.push(...bookProblems(books, guarantees));
+  return { complete: problems.length === 0, problems };
+}
+
+/** Each book's listed live records against its count and remaining cover (A-7; the page of one book, audit #5 A-R3-3). */
+export function bookProblems(books: Row<AgencyBook>[], guarantees: GuaranteeRow[]): string[] {
+  const problems: string[] = [];
   for (const { data: b } of books) {
     const key = bytesToHex(new Uint8Array(b.agencyKey));
     const mine = guarantees.filter((g) => g.agencyKey === key && g.data.status !== GUARANTEE_CLOSED);
@@ -355,7 +362,7 @@ export function reconcileListing(
       problems.push(`agency ${key.slice(0, 8)}: ${mine.length} of ${b.guaranteeCount} live guarantees listed`);
     }
   }
-  return { complete: problems.length === 0, problems };
+  return problems;
 }
 
 // ── Claims timeline ─────────────────────────────────────────────────────────

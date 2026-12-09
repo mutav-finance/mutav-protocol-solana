@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cachedInvestorRead, cachedRead, clearReadCache, FRESH_TTL_MS, MAX_INVESTOR_KEYS, READ_TTL_MS } from "../server/read-cache";
+import { cachedInvestorRead, cachedPageRead, cachedRead, clearReadCache, HEAVY_TTL_MS, MAX_PAGE_KEYS, FRESH_TTL_MS, MAX_INVESTOR_KEYS, READ_TTL_MS } from "../server/read-cache";
 import { parseOwner } from "../server/owner";
 
 describe("A2 in-process read cache", () => {
@@ -106,5 +106,23 @@ describe("only a recent successful transaction on this reserve opens ?fresh (aud
     expect(opensFresh(tx({ blockTime: null }), reserve, 1_010)).toBe(false);
     expect(opensFresh(null, reserve, 1_010)).toBe(false);
     expect(opensFresh(tx({ keys: ["Payer", "Other"] }), reserve, 1_010)).toBe(false);
+  });
+});
+
+describe("agency pages are cached per agency:from (audit #5 A-R3-3)", () => {
+  it("reads a page once per heavy TTL, and many pages never evict the fixed keys", async () => {
+    clearReadCache();
+    let reads = 0;
+    let t = 0;
+    const now = () => t;
+    const read = async () => ++reads;
+    await cachedRead("accounts", read, { now });
+    expect((await cachedPageRead("aa:0", read, { now, ttlMs: HEAVY_TTL_MS })).value).toBe(2);
+    t = HEAVY_TTL_MS - 1;
+    expect((await cachedPageRead("aa:0", read, { now, ttlMs: HEAVY_TTL_MS })).value).toBe(2);
+    for (let i = 0; i <= MAX_PAGE_KEYS; i++) await cachedPageRead(`p:${i}`, read, { now, ttlMs: HEAVY_TTL_MS });
+    const before = reads;
+    expect((await cachedRead("accounts", read, { now, ttlMs: HEAVY_TTL_MS })).value).toBe(1);
+    expect(reads).toBe(before);
   });
 });

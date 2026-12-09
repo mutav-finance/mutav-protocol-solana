@@ -48,11 +48,11 @@ import {
   untrackedSurplus,
 } from "@mutav-finance/mutav-protocol-solana";
 import { getAddressDecoder, type MaybeEncodedAccount } from "@solana/kit";
-import { reconcileListing, type CapitalEvent, type ClaimPayment, type GuaranteeRow, type Ledger, type LedgerAccounts, type LedgerHistory, type PaymentsFacts, type ReserveView, type Row, type TokenFacts } from "../view";
+import { bookProblems, reconcileListing, type CapitalEvent, type ClaimPayment, type GuaranteeRow, type Ledger, type LedgerAccounts, type LedgerHistory, type PaymentsFacts, type ReserveView, type Row, type TokenFacts } from "../view";
 import { bytesToHex, fromHex } from "../serde";
 import { assertGenesis } from "../cluster";
 import { serverEnv, type ServerEnv } from "./env";
-import { cachedRead, HEAVY_TTL_MS } from "./read-cache";
+import { cachedPageRead, cachedRead, HEAVY_TTL_MS } from "./read-cache";
 import { isUpstreamError, retryingTransport, schedulerFor } from "./rpc-retry";
 
 export class NotConfiguredError extends Error {
@@ -340,8 +340,8 @@ export const MAX_BOOKS = 256;
 export const BOOK_PAGE = 100;
 /** Hard cap on guarantees in one response (audit #4 A-1: ~1.3 KB per row, Vercel answers ≤ 4.5 MB). */
 export const MAX_LISTED_GUARANTEES = 500;
-/** Guarantees whose filings are looked up per request (one filtered program-account read each). */
-export const MAX_FILING_LOOKUPS = 32;
+/** Guarantees whose filings are looked up per request (one filtered program-account read each; audit #5 A-R3-3: was 32). */
+export const MAX_FILING_LOOKUPS = 8;
 
 /**
  * The ledger's account reads, bounded (audit #4 A-1): the agency books of
@@ -396,6 +396,19 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
     )
   ).flat();
 
+  if (page) {
+    // A page is one book's records: no queue reads (audit #5 A-R3-3); complete only if it lists the whole book.
+    const problems = books.length ? [...truncated, ...bookProblems(books, guarantees)] : [`no agency book ${page.agency} on this reserve`];
+    return {
+      books: books.map((b) => ({ address: b.address as string, data: b.data })),
+      guarantees,
+      filings,
+      deposits: [],
+      redeems: [],
+      listing: { complete: problems.length === 0, problems },
+    };
+  }
+
   const depSeqs = seqRange(r.state.nextDepositSeq);
   const redSeqs = seqRange(r.state.nextRedeemSeq);
   const [depAddrs, redAddrs] = await Promise.all([
@@ -415,7 +428,7 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
     filings,
     deposits: depAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
     redeems: redAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
-    listing: page ? { complete: true, problems: [] } : reconcileListing(r.state, books, guarantees, truncated),
+    listing: reconcileListing(r.state, books, guarantees, truncated),
   };
 }
 
@@ -482,6 +495,10 @@ export async function readLedger(env = serverEnv(), reserve?: ReserveView): Prom
  */
 export function readAccountsCached(env: ServerEnv, opts: { fresh?: boolean; allowStale?: boolean } = {}) {
   return cachedRead("accounts", async () => readLedgerAccounts(env, await readReserveShared(env, { fresh: opts.fresh })), { ...opts, ttlMs: HEAVY_TTL_MS });
+}
+/** One agency page (`agency:from`) through the page LRU, heavy TTL (audit #5 A-R3-3). */
+export function readAgencyPageCached(env: ServerEnv, page: { agency: string; from: number }) {
+  return cachedPageRead(`${page.agency}:${page.from}`, async () => readLedgerAccounts(env, await readReserveShared(env), page), { ttlMs: HEAVY_TTL_MS });
 }
 export function readHistoryCached(env: ServerEnv, opts: { fresh?: boolean; allowStale?: boolean } = {}) {
   return cachedRead("history", async () => readLedgerHistory(env, await readReserveShared(env, { fresh: opts.fresh })), { ...opts, ttlMs: HEAVY_TTL_MS });

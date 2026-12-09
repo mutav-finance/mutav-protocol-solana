@@ -17,9 +17,10 @@
  * a stale answer always says so (`stale`, `at`). Transaction routes never
  * read through it.
  *
- * Two stores: the fixed route keys ('reserve', 'ledger', 'operator',
- * 'squads'), and a bounded LRU of per-owner investor reads. Many distinct
- * owners evict only other owners' entries, never the fixed keys.
+ * Three stores: the fixed route keys ('reserve', 'ledger', 'operator',
+ * 'squads'), a bounded LRU of per-owner investor reads, and a bounded LRU
+ * of per-agency pages. Many distinct owners or pages evict only their own
+ * kind's entries, never the fixed keys.
  */
 import { isUpstreamError } from "./rpc-retry";
 
@@ -114,6 +115,14 @@ async function lruRead<T>(entries: Map<string, Entry>, max: number, key: string,
 
 const fixed = new Map<string, Entry>();
 const investors = new Map<string, Entry>();
+const pages = new Map<string, Entry>();
+/** Bound on per-agency page entries (`agency:from`), least recently used evicted. */
+export const MAX_PAGE_KEYS = 256;
+
+/** One agency page of /api/accounts, keyed `agency:from` (audit #5 A-R3-3). Kept apart from the fixed and investor keys. */
+export function cachedPageRead<T>(key: string, read: () => Promise<T>, opts: Opts = {}): Promise<Cached<T>> {
+  return lruRead(pages, MAX_PAGE_KEYS, key, read, opts);
+}
 
 /** One of the fixed route keys ('reserve', 'ledger', 'operator', 'squads'). */
 export function cachedRead<T>(key: string, read: () => Promise<T>, opts: Opts = {}): Promise<Cached<T>> {
@@ -150,4 +159,5 @@ export const clearReadCache = () => {
   lastTxAt = -Infinity;
   fixed.clear();
   investors.clear();
+  pages.clear();
 };

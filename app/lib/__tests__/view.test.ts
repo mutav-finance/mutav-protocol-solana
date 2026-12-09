@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgencyBook, ClaimFiling, DepositRequest, IncomeReceipt, Guarantee, RedeemRequest } from "@mutav-finance/mutav-protocol-solana";
 import { assetsFor } from "@mutav-finance/mutav-protocol-solana";
-import { activeRemainingCover, agencyRows, capitalQueue, claimStage, claimsTimeline, closeRefusal, coverageRows, investorRequests, isUnpaid, moneyFlows, reconcileListing, redeemSizeCheck, type GuaranteeRow, type Row } from "../view";
+import { activeRemainingCover, agencyRows, capitalQueue, claimStage, claimsTimeline, closeRefusal, coverageRows, investorRequests, isUnpaid, moneyFlows, bookProblems, reconcileListing, redeemSizeCheck, type GuaranteeRow, type Row } from "../view";
 import { BRL } from "./fixtures";
 
 const b32 = (n: number) => new Uint8Array(32).fill(n);
@@ -56,6 +56,9 @@ describe("coverage", () => {
     expect(short.problems[0]).toMatch(/0 of 1 live guarantees listed/);
     expect(reconcileListing({ ...state, remainingCoverTotal: 1n }, b, g).problems[0]).toMatch(/the books sum/);
     expect(reconcileListing(state, b, g, ["list capped at 500 guarantees"]).complete).toBe(false);
+    // A one-book page is judged against its book only (audit #5 A-R3-3).
+    expect(bookProblems(b, g)).toEqual([]);
+    expect(bookProblems(b, [g[1]!])[0]).toMatch(/0 of 1 live guarantees listed/);
   });
 
   it("closeRefusal mirrors D26: no ACTIVE → RELEASED; VOID only active with nothing paid; RELEASED after the claims tail", () => {
