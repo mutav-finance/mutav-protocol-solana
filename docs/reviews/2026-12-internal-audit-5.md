@@ -114,7 +114,7 @@ Where a finder gave a split rating, this report uses the lower one unless the fi
 
 30 findings: **0 Critical, 0 High, 4 Medium, 15 Low, 11 Informational.**
 
-Every finding is **Open** unless its Status says Fixed. Resolution is the proposed fix; Decision is Julia's. A fix that changes who can move reserve assets, what is gated or what the caps mean needs an ADR amendment and a spec update in the same PR.
+Every finding is **Open** unless its Status says Fixed, Accepted or Via (fixed by another PR). Resolution is the proposed fix; Decision is Julia's. A fix that changes who can move reserve assets, what is gated or what the caps mean needs an ADR amendment and a spec update in the same PR.
 
 | ID | Title | Severity | Component | Resolution | Status | Decision |
 |---|---|---|---|---|---|---|
@@ -122,21 +122,21 @@ Every finding is **Open** unless its Status says Fixed. Resolution is the propos
 | L-P1-1 | A backdated liability end releases a guarantee at once, skipping the claims tail | Medium ✅ (raised from Low) | Program | Lower-bound the end timestamp (registration time, or `now − claims_tail_secs`); or document as operator trust | Fixed (112dd27) | |
 | A-R3-1 | The proposal decoder does not decode the five new protocol-admin instructions | Medium ✅ | App | Decoder entries for all five; show `PendingParam` from → to and "loosens, after config delay"; test that every protocol-admin kind decodes | Fixed (fd5cd19) | |
 | NEW-P2-1 | One protocol-admin transaction can remove every vetoer, then loosen with nobody to cancel | Medium ◐ | Program, ADR 0038 | Removing or replacing a non-empty guardian slot, and revoking the pauser, go through the pending path; or snapshot the veto set per pending record | Fixed (2591de7, 0aa985b) | |
-| E-P1-1 | `record_late_settlement` checks nothing about the filing | Low | Program | Bind the filing PDA by seeds and require it empty (reclaimed); or an indexer rule | Open | |
-| A-R3-2 | Any signature keeps the `?fresh` window open | Low | App | Open the window only from `/api/tx/send` or for build-issued hashes, never on a failed transaction | Open | |
-| A-R3-3 | The per-agency page is uncached and fans out to many account reads | Low | App | LRU keyed by agency and page; drop queue reads from the page path; fewer lookups | Open | |
-| C-R3-1 | `verifyAgencyBook` brackets without `minContextSlot` and on the reserve-wide `event_seq` | Low | Client | `minContextSlot` on every read; bracket on book bytes or a per-book counter (pre-freeze) | Open | |
-| C-R3-2 | `listGuaranteesByBook` reads `finalized` while books read `confirmed` | Low | Client, app | A commitment or `minContextSlot` option; pass the app's read commitment | Open | |
-| A-R3-4 | An unknown event makes `/api/history` and `/api/ledger` fail after an upgrade | Low | Client, app | Catch per transaction; count undecoded events | Open | |
-| S-R4-1 | The pauser's cancel command needs an `agency_key` only the operator side has | Low | Scripts | Recover `agency_key` from the books the watch already reads; print it; make the flag a cross-check | Open | |
-| S-R4-2 | The governance watch does not compare several new config fields and roles | Low | Scripts | Compare the listed fields; require the multisig bindings in the schema | Open | |
-| S-R4-3 | verify-proposal does not bind the program ID to the deployment file | Low | Scripts | Bind to `deployments/<cluster>.json`; check against PR #170 (#145) | Open | |
-| S-R4-4 | The deploy verify passes with a pending config change and skips new fields | Low | Scripts | Refuse pending configs; compare the new fields and `configDelaySecs` | Open | |
-| S-R4-5 | `init` promotes the reserve before guardians are set, without the sandbox verify | Low | Scripts | Roles before promote; promote runs the post-deploy checks and the sandbox comparison | Open | |
-| S-R4-8 | The gitleaks config has no rule for Solana keypairs | Low | CI | Custom rules for the JSON byte array and base58 secret forms; widen `.gitignore` | Open | |
-| NEW-P2-2 | Some loosenings do not wait the config delay | Low | Program, ADR 0038 | Route `promote_reserve` and `activate_product` through the pending path; document the rest | Open | |
-| AV-P2-2 | Role changes need every `ReserveConfig` in one transaction, with no cap on reserves | Low | Program, ADR 0033 | A `MAX_RESERVES` constant under the lock limit; correct ADR 0033 | Open | |
-| F-P2-1 | A holder self-burn keeps fees flowing to shares nobody can redeem | Low | Program | Compare against mint supply minus escrow; or document | Open | |
+| E-P1-1 | `record_late_settlement` checks nothing about the filing | Low | Program | Bind the filing PDA by seeds and require it empty (reclaimed); or an indexer rule | Fixed (ee40646) |  |
+| A-R3-2 | Any signature keeps the `?fresh` window open | Low | App | Open the window only from `/api/tx/send` or for build-issued hashes, never on a failed transaction | Fixed (da424de) |  |
+| A-R3-3 | The per-agency page is uncached and fans out to many account reads | Low | App | LRU keyed by agency and page; drop queue reads from the page path; fewer lookups | Fixed (b0d8643) |  |
+| C-R3-1 | `verifyAgencyBook` brackets without `minContextSlot` and on the reserve-wide `event_seq` | Low | Client | `minContextSlot` on every read; bracket on book bytes or a per-book counter (pre-freeze) | Fixed (7d6197c) | Bracket on the book bytes, no per-book counter |
+| C-R3-2 | `listGuaranteesByBook` reads `finalized` while books read `confirmed` | Low | Client, app | A commitment or `minContextSlot` option; pass the app's read commitment | Fixed (7d6197c) |  |
+| A-R3-4 | An unknown event makes `/api/history` and `/api/ledger` fail after an upgrade | Low | Client, app | Catch per transaction; count undecoded events | Fixed (207454e) |  |
+| S-R4-1 | The pauser's cancel command needs an `agency_key` only the operator side has | Low | Scripts | Recover `agency_key` from the books the watch already reads; print it; make the flag a cross-check | Fixed (3dddcbf) |  |
+| S-R4-2 | The governance watch does not compare several new config fields and roles | Low | Scripts | Compare the listed fields; require the multisig bindings in the schema | Fixed (c5f2097) |  |
+| S-R4-3 | verify-proposal does not bind the program ID to the deployment file | Low | Scripts | Bind to `deployments/<cluster>.json`; check against PR #170 (#145) | Via #170 |  |
+| S-R4-4 | The deploy verify passes with a pending config change and skips new fields | Low | Scripts | Refuse pending configs; compare the new fields and `configDelaySecs` | Fixed (aa6cbb1) |  |
+| S-R4-5 | `init` promotes the reserve before guardians are set, without the sandbox verify | Low | Scripts | Roles before promote; promote runs the post-deploy checks and the sandbox comparison | Fixed (3b22625) | Promote runs the sandbox verify and requires guardians and the allowlist root, so roles come first |
+| S-R4-8 | The gitleaks config has no rule for Solana keypairs | Low | CI | Custom rules for the JSON byte array and base58 secret forms; widen `.gitignore` | Fixed (36539d3) |  |
+| NEW-P2-2 | Some loosenings do not wait the config delay | Low | Program, ADR 0038 | Route `promote_reserve` and `activate_product` through the pending path; document the rest | Accepted (2db28cc) | Accepted by Julia 2026-12-09: by design, documented, governance-watch HIGH alert on each |
+| AV-P2-2 | Role changes need every `ReserveConfig` in one transaction, with no cap on reserves | Low | Program, ADR 0033 | A `MAX_RESERVES` constant under the lock limit; correct ADR 0033 | Open | Under research (Julia 2026-12-09) |
+| F-P2-1 | A holder self-burn keeps fees flowing to shares nobody can redeem | Low | Program | Compare against mint supply minus escrow; or document | Open | Under research: benchmark studies first (Julia 2026-12-09) |
 | S-R4-6 | Nothing marks a short-delays binary; release and docs disagree on the devnet build | Informational | Scripts, CI (#188) | A build-flavour marker refused outside localnet and devnet; one devnet build, aligned docs | Open | |
 | S-R4-7 | `<FILL>` placeholders fail the watch on every run until step 4.7 | Informational | Scripts | A legacy-mode check until the redeploy, or merge with the fill | Open | |
 | E-P1-2 | `ClaimFiling.revision` is never incremented; two comments are stale | Informational | Program | Remove or use the field; fix the comments | Open | |
