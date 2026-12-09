@@ -230,10 +230,8 @@ describe('guardians', () => {
     expect(proposed(ixs[0]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: DEFAULT, old: testAddress(222) }]);
     const moved = await composeSetGuardians({ ...cfg, guardians: [testAddress(223), testAddress(222)] }, onChain([testAddress(222), DEFAULT, DEFAULT]), admin);
     expect(moved).toHaveLength(1);
-    expect(proposed(moved[0]!)).toEqual([
-      { __kind: 'Guardian', slot: 0, key: testAddress(223), old: testAddress(222) },
-      { __kind: 'Guardian', slot: 1, key: testAddress(222), old: DEFAULT },
-    ]);
+    // One vetoer change per proposal (audit #5 R5P-1): the replacement first; slot 1 is filled on the next run.
+    expect(proposed(moved[0]!)).toEqual([{ __kind: 'Guardian', slot: 0, key: testAddress(223), old: testAddress(222) }]);
   });
   test('the config refuses more than 3, duplicates, the default key and role keys', () => {
     const g = (guardians: unknown) => () => parseConfig({ ...filled(), guardians });

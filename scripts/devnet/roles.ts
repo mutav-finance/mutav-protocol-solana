@@ -21,7 +21,8 @@
  * after the 72 h window; the proposal is for the multisig whose vault is
  * `nextAdmin`. Signs nothing.
  */
-import { address, createNoopSigner } from '@solana/kit';
+import { address, createNoopSigner, type Instruction } from '@solana/kit';
+import { fetchMaybePendingConfigChange, identifyMutavInstruction, MutavInstruction, pendingConfigPda, protocolPda } from '../../clients/js/src';
 import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } from './lib/cli';
 import { acceptAdminRefusal, composeAcceptAdmin, composeProposeAdmin, composeRoleChanges, composeSetGuardians, type RoleCancel } from './lib/compose';
 import { loadConfig, type DeployConfig } from './lib/config';
@@ -78,13 +79,33 @@ export async function main(args: Args) {
   const guardianIxs = await composeSetGuardians(cfg, chain.protocol, createNoopSigner(cfg.admin));
   // Removing or replacing a set guardian is proposed with the config delay (audit #5 NEW-P2-1).
   if (guardianIxs.length) console.log(`guardians to [${(cfg.guardians ?? []).join(', ')}]: fills at once, removals and replacements after config_delay_secs`);
-  const ixs = [...roleIxs, ...guardianIxs];
+  const o = { programAddress: cfg.programId };
+  const pending = await fetchMaybePendingConfigChange(rpcFor(url), await pendingConfigPda(await protocolPda(o), o));
+  const ixs = oneConfigChange([...roleIxs, ...guardianIxs], pending.exists ? pending.data : null);
   if (ixs.length === 0) {
     console.log('roles already match the config; nothing to propose');
     return;
   }
   for (const c of cancelled) console.log(`cancel: the pending ${c} handover is cancelled in this proposal`);
   writePayload(req(args, 'out'), toPayload(payload(rolesTitle(cfg, cancelled, guardianIxs.length > 0)), ixs));
+}
+
+/**
+ * At most one `propose_config_change` per proposal (audit #5 R5T-5): two
+ * would both init `["pending_config", protocol]` and the proposal would fail
+ * after the vote. The first is kept (the pauser revocation before guardian
+ * changes); run the script again once it activates. Refused while a protocol
+ * change is already pending.
+ */
+export function oneConfigChange(ixs: Instruction[], pending: { readyAt: bigint; expiresAt: bigint } | null): Instruction[] {
+  const isPropose = (ix: Instruction) => !!ix.data && identifyMutavInstruction(ix.data) === MutavInstruction.ProposeConfigChange;
+  const proposes = ixs.filter(isPropose);
+  if (proposes.length === 0) return ixs;
+  if (pending) {
+    throw new Error(`a protocol config change is already pending (ready_at ${iso(pending.readyAt)}, expires ${iso(pending.expiresAt)}): activate or cancel it first, then run again`);
+  }
+  if (proposes.length > 1) console.log(`${proposes.length - 1} more config change(s) wait: one per proposal (a vetoer change stands alone); run again once this one activates`);
+  return ixs.filter((ix) => !isPropose(ix) || ix === proposes[0]);
 }
 
 function nextAdmin(cfg: DeployConfig) {

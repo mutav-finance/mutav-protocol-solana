@@ -70,6 +70,16 @@ async function reserve(): Promise<ReserveView> {
   };
 }
 
+/** Runs `f` against an empty fake chain (no account exists): composers that read before proposing. */
+async function emptyChain<T>(f: () => Promise<T>): Promise<T> {
+  chain.shares = new Map();
+  try {
+    return await f();
+  } finally {
+    chain.shares = undefined;
+  }
+}
+
 const lifetime = { blockhash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", lastValidBlockHeight: 10n };
 
 describe("compose", () => {
@@ -102,7 +112,7 @@ describe("compose", () => {
     const d = getSetConfigInstructionDataDecoder().decode(ixs[1]!.data!);
     expect(d.params).toEqual([{ __kind: "MaxNavMoveBps", fields: [nav] }]);
     // A lower c is a loosening (ADR 0038 d7): proposed, not set.
-    const lower = await composeInstructions({ kind: "set_reserve_config", coverageRatioBps: r.protocol.minCoverageRatioBps }, WALLET, { reserve: r });
+    const lower = await emptyChain(() => composeInstructions({ kind: "set_reserve_config", coverageRatioBps: r.protocol.minCoverageRatioBps }, WALLET, { reserve: r }));
     expect(lower.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.ProposeConfigChange]);
     // A change that needs no refresh is set_reserve_config alone.
     const only = await composeInstructions({ kind: "set_reserve_config", caps: { maxTvl: 1n } }, WALLET, { reserve: r });
@@ -124,7 +134,7 @@ describe("compose", () => {
       config: { ...r.config, pendingOperator: key, pendingOperatorExpiresAt: expiresAt },
     });
     await expect(composeInstructions(req, WALLET, { reserve: pendingFor(op, 200n) })).rejects.toThrow(/awaiting accept_operator/);
-    const kinds = async (v: ReserveView) => (await composeInstructions(req, WALLET, { reserve: v })).map((ix) => identifyMutavInstruction(ix.data!));
+    const kinds = async (v: ReserveView) => (await emptyChain(() => composeInstructions(req, WALLET, { reserve: v }))).map((ix) => identifyMutavInstruction(ix.data!));
     // The operator is the reserve's (ADR 0033): propose_operator, cancel_pending_operator.
     expect(await kinds(pendingFor(other, 200n))).toEqual([MutavInstruction.CancelPendingOperator, MutavInstruction.ProposeOperator]);
     // Expired: simply replaced.
@@ -136,7 +146,7 @@ describe("compose", () => {
     const v = { ...pendingFor(op, 99n), protocol: protocol({ admin: WALLET, pauser: other }) };
     expect(await kinds(v)).toEqual([MutavInstruction.ProposeOperator, MutavInstruction.ProposeConfigChange]);
     const { getProposeConfigChangeInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
-    const ixs = await composeInstructions(req, WALLET, { reserve: v });
+    const ixs = await emptyChain(() => composeInstructions(req, WALLET, { reserve: v }));
     expect(getProposeConfigChangeInstructionDataDecoder().decode(ixs[1]!.data!).params).toEqual([{ __kind: "RevokePauser", old: other }]);
   });
 
@@ -781,7 +791,9 @@ describe("compose: ADR 0038 admin actions", () => {
     const dctx = { programId: r.programId, configAddress: r.addresses.config, protocolAddress: r.addresses.protocol, config: { protocol: r.protocol, config: r.config } };
     const seen = new Set<MutavInstruction>();
     for (const req of Object.values(reqs).flat()) {
-      const ixs = await withChain([pend, await book(100n)], () => composeInstructions(req, WALLET, { reserve: r, env, allowlist: [WALLET], ledger }));
+      // Only the veto needs a pending change; a propose is refused while one waits (below).
+      const raw = req.kind === "cancel_config_change" ? [pend, await book(100n)] : [await book(100n)];
+      const ixs = await withChain(raw, () => composeInstructions(req, WALLET, { reserve: r, env, allowlist: [WALLET], ledger }));
       for (const ix of ixs) {
         const kind = identifyMutavInstruction(ix.data!);
         seen.add(kind);
@@ -799,6 +811,10 @@ describe("compose: ADR 0038 admin actions", () => {
     }
     expect(seen).toContain(MutavInstruction.ProposeConfigChange);
     expect(seen).toContain(MutavInstruction.SetAgencyExposureLimit);
+    // Audit #5 R5T-5: a second proposal for the same target would fail after the vote; refused, naming the pending one.
+    await expect(withChain([pend], () => composeInstructions(reqs.set_reserve_config![1]!, WALLET, { reserve: r, env }))).rejects.toThrow(/reserve config change is already pending \(ready_at 1970-01-01 00:00:05 UTC/);
+    const prot = await pending(r.addresses.protocol, 7n, [{ __kind: "RevokePauser", old: PAYER }]);
+    await expect(withChain([prot], () => composeInstructions(reqs.set_roles![0]!, WALLET, { reserve: { ...r, protocol: protocol({ admin: WALLET, pauser: PAYER }) }, env }))).rejects.toThrow(/protocol config change is already pending/);
   });
 
   it("the new kinds sign as their roles say", async () => {
@@ -943,6 +959,23 @@ describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2
     await refused(0, 2, amend(), /pending/);
     await refused(0, 0, amend({ expectedRefsRoot: "ab".repeat(32) }), /changed since you read/);
     await refused(0, 0, amend({ reason: 5 }), /reason/);
+  });
+
+  it("record_liability_end refuses an end before the registration's UTC day (audit #5 R5T-7)", async () => {
+    const { productPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const day = 20_000;
+    const r = { ...(await reserve()), now: BigInt(day * 86_400 + 50_000) };
+    r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1, endReasonRules: [0, 1 << 7, 0, 0, 0, 0, 0, 0] } as never }];
+    const at = async (ts: number) =>
+      run(async () => {
+        await guarantee(0);
+        const k = await import("@mutav-finance/mutav-protocol-solana");
+        const g = await k.guaranteePda((await findReserveAddresses(0)).config, fromHex(KEY), SEQ);
+        new DataView(chain.raw.get(g)!.buffer).setUint16(173, day, true);
+        return composeInstructions({ kind: "record_liability_end", agencyKey: KEY, agencySeq: SEQ, reason: 1, ts }, WALLET, { reserve: r, env: serverEnv({}) });
+      });
+    await expect(at(day * 86_400 - 1)).rejects.toThrow(/before the guarantee's registration day \(2024-10-04 UTC\)/);
+    expect(await at(day * 86_400)).toHaveLength(1);
   });
 
   it("file_claim sends the debt calculation commitment and accrued-until it is given, never defaults", async () => {

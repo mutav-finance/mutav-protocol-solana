@@ -121,6 +121,7 @@ import { allowlistedFillCount } from "../queue";
 import { capsError, generalConfigError, rolesError } from "../admin";
 import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
+import { fmtTime } from "../format";
 import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
 import type { ConfigTarget, GuaranteeKey, TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS, MAX_APPROVALS_PER_PROPOSAL } from "../tx-kinds";
@@ -267,9 +268,20 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
   const both = { protocol: a.protocol, ...reserveAcc };
   /** Accounts of a protocol-level instruction. */
   const proto = { protocol: a.protocol, ...ev };
-  /** `propose_config_change` of a loosening (ADR 0038 d7): the signer's vault pays the rent and gets it back. */
-  const proposeConfigChange = async (target: Address, params: PendingParam[]) =>
-    getProposeConfigChangeInstruction({ ...both, admin: signer, payer: signer, pendingConfig: await pendingConfigPda(target, o), target, params }, o);
+  /**
+   * `propose_config_change` of a loosening (ADR 0038 d7): the signer's vault pays the rent and gets it back.
+   * One per target: refused while one is pending (it would fail after the vote, audit #5 R5T-5). A role
+   * param stands alone in its proposal (R5P-1): the composers never mix it with another param.
+   */
+  const proposeConfigChange = async (target: Address, params: PendingParam[]) => {
+    const pendingConfig = await pendingConfigPda(target, o);
+    const p = await fetchMaybePendingConfigChange(rpcFor(ctx.env ?? serverEnv()), pendingConfig, READ);
+    if (p.exists) {
+      const which = target === a.protocol ? "protocol" : "reserve";
+      throw new ComposeError(`a ${which} config change is already pending (ready_at ${fmtTime(p.data.readyAt)}, expires ${fmtTime(p.data.expiresAt)}): activate or cancel it first`);
+    }
+    return getProposeConfigChangeInstruction({ ...both, admin: signer, payer: signer, pendingConfig, target, params }, o);
+  };
   const refreshIx = () =>
     getRefreshInstruction(
       { ...both, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims },
@@ -472,6 +484,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const byNotice = (rules & END_BY_GUARANTOR_NOTICE) !== 0;
       const ts = byNotice ? 0 : (req.ts ?? Number(r.now));
       if (!byNotice && (ts <= 0 || BigInt(ts) > r.now)) throw new ComposeError("the end date must be in the past (now or earlier)");
+      // Audit #5 L-P1-1, R5T-7: never before the registration's UTC day (the program refuses it, EndBeforeRegistration).
+      const from = g.data.registeredDay * 86_400;
+      if (!byNotice && ts < from) throw new ComposeError(`the end date is before the guarantee's registration day (${fmtTime(BigInt(from)).slice(0, 10)} UTC)`);
       return [
         getRecordLiabilityEndInstruction(
           { ...reserveAcc, operator: signer, book: g.book, guarantee: g.guarantee, product: g.product, agencyKey: g.agencyKey, agencySeq: g.agencySeq, reason: req.reason, ts },

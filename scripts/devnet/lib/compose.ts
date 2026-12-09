@@ -439,15 +439,19 @@ export const guardianSet = (xs: readonly Address[]) => xs.filter((x) => x !== DE
  * replacing a set guardian (or moving one to another slot) is a
  * `propose_config_change` of `Guardian` params on the protocol, active after
  * `config_delay_secs` unless vetoed (audit #5 NEW-P2-1), activated by
- * `composeActivateConfigChange`.
+ * `composeActivateConfigChange`. One slot per proposal (a vetoer change
+ * stands alone, R5P-1): a removal or replacement first; run it again once
+ * that activates for the next.
  */
 export async function composeSetGuardians(cfg: DeployConfig, protocol: ProtocolConfig, admin: TransactionSigner): Promise<Instruction[]> {
   const want = guardianSlots(cfg);
   const have = protocol.guardians;
   if (JSON.stringify(guardianSet(want)) === JSON.stringify(guardianSet(have))) return [];
   const a = await reserveOf(cfg);
-  const delayed = [0, 1, 2].filter((i) => have[i] !== want[i] && (have[i] !== DEFAULT_ADDRESS || have.includes(want[i]!)));
-  const now = [0, 1, 2].map((i) => (delayed.includes(i) ? have[i]! : want[i]!));
+  const changed = [0, 1, 2].filter((i) => have[i] !== want[i] && (have[i] !== DEFAULT_ADDRESS || have.includes(want[i]!)));
+  // A set slot first: filling an empty one with a key still held elsewhere would duplicate it.
+  const delayed = [...changed.filter((i) => have[i] !== DEFAULT_ADDRESS), ...changed.filter((i) => have[i] === DEFAULT_ADDRESS)].slice(0, 1);
+  const now = [0, 1, 2].map((i) => (changed.includes(i) ? have[i]! : want[i]!));
   const out: Instruction[] = [];
   if (now.some((k, i) => k !== have[i])) {
     const ix = getSetGuardiansInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, guardians: now }, opts(cfg));
