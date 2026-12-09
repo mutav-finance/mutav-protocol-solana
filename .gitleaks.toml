@@ -26,3 +26,18 @@ paths = ['''^tests/fixtures/client/vectors\.json$''']
 description = "governance expected-state: multisig members and addresses, public keys (generic-api-key only)"
 targetRules = ["generic-api-key"]
 paths = ['''^governance/expected-state\.[a-z]+\.json$''']
+
+# Audit #5 S-R4-8: Solana keys, which the default rules miss. A keypair file is a JSON array of
+# 64 bytes (solana-keygen's format); a secret key in base58 is 87 or 88 characters. A transaction
+# signature has the same base58 shape, so the base58 rule needs a key-like name before the value.
+[[rules]]
+id = "solana-keypair-json"
+description = "Solana keypair: a JSON array of 64 numbers 0-255"
+regex = '''\[\s*(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*,\s*){63}(?:25[0-5]|2[0-4]\d|1?\d?\d)\s*\]'''
+
+[[rules]]
+id = "solana-secret-base58"
+description = "Solana secret key in base58 (87-88 characters) under a key-like name"
+regex = '''(?i)(?:secret|private|priv|keypair|seed)[\w-]*["']?\s*[:=]\s*["']?([1-9A-HJ-NP-Za-km-z]{87,88})(?:[^1-9A-HJ-NP-Za-km-z]|$)'''
+secretGroup = 1
+keywords = ["secret", "private", "priv", "keypair", "seed"]
