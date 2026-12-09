@@ -114,13 +114,13 @@ Where a finder gave a split rating, this report uses the lower one unless the fi
 
 30 findings: **0 Critical, 0 High, 4 Medium, 15 Low, 11 Informational.**
 
-Every finding is **Open**. Resolution is the proposed fix; Decision is Julia's. A fix that changes who can move reserve assets, what is gated or what the caps mean needs an ADR amendment and a spec update in the same PR.
+Every finding is **Open** unless its Status says Fixed. Resolution is the proposed fix; Decision is Julia's. A fix that changes who can move reserve assets, what is gated or what the caps mean needs an ADR amendment and a spec update in the same PR.
 
 | ID | Title | Severity | Component | Resolution | Status | Decision |
 |---|---|---|---|---|---|---|
-| AV-P2-1 | Pre-funding the next locked-shares address blocks every `init_reserve` | Medium ✅ | Program | Anchor-`init`-style create: top up rent, `allocate` and `assign` with the locked seeds when the address holds lamports; test pre-funding | Open | |
+| AV-P2-1 | Pre-funding the next locked-shares address blocks every `init_reserve` | Medium ✅ | Program | Anchor-`init`-style create: top up rent, `allocate` and `assign` with the locked seeds when the address holds lamports; test pre-funding | Fixed (1c223a9) | |
 | L-P1-1 | A backdated liability end releases a guarantee at once, skipping the claims tail | Medium ✅ (raised from Low) | Program | Lower-bound the end timestamp (registration time, or `now − claims_tail_secs`); or document as operator trust | Open | |
-| A-R3-1 | The proposal decoder does not decode the five new protocol-admin instructions | Medium ✅ | App | Decoder entries for all five; show `PendingParam` from → to and "loosens, after config delay"; test that every protocol-admin kind decodes | Open | |
+| A-R3-1 | The proposal decoder does not decode the five new protocol-admin instructions | Medium ✅ | App | Decoder entries for all five; show `PendingParam` from → to and "loosens, after config delay"; test that every protocol-admin kind decodes | Fixed (fd5cd19) | |
 | NEW-P2-1 | One protocol-admin transaction can remove every vetoer, then loosen with nobody to cancel | Medium ◐ | Program, ADR 0038 | Removing or replacing a non-empty guardian slot, and revoking the pauser, go through the pending path; or snapshot the veto set per pending record | Open | |
 | E-P1-1 | `record_late_settlement` checks nothing about the filing | Low | Program | Bind the filing PDA by seeds and require it empty (reclaimed); or an indexer rule | Open | |
 | A-R3-2 | Any signature keeps the `?fresh` window open | Low | App | Open the window only from `/api/tx/send` or for build-issued hashes, never on a failed transaction | Open | |
