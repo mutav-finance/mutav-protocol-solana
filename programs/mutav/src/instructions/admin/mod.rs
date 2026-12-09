@@ -3,6 +3,7 @@
 
 pub mod approve_claim;
 pub mod clear_fulfil_halt;
+pub mod config_change;
 pub mod destinations;
 pub mod init;
 pub mod pause;
@@ -11,9 +12,11 @@ pub mod revoke_operator;
 pub mod roles;
 pub mod set_allowlist_root;
 pub mod set_config;
+pub mod withdraw_filing;
 
 pub use approve_claim::*;
 pub use clear_fulfil_halt::*;
+pub use config_change::*;
 pub use destinations::*;
 pub use init::*;
 pub use pause::*;
@@ -22,6 +25,7 @@ pub use revoke_operator::*;
 pub use roles::*;
 pub use set_allowlist_root::*;
 pub use set_config::*;
+pub use withdraw_filing::*;
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
@@ -29,10 +33,10 @@ use anchor_spl::token_interface::TokenAccount;
 use crate::{
     constants::{
         AUTHORITY_SEED, BPS_DENOMINATOR, KNOWN_DISABLED_OPS, MAX_CLOSE_DELAY_SECS,
-        MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS, MAX_COVER_ADJUST_VALIDITY_SECS,
-        MAX_FEE_TAKE_BPS, MAX_SETTLE_GRACE_SECS, MIN_CLOSE_DELAY_SECS, MIN_COVERAGE_RATIO_BPS,
-        MIN_SETTLE_GRACE_SECS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED,
-        SUPPORTED_FEATURES,
+        MAX_CONFIG_DELAY_SECS, MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS,
+        MAX_COVER_ADJUST_VALIDITY_SECS, MAX_FEE_TAKE_BPS, MAX_SETTLE_GRACE_SECS,
+        MIN_CLOSE_DELAY_SECS, MIN_CONFIG_DELAY_SECS, MIN_COVERAGE_RATIO_BPS, MIN_SETTLE_GRACE_SECS,
+        ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, SUPPORTED_FEATURES,
     },
     errors::MutavError,
     state::{ProtocolConfig, ReserveConfig},
@@ -137,6 +141,10 @@ pub(crate) fn validate_protocol_config(p: &ProtocolConfig) -> Result<()> {
     );
     require!(
         p.max_cover_adjust_bps_ceiling <= MAX_COVER_ADJUST_BPS,
+        MutavError::InvalidParameter
+    );
+    require!(
+        (MIN_CONFIG_DELAY_SECS..=MAX_CONFIG_DELAY_SECS).contains(&p.config_delay_secs),
         MutavError::InvalidParameter
     );
     Ok(())

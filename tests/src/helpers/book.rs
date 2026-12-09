@@ -1082,6 +1082,48 @@ impl Fixture {
         )
     }
 
+    /// `withdraw_filing` of `c` for `amount` at `expected_revision` (ADR 0038 d5).
+    pub fn withdraw_filing_ix(
+        &self,
+        signer: &Pubkey,
+        c: Claim,
+        amount: u64,
+        expected_revision: u16,
+    ) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::WithdrawFiling {
+                agency_key: c.k,
+                agency_seq: c.s,
+                notice_ref_hash: c.notice,
+                amount,
+                expected_revision,
+            }
+            .data(),
+            mutav::accounts::WithdrawFiling {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
+                state: self.pdas.state,
+                book: book_pda(&config, &c.k),
+                guarantee: record_pda(&config, &c.k, c.s),
+                claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `withdraw_filing` of `c` (its amount, revision 0), signed by the admin.
+    pub fn withdraw_filing(&mut self, c: Claim) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.withdraw_filing_ix(&admin.pubkey(), c, c.amount, 0);
+        self.send(ix, &admin)
+    }
+
     /// `approve_claim` of `c` for `c.amount`, signed by the admin.
     pub fn approve_claim(&mut self, c: Claim) -> TransactionResult {
         let admin = self.admin.insecure_clone();
@@ -1154,6 +1196,8 @@ impl Fixture {
         // Small against the reserve, so the fills later in the list stay
         // inside the NAV-move guard (ADR 0038 d4: refresh never re-anchors).
         let claim = Claim::at(k, seq, 50 * BRL);
+        // A second filing, withdrawn by the protocol admin (ADR 0038 d5).
+        let fake = Claim::at(k, seq, 10 * BRL);
         let payments = self.config().payments_account;
         let refs_root = args.refs_hash;
         let register = self.register_guarantee_ix(&op.pubkey(), args.clone());
@@ -1174,6 +1218,16 @@ impl Fixture {
                 "pay_claim",
                 self.pay_claim_ix(&op.pubkey(), claim, &payments),
                 op.insecure_clone(),
+            ),
+            (
+                "file_claim",
+                self.file_claim_ix(&op.pubkey(), fake),
+                op.insecure_clone(),
+            ),
+            (
+                "withdraw_filing",
+                self.withdraw_filing_ix(&self.admin.pubkey(), fake, fake.amount, 0),
+                self.admin.insecure_clone(),
             ),
             (
                 "settle_payout",

@@ -131,7 +131,7 @@ pub fn handle_close_claim_filing(
     let delay_end = reclaim_gate(r, &ctx.accounts.guarantee, now)?;
     let x = &ctx.accounts.claim_filing;
     let closable = match x.status {
-        CLAIM_SETTLED => true,
+        CLAIM_SETTLED | CLAIM_WITHDRAWN => true,
         CLAIM_PAID => {
             now > delay_end
                 .checked_add(r.settle_grace_secs)

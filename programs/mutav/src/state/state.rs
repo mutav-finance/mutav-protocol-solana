@@ -5,8 +5,33 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    CLAIM_WINDOW_DAYS, MODE_NORMAL, MODE_UNDER_COVERED, PROGRAM_LAYOUT_VERSION, VAULT_STATE_SIZE,
+    CLAIM_WINDOW_DAYS, MODE_NORMAL, MODE_UNDER_COVERED, PROGRAM_LAYOUT_VERSION, RESERVE_DECIMALS,
+    VAULT_STATE_SIZE,
 };
+use crate::errors::MutavError;
+
+/// One ring of `CLAIM_WINDOW_DAYS` daily buckets (ADR 0019; ADR 0038 d2
+/// reuses it for new cover): moves the window to `day`, clearing the buckets
+/// of the days that left it. A `day` before the anchor (a clock step back)
+/// keeps the anchor, so a bucket is never reused early. Returns the
+/// effective day, `max(day, anchor)`.
+pub fn roll_ring<T: Copy + Default>(
+    buckets: &mut [T; CLAIM_WINDOW_DAYS],
+    anchor: &mut i64,
+    day: i64,
+) -> i64 {
+    let day = day.max(*anchor);
+    let gap = day - *anchor;
+    if gap >= CLAIM_WINDOW_DAYS as i64 {
+        *buckets = [T::default(); CLAIM_WINDOW_DAYS];
+    } else {
+        for d in (*anchor + 1)..=day {
+            buckets[d.rem_euclid(CLAIM_WINDOW_DAYS as i64) as usize] = T::default();
+        }
+    }
+    *anchor = day;
+    day
+}
 
 /// Seeds: `["state", reserve_config]`. Created by `init_reserve`; written by
 /// every state-changing instruction of its reserve.
@@ -62,11 +87,16 @@ pub struct VaultState {
     /// `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads it, never
     /// writes it.
     pub nav_guard_baseline: u64,
+    /// New cover per UTC day over the last 31 days (ADR 0038 d2), in whole
+    /// reserve-mint units, each addition rounded up. Recorded always; checked
+    /// against `caps.max_new_cover_per_period` when that is non-zero.
+    pub new_cover_day_buckets: [u32; CLAIM_WINDOW_DAYS],
+    /// Unix day of the newest bucket.
+    pub new_cover_day_anchor: u32,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
-    /// the ADR 0012 counters 16, the ADR 0038 d2 new-cover ring 128, the
-    /// registry tree and root 64.
-    pub _reserved: [u8; 556],
+    /// the ADR 0012 counters 16, the registry tree and root 64.
+    pub _reserved: [u8; 428],
     /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
     /// of this reserve, in emission order; each reserve event carries it.
     /// Appended after `_reserved` so its earmarks and the R9 floor stay.
@@ -95,17 +125,37 @@ impl VaultState {
     /// Returns the effective day, `max(day, anchor)`: the day whose bucket a
     /// payment made now must be written to.
     pub fn roll_claim_window(&mut self, day: i64) -> i64 {
-        let day = day.max(self.claim_day_anchor);
-        let gap = day - self.claim_day_anchor;
-        if gap >= CLAIM_WINDOW_DAYS as i64 {
-            self.claim_day_buckets = [0; CLAIM_WINDOW_DAYS];
-        } else {
-            for d in (self.claim_day_anchor + 1)..=day {
-                self.claim_day_buckets[d.rem_euclid(CLAIM_WINDOW_DAYS as i64) as usize] = 0;
-            }
+        roll_ring(&mut self.claim_day_buckets, &mut self.claim_day_anchor, day)
+    }
+
+    /// Records `amount` base units of new cover on `day` in the new-cover
+    /// ring (ADR 0038 d2), rounded up to whole reserve-mint units, and
+    /// refuses with `NewCoverBudgetExceeded` when `cap` (base units) is
+    /// non-zero and the window would exceed it.
+    pub fn charge_new_cover(&mut self, day: i64, amount: u64, cap: u64) -> Result<()> {
+        let mut anchor = i64::from(self.new_cover_day_anchor);
+        let e = roll_ring(&mut self.new_cover_day_buckets, &mut anchor, day);
+        self.new_cover_day_anchor =
+            u32::try_from(anchor).map_err(|_| error!(MutavError::MathOverflow))?;
+        let unit = 10u64.pow(RESERVE_DECIMALS as u32);
+        let added = amount.div_ceil(unit);
+        let used: u128 = self.new_cover_day_buckets.iter().map(|b| *b as u128).sum();
+        if cap != 0 {
+            require!(
+                (used + added as u128) * unit as u128 <= cap as u128,
+                MutavError::NewCoverBudgetExceeded
+            );
         }
-        self.claim_day_anchor = day;
-        day
+        // A day cell holds about R$4.29 billion; it saturates rather than
+        // refuse, which only matters with the budget off or above that.
+        let cell = &mut self.new_cover_day_buckets[e.rem_euclid(CLAIM_WINDOW_DAYS as i64) as usize];
+        *cell = cell.saturating_add(u32::try_from(added).unwrap_or(u32::MAX));
+        Ok(())
+    }
+
+    /// New cover recorded in the window, in whole units.
+    pub fn new_cover_window_units(&self) -> u128 {
+        self.new_cover_day_buckets.iter().map(|b| *b as u128).sum()
     }
 
     /// Claim payments in the window, after `roll_claim_window`.

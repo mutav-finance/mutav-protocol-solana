@@ -136,7 +136,7 @@ fn every_layout_instruction_refuses_newer_or_unknown_records() {
             ClaimFiling::DISCRIMINATOR,
             "ClaimFiling",
             Some(12),
-            &[CLAIM_WITHDRAWN, CLAIM_SETTLED + 1, u8::MAX],
+            &[CLAIM_SETTLED + 1, u8::MAX],
         ),
         (
             PendingAdjustment::DISCRIMINATOR,

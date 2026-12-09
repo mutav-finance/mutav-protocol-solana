@@ -24,7 +24,7 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 | Squads `vault_transaction_execute`, any proposal but the config bundle | `app/lib/server/squads.ts` (execute); `executeComputeUnitLimit` in every proposal payload from `scripts/devnet/*` and `scripts/release/upgrade-proposal.ts` (`SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT`) | `init_reserve` 170,711 + Squads overhead (25,000–60,000) | 320,000 |
 | Squads execute of the `refresh` + `set_reserve_config` + `refresh` bundle (`caps.ts`) | `SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` (app and scripts) | 228,609 + Squads overhead | 405,000 |
 | `refresh` + `set_reserve_config` (every field) + `refresh`, signed directly | `app/lib/server/compose.ts` (localnet protocol admin), `CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` | 228,609 | 345,000 |
-| `init_reserve`, signed directly | `scripts/devnet/dry-run.ts`, `tests-fork/happy-path.ts`, `app/scripts/seed.ts` (localnet), `INIT_RESERVE_COMPUTE_UNIT_LIMIT` | 170,711 | 260,000 |
+| `init_reserve`, signed directly | `scripts/devnet/dry-run.ts`, `tests-fork/happy-path.ts`, `app/scripts/seed.ts` (localnet), `INIT_RESERVE_COMPUTE_UNIT_LIMIT` | 189,617 (with the locked minimum shares, ADR 0038 d1) | 285,000 |
 | `fulfil_deposits`, 8 requests | `app/lib/server/compose.ts` (direct, localnet protocol admin) | 141,014 | 225,000 |
 | `fulfil_redeems`, 8 requests | `app/lib/server/compose.ts` (direct, localnet protocol admin) | 158,595 | 250,000 |
 | `refresh` | `app/lib/server/compose.ts` | 46,938 | 75,000 |
@@ -35,6 +35,31 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 **Durable-nonce scan.** Every protocol-admin instruction (the **N** list, spec §5) loads every top-level instruction from the instructions sysvar to refuse `AdvanceNonceAccount`: about 1,300–1,500 CU for the scan plus about 400 CU for the extra account, so about 2,000 CU per admin instruction, inside every margin above.
 
 A Compute Budget instruction must be top-level: it does nothing inside a vault transaction. So the Squads limit goes on the transaction that sends `vault_transaction_execute`, not into the proposal. The deploy scripts write proposals as payloads for members to create in the admin console or the Squads app. Each payload names `executeComputeUnitLimit`, and whoever executes it puts `SetComputeUnitLimit(executeComputeUnitLimit)` first in the execute transaction. The pilot app's relay already accepts Compute Budget instructions.
+
+## ADR 0038 figures (2026-12-08, layout pass step 2.12)
+
+Measured at `opt-level = "z"` after ADR 0038 (locked minimum shares, NAV-guard baseline, seeds on every `reserve_config`, new-cover ring, exposure limit, `withdraw_filing`, pending config changes). Worst of 12 fresh fixtures where a range is given.
+
+| Call | opt-level z |
+|---|---:|
+| `init_reserve` (creates and funds `locked_shares`: a system create, `initialize_account3`, `mint_to`, `transfer_checked`) | 180,617–189,617 |
+| `register_guarantee` (new-cover ring, exposure check) | 73,037–77,537 |
+| `finalize_cover_adjustment` | 73,577–73,592 |
+| `file_claim` (open-provisions cap) | 73,206–79,206 |
+| `pay_claim`, approved, exhausting, both book totals clamped | 87,317–91,817 |
+| `pay_claim`, both book totals clamped | 87,329–99,329 |
+| `fulfil_deposits`, 8 whole fills (re-anchors the guard) | 150,070 |
+| `fulfil_redeems`, 8 whole fills (re-anchors the guard) | 168,071 |
+| `refresh` | 53,172–53,313 |
+| `set_reserve_config`, every field written (directional ones tightened) | 91,734 |
+| `refresh` + `set_reserve_config` (every field) + `refresh`, one transaction | 201,260 |
+| `withdraw_filing` | 67,033 |
+| `set_agency_exposure_limit` | 43,565 |
+| `propose_config_change` (one param, creates the 366-byte account) | 60,042 |
+| `activate_config_change` (protocol target, one param) | 56,052 |
+| `cancel_config_change` | 43,663 |
+
+Seeds on `reserve_config` (ADR 0038 d9) add one `create_program_address` (about 1,500 CU) to the 13 contexts that lacked them. The composer limits above still hold: `init_reserve` 285,000 (1.5 times), `pay_claim` 165,000 (1.66 times), the fills 225,000 and 250,000, the config bundle 345,000.
 
 ## Layout pass figures (2026-12-08)
 

@@ -4,7 +4,8 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    CLAIM_FILED, CLAIM_FILING_SIZE, CLAIM_PAID, CLAIM_SETTLED, MAX_LEGS, PROGRAM_LAYOUT_VERSION,
+    CLAIM_FILED, CLAIM_FILING_SIZE, CLAIM_PAID, CLAIM_SETTLED, CLAIM_WITHDRAWN, MAX_LEGS,
+    PROGRAM_LAYOUT_VERSION,
 };
 
 /// Seeds: `["filing", reserve_config, agency_key, agency_seq u32 LE,
@@ -19,8 +20,8 @@ pub struct ClaimFiling {
     pub leg: u8,
     /// Category code, a bit of the leg's `category_mask`.
     pub category: u8,
-    /// `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_SETTLED` (`CLAIM_WITHDRAWN`
-    /// reserved and refused).
+    /// `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` (ADR 0038 d5) /
+    /// `CLAIM_SETTLED`.
     pub status: u8,
     /// `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved.
     pub flags: u8,
@@ -44,19 +45,19 @@ const _: () = assert!(8 + ClaimFiling::INIT_SPACE == CLAIM_FILING_SIZE);
 
 impl ClaimFiling {
     /// Version guard (spec §14.2 R1b): known version, leg and status.
-    /// `CLAIM_WITHDRAWN` is refused until the instruction that writes it
-    /// ships (ADR 0019).
     pub fn is_supported(&self) -> bool {
         self.version <= PROGRAM_LAYOUT_VERSION
             && (1..=MAX_LEGS as u8).contains(&self.leg)
-            && matches!(self.status, CLAIM_FILED | CLAIM_PAID | CLAIM_SETTLED)
+            && matches!(
+                self.status,
+                CLAIM_FILED | CLAIM_PAID | CLAIM_WITHDRAWN | CLAIM_SETTLED
+            )
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constants::CLAIM_WITHDRAWN;
 
     #[test]
     fn leg_and_status_guard() {
@@ -74,7 +75,7 @@ mod tests {
             assert!(x.is_supported(), "status {s}");
         }
         x.status = CLAIM_WITHDRAWN;
-        assert!(!x.is_supported(), "WITHDRAWN refused");
+        assert!(x.is_supported(), "WITHDRAWN written by withdraw_filing");
         x.status = CLAIM_SETTLED + 1;
         assert!(!x.is_supported());
     }

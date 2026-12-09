@@ -193,10 +193,18 @@ fn v1_offset_tables_match_the_frozen_structs() {
 #[test]
 fn current_caps_keep_every_v1_offset() {
     // `Caps` lives on in `ReserveConfig`: `max_cover_adjust_bps` carved from
-    // the front of `_reserved` (ADR 0032).
+    // the front of `_reserved` (ADR 0032), then the ADR 0038 d2 and d5 caps.
     assert_eq!(
         caps_current_fields!(Caps),
-        carved(CAPS_V1, "max_cover_adjust_bps", 2)
+        carved(
+            &carved(
+                &carved(CAPS_V1, "max_cover_adjust_bps", 2),
+                "max_new_cover_per_period",
+                8
+            ),
+            "max_open_provisions",
+            8
+        )
     );
 }
 
@@ -264,8 +272,11 @@ fn legacy_padding_holds_every_planned_carve() {
     // (the pilot config and state are checked in `v1.rs` now).
     // Less the ADR 0032 carve `max_cover_adjust_bps` (2). The pilot
     // guarantee struct is gone (layout pass 2.7).
-    assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1) - 2);
-    assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
+    // ... and the ADR 0038 carves (16).
+    assert_eq!(
+        zeroed::<Caps>()._reserved.len(),
+        padding_of(CAPS_V1) - 2 - 16
+    );
     assert_eq!(
         zeroed::<RedeemRequest>()._reserved.len(),
         padding_of(v1::REDEEM_REQUEST)
@@ -357,6 +368,13 @@ fn accounts_use_fixed_size_types_only() {
     assert!(accounts.len() >= 2);
     for acc in accounts {
         let name = acc["name"].as_str().unwrap();
+        // ADR 0038 d7: the transient pending config change keeps its params as
+        // a Borsh `Vec<PendingParam>` in an allocation fixed at the maximum
+        // (8 × 34 bytes), so the guardians can read on-chain what they may
+        // veto. Transient: never migrated, closed on activate or cancel.
+        if name == "PendingConfigChange" {
+            continue;
+        }
         check(
             &serde_json::json!({ "defined": { "name": name } }),
             name,

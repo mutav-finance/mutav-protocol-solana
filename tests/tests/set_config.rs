@@ -117,9 +117,9 @@ fn reserve_mint_and_token_program_never_change() {
     // change everything it can and check those stay put.
     let mut params = all_params(&before);
     let protocol_before = f.protocol();
-    params[0] = CoverageRatioBps(5_000);
-    params[2] = MutavCapitalWallet(Pubkey::new_unique());
-    params[3] = MaxTvl(before.caps.max_tvl + 1);
+    // Tightening only, so all of it applies at once (ADR 0038 d7).
+    params[3] = MaxTvl(before.caps.max_tvl - 1);
+    params[4] = MaxCoverPerGuarantee(before.caps.max_cover_per_guarantee - 1);
     f.set_config(params).expect("set_config");
     let c = f.config();
     assert_eq!(c.reserve_mint, before.reserve_mint);
@@ -315,14 +315,16 @@ fn a_change_to_c_the_nav_bound_or_the_stress_buffer_needs_a_refresh_first() {
     // These fields move the coverage figures or the NAV-move guard: the
     // admin bundles `refresh` before `set_config` in the same transaction.
     let mut f = Fixture::new();
+    // Room to tighten `c` (ADR 0038 d7: lowering it waits its delay).
+    f.set_config(vec![CoverageRatioBps(5_000)]).unwrap();
     // Away from slot 0, where a never-refreshed state would look current.
     let mut clk = clock(&f.svm);
     clk.slot = 100;
     f.svm.set_sysvar(&clk);
     let k = f.config().caps;
     for p in [
-        CoverageRatioBps(5_000),
-        MaxNavMoveBps(k.max_nav_move_bps + 1),
+        CoverageRatioBps(5_500),
+        MaxNavMoveBps(k.max_nav_move_bps - 1),
         StressBuffer(1),
     ] {
         // A new slot: the last refresh is now in the past.
@@ -337,7 +339,7 @@ fn a_change_to_c_the_nav_bound_or_the_stress_buffer_needs_a_refresh_first() {
     f.set_config_alone(vec![
         CoverageRatioBps(c.coverage_ratio_bps),
         StressBuffer(c.caps.stress_buffer),
-        MaxTvl(c.caps.max_tvl + 1),
+        MaxTvl(c.caps.max_tvl - 1),
         RiskBandMin(1),
     ])
     .expect("no refresh needed");
@@ -526,6 +528,7 @@ fn set_protocol_config_bounds_and_authority() {
             FeeTakeBps(1),
             MinCoverageRatioBps(2_000),
             MaxCoverAdjustBpsCeiling(1),
+            ConfigDelaySecs(DEFAULT_CONFIG_DELAY_SECS + 1),
             FeeTakeBps(2),
         ]),
         MutavError::InvalidParameter,

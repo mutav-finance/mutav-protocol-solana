@@ -400,6 +400,7 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "pendingRedemptions": pda(&[PENDING_REDEMPTIONS_SEED, c]).to_string(),
             "claims": pda(&[CLAIMS_SEED, c]).to_string(),
             "unsolicited": pda(&[UNSOLICITED_SEED, c]).to_string(),
+            "lockedShares": pda(&[LOCKED_SHARES_SEED, c]).to_string(),
             "eventAuthority": pda(&[b"__event_authority"]).to_string(),
             "guarantee": guarantee.to_string(),
             "book": pda(&[BOOK_SEED, c, &agency_key]).to_string(),

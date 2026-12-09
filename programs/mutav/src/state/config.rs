@@ -33,8 +33,14 @@ pub struct Caps {
     /// (ADR 0032).
     /// `0` = adjustments off. Carved from the front of `_reserved`.
     pub max_cover_adjust_bps: u16,
-    /// Zeroed. Later caps (PC-43) are carved here.
-    pub _reserved: [u8; 30],
+    /// New cover per `CLAIM_WINDOW_DAYS` (ADR 0038 d2, PC-43): `register_guarantee`
+    /// and `finalize_cover_adjustment` refuse beyond it. `0` = off.
+    pub max_new_cover_per_period: u64,
+    /// Open claim provisions (ADR 0038 d5): `file_claim` refuses beyond it;
+    /// never gates `pay_claim`. `0` = off.
+    pub max_open_provisions: u64,
+    /// Zeroed. Later caps are carved here.
+    pub _reserved: [u8; 14],
 }
 
 // ---------------------------------------------------------------------------

@@ -1276,7 +1276,7 @@ fn unknown_leg_or_status_is_refused() {
         (PROGRAM_LAYOUT_VERSION + 1, LEG_DEFAULT, CLAIM_FILED),
         (PROGRAM_LAYOUT_VERSION, 0, CLAIM_FILED),
         (PROGRAM_LAYOUT_VERSION, MAX_LEGS as u8 + 1, CLAIM_FILED),
-        (PROGRAM_LAYOUT_VERSION, LEG_DEFAULT, CLAIM_PAID + 1),
+        (PROGRAM_LAYOUT_VERSION, LEG_DEFAULT, CLAIM_SETTLED + 1),
     ] {
         let (mut f, k) = book(10_000 * BRL, 10_000 * BRL, 0);
         let c = on(k, BRL);
@@ -1286,11 +1286,10 @@ fn unknown_leg_or_status_is_refused() {
         f.write_claim_filing(&c, &x);
         assert_mutav_err(f.pay_claim(c), MutavError::UnsupportedVersion);
     }
-    // Paid filing: newer version, a status this binary never writes
-    // (`CLAIM_WITHDRAWN`, ADR 0019), an unknown status, an unknown leg.
+    // Paid filing: newer version, an unknown status, an unknown leg.
+    // (`CLAIM_WITHDRAWN` is written by `withdraw_filing`, ADR 0038 d5.)
     for (version, status, leg) in [
         (PROGRAM_LAYOUT_VERSION + 1, CLAIM_PAID, LEG_DEFAULT),
-        (PROGRAM_LAYOUT_VERSION, CLAIM_WITHDRAWN, LEG_DEFAULT),
         (PROGRAM_LAYOUT_VERSION, CLAIM_SETTLED + 1, LEG_DEFAULT),
         (PROGRAM_LAYOUT_VERSION, CLAIM_PAID, u8::MAX),
     ] {
@@ -1342,12 +1341,12 @@ fn claim_padding_is_preserved_in_place() {
     f.write_claim_filing(&c, &x);
     edit_record(&mut f, &k, |g| g._reserved = [0xc3; 19]);
     let mut b = f.book(&k);
-    b._reserved = [0x5a; 194];
+    b._reserved = [0x5a; 186];
     f.write_book(&b);
     f.pay_claim(c).unwrap();
     assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 24]);
     assert_eq!(f.record(&k, 0)._reserved, [0xc3; 19]);
-    assert_eq!(f.book(&k)._reserved, [0x5a; 194]);
+    assert_eq!(f.book(&k)._reserved, [0x5a; 186]);
     let mut p = f.claim_filing(&c);
     p._reserved = [0x77; 24];
     f.write_claim_filing(&c, &p);
@@ -1357,5 +1356,5 @@ fn claim_padding_is_preserved_in_place() {
     edit_record(&mut f, &k, |g| g._reserved = [0x11; 19]);
     f.file_claim(on(k, BRL)).unwrap();
     assert_eq!(f.record(&k, 0)._reserved, [0x11; 19]);
-    assert_eq!(f.book(&k)._reserved, [0x5a; 194]);
+    assert_eq!(f.book(&k)._reserved, [0x5a; 186]);
 }

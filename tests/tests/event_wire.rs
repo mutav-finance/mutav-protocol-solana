@@ -106,6 +106,14 @@ fn all_events() -> Vec<EventRow> {
         DepositParked,
         RedeemParked,
         ClaimApproved,
+        ClaimWithdrawn,
+        AgencyExposureLimitSet,
+        ConfigChangeProposed,
+        ConfigChangeActivated,
+        ConfigChangeCancelled,
+        ProtocolConfigChangeProposed,
+        ProtocolConfigChangeActivated,
+        ProtocolConfigChangeCancelled,
     )
 }
 
@@ -145,16 +153,19 @@ fn emit_event_bytes_equal_emit_cpi_bytes_for_every_event() {
         })
         .collect();
     let bits: Vec<u8> = random.iter().map(|b| b & 1).collect();
+    // Zeros: an empty `Vec` (the pending config params, ADR 0038 d7).
+    let zeros = vec![0u8; 512];
     for row in all_events() {
-        for bytes in [&random, &bits] {
+        let mut decoded = 0;
+        for bytes in [&random, &bits, &zeros] {
             let sample = std::panic::catch_unwind(|| (row.both_encodings)(bytes));
             let Ok((ours, anchor)) = sample else { continue };
             assert_eq!(ours, anchor, "{}", row.name);
             assert!(ours.starts_with(EVENT_IX_TAG_LE) && ours[8..].starts_with(row.disc));
+            decoded += 1;
         }
-        // At least the 0/1 stream decodes for every event.
-        let (ours, anchor) = (row.both_encodings)(&bits);
-        assert_eq!(ours, anchor, "{}", row.name);
+        // At least the 0/1 or the zero stream decodes for every event.
+        assert!(decoded >= 1, "{}", row.name);
     }
 }
 
@@ -287,6 +298,8 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         ("file_claim", vec!["ClaimFiled", "GuaranteeState"]),
         ("approve_claim", vec!["ClaimApproved"]),
         ("pay_claim", vec!["ClaimPaid", "GuaranteeState"]),
+        ("file_claim", vec!["ClaimFiled", "GuaranteeState"]),
+        ("withdraw_filing", vec!["ClaimWithdrawn", "GuaranteeState"]),
         ("settle_payout", vec!["PayoutSettled"]),
         ("record_late_settlement", vec!["LateSettlementRecorded"]),
         ("close_guarantee", vec!["GuaranteeClosed", "GuaranteeState"]),
@@ -314,6 +327,13 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         ("refresh", vec!["StateRefreshed"]),
         ("set_reserve_config", vec!["ConfigUpdated"]),
         ("set_protocol_config", vec!["ProtocolConfigUpdated"]),
+        ("set_agency_exposure_limit", vec!["AgencyExposureLimitSet"]),
+        ("propose_config_change", vec!["ConfigChangeProposed"]),
+        ("cancel_config_change", vec!["ConfigChangeCancelled"]),
+        (
+            "propose_config_change",
+            vec!["ProtocolConfigChangeProposed"],
+        ),
         ("propose_operator", vec!["ConfigUpdated", "RoleProposed"]),
         (
             "accept_operator",
@@ -357,6 +377,10 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
         (
             "propose_admin",
             vec!["ProtocolConfigUpdated", "ProtocolRoleProposed"],
+        ),
+        (
+            "activate_config_change",
+            vec!["ProtocolConfigUpdated", "ProtocolConfigChangeActivated"],
         ),
         (
             "activate_pending_destination",

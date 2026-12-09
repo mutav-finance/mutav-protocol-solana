@@ -165,7 +165,7 @@ pub fn send_ix(svm: &mut LiteSVM, ix: Instruction, signers: &[&Keypair]) -> Tran
 }
 
 /// Mirrors `INITIALIZE_COMPUTE_UNIT_LIMIT` in scripts/devnet/lib/compute.ts.
-pub const INITIALIZE_COMPUTE_UNIT_LIMIT: u32 = 260_000;
+pub const INITIALIZE_COMPUTE_UNIT_LIMIT: u32 = 285_000;
 
 /// `ComputeBudget::SetComputeUnitLimit(units)`.
 pub fn set_compute_unit_limit(units: u32) -> Instruction {
@@ -789,6 +789,8 @@ pub fn all_params(c: &ReserveConfig) -> Vec<ReserveParam> {
         CloseDelaySecs(c.close_delay_secs),
         SettleGraceSecs(c.settle_grace_secs),
         DisabledOps(c.disabled_ops),
+        MaxNewCoverPerPeriod(k.max_new_cover_per_period),
+        MaxOpenProvisions(k.max_open_provisions),
     ]
 }
 
@@ -821,8 +823,13 @@ impl Fixture {
         )
     }
 
-    /// `set_protocol_config(params)` signed by the admin.
+    /// `set_protocol_config(params)` signed by the admin. A loosening
+    /// (ADR 0038 d7) goes through `loosen_protocol_config` instead.
     pub fn set_protocol_config(&mut self, params: Vec<ProtocolParam>) -> TransactionResult {
+        let p = self.protocol();
+        if params.iter().any(|x| x.loosens(&p)) {
+            return self.loosen_protocol_config(params);
+        }
         let admin = self.admin.insecure_clone();
         let ix = self.set_protocol_config_ix(&admin.pubkey(), params);
         self.send(ix, &admin)
@@ -1149,6 +1156,17 @@ impl Fixture {
                 .max()
                 .unwrap_or(0),
             "accept_admin" => self.protocol().pending_admin_ready_at,
+            "activate_config_change" => {
+                let a = self
+                    .svm
+                    .get_account(&pending_config_pda(&self.pdas.protocol));
+                a.map(|a| {
+                    mutav::state::PendingConfigChange::try_deserialize(&mut a.data.as_slice())
+                        .expect("pending config")
+                        .ready_at
+                })
+                .unwrap_or(0)
+            }
             _ => return,
         };
         if clock(&self.svm).unix_timestamp < at {
@@ -1217,7 +1235,13 @@ impl Fixture {
     /// `refresh` then `set_config(params)` signed by the admin, in one
     /// transaction, as `/admin` composes it (a change of `c`, the NAV-move
     /// bound or the stress buffer needs a `refresh` in the same slot).
+    /// `refresh` + `set_reserve_config(params)` signed by the admin. A
+    /// loosening (ADR 0038 d7) goes through `loosen_config` instead.
     pub fn set_config(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
+        let c = self.config();
+        if params.iter().any(|p| p.loosens(&c)) {
+            return self.loosen_config(params);
+        }
         let ix = self.set_config_ix(&self.admin.pubkey(), params);
         let admin = self.admin.insecure_clone();
         let payer = self.payer.insecure_clone();
@@ -1229,6 +1253,173 @@ impl Fixture {
     pub fn set_config_alone(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
         let ix = self.set_config_ix(&self.admin.pubkey(), params);
         let admin = self.admin.insecure_clone();
+        self.send(ix, &admin)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ADR 0038: pending config changes, exposure limits, withdrawn filings
+// ---------------------------------------------------------------------------
+
+/// `["pending_config", target]`.
+pub fn pending_config_pda(target: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[PENDING_CONFIG_SEED, target.as_ref()], &mutav::ID).0
+}
+
+impl Fixture {
+    pub fn propose_config_change_ix(
+        &self,
+        signer: &Pubkey,
+        target: Pubkey,
+        params: Vec<mutav::PendingParam>,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::ProposeConfigChange { target, params }.data(),
+            mutav::accounts::ProposeConfigChange {
+                admin: *signer,
+                payer: self.payer.pubkey(),
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                pending_config: pending_config_pda(&target),
+                system_program: anchor_lang::solana_program::system_program::ID,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `activate_config_change` for `target`, with the book of `agency_key`
+    /// when the change sets an exposure limit. Paid back to the fixture's
+    /// payer (the proposer).
+    pub fn activate_config_change_ix(
+        &self,
+        target: Pubkey,
+        agency_key: Option<[u8; 16]>,
+    ) -> Instruction {
+        let c = self.config();
+        self.ix(
+            mutav::instruction::ActivateConfigChange {}.data(),
+            mutav::accounts::ActivateConfigChange {
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                treasury_account: c.treasury_account,
+                payments_account: c.payments_account,
+                book: agency_key.map(|k| crate::helpers::book::book_pda(&self.pdas.config, &k)),
+                pending_config: pending_config_pda(&target),
+                payer: self.payer.pubkey(),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn cancel_config_change_ix(&self, signer: &Pubkey, target: Pubkey) -> Instruction {
+        self.ix(
+            mutav::instruction::CancelConfigChange {}.data(),
+            mutav::accounts::CancelConfigChange {
+                authority: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                pending_config: pending_config_pda(&target),
+                payer: self.payer.pubkey(),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// Proposes `params` on `target`, waits out the delay, activates (after a
+    /// `refresh` in the same transaction), then puts the clock back, so a
+    /// test's timeline is unchanged. Returns the activation.
+    pub fn loosen(
+        &mut self,
+        target: Pubkey,
+        params: Vec<mutav::PendingParam>,
+        agency_key: Option<[u8; 16]>,
+    ) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.propose_config_change_ix(&admin.pubkey(), target, params);
+        self.send(ix, &admin)?;
+        let now = clock(&self.svm).unix_timestamp;
+        let delay = self.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+        set_time(&mut self.svm, now + delay);
+        let payer = self.payer.insecure_clone();
+        let ixs = [
+            self.refresh_ix(),
+            self.activate_config_change_ix(target, agency_key),
+        ];
+        let res = send_ixs(&mut self.svm, &ixs, &[&payer]);
+        if res.is_err() {
+            // A refused activation leaves the slot pending: clear it.
+            let ix = self.cancel_config_change_ix(&admin.pubkey(), target);
+            self.send(ix, &admin).expect("clear the refused change");
+        }
+        set_time(&mut self.svm, now);
+        res
+    }
+
+    /// A loosening `set_reserve_config` through the delayed path.
+    pub fn loosen_config(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
+        let target = self.pdas.config;
+        self.loosen(
+            target,
+            params
+                .into_iter()
+                .map(mutav::PendingParam::Reserve)
+                .collect(),
+            None,
+        )
+    }
+
+    /// A loosening `set_protocol_config` through the delayed path.
+    pub fn loosen_protocol_config(&mut self, params: Vec<ProtocolParam>) -> TransactionResult {
+        let target = self.pdas.protocol;
+        self.loosen(
+            target,
+            params
+                .into_iter()
+                .map(mutav::PendingParam::Protocol)
+                .collect(),
+            None,
+        )
+    }
+
+    pub fn set_agency_exposure_limit_ix(
+        &self,
+        signer: &Pubkey,
+        agency_key: [u8; 16],
+        limit: u64,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::SetAgencyExposureLimit { agency_key, limit }.data(),
+            mutav::accounts::SetAgencyExposureLimit {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                book: crate::helpers::book::book_pda(&self.pdas.config, &agency_key),
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn set_agency_exposure_limit(
+        &mut self,
+        agency_key: [u8; 16],
+        limit: u64,
+    ) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.set_agency_exposure_limit_ix(&admin.pubkey(), agency_key, limit);
         self.send(ix, &admin)
     }
 }
@@ -1302,15 +1493,26 @@ impl Fixture {
         let admin = self.admin.insecure_clone();
         let c = self.config();
 
+        // Tightening: applies at once (ADR 0038 d7). The loosening of the
+        // same fields goes through the pending config change below.
         let set_config = self.set_config_ix(
             &admin.pubkey(),
-            vec![ReserveParam::MaxTvl(c.caps.max_tvl + 1)],
+            vec![ReserveParam::MaxTvl(c.caps.max_tvl - 1)],
         );
         let p = self.protocol();
         let set_protocol_config = self.set_protocol_config_ix(
             &admin.pubkey(),
-            vec![ProtocolParam::FeeTakeBps(p.fee_take_bps + 1)],
+            vec![ProtocolParam::FeeTakeBps(p.fee_take_bps - 1)],
         );
+        let k = crate::helpers::book::unique_agency_key();
+        self.ready_to_register(k);
+        let (rc, pc) = (self.pdas.config, self.pdas.protocol);
+        let loosen_reserve = vec![mutav::PendingParam::Reserve(ReserveParam::MaxTvl(
+            c.caps.max_tvl,
+        ))];
+        let loosen_protocol = vec![mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(
+            p.fee_take_bps,
+        ))];
 
         // A payments proposal is vetoed; a treasury proposal is activated
         // after its delay (`pilot_ready`), at the end of the list.
@@ -1330,6 +1532,26 @@ impl Fixture {
             (
                 "set_protocol_config",
                 set_protocol_config,
+                admin.insecure_clone(),
+            ),
+            (
+                "set_agency_exposure_limit",
+                self.set_agency_exposure_limit_ix(&admin.pubkey(), k, 50_000 * BRL),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_config_change",
+                self.propose_config_change_ix(&admin.pubkey(), rc, loosen_reserve),
+                admin.insecure_clone(),
+            ),
+            (
+                "cancel_config_change",
+                self.cancel_config_change_ix(&admin.pubkey(), rc),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_config_change",
+                self.propose_config_change_ix(&admin.pubkey(), pc, loosen_protocol),
                 admin.insecure_clone(),
             ),
             (
@@ -1401,6 +1623,11 @@ impl Fixture {
                 "propose_admin",
                 self.propose_admin_ix(&a, ad.pubkey()),
                 admin.insecure_clone(),
+            ),
+            (
+                "activate_config_change",
+                self.activate_config_change_ix(pc, None),
+                self.payer.insecure_clone(),
             ),
             (
                 "activate_pending_destination",

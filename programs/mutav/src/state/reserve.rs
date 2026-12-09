@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn apply_never_touches_padding() {
         let mut c = zeroed();
-        c.caps._reserved = [7; 30];
+        c.caps._reserved = [7; 14];
         c._reserved = [9; 496];
         c.pending_operator = Pubkey::new_unique();
         let carved = c.pending_operator;
@@ -208,7 +208,7 @@ mod tests {
             },
             &mut ch,
         );
-        assert_eq!(c.caps._reserved, [7; 30]);
+        assert_eq!(c.caps._reserved, [7; 14]);
         assert_eq!(c._reserved, [9; 496]);
         assert_eq!(c.pending_operator, carved);
         assert_eq!(ch.0.len(), 2);

@@ -177,6 +177,19 @@ pub fn handle_file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result
         MutavError::ExceedsRemainingCover
     );
 
+    // Rule 11 (ADR 0038 d5): the open-provisions cap, when set. Never read
+    // by `pay_claim`.
+    let cap = ctx.accounts.reserve_config.caps.max_open_provisions;
+    if cap != 0 {
+        let after = ctx
+            .accounts
+            .state
+            .provisions
+            .checked_add(args.amount)
+            .ok_or(MutavError::MathOverflow)?;
+        require!(after <= cap, MutavError::OpenProvisionsCapExceeded);
+    }
+
     // Effects, in place (spec §14.2 R6). The book moves with `state` by the
     // same amount (plan §4), checked.
     let l = g.leg_mut(args.leg)?;

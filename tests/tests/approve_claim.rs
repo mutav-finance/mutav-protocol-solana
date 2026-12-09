@@ -334,15 +334,12 @@ fn approve_claim_needs_a_filed_claim() {
 }
 
 #[test]
-fn approve_claim_refuses_a_withdrawn_filing_in_this_binary() {
-    // `CLAIM_WITHDRAWN` is written only by `amend_claim`, a later upgrade;
-    // this binary fails closed on it (ADR 0019), so an approval can never
-    // attach to a withdrawn filing that a re-file would revive (NEW-C).
+fn approve_claim_refuses_a_withdrawn_filing() {
+    // `CLAIM_WITHDRAWN` is written by `withdraw_filing` (ADR 0038 d5): an
+    // approval can never attach to a withdrawn filing (NEW-C).
     let (mut f, _, c) = filed(OVER);
-    let mut x = f.claim_filing(&c);
-    x.status = CLAIM_WITHDRAWN;
-    f.write_claim_filing(&c, &x);
-    assert_mutav_err(f.approve_claim(c), MutavError::UnsupportedVersion);
+    f.withdraw_filing(c).unwrap();
+    assert_mutav_err(f.approve_claim(c), MutavError::ClaimNotFiled);
 }
 
 #[test]
@@ -458,6 +455,8 @@ fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
     f.approve_claim(c).unwrap();
     assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
 
+    // A raise of the period cap is a loosening (ADR 0038 d7): it cannot
+    // ride in the approval's proposal; it waits its delay first.
     let (mut f, _, c) = filed(25_000 * BRL);
     let admin = f.admin.insecure_clone();
     let payer = f.payer.insecure_clone();
@@ -469,7 +468,13 @@ fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
         ),
         f.approve_claim_ix(&admin.pubkey(), c, 25_000 * BRL),
     ];
-    send_ixs(&mut f.svm, &ixs, &[&payer, &admin]).expect("one proposal");
+    assert_mutav_err(
+        send_ixs(&mut f.svm, &ixs, &[&payer, &admin]),
+        MutavError::LooseningNeedsDelay,
+    );
+    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)])
+        .expect("raised after the delay");
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).expect("exactly the raised window");
     assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
 }

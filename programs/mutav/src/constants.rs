@@ -66,6 +66,10 @@ pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 /// reserve_config]` (ADR 0038 d1). Its token authority is itself.
 pub const LOCKED_SHARES_SEED: &[u8] = b"locked_shares";
 
+/// `PendingConfigChange`: `["pending_config", target]` (ADR 0038 d7),
+/// `target` the `ReserveConfig` or the `ProtocolConfig`.
+pub const PENDING_CONFIG_SEED: &[u8] = b"pending_config";
+
 /// `DepositRequest`: `["deposit", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
 pub const DEPOSIT_SEED: &[u8] = b"deposit";
 /// `RedeemRequest`: `["redeem", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
@@ -143,7 +147,7 @@ pub const COVER_ADJUST_CLAIM_COOLDOWN_SECS: i64 = 60 * 86_400;
 pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
 /// Most `ReserveParam`s one `set_reserve_config` call may carry (ADR 0033):
-/// 21 variants today, append-only.
+/// 23 variants today, append-only.
 pub const MAX_CONFIG_PARAMS: usize = 24;
 
 /// How long a proposed role or admin key may be accepted, from the proposal
@@ -267,8 +271,8 @@ pub const LEG_EXIT: u8 = 2;
 /// `ClaimFiling.status` (spec §3.6).
 pub const CLAIM_FILED: u8 = 0;
 pub const CLAIM_PAID: u8 = 1;
-/// Reserved for the claim withdrawal of a later upgrade (ADR 0019). Not
-/// written or accepted by this binary.
+/// Released by the protocol admin's `withdraw_filing` (ADR 0038 d5): the
+/// provision is gone, nothing was paid. Terminal; reclaimable.
 pub const CLAIM_WITHDRAWN: u8 = 2;
 /// Paid and settled by PIX (`settle_payout`). Terminal.
 pub const CLAIM_SETTLED: u8 = 3;
@@ -349,6 +353,19 @@ pub const MAX_CLOSE_DELAY_SECS: i64 = 365 * 86_400;
 pub const MIN_SETTLE_GRACE_SECS: i64 = 7 * 86_400;
 pub const MAX_SETTLE_GRACE_SECS: i64 = 365 * 86_400;
 
+/// Program floor of `ProtocolConfig.config_delay_secs` (ADR 0038 d7): a
+/// loosening config change waits at least this long.
+pub const MIN_CONFIG_DELAY_SECS: i64 = 24 * 3_600;
+/// `config_delay_secs` written by `initialize_protocol` (ADR 0038 d7).
+pub const DEFAULT_CONFIG_DELAY_SECS: i64 = 48 * 3_600;
+/// Upper bound of `config_delay_secs`: a typo guard, so a mistaken value
+/// cannot lock loosening changes out for months.
+pub const MAX_CONFIG_DELAY_SECS: i64 = 30 * 86_400;
+/// Most params one pending config change carries (ADR 0038 d7).
+pub const MAX_PENDING_PARAMS: usize = 8;
+/// `ReserveConfig.disabled_ops` bit 1: redemptions (read by nothing yet).
+pub const DISABLED_OP_REDEEMS: u8 = 1 << 1;
+
 /// Destination delay with veto (ADR 0034 decision 7).
 pub const DESTINATION_DELAY_SECS: i64 = 48 * 3_600;
 /// Delay before a proposed admin may accept (ADR 0034 decision 7).
@@ -407,6 +424,8 @@ pub const PENDING_ADJUSTMENT_SIZE: usize = 142;
 pub const DEPOSIT_REQUEST_SIZE: usize = 187;
 pub const REDEEM_REQUEST_SIZE: usize = 187;
 pub const INCOME_RECEIPT_SIZE: usize = 143;
+/// Transient (ADR 0038 d7): no `_reserved`.
+pub const PENDING_CONFIG_SIZE: usize = 366;
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated.field` ids (spec §9). Append-only. Top-level fields use
@@ -447,6 +466,8 @@ pub mod field {
     pub const MAX_COVER_ADJUST_BPS_CEILING: u16 = 25;
     pub const RENT_COLLECTOR: u16 = 26;
     pub const PENDING_RENT_COLLECTOR: u16 = 27;
+    /// ADR 0038 d7.
+    pub const CONFIG_DELAY_SECS: u16 = 28;
 
     pub const CAPS_MAX_TVL: u16 = 100;
     pub const CAPS_MAX_COVER_PER_GUARANTEE: u16 = 101;
@@ -473,6 +494,9 @@ pub mod field {
     pub const STATUS_FLAGS: u16 = 121;
     pub const PENDING_PAYMENTS: u16 = 122;
     pub const PENDING_TREASURY: u16 = 123;
+    /// ADR 0038 d2 and d5 carves in `Caps`.
+    pub const CAPS_MAX_NEW_COVER_PER_PERIOD: u16 = 124;
+    pub const CAPS_MAX_OPEN_PROVISIONS: u16 = 125;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -579,6 +603,12 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::STATUS_FLAGS, "status_flags"),
     f(field::PENDING_PAYMENTS, "pending_payments_account"),
     f(field::PENDING_TREASURY, "pending_treasury_account"),
+    f(field::CONFIG_DELAY_SECS, "config_delay_secs"),
+    f(
+        field::CAPS_MAX_NEW_COVER_PER_PERIOD,
+        "caps.max_new_cover_per_period",
+    ),
+    f(field::CAPS_MAX_OPEN_PROVISIONS, "caps.max_open_provisions"),
 ];
 
 #[cfg(test)]
@@ -608,7 +638,7 @@ mod tests {
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
     /// deploy. The pilot's `"claim"` is not listed: it prefixes `"claims"`,
     /// which is why `FILING_SEED` replaced it.
-    const LIVE_SEEDS: [&[u8]; 20] = [
+    const LIVE_SEEDS: [&[u8]; 21] = [
         PROTOCOL_SEED,
         SEGMENT_SEED,
         STATE_SEED,
@@ -629,6 +659,7 @@ mod tests {
         FILING_SEED,
         ADJUSTMENT_SEED,
         LOCKED_SHARES_SEED,
+        PENDING_CONFIG_SEED,
     ];
 
     /// Spec §14.7 item 9: across every pair of live, reserved and retired
@@ -642,7 +673,7 @@ mod tests {
             .chain(RETIRED_SEEDS.iter())
             .copied()
             .collect();
-        assert_eq!(all.len(), 20 + 8 + 4);
+        assert_eq!(all.len(), 21 + 8 + 4);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(
@@ -686,6 +717,7 @@ mod tests {
                 "filing",
                 "adjustment",
                 "locked_shares",
+                "pending_config",
             ]
         );
         assert_eq!(
@@ -744,7 +776,9 @@ mod tests {
             END_RETURNS_ASSET | END_BY_GUARANTOR_NOTICE | END_DEFINED
         );
         assert_eq!(MAX_PRODUCTS, 64, "one bit of a u64 product_mask each");
-        assert!(MAX_CONFIG_PARAMS >= 21);
+        assert!(MAX_CONFIG_PARAMS >= 23);
+        assert!(MIN_CONFIG_DELAY_SECS <= DEFAULT_CONFIG_DELAY_SECS);
+        assert!(DEFAULT_CONFIG_DELAY_SECS <= MAX_CONFIG_DELAY_SECS);
     }
 
     #[test]

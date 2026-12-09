@@ -26,8 +26,12 @@ pub struct AgencyBook {
     pub claims_filed_count: u32,
     /// Claim payments made (`pay_claim`, saturating: never refuses).
     pub claims_paid_sum: u64,
+    /// The most `remaining_cover_sum` new cover may reach (ADR 0038 d3).
+    /// `0` = off. May sit below the current exposure: that stops new cover
+    /// for the agency and touches nothing existing.
+    pub exposure_limit: u64,
     /// Zeroed. Never read or written by logic.
-    pub _reserved: [u8; 194],
+    pub _reserved: [u8; 186],
 }
 
 const _: () = assert!(8 + AgencyBook::INIT_SPACE == AGENCY_BOOK_SIZE);

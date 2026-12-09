@@ -35,6 +35,8 @@ macro_rules! caps_current_fields {
             "max_queue_wait_secs" => max_queue_wait_secs,
             "max_reinstate_age" => max_reinstate_age,
             "max_cover_adjust_bps" => max_cover_adjust_bps,
+            "max_new_cover_per_period" => max_new_cover_per_period,
+            "max_open_provisions" => max_open_provisions,
             "_reserved" => _reserved,
         )
     };

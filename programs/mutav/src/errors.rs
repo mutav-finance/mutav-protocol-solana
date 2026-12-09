@@ -170,4 +170,15 @@ pub enum MutavError {
     HandoverNotReady,
     #[msg("The guarantee's refs_root is not the expected one")]
     RefsRootMismatch,
+    // -- ADR 0038 (layout pass step 2.12). --
+    #[msg("New cover in the last 31 days would exceed the reserve's budget")]
+    NewCoverBudgetExceeded,
+    #[msg("The agency's exposure limit would be exceeded")]
+    AgencyExposureLimitExceeded,
+    #[msg("Open claim provisions would exceed the reserve's cap")]
+    OpenProvisionsCapExceeded,
+    #[msg("This change increases risk: propose it with propose_config_change")]
+    LooseningNeedsDelay,
+    #[msg("The pending config change's delay has not passed")]
+    ConfigChangeNotReady,
 }

@@ -52,9 +52,11 @@ pub struct ProtocolConfig {
     pub config_seq: u64,
     /// `pending_rent_collector_at` + 72 h (as `pending_admin_expires_at`).
     pub pending_rent_collector_expires_at: i64,
-    /// Zeroed. Never read or written by logic. Planned: the program time
-    /// lock (spec §12 Q15, 8 bytes).
-    pub _reserved: [u8; 185],
+    /// Delay of a loosening config change (ADR 0038 d7, spec §12 Q15): at
+    /// least `MIN_CONFIG_DELAY_SECS`; lowering it is itself a loosening.
+    pub config_delay_secs: i64,
+    /// Zeroed. Never read or written by logic.
+    pub _reserved: [u8; 177],
 }
 
 const _: () = assert!(8 + ProtocolConfig::INIT_SPACE == PROTOCOL_CONFIG_SIZE);

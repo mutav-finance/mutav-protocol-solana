@@ -87,7 +87,7 @@ fn initialize_protocol_creates_the_singleton() {
     assert_eq!(p.paused, 0);
     assert_eq!(p.guardians, [Pubkey::default(); 3]);
     assert_eq!((p.reserve_count, p.product_count), (0, 0));
-    assert_eq!(p._reserved, [0; 185]);
+    assert_eq!(p._reserved, [0; 177]);
 
     let ev = events::<ProtocolInitialized>(&meta);
     assert_eq!(ev.len(), 1);
@@ -138,7 +138,7 @@ fn initialize_creates_the_reserve() {
     assert!(c.is_sandboxed());
     // Pilot defaults: no features, zero padding.
     assert_eq!(c.feature_flags, 0);
-    assert_eq!(c.caps._reserved, [0; 30]);
+    assert_eq!(c.caps._reserved, [0; 14]);
     assert_eq!(c._reserved, [0; 496]);
     assert_eq!(c.max_cover_adjust_until, 0);
     assert_eq!(f.protocol().reserve_count, 1);
@@ -173,7 +173,7 @@ fn initialize_creates_the_reserve() {
     assert_eq!(s.next_redeem_seq, 0);
     assert!(!s.fulfil_halted);
     assert_eq!((s.income_total, s.inflow_nav), (0, 0));
-    assert_eq!(s._reserved, [0; 556]);
+    assert_eq!(s._reserved, [0; 428]);
 
     // Share mint: 6 dp, mint and freeze authority = vault authority; the
     // supply is the locked minimum (ADR 0038 d1).

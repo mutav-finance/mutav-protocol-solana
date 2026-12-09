@@ -32,6 +32,7 @@ fn is_protocol_field(id: u16) -> bool {
         GUARDIAN_2,
         MIN_COVERAGE_RATIO_BPS,
         MAX_COVER_ADJUST_BPS_CEILING,
+        CONFIG_DELAY_SECS,
         RENT_COLLECTOR,
         PENDING_RENT_COLLECTOR,
     ]
@@ -89,6 +90,9 @@ fn value_bytes(p: &ProtocolConfig, c: &ReserveConfig, id: u16) -> [u8; 32] {
         STATUS_FLAGS => c.status_flags.field_bytes(),
         PENDING_PAYMENTS => c.pending_payments_account.field_bytes(),
         PENDING_TREASURY => c.pending_treasury_account.field_bytes(),
+        CONFIG_DELAY_SECS => p.config_delay_secs.field_bytes(),
+        CAPS_MAX_NEW_COVER_PER_PERIOD => c.caps.max_new_cover_per_period.field_bytes(),
+        CAPS_MAX_OPEN_PROVISIONS => c.caps.max_open_provisions.field_bytes(),
         other => panic!("field id {other} has no value mapping in this test"),
     }
 }
@@ -124,6 +128,8 @@ fn change_in_set_config(c: &ReserveConfig, id: u16) -> Option<ReserveParam> {
         }),
         SETTLE_GRACE_SECS => SettleGraceSecs(c.settle_grace_secs + 1),
         DISABLED_OPS => DisabledOps(c.disabled_ops ^ 1),
+        CAPS_MAX_NEW_COVER_PER_PERIOD => MaxNewCoverPerPeriod(k.max_new_cover_per_period + 1),
+        CAPS_MAX_OPEN_PROVISIONS => MaxOpenProvisions(k.max_open_provisions + 1),
         _ => return None,
     })
 }
@@ -138,6 +144,7 @@ fn change_in_protocol_config(p: &ProtocolConfig, id: u16) -> Option<ProtocolPara
         MAX_COVER_ADJUST_BPS_CEILING => {
             MaxCoverAdjustBpsCeiling(p.max_cover_adjust_bps_ceiling - 1)
         }
+        CONFIG_DELAY_SECS => ConfigDelaySecs(p.config_delay_secs + 1),
         _ => return None,
     })
 }
@@ -365,7 +372,10 @@ fn many_fields_in_one_set_config() {
     let params: Vec<ReserveParam> = CONFIG_FIELDS
         .iter()
         .filter_map(|r| change_in_set_config(&before, r.id))
+        // Tightening only: a loosening waits its delay (ADR 0038 d7).
+        .filter(|p| !p.loosens(&before))
         .collect();
+    assert!(params.len() >= 6, "{}", params.len());
     let ids: Vec<u16> = params.iter().map(|p| p.field()).collect();
     let admin = f.admin.insecure_clone();
     let ix = f.set_config_ix(&admin.pubkey(), params);

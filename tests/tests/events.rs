@@ -348,6 +348,14 @@ fn every_new_event_decodes_and_every_guarantee_state_hashes_its_record() {
         DepositParked,
         RedeemParked,
         ClaimApproved,
+        ClaimWithdrawn,
+        AgencyExposureLimitSet,
+        ConfigChangeProposed,
+        ConfigChangeActivated,
+        ConfigChangeCancelled,
+        ProtocolConfigChangeProposed,
+        ProtocolConfigChangeActivated,
+        ProtocolConfigChangeCancelled,
     );
     let mut seen = std::collections::BTreeSet::new();
     for d in recorded_events() {

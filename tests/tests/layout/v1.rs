@@ -56,7 +56,8 @@ pub const PROTOCOL_CONFIG: OffsetTable = &[
     ("pending_rent_collector_at", 335, 8),
     ("config_seq", 343, 8),
     ("pending_rent_collector_expires_at", 351, 8),
-    ("_reserved", 359, 185),
+    ("config_delay_secs", 359, 8),
+    ("_reserved", 367, 177),
 ];
 
 pub const RESERVE_CONFIG: OffsetTable = &[
@@ -118,7 +119,9 @@ pub const CAPS: OffsetTable = &[
     ("max_queue_wait_secs", 58, 8),
     ("max_reinstate_age", 66, 8),
     ("max_cover_adjust_bps", 74, 2),
-    ("_reserved", 76, 30),
+    ("max_new_cover_per_period", 76, 8),
+    ("max_open_provisions", 84, 8),
+    ("_reserved", 92, 14),
 ];
 
 pub const VAULT_STATE: OffsetTable = &[
@@ -160,7 +163,9 @@ pub const VAULT_STATE: OffsetTable = &[
     ("closed_history_count", 540, 8),
     ("mutation_seq", 548, 8),
     ("nav_guard_baseline", 556, 8),
-    ("_reserved", 564, 556),
+    ("new_cover_day_buckets", 564, 124),
+    ("new_cover_day_anchor", 688, 4),
+    ("_reserved", 692, 428),
     ("event_seq", 1120, 8),
     ("event_hash", 1128, 32),
     ("_reserved_tail", 1160, 24),
@@ -208,7 +213,8 @@ pub const AGENCY_BOOK: OffsetTable = &[
     ("provisions_sum", 42, 8),
     ("claims_filed_count", 50, 4),
     ("claims_paid_sum", 54, 8),
-    ("_reserved", 62, 194),
+    ("exposure_limit", 62, 8),
+    ("_reserved", 70, 186),
 ];
 
 pub const GUARANTEE: OffsetTable = &[
@@ -423,6 +429,7 @@ fn offsets_match_plan_section_2() {
         "pending_rent_collector_at" => pending_rent_collector_at,
         "config_seq" => config_seq,
         "pending_rent_collector_expires_at" => pending_rent_collector_expires_at,
+        "config_delay_secs" => config_delay_secs,
         "_reserved" => _reserved,
     );
     assert_eq!(account(protocol), PROTOCOL_CONFIG.to_vec());
@@ -491,7 +498,9 @@ fn offsets_match_plan_section_2() {
         "closed_history_root" => closed_history_root,
         "closed_history_count" => closed_history_count,
         "mutation_seq" => mutation_seq,
-        "nav_guard_baseline" => nav_guard_baseline, "_reserved" => _reserved,
+        "nav_guard_baseline" => nav_guard_baseline,
+        "new_cover_day_buckets" => new_cover_day_buckets,
+        "new_cover_day_anchor" => new_cover_day_anchor, "_reserved" => _reserved,
         "event_seq" => event_seq, "event_hash" => event_hash,
         "_reserved_tail" => _reserved_tail,
     );
@@ -527,7 +536,8 @@ fn offsets_match_plan_section_2() {
         "remaining_cover_sum" => remaining_cover_sum,
         "provisions_sum" => provisions_sum,
         "claims_filed_count" => claims_filed_count,
-        "claims_paid_sum" => claims_paid_sum, "_reserved" => _reserved,
+        "claims_paid_sum" => claims_paid_sum,
+        "exposure_limit" => exposure_limit, "_reserved" => _reserved,
     );
     assert_eq!(account(book), AGENCY_BOOK.to_vec());
 
@@ -664,19 +674,20 @@ fn account_discriminators_are_frozen() {
 fn padding_holds_every_planned_carve() {
     const SINGLETON_FLOOR: usize = 128;
 
-    // ProtocolConfig: the program time lock (spec §12 Q15).
-    assert!(padding_of(PROTOCOL_CONFIG) - 8 >= SINGLETON_FLOOR);
+    // ProtocolConfig: the program time lock (spec §12 Q15) is carved as
+    // `config_delay_secs` (ADR 0038 d7).
+    assert!(padding_of(PROTOCOL_CONFIG) >= SINGLETON_FLOOR);
 
     // ReserveConfig: phase-2 `ExitParams` (275), the backstop amount and
     // commitment (8 + 32), ADR 0034 d2 per-reserve pause (`paused` 1,
-    // `paused_until` 8, three fast-pause timestamps 24), ADR 0034 d4
-    // `max_new_cover_per_period` (8).
-    let reserve_planned = 275 + (8 + 32) + (1 + 8 + 24) + 8;
-    assert_eq!(reserve_planned, 356);
-    assert_eq!(padding_of(RESERVE_CONFIG) - reserve_planned, 140);
+    // `paused_until` 8, three fast-pause timestamps 24). The PC-43 cap moved
+    // to `Caps` (ADR 0038 d2), releasing 8.
+    let reserve_planned = 275 + (8 + 32) + (1 + 8 + 24);
+    assert_eq!(reserve_planned, 348);
+    assert_eq!(padding_of(RESERVE_CONFIG) - reserve_planned, 148);
     assert!(padding_of(RESERVE_CONFIG) - reserve_planned >= SINGLETON_FLOOR);
-    // Later caps (PC-43: three u64) still fit in `Caps`.
-    assert!(padding_of(CAPS) >= 3 * 8);
+    // `Caps` after the ADR 0038 carves: a later `max_guarantees` (8) fits.
+    assert_eq!(padding_of(CAPS), 14);
 
     // VaultState: phase-2 `InstantExitState` 88 + buffer earmark 8, the
     // notice counter 4, the ADR 0012 counters 16; the ADR 0038 d2 new-cover
@@ -685,8 +696,8 @@ fn padding_holds_every_planned_carve() {
     // is carved. The event sequence and hash (ADR 0036 decision 14e) are
     // appended after `_reserved` with 24 more reserved, so these earmarks
     // are untouched.
-    let state_planned = (88 + 8 + 4 + 16) + (31 * 4 + 4) + (32 + 32);
-    assert_eq!(state_planned, 308);
+    let state_planned = (88 + 8 + 4 + 16) + (32 + 32);
+    assert_eq!(state_planned, 180);
     let state_reserved = VAULT_STATE.iter().find(|f| f.0 == "_reserved").unwrap().2;
     assert_eq!(state_reserved - state_planned, 248);
     assert!(state_reserved - state_planned >= SINGLETON_FLOOR);
@@ -725,11 +736,11 @@ fn padding_holds_every_planned_carve() {
     assert!(padding_of(REDEEM_REQUEST) >= 8 + 2 + 8);
 
     // The structs carry the padding of the tables.
-    assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 185);
+    assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 177);
     assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 496);
-    assert_eq!(zeroed::<VaultState>()._reserved.len(), 556);
+    assert_eq!(zeroed::<VaultState>()._reserved.len(), 428);
     assert_eq!(zeroed::<Product>()._reserved.len(), 127);
-    assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 194);
+    assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 186);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 19);
     assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 24);
     assert_eq!(zeroed::<IncomeReceipt>()._reserved.len(), 32);

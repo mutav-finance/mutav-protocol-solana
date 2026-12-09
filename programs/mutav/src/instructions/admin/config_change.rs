@@ -1,0 +1,503 @@
+//! Loosening config changes under a delay with veto (ADR 0038 d7, #108), the
+//! `adjust_cover` pattern for the protocol admin:
+//!
+//! - `propose_config_change(target, params)`: the protocol admin records a
+//!   change of the `ReserveConfig` or the `ProtocolConfig` (`target`) in the
+//!   transient `["pending_config", target]`; it may be activated
+//!   `max(config_delay_secs, MIN_CONFIG_DELAY_SECS)` later.
+//! - `activate_config_change(target)`: anyone applies it from then until
+//!   `HANDOVER_WINDOW_SECS` (72 h) after, re-running every check of
+//!   `set_*_config` (ADR 0026, the refresh-in-slot rule); the account closes
+//!   to its payer.
+//! - `cancel_config_change(target)`: the protocol admin, the pauser or a
+//!   guardian vetoes it; anyone clears an expired one.
+//!
+//! `set_reserve_config` / `set_protocol_config` apply tightening params at
+//! once and refuse loosening ones (`LooseningNeedsDelay`). One slot per
+//! config: a second proposal fails on the existing account. The three
+//! instructions take one account list for both targets; for the protocol any
+//! reserve is passed (as `propose_destination` does).
+
+use anchor_lang::prelude::*;
+
+use crate::instructions::admin::{
+    refuse_advance_nonce,
+    set_config::{apply_protocol_params, apply_reserve_params, ProtocolParam, ReserveParam},
+    validate_reserve_config,
+};
+use crate::{
+    constants::*,
+    errors::MutavError,
+    events::{
+        emit_config_changes, AgencyExposureLimitSet, ConfigChangeActivated, ConfigChangeCancelled,
+        ConfigChangeProposed, ConfigChanges, ProtocolConfigChangeActivated,
+        ProtocolConfigChangeCancelled, ProtocolConfigChangeProposed,
+    },
+    state::{
+        AgencyBook, PendingConfigChange, PendingParam, ProtocolConfig, ReserveConfig, VaultState,
+    },
+};
+
+/// The params of one proposal, split by kind and checked against its target.
+struct Split {
+    reserve: Vec<ReserveParam>,
+    protocol: Vec<ProtocolParam>,
+    exposure: Option<([u8; 16], u64)>,
+}
+
+fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
+    require!(
+        !params.is_empty() && params.len() <= MAX_PENDING_PARAMS,
+        MutavError::InvalidParameter
+    );
+    let mut s = Split {
+        reserve: vec![],
+        protocol: vec![],
+        exposure: None,
+    };
+    for p in params {
+        match (*p, protocol_target) {
+            (PendingParam::Protocol(x), true) => s.protocol.push(x),
+            (PendingParam::Reserve(x), false) => s.reserve.push(x),
+            (PendingParam::AgencyExposureLimit { agency_key, limit }, false) => {
+                require!(s.exposure.is_none(), MutavError::DuplicateParam);
+                s.exposure = Some((agency_key, limit));
+            }
+            _ => return err!(MutavError::InvalidParameter),
+        }
+    }
+    Ok(s)
+}
+
+/// `target` is this reserve's config (`false`) or the protocol (`true`).
+fn is_protocol_target(target: &Pubkey, protocol: &Pubkey, reserve: &Pubkey) -> Result<bool> {
+    if target == protocol {
+        Ok(true)
+    } else {
+        require_keys_eq!(*target, *reserve, MutavError::InvalidParameter);
+        Ok(false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// propose_config_change
+// ---------------------------------------------------------------------------
+
+#[event_cpi]
+#[derive(Accounts)]
+#[instruction(target: Pubkey)]
+pub struct ProposeConfigChange<'info> {
+    pub admin: Signer<'info>,
+
+    /// Pays the pending account's rent and gets it back.
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// The reserve's event log (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    #[account(
+        init,
+        payer = payer,
+        space = PENDING_CONFIG_SIZE,
+        seeds = [PENDING_CONFIG_SEED, target.as_ref()],
+        bump,
+    )]
+    pub pending_config: Box<Account<'info, PendingConfigChange>>,
+
+    pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+pub fn handle_propose_config_change(
+    ctx: Context<ProposeConfigChange>,
+    target: Pubkey,
+    params: Vec<PendingParam>,
+) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let a = &ctx.accounts;
+    let protocol_target = is_protocol_target(&target, &a.protocol.key(), &a.reserve_config.key())?;
+    let s = split(&params, protocol_target)?;
+    let now = Clock::get()?.unix_timestamp;
+    // A dry run on copies: a change that could never activate is refused
+    // now. `activate_config_change` runs every check again.
+    if protocol_target {
+        let mut p = (**a.protocol).clone();
+        apply_protocol_params(&mut p, &s.protocol, &mut ConfigChanges::default())?;
+    } else if !s.reserve.is_empty() {
+        let mut r = (**a.reserve_config).clone();
+        let fields: Vec<u16> = s.reserve.iter().map(ReserveParam::field).collect();
+        for (i, f) in fields.iter().enumerate() {
+            require!(!fields[..i].contains(f), MutavError::DuplicateParam);
+        }
+        let mut ch = ConfigChanges::default();
+        for x in &s.reserve {
+            x.apply(&mut r, &mut ch);
+        }
+        validate_reserve_config(&r, &a.protocol, now)?;
+    }
+    let delay = a.protocol.config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+    let ready_at = now.checked_add(delay).ok_or(MutavError::MathOverflow)?;
+    let expires_at = ready_at
+        .checked_add(HANDOVER_WINDOW_SECS)
+        .ok_or(MutavError::MathOverflow)?;
+
+    let pending = &mut ctx.accounts.pending_config;
+    pending.version = PROGRAM_LAYOUT_VERSION;
+    pending.bump = ctx.bumps.pending_config;
+    pending.target = target;
+    pending.ready_at = ready_at;
+    pending.expires_at = expires_at;
+    pending.payer = ctx.accounts.payer.key();
+    pending.params = params.clone();
+
+    if protocol_target {
+        emit_protocol_event!(
+            ctx,
+            ProtocolConfigChangeProposed {
+                protocol: target,
+                ts: now,
+                ready_at,
+                expires_at,
+                params,
+            }
+        );
+    } else {
+        emit_event!(
+            ctx,
+            ConfigChangeProposed {
+                reserve: target,
+                ts: now,
+                ready_at,
+                expires_at,
+                params,
+            }
+        );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// activate_config_change
+// ---------------------------------------------------------------------------
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct ActivateConfigChange<'info> {
+    #[account(
+        mut,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        mut,
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: address-bound to `reserve_config.treasury_account`; decoded
+    /// by the money-account check.
+    #[account(address = reserve_config.treasury_account @ MutavError::InvalidTreasuryAccount)]
+    pub treasury_account: UncheckedAccount<'info>,
+
+    /// CHECK: address-bound to `reserve_config.payments_account`.
+    #[account(address = reserve_config.payments_account @ MutavError::InvalidPaymentsAccount)]
+    pub payments_account: UncheckedAccount<'info>,
+
+    /// The book of an `AgencyExposureLimit` param, else omitted.
+    #[account(mut, constraint = book.is_supported() @ MutavError::UnsupportedVersion)]
+    pub book: Option<Box<Account<'info, AgencyBook>>>,
+
+    #[account(
+        mut,
+        close = payer,
+        seeds = [PENDING_CONFIG_SEED, pending_config.target.as_ref()],
+        bump = pending_config.bump,
+        constraint = pending_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub pending_config: Box<Account<'info, PendingConfigChange>>,
+
+    /// CHECK: receives the rent; must be the proposal's payer.
+    #[account(mut, address = pending_config.payer @ MutavError::InvalidParameter)]
+    pub payer: UncheckedAccount<'info>,
+}
+
+pub fn handle_activate_config_change(mut ctx: Context<ActivateConfigChange>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let a = &mut ctx.accounts;
+    let target = a.pending_config.target;
+    let protocol_target = is_protocol_target(&target, &a.protocol.key(), &a.reserve_config.key())?;
+    require!(
+        now >= a.pending_config.ready_at,
+        MutavError::ConfigChangeNotReady
+    );
+    require!(
+        now < a.pending_config.expires_at,
+        MutavError::HandoverExpired
+    );
+    let s = split(&a.pending_config.params, protocol_target)?;
+
+    let mut ch = ConfigChanges::default();
+    if protocol_target {
+        apply_protocol_params(&mut a.protocol, &s.protocol, &mut ch)?;
+        emit_config_changes(&a.event_authority, &mut **a.protocol, target, now, &ch)?;
+        emit_protocol_event!(
+            ctx,
+            ProtocolConfigChangeActivated {
+                protocol: target,
+                ts: now,
+            }
+        );
+        return Ok(());
+    }
+    if !s.reserve.is_empty() {
+        apply_reserve_params(
+            target,
+            &mut a.reserve_config,
+            &a.protocol,
+            &mut a.state,
+            &a.treasury_account,
+            &a.payments_account,
+            &s.reserve,
+            &mut ch,
+        )?;
+    }
+    emit_config_changes(&a.event_authority, &mut **a.state, target, now, &ch)?;
+    if let Some((agency_key, limit)) = s.exposure {
+        let book = a.book.as_mut().ok_or(MutavError::InvalidParameter)?;
+        let expected = Pubkey::create_program_address(
+            &[BOOK_SEED, target.as_ref(), &agency_key, &[book.bump]],
+            &crate::ID,
+        )
+        .map_err(|_| error!(anchor_lang::error::ErrorCode::ConstraintSeeds))?;
+        require_keys_eq!(
+            book.key(),
+            expected,
+            anchor_lang::error::ErrorCode::ConstraintSeeds
+        );
+        require!(
+            book.agency_key == agency_key,
+            anchor_lang::error::ErrorCode::ConstraintSeeds
+        );
+        let old_limit = book.exposure_limit;
+        book.exposure_limit = limit;
+        emit_event!(
+            ctx,
+            AgencyExposureLimitSet {
+                reserve: target,
+                ts: now,
+                agency_key,
+                old_limit,
+                new_limit: limit,
+            }
+        );
+    }
+    emit_event!(
+        ctx,
+        ConfigChangeActivated {
+            reserve: target,
+            ts: now,
+        }
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// cancel_config_change
+// ---------------------------------------------------------------------------
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct CancelConfigChange<'info> {
+    /// The protocol admin, the pauser or a guardian; anyone once expired.
+    pub authority: Signer<'info>,
+
+    #[account(
+        mut,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    #[account(
+        mut,
+        close = payer,
+        seeds = [PENDING_CONFIG_SEED, pending_config.target.as_ref()],
+        bump = pending_config.bump,
+        constraint = pending_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub pending_config: Box<Account<'info, PendingConfigChange>>,
+
+    /// CHECK: receives the rent; must be the proposal's payer.
+    #[account(mut, address = pending_config.payer @ MutavError::InvalidParameter)]
+    pub payer: UncheckedAccount<'info>,
+}
+
+pub fn handle_cancel_config_change(ctx: Context<CancelConfigChange>) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let a = &ctx.accounts;
+    let by = a.authority.key();
+    let expired = now >= a.pending_config.expires_at;
+    require!(
+        expired || by == a.protocol.admin || a.protocol.can_veto(&by),
+        MutavError::Unauthorized
+    );
+    let target = a.pending_config.target;
+    if is_protocol_target(&target, &a.protocol.key(), &a.reserve_config.key())? {
+        emit_protocol_event!(
+            ctx,
+            ProtocolConfigChangeCancelled {
+                protocol: target,
+                ts: now,
+                by,
+            }
+        );
+    } else {
+        emit_event!(
+            ctx,
+            ConfigChangeCancelled {
+                reserve: target,
+                ts: now,
+                by,
+            }
+        );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// set_agency_exposure_limit
+// ---------------------------------------------------------------------------
+
+#[event_cpi]
+#[derive(Accounts)]
+#[instruction(agency_key: [u8; 16])]
+pub struct SetAgencyExposureLimit<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    #[account(
+        mut,
+        seeds = [BOOK_SEED, reserve_config.key().as_ref(), agency_key.as_ref()],
+        bump = book.bump,
+        constraint = book.agency_key == agency_key @ anchor_lang::error::ErrorCode::ConstraintSeeds,
+        constraint = book.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub book: Box<Account<'info, AgencyBook>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+/// Sets one agency's exposure limit (ADR 0038 d3). A tightening (a first
+/// limit, or a lower one) applies at once, even below the current exposure:
+/// that stops new cover for the agency and touches nothing existing. A
+/// loosening goes through `propose_config_change`.
+pub fn handle_set_agency_exposure_limit(
+    ctx: Context<SetAgencyExposureLimit>,
+    agency_key: [u8; 16],
+    limit: u64,
+) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let book = &mut ctx.accounts.book;
+    let old_limit = book.exposure_limit;
+    require!(
+        !crate::instructions::admin::set_config::off_cap_loosens(old_limit, limit),
+        MutavError::LooseningNeedsDelay
+    );
+    book.exposure_limit = limit;
+    emit_event!(
+        ctx,
+        AgencyExposureLimitSet {
+            reserve: ctx.accounts.reserve_config.key(),
+            ts: Clock::get()?.unix_timestamp,
+            agency_key,
+            old_limit,
+            new_limit: limit,
+        }
+    );
+    Ok(())
+}

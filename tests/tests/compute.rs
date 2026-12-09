@@ -231,10 +231,39 @@ fn fill_redeems_then_refresh() -> (u64, u64) {
     (fill, cu(&f.refresh().expect("refresh")))
 }
 
+/// Moves the config to loosened values (injected) and returns the params
+/// that write every field back: the directional ones tighten, the
+/// any-change ones are written unchanged. A loosening waits its delay
+/// (ADR 0038 d7), so this is the widest `set_reserve_config` there is.
+fn tighten_every_field(f: &mut Fixture) -> Vec<ReserveParam> {
+    let orig = f.config();
+    let mut loose = orig.clone();
+    let mut ch = mutav::events::ConfigChanges::default();
+    for p in every_field_changed(f) {
+        p.apply(&mut loose, &mut ch);
+    }
+    // The any-change fields stay as they are.
+    loose.mutav_capital_wallet = orig.mutav_capital_wallet;
+    loose.caps.max_queue_wait_secs = orig.caps.max_queue_wait_secs;
+    loose.caps.max_reinstate_age = orig.caps.max_reinstate_age;
+    loose.close_delay_secs = orig.close_delay_secs;
+    loose.settle_grace_secs = orig.settle_grace_secs;
+    loose.disabled_ops = orig.disabled_ops;
+    // `every_field_changed` tightens these: their way back would loosen.
+    loose.risk_band_min = orig.risk_band_min;
+    loose.risk_band_max = orig.risk_band_max;
+    loose.caps.min_request = orig.caps.min_request;
+    loose.caps.stress_buffer = orig.caps.stress_buffer;
+    f.write_config(&loose);
+    let params = all_params(&orig);
+    assert!(params.iter().all(|p| !p.loosens(&f.config())));
+    params
+}
+
 fn set_config_every_field() -> u64 {
     let mut f = Fixture::new();
+    let params = tighten_every_field(&mut f);
     f.refresh().unwrap();
-    let params = every_field_changed(&f);
     cu(&f.set_config_alone(params).expect("set_config"))
 }
 
@@ -242,11 +271,12 @@ fn set_config_every_field() -> u64 {
 /// changes: refresh, set_config, refresh in one transaction.
 fn set_config_bundle() -> u64 {
     let mut f = Fixture::new();
+    let params = tighten_every_field(&mut f);
     let admin = f.admin.insecure_clone();
     let payer = f.payer.insecure_clone();
     let ixs = [
         f.refresh_ix(),
-        f.set_config_ix(&admin.pubkey(), every_field_changed(&f)),
+        f.set_config_ix(&admin.pubkey(), params),
         f.refresh_ix(),
     ];
     cu(&send_ixs(&mut f.svm, &ixs, &[&payer, &admin]).expect("bundle"))

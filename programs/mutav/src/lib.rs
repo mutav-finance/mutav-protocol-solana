@@ -21,6 +21,7 @@ pub mod token_guard;
 use anchor_lang::prelude::*;
 
 pub use instructions::*;
+pub use state::PendingParam;
 
 declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 
@@ -520,5 +521,58 @@ pub mod mutav {
     /// account to the rent collector (ADR 0036 §6). Anyone.
     pub fn withdraw_excess_rent(ctx: Context<WithdrawExcessRent>) -> Result<()> {
         instructions::public::reclaim::handle_withdraw_excess_rent(ctx)
+    }
+
+    /// Release a filed claim's provision exactly, with nothing paid
+    /// (ADR 0038 d5). Moves no tokens; never paused. Protocol admin.
+    pub fn withdraw_filing(
+        ctx: Context<WithdrawFiling>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        notice_ref_hash: [u8; 32],
+        amount: u64,
+        expected_revision: u16,
+    ) -> Result<()> {
+        instructions::admin::withdraw_filing::handle_withdraw_filing(
+            ctx,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+            amount,
+            expected_revision,
+        )
+    }
+
+    /// Set one agency's exposure limit (ADR 0038 d3). A tightening applies at
+    /// once; a loosening goes through `propose_config_change`. Protocol admin.
+    pub fn set_agency_exposure_limit(
+        ctx: Context<SetAgencyExposureLimit>,
+        agency_key: [u8; 16],
+        limit: u64,
+    ) -> Result<()> {
+        instructions::admin::config_change::handle_set_agency_exposure_limit(ctx, agency_key, limit)
+    }
+
+    /// Propose a loosening change of a reserve's or the protocol's config; it
+    /// may be activated after `config_delay_secs` (ADR 0038 d7). Protocol
+    /// admin.
+    pub fn propose_config_change(
+        ctx: Context<ProposeConfigChange>,
+        target: Pubkey,
+        params: Vec<PendingParam>,
+    ) -> Result<()> {
+        instructions::admin::config_change::handle_propose_config_change(ctx, target, params)
+    }
+
+    /// Apply a pending config change once its delay has passed, re-running
+    /// every check. Permissionless.
+    pub fn activate_config_change(ctx: Context<ActivateConfigChange>) -> Result<()> {
+        instructions::admin::config_change::handle_activate_config_change(ctx)
+    }
+
+    /// Drop a pending config change (the veto). Protocol admin, pauser or a
+    /// guardian; anyone once it has expired.
+    pub fn cancel_config_change(ctx: Context<CancelConfigChange>) -> Result<()> {
+        instructions::admin::config_change::handle_cancel_config_change(ctx)
     }
 }

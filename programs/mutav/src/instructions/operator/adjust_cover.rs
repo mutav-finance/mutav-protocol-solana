@@ -532,6 +532,19 @@ pub fn handle_finalize_cover_adjustment(
         now,
     )?;
 
+    // ADR 0038 d3 and d2: the agency's exposure limit and the new-cover
+    // budget count the increase. A refused finalize may be retried until the
+    // proposal expires.
+    crate::instructions::operator::register_guarantee::require_within_exposure(
+        &ctx.accounts.book,
+        step.delta,
+    )?;
+    ctx.accounts.state.charge_new_cover(
+        now.div_euclid(SECONDS_PER_DAY),
+        step.delta,
+        ctx.accounts.reserve_config.caps.max_new_cover_per_period,
+    )?;
+
     // Effects, in place (spec §14.2 R6). The book moves with `state` by the
     // same amount (plan §4), checked.
     let book = &mut ctx.accounts.book;

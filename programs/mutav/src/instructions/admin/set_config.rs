@@ -24,7 +24,9 @@ use anchor_lang::prelude::*;
 
 use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
-    constants::{field, MAX_CONFIG_PARAMS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED},
+    constants::{
+        field, DISABLED_OP_REDEEMS, MAX_CONFIG_PARAMS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED,
+    },
     coverage::coverage_required,
     errors::MutavError,
     events::{emit_config_changes, ConfigChanges},
@@ -60,6 +62,16 @@ pub enum ReserveParam {
     CloseDelaySecs(i64),
     SettleGraceSecs(i64),
     DisabledOps(u8),
+    /// ADR 0038 d2: new cover per 31 days, base units; `0` = off.
+    MaxNewCoverPerPeriod(u64),
+    /// ADR 0038 d5: open provisions, base units; `0` = off.
+    MaxOpenProvisions(u64),
+}
+
+/// `old → new` loosens a cap whose `0` means off: it turns it off, or raises
+/// it while on (ADR 0038 d2, d3, d5).
+pub(crate) fn off_cap_loosens(old: u64, new: u64) -> bool {
+    old != 0 && (new == 0 || new > old)
 }
 
 impl ReserveParam {
@@ -87,6 +99,47 @@ impl ReserveParam {
             CloseDelaySecs(_) => field::CLOSE_DELAY_SECS,
             SettleGraceSecs(_) => field::SETTLE_GRACE_SECS,
             DisabledOps(_) => field::DISABLED_OPS,
+            MaxNewCoverPerPeriod(_) => field::CAPS_MAX_NEW_COVER_PER_PERIOD,
+            MaxOpenProvisions(_) => field::CAPS_MAX_OPEN_PROVISIONS,
+        }
+    }
+
+    /// `true` when writing this value into `c` increases risk (ADR 0038 d7,
+    /// the directions of `app/lib/config-diff.ts`): it raises a limit, lowers
+    /// a floor, widens eligibility, clears a disabled operation, or changes a
+    /// field that is delayed on any change. `set_reserve_config` refuses it
+    /// (`LooseningNeedsDelay`); it goes through `propose_config_change`.
+    pub fn loosens(&self, c: &ReserveConfig) -> bool {
+        use ReserveParam::*;
+        let k = &c.caps;
+        match *self {
+            CoverageRatioBps(v) => v < c.coverage_ratio_bps,
+            FeatureFlags(v) => v != c.feature_flags,
+            MutavCapitalWallet(v) => v != c.mutav_capital_wallet,
+            MaxTvl(v) => v > k.max_tvl,
+            MaxCoverPerGuarantee(v) => v > k.max_cover_per_guarantee,
+            MaxClaimPerCall(v) => v > k.max_claim_per_call,
+            MaxClaimPerPeriod(v) => v > k.max_claim_per_period,
+            MinRequest(v) => v < k.min_request,
+            MaxRequest(v) => v > k.max_request,
+            MaxNavMoveBps(v) => v > k.max_nav_move_bps,
+            StressBuffer(v) => v < k.stress_buffer,
+            MaxQueueWaitSecs(v) => v != k.max_queue_wait_secs,
+            MaxReinstateAge(v) => v != k.max_reinstate_age,
+            MaxCoverAdjustBps(v) => v > k.max_cover_adjust_bps,
+            MaxCoverAdjustUntil(v) => v > c.max_cover_adjust_until,
+            ProductMask(v) => v & !c.product_mask != 0,
+            RiskBandMin(v) => v < c.risk_band_min,
+            RiskBandMax(v) => v > c.risk_band_max,
+            CloseDelaySecs(v) => v != c.close_delay_secs,
+            SettleGraceSecs(v) => v != c.settle_grace_secs,
+            // Clearing a bit re-enables an operation; the redemption bit is
+            // delayed on any change (holders' exit).
+            DisabledOps(v) => {
+                c.disabled_ops & !v != 0 || (v ^ c.disabled_ops) & DISABLED_OP_REDEEMS != 0
+            }
+            MaxNewCoverPerPeriod(v) => off_cap_loosens(k.max_new_cover_per_period, v),
+            MaxOpenProvisions(v) => off_cap_loosens(k.max_open_provisions, v),
         }
     }
 
@@ -116,6 +169,8 @@ impl ReserveParam {
             CloseDelaySecs(v) => ch.set(id, &mut c.close_delay_secs, v),
             SettleGraceSecs(v) => ch.set(id, &mut c.settle_grace_secs, v),
             DisabledOps(v) => ch.set(id, &mut c.disabled_ops, v),
+            MaxNewCoverPerPeriod(v) => ch.set(id, &mut k.max_new_cover_per_period, v),
+            MaxOpenProvisions(v) => ch.set(id, &mut k.max_open_provisions, v),
         }
     }
 }
@@ -126,6 +181,9 @@ pub enum ProtocolParam {
     FeeTakeBps(u16),
     MinCoverageRatioBps(u16),
     MaxCoverAdjustBpsCeiling(u16),
+    /// ADR 0038 d7: the delay of a loosening config change, `>=
+    /// MIN_CONFIG_DELAY_SECS`.
+    ConfigDelaySecs(i64),
 }
 
 impl ProtocolParam {
@@ -134,6 +192,19 @@ impl ProtocolParam {
             ProtocolParam::FeeTakeBps(_) => field::FEE_TAKE_BPS,
             ProtocolParam::MinCoverageRatioBps(_) => field::MIN_COVERAGE_RATIO_BPS,
             ProtocolParam::MaxCoverAdjustBpsCeiling(_) => field::MAX_COVER_ADJUST_BPS_CEILING,
+            ProtocolParam::ConfigDelaySecs(_) => field::CONFIG_DELAY_SECS,
+        }
+    }
+
+    /// `true` when writing this value into `p` increases risk (ADR 0038 d7):
+    /// a higher fee take or adjustment ceiling, a lower coverage floor or
+    /// config delay.
+    pub fn loosens(&self, p: &ProtocolConfig) -> bool {
+        match *self {
+            ProtocolParam::FeeTakeBps(v) => v > p.fee_take_bps,
+            ProtocolParam::MinCoverageRatioBps(v) => v < p.min_coverage_ratio_bps,
+            ProtocolParam::MaxCoverAdjustBpsCeiling(v) => v > p.max_cover_adjust_bps_ceiling,
+            ProtocolParam::ConfigDelaySecs(v) => v < p.config_delay_secs,
         }
     }
 
@@ -145,6 +216,7 @@ impl ProtocolParam {
             ProtocolParam::MaxCoverAdjustBpsCeiling(v) => {
                 ch.set(id, &mut p.max_cover_adjust_bps_ceiling, v)
             }
+            ProtocolParam::ConfigDelaySecs(v) => ch.set(id, &mut p.config_delay_secs, v),
         }
     }
 }
@@ -186,14 +258,14 @@ pub fn handle_set_protocol_config(
     params: Vec<ProtocolParam>,
 ) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
-    let fields: Vec<u16> = params.iter().map(ProtocolParam::field).collect();
-    check_params(&fields, 3)?;
     let protocol = &mut ctx.accounts.protocol;
+    // Tightening applies at once; a loosening waits (ADR 0038 d7).
+    require!(
+        !params.iter().any(|p| p.loosens(protocol)),
+        MutavError::LooseningNeedsDelay
+    );
     let mut ch = ConfigChanges::default();
-    for p in &params {
-        p.apply(protocol, &mut ch);
-    }
-    validate_protocol_config(protocol)?;
+    apply_protocol_params(protocol, &params, &mut ch)?;
     let key = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
     emit_config_changes(
@@ -258,62 +330,98 @@ const NEEDS_REFRESH: [u16; 3] = [
     field::CAPS_STRESS_BUFFER,
 ];
 
-pub fn handle_set_reserve_config(
-    ctx: Context<SetReserveConfig>,
-    params: Vec<ReserveParam>,
+/// Applies `params` to the protocol, then validates the whole result.
+pub(crate) fn apply_protocol_params(
+    protocol: &mut ProtocolConfig,
+    params: &[ProtocolParam],
+    ch: &mut ConfigChanges,
 ) -> Result<()> {
-    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let fields: Vec<u16> = params.iter().map(ProtocolParam::field).collect();
+    check_params(&fields, 4)?;
+    for p in params {
+        p.apply(protocol, ch);
+    }
+    validate_protocol_config(protocol)
+}
+
+/// Applies `params` to one reserve, then the checks of `set_reserve_config`
+/// on the whole result: the program bounds, the refresh-in-slot rule, the
+/// money accounts; and recomputes the cached `coverage_required`. Shared by
+/// `set_reserve_config` and `activate_config_change`.
+pub(crate) fn apply_reserve_params(
+    reserve_key: Pubkey,
+    reserve_config: &mut ReserveConfig,
+    protocol: &ProtocolConfig,
+    state: &mut VaultState,
+    treasury_account: &AccountInfo,
+    payments_account: &AccountInfo,
+    params: &[ReserveParam],
+    ch: &mut ConfigChanges,
+) -> Result<()> {
     let fields: Vec<u16> = params.iter().map(ReserveParam::field).collect();
     check_params(&fields, MAX_CONFIG_PARAMS)?;
-
-    let reserve_config = &mut ctx.accounts.reserve_config;
-    let mut ch = ConfigChanges::default();
-    for p in &params {
-        p.apply(reserve_config, &mut ch);
+    for p in params {
+        p.apply(reserve_config, ch);
     }
-    validate_reserve_config(
-        reserve_config,
-        &ctx.accounts.protocol,
-        Clock::get()?.unix_timestamp,
-    )?;
+    let clock = Clock::get()?;
+    validate_reserve_config(reserve_config, protocol, clock.unix_timestamp)?;
     if ch.0.iter().any(|(id, _, _)| NEEDS_REFRESH.contains(id)) {
         require!(
-            ctx.accounts.state.last_refresh_slot == Clock::get()?.slot,
+            state.last_refresh_slot == clock.slot,
             MutavError::RefreshRequired
         );
     }
-    let vault_authority =
-        vault_authority_key(&reserve_config.key(), reserve_config.authority_bump)?;
+    let vault_authority = vault_authority_key(&reserve_key, reserve_config.authority_bump)?;
     let treasury = load_money_account(
-        &ctx.accounts.treasury_account,
+        treasury_account,
         &reserve_config.reserve_token_program,
         MutavError::InvalidTreasuryAccount,
     )?;
     let payments = load_money_account(
-        &ctx.accounts.payments_account,
+        payments_account,
         &reserve_config.reserve_token_program,
         MutavError::InvalidPaymentsAccount,
     )?;
     validate_money_accounts(
         &reserve_config.reserve_mint,
-        Money::loaded(ctx.accounts.treasury_account.key(), &treasury),
-        Money::loaded(ctx.accounts.payments_account.key(), &payments),
+        Money::loaded(treasury_account.key(), &treasury),
+        Money::loaded(payments_account.key(), &payments),
         &reserve_config.mutav_capital_wallet,
         &vault_authority,
         &reserve_config.operator,
         Installing::Neither,
     )?;
-
-    let (c, stress_buffer) = (
-        reserve_config.c_eff(&ctx.accounts.protocol),
-        reserve_config.caps.stress_buffer,
-    );
-    let state = &mut ctx.accounts.state;
     state.coverage_required = coverage_required(
         state.remaining_cover_total,
-        c,
+        reserve_config.c_eff(protocol),
         state.provisions,
-        stress_buffer,
+        reserve_config.caps.stress_buffer,
+    )?;
+    Ok(())
+}
+
+pub fn handle_set_reserve_config(
+    mut ctx: Context<SetReserveConfig>,
+    params: Vec<ReserveParam>,
+) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let a = &mut ctx.accounts;
+    // Tightening applies at once; a loosening waits (ADR 0038 d7).
+    require!(
+        !params.iter().any(|p| p.loosens(&a.reserve_config)),
+        MutavError::LooseningNeedsDelay
+    );
+    let mut ch = ConfigChanges::default();
+    let reserve_key = a.reserve_config.key();
+    apply_reserve_params(
+        reserve_key,
+        &mut a.reserve_config,
+        &a.protocol,
+        &mut a.state,
+        &a.treasury_account,
+        &a.payments_account,
+        &params,
+        &mut ch,
     )?;
 
     let config_key = ctx.accounts.reserve_config.key();

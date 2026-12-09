@@ -188,9 +188,18 @@ pub fn handle_register_guarantee(
         MutavError::InsufficientFreeCapital
     );
 
+    // Rule 10 (ADR 0038 d3): the agency's exposure limit, when set.
+    let book = &mut ctx.accounts.book;
+    require_within_exposure(book, new_cover)?;
+    // Rule 11 (ADR 0038 d2): the new-cover budget of the last 31 days.
+    state.charge_new_cover(
+        now.div_euclid(SECONDS_PER_DAY),
+        new_cover,
+        reserve_config.caps.max_new_cover_per_period,
+    )?;
+
     // Effects, in place (spec §14.2 R6). The book moves with `state` by the
     // same amounts (plan §4), checked.
-    let book = &mut ctx.accounts.book;
     book.next_agency_seq = book
         .next_agency_seq
         .checked_add(1)
@@ -275,5 +284,18 @@ pub fn handle_register_guarantee(
             guarantee_count: ctx.accounts.book.guarantee_count,
         }
     );
+    Ok(())
+}
+
+/// `remaining_cover_sum + added <= exposure_limit` when the limit is set
+/// (ADR 0038 d3).
+pub(crate) fn require_within_exposure(book: &AgencyBook, added: u64) -> Result<()> {
+    if book.exposure_limit != 0 {
+        let after = (book.remaining_cover_sum as u128) + (added as u128);
+        require!(
+            after <= book.exposure_limit as u128,
+            MutavError::AgencyExposureLimitExceeded
+        );
+    }
     Ok(())
 }

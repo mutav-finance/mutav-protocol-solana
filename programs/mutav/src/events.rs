@@ -1178,6 +1178,91 @@ pub struct ClaimApproved {
     pub max_claim_per_call: u64,
 }
 
+// ---------------------------------------------------------------------------
+// ADR 0038 (layout pass step 2.12)
+// ---------------------------------------------------------------------------
+
+/// `withdraw_filing` released a filing's provision exactly (d5).
+#[event]
+pub struct ClaimWithdrawn {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub leg: u8,
+    pub notice_ref_hash: [u8; 32],
+    pub amount: u64,
+    pub revision: u16,
+    /// The protocol admin.
+    pub by: Pubkey,
+    pub provisions_after: u64,
+}
+
+/// An agency's exposure limit changed (d3).
+#[event]
+pub struct AgencyExposureLimitSet {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub old_limit: u64,
+    pub new_limit: u64,
+}
+
+/// A loosening change of a reserve's config was proposed (d7), with its
+/// full params, so the guardians can read what they may veto.
+#[event]
+pub struct ConfigChangeProposed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub ready_at: i64,
+    pub expires_at: i64,
+    pub params: Vec<crate::state::PendingParam>,
+}
+
+#[event]
+pub struct ConfigChangeActivated {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+}
+
+#[event]
+pub struct ConfigChangeCancelled {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub by: Pubkey,
+}
+
+/// `ConfigChangeProposed` for the `ProtocolConfig`.
+#[event]
+pub struct ProtocolConfigChangeProposed {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub ready_at: i64,
+    pub expires_at: i64,
+    pub params: Vec<crate::state::PendingParam>,
+}
+
+#[event]
+pub struct ProtocolConfigChangeActivated {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+}
+
+#[event]
+pub struct ProtocolConfigChangeCancelled {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub by: Pubkey,
+}
+
 sequenced!(
     VaultState,
     event_seq:
@@ -1229,6 +1314,11 @@ sequenced!(
     DepositParked,
     RedeemParked,
     ClaimApproved,
+    ClaimWithdrawn,
+    AgencyExposureLimitSet,
+    ConfigChangeProposed,
+    ConfigChangeActivated,
+    ConfigChangeCancelled,
 );
 sequenced!(
     ProtocolConfig,
@@ -1247,6 +1337,9 @@ sequenced!(
     ProtocolDestinationProposed,
     ProtocolDestinationActivated,
     ProtocolDestinationCancelled,
+    ProtocolConfigChangeProposed,
+    ProtocolConfigChangeActivated,
+    ProtocolConfigChangeCancelled,
 );
 
 #[cfg(test)]

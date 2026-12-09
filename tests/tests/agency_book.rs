@@ -55,6 +55,10 @@ enum Op {
     Approve {
         pick: u8,
     },
+    /// ADR 0038 d5: the protocol admin withdraws an open filing.
+    Withdraw {
+        pick: u8,
+    },
     Pay {
         pick: u8,
     },
@@ -115,9 +119,11 @@ enum Writer {
     LiabilityEnd,
     AmendRefs,
     CloseFiling,
+    /// ADR 0038 d5: writer 7.
+    Withdraw,
 }
 
-const WRITERS: [Writer; 10] = [
+const WRITERS: [Writer; 11] = [
     Writer::Register,
     Writer::Propose,
     Writer::Finalize,
@@ -128,6 +134,7 @@ const WRITERS: [Writer; 10] = [
     Writer::LiabilityEnd,
     Writer::AmendRefs,
     Writer::CloseFiling,
+    Writer::Withdraw,
 ];
 
 /// What an agency's book must hold.
@@ -303,6 +310,18 @@ impl H {
             Op::Approve { pick } => {
                 if let Some(&c) = self.open.get(pick as usize % self.open.len().max(1)) {
                     let _ = self.f.approve_claim(c);
+                }
+            }
+            Op::Withdraw { pick } => {
+                if self.open.is_empty() {
+                    return;
+                }
+                let i = pick as usize % self.open.len();
+                let c = self.open[i];
+                if self.f.withdraw_filing(c).is_ok() {
+                    let b = self.mbook(self.agency_of(&c.k));
+                    b.prov -= c.amount;
+                    self.open.swap_remove(i);
                 }
             }
             Op::Pay { pick } => {
@@ -498,6 +517,16 @@ impl H {
                     let ix = self.f.cancel_cover_adjustment_ix(&op.pubkey(), k, r.s);
                     (ix, op.insecure_clone())
                 }
+            }
+            // Signed by the protocol admin (ADR 0038 d5); the filing must
+            // exist, as Anchor loads it before the book's seeds are checked.
+            Writer::Withdraw => {
+                let Some(c) = self.open.iter().find(|c| c.k == k).copied() else {
+                    return false;
+                };
+                let admin = self.f.admin.insecure_clone();
+                let ix = self.f.withdraw_filing_ix(&admin.pubkey(), c, c.amount, 0);
+                (ix, admin)
             }
             Writer::CloseFiling => {
                 let Some(c) = self.filings.iter().find(|c| c.k == k).copied() else {
@@ -767,6 +796,7 @@ fn writer() -> impl Strategy<Value = Writer> {
         1 => Just(Writer::LiabilityEnd),
         1 => Just(Writer::AmendRefs),
         1 => Just(Writer::CloseFiling),
+        1 => Just(Writer::Withdraw),
     ]
 }
 
@@ -778,6 +808,7 @@ fn any_op() -> impl Strategy<Value = Op> {
         2 => (any::<u8>(), any::<u8>(), any::<u8>())
             .prop_map(|(pick, leg, pct)| Op::File { pick, leg, pct }),
         1 => any::<u8>().prop_map(|pick| Op::Approve { pick }),
+        1 => any::<u8>().prop_map(|pick| Op::Withdraw { pick }),
         3 => any::<u8>().prop_map(|pick| Op::Pay { pick }),
         // Weighted so finalize is reached in most cases (acceptance: >= 25%).
         5 => (any::<u8>(), any::<u16>()).prop_map(|(pick, bps)| Op::Propose { pick, bps }),
@@ -939,6 +970,12 @@ fn every_writer_refuses_a_foreign_a_non_book_and_a_missing_book() {
             leg: 0,
             pct: 10,
         },
+        // An open filing of agency 0 for the `withdraw_filing` case.
+        Op::File {
+            pick: 0,
+            leg: 0,
+            pct: 10,
+        },
     ] {
         h.step(&op, &format!("{op:?}"));
     }
@@ -1002,6 +1039,12 @@ fn every_book_context_binds_book_and_guarantee_to_one_agency_key() {
     let ctxs = book_contexts();
     assert!(ctxs.len() >= 10, "found {} book contexts", ctxs.len());
     for (file, body) in ctxs {
+        // ADR 0038 d3: activation takes the book of its param as an
+        // optional account and checks its PDA from the param's `agency_key`
+        // in the handler; it writes only `exposure_limit`.
+        if body.contains("pub struct ActivateConfigChange") {
+            continue;
+        }
         let book = seeds_of(attr_of(&body, "book"));
         let key = book
             .split(',')
@@ -1027,12 +1070,15 @@ fn every_book_context_binds_book_and_guarantee_to_one_agency_key() {
                 "{file}: guarantee seeds {g}"
             );
         } else {
-            // `open_agency_book` creates the book; it names no guarantee.
+            // `open_agency_book` creates the book; `set_agency_exposure_limit`
+            // writes only its limit (ADR 0038 d3). Neither names a guarantee.
             assert!(
-                body.contains("init,"),
+                body.contains("init,") || body.contains("pub struct SetAgencyExposureLimit"),
                 "{file}: a book context without a guarantee"
             );
-            continue;
+            if body.contains("init,") {
+                continue;
+            }
         }
         let attr = attr_of(&body, "book");
         assert!(

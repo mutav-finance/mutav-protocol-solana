@@ -103,6 +103,7 @@ pub fn handle_initialize_protocol(
     p.admin = args.admin;
     p.pauser = args.pauser;
     p.fee_take_bps = args.fee_take_bps;
+    p.config_delay_secs = DEFAULT_CONFIG_DELAY_SECS;
     p.min_coverage_ratio_bps = args.min_coverage_ratio_bps;
     p.max_cover_adjust_bps_ceiling = args.max_cover_adjust_bps_ceiling;
     p.rent_collector = args.rent_collector;

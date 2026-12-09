@@ -584,7 +584,7 @@ fn all_issuer_income_builds_the_reserve() {
 fn no_drift_between_the_reserve_and_brs_balance() {
     let mut f = Fixture::new();
     let mut x: u64 = 0x1c0e_5eed;
-    for step in 0..60 {
+    for step in 0..150 {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
@@ -604,6 +604,12 @@ fn no_drift_between_the_reserve_and_brs_balance() {
                         | "revoke_pauser"
                         | "cancel_pending_destination"
                         | "activate_pending_destination"
+                        // ADR 0038: no money moves.
+                        | "set_agency_exposure_limit"
+                        | "propose_config_change"
+                        | "cancel_config_change"
+                        | "activate_config_change"
+                        | "withdraw_filing"
                 )
             })
             .collect();
