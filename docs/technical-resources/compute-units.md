@@ -64,7 +64,7 @@ Seeds on `reserve_config` (ADR 0038 d9) add one `create_program_address` (about 
 
 ## Through Squads after ADR 0038 (2026-12-09)
 
-`squads_execute_overhead`, 6 fresh fixtures each, the whole execute transaction. Squads v4 binary from the devnet harness (SHA-256 `97fb2a5c…bef0664d`, not the 2026-10-11 mainnet dump below).
+`squads_execute_overhead`, 6 fresh fixtures each, the whole execute transaction. Squads v4 binary dumped from mainnet on 2026-12-09 (SHA-256 `dec8d3e0…`, the same as the 2026-10-11 dump below); the harness fixture `97fb2a5c…` used before gave identical figures.
 
 | Call | opt-level z |
 |---|---:|
