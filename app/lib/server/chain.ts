@@ -45,6 +45,7 @@ import {
   type IncomeSweptEvent,
   type JsonTransactionResult,
   type RedeemsFulfilledEvent,
+  untrackedSurplus,
 } from "@mutav-finance/mutav-protocol-solana";
 import { getAddressDecoder, type MaybeEncodedAccount } from "@solana/kit";
 import { reconcileListing, type CapitalEvent, type ClaimPayment, type GuaranteeRow, type Ledger, type LedgerAccounts, type LedgerHistory, type PaymentsFacts, type ReserveView, type Row, type TokenFacts } from "../view";
@@ -192,8 +193,12 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   );
   // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
   const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
-  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, ...productAccs], inbox] = await Promise.all([
-    fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, ...productAddrs.slice(0, 95)], READ),
+  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc, ...productAccs], inbox] = await Promise.all([
+    fetchEncodedAccounts(
+      rpc,
+      [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited, ...productAddrs.slice(0, 92)],
+      READ,
+    ),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
   ]);
@@ -213,11 +218,23 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
     slot: clock.slot,
     token: tokenFacts(config.reserveMint, mintAcc!, reserveAcc!),
     incomeInbox: { address: inbox.address, exists: inbox.exists, amount: inbox.amount },
+    // ADR 0024: money outside NAV until the protocol admin books or returns it.
+    unsolicited: {
+      balance: tokenAmount(unsolicitedAcc!),
+      surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!), pendingDeposits: tokenAmount(pdAcc!), claims: tokenAmount(claimsAcc!) }),
+    },
     payments: paymentsFacts(env, paymentsAcc!),
     pendingConfigs: ([["protocol", protoPending!], ["reserve", reservePending!]] as const).flatMap(([scope, a]) =>
       a.exists && a.programAddress === env.programId ? [{ scope, address: a.address as string, data: getPendingConfigChangeDecoder().decode(a.data as Uint8Array) }] : [],
     ),
   };
+}
+
+/** A token account's amount ([64..72)); 0 when missing. */
+function tokenAmount(a: MaybeEncodedAccount): bigint {
+  if (!a.exists || (a.data as Uint8Array).length < 72) return 0n;
+  const d = a.data as Uint8Array;
+  return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(64, true);
 }
 
 /**

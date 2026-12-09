@@ -112,6 +112,10 @@ export const INSTRUCTION_ROLE = {
   propose_config_change: "admin",
   activate_config_change: "anyone",
   cancel_config_change: "admin",
+  // ADR 0024: unsolicited money and backstops.
+  classify_unsolicited: "admin",
+  book_unsolicited: "admin",
+  return_unsolicited: "admin",
   unpause: "admin",
   fulfil_deposits: "admin",
   fulfil_redeems: "admin",
@@ -145,6 +149,7 @@ export const INSTRUCTION_ROLE = {
   // Permissionless, spec §5.8.
   refresh: "anyone",
   advance_queue_head: "anyone",
+  skim: "anyone",
   // Applies a pending cover adjustment after its delay (ADR 0032).
   finalize_cover_adjustment: "anyone",
   // Record reclaim (ADR 0036 §6), off by default: anyone, rent to the rent collector.

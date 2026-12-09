@@ -768,6 +768,13 @@ describe("compose: ADR 0038 admin actions", () => {
       cancel_config_change: [{ kind: "cancel_config_change", target: "reserve" }],
       withdraw_filing: [{ kind: "withdraw_filing", ...claim }],
       set_agency_exposure_limit: [{ kind: "set_agency_exposure_limit", agencyKey: KEY, limit: 50n }, { kind: "set_agency_exposure_limit", agencyKey: KEY, limit: 200n }],
+      classify_unsolicited: [{ kind: "classify_unsolicited", amount: 5n }],
+      book_unsolicited: [{ kind: "book_unsolicited", amount: 5n, refHash: "11".repeat(32), backstop: false }, { kind: "book_unsolicited", amount: 5n, refHash: "22".repeat(32), backstop: true }],
+      return_unsolicited: [
+        { kind: "return_unsolicited", source: "unsolicited", amount: 5n, destination: NEW, refHash: "33".repeat(32) },
+        { kind: "return_unsolicited", source: "pending_redemptions_surplus", amount: 5n, destination: "", refHash: "44".repeat(32) },
+        { kind: "return_unsolicited", source: "lamports", amount: 5n, destination: NEW, refHash: "55".repeat(32), from: r.addresses.state },
+      ],
     };
     expect(Object.keys(reqs).sort()).toEqual([...ADMIN_KINDS].sort());
     const pend = await pending(r.addresses.config, 5n, [{ __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [9n] }] }]);

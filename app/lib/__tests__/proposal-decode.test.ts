@@ -4,6 +4,9 @@ import { address, createNoopSigner, getAddressEncoder, type Address, type Instru
 import {
   buildAllowlist,
   getAdvanceQueueHeadInstruction,
+  getBookUnsolicitedInstruction,
+  getReturnUnsolicitedInstruction,
+  UnsolicitedSource,
   getApproveClaimInstruction,
   getCancelDepositInstruction,
   getCancelRedeemInstruction,
@@ -534,5 +537,24 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from â†
   it("flags a target that is neither this reserve's nor this protocol's config", () => {
     const d = decodeInstruction(propose(OTHER_CONFIG, [{ __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [1n] }] }]), ctx());
     expect(detail(d, "target")!.warn).toBe(true);
+  });
+});
+
+describe("ADR 0024: unsolicited money and backstops", () => {
+  const acc = { vaultAuthority: ANY, unsolicited: ANY, reserve: ANY, reserveMint: MINT, tokenProgram: TOKEN };
+  it("book_unsolicited BACKSTOP says MUTAV money, no shares, and flags the kind", () => {
+    const ix = getBookUnsolicitedInstruction({ ...common, ...acc, admin, payer: admin, receipt: ANY, amount: 5_000_000n, refHash: new Uint8Array(32).fill(1), kind: 3 }, o);
+    const d = decodeInstruction(raw(ix), ctx());
+    expect(detail(d, "kind")).toEqual({ label: "kind", value: "BACKSTOP: MUTAV money, no shares", warn: true });
+    expect(detail(d, "ref hash")!.value).toContain("decision record");
+    expect(warns(d)).toEqual(["kind"]);
+  });
+  it("return_unsolicited flags the destination; a burn names no destination", () => {
+    const base = { ...common, admin, vaultAuthority: ANY, from: ANY, mint: MINT, tokenProgram: TOKEN, amount: 7n, refHash: new Uint8Array(32) };
+    const d = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Unsolicited, destination: OWNER }, o)), ctx());
+    expect(detail(d, "destination")).toMatchObject({ warn: true, value: expect.stringContaining("original source") });
+    const burn = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, source: UnsolicitedSource.PendingRedemptionsSurplus, destination: ANY }, o)), ctx());
+    expect(detail(burn, "burns")).toBeDefined();
+    expect(detail(burn, "destination")).toBeUndefined();
   });
 });

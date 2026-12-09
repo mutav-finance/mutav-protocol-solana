@@ -90,7 +90,15 @@ export type PublicTx =
    */
   | { kind: "advance_queue_head"; queue: "deposit" | "redeem"; max?: number }
   /** Applies the pending config change of `target` once ready, before it expires (ADR 0038 d7). Any wallet. */
-  | { kind: "activate_config_change"; target: ConfigTarget };
+  | { kind: "activate_config_change"; target: ConfigTarget }
+  /** Moves the untracked surplus of `reserve`, `pending_deposits` or `claims` into `unsolicited` (ADR 0024). Any wallet. */
+  | { kind: "skim"; account: SkimAccount };
+
+/** `skim(account)`: 0 `reserve`, 1 `pending_deposits`, 2 `claims`. */
+export type SkimAccount = 0 | 1 | 2;
+
+/** Where `return_unsolicited` takes money from (ADR 0024 §3). */
+export type UnsolicitedSourceDraft = "unsolicited" | "pending_redemptions_surplus" | "foreign" | "lamports";
 
 /** Which config a pending change applies to: the `ProtocolConfig` or this reserve's `ReserveConfig`. */
 export type ConfigTarget = "protocol" | "reserve";
@@ -226,7 +234,23 @@ export type AdminTx =
    * or a lower one applies at once; a raise or `0` (off) is proposed with
    * `propose_config_change` and waits the config delay.
    */
-  | { kind: "set_agency_exposure_limit"; agencyKey: string; limit: bigint };
+  | { kind: "set_agency_exposure_limit"; agencyKey: string; limit: bigint }
+  /** Moves BRS from the income inbox to `unsolicited`, after every issuer statement of the period was swept (ADR 0024). */
+  | { kind: "classify_unsolicited"; amount: bigint }
+  /**
+   * Books BRS from `unsolicited` into the reserve (ADR 0024): no shares, no
+   * fee take. `refHash` (hex) commits to the original transfer, or for a
+   * backstop to the founders' signed decision record.
+   */
+  | { kind: "book_unsolicited"; amount: bigint; refHash: string; backstop: boolean }
+  /**
+   * Returns unsolicited money to `destination`, the source of the transfer
+   * `refHash` commits to (ADR 0024). `from` and `mint` name the account for
+   * `foreign` (a token account of the vault authority) and `lamports` (a
+   * program account or the vault authority). `destination` empty burns
+   * surplus shares (`pending_redemptions_surplus` only).
+   */
+  | { kind: "return_unsolicited"; source: UnsolicitedSourceDraft; amount: bigint; destination: string; refHash: string; from?: string; mint?: string };
 
 export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx | CoverVetoTx | DestinationTx;
 export type TxKind = TxRequest["kind"];
@@ -253,6 +277,9 @@ export const ADMIN_KINDS: ReadonlySet<TxKind> = new Set([
   "cancel_config_change",
   "withdraw_filing",
   "set_agency_exposure_limit",
+  "classify_unsolicited",
+  "book_unsolicited",
+  "return_unsolicited",
 ]);
 export const OPERATOR_KINDS: ReadonlySet<TxKind> = new Set([
   "register_guarantee",
@@ -275,7 +302,7 @@ export function expectedSigner(kind: TxKind): "operator" | "admin" | "pauser-or-
   if (OPERATOR_KINDS.has(kind)) return "operator";
   if (ADMIN_KINDS.has(kind)) return "admin";
   if (kind === "pause" || kind === "revoke_operator") return "pauser-or-admin";
-  if (kind === "refresh" || kind === "advance_queue_head") return "anyone";
+  if (kind === "refresh" || kind === "advance_queue_head" || kind === "skim") return "anyone";
   return "investor";
 }
 
@@ -325,6 +352,10 @@ export const IX_LABEL: Record<string, string> = {
   veto_config_change: "Veto config change",
   withdraw_filing: "Withdraw claim",
   set_agency_exposure_limit: "Set agency exposure limit",
+  skim: "Skim untracked BRS",
+  classify_unsolicited: "Classify inbox money",
+  book_unsolicited: "Book unsolicited money",
+  return_unsolicited: "Return unsolicited money",
 };
 
 /** The human label for an instruction name, or the name itself. */

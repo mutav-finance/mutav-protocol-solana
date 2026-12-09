@@ -11,6 +11,10 @@ import {
   getProposeConfigChangeInstructionDataDecoder,
   getSetAgencyExposureLimitInstructionDataDecoder,
   getWithdrawFilingInstructionDataDecoder,
+  getClassifyUnsolicitedInstructionDataDecoder,
+  getBookUnsolicitedInstructionDataDecoder,
+  getReturnUnsolicitedInstructionDataDecoder,
+  UnsolicitedSource,
   protocolParamLoosens,
   reserveParamLoosens,
   type PendingParam,
@@ -166,6 +170,10 @@ const CONFIG_AT = new Map<MutavInstruction, Target>([
   [MutavInstruction.ActivateConfigChange, { reserve: 1 }],
   [MutavInstruction.SetAgencyExposureLimit, { reserve: 2 }],
   [MutavInstruction.WithdrawFiling, { reserve: 2 }],
+  // ADR 0024.
+  [MutavInstruction.ClassifyUnsolicited, { reserve: 2 }],
+  [MutavInstruction.BookUnsolicited, { reserve: 2 }],
+  [MutavInstruction.ReturnUnsolicited, { reserve: 2 }],
 ]);
 
 /** `propose_destination` kinds (ADR 0034 §7). */
@@ -427,6 +435,38 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
         { label: "notice ref hash", value: bytesToHex(Uint8Array.from(a.noticeRefHash)) },
         { label: "amount", value: `${fmtBrs(a.amount)} (must equal the filing's provision; released, not paid)` },
         { label: "expected revision", value: String(a.expectedRevision) },
+      ];
+    }
+    case MutavInstruction.ClassifyUnsolicited: {
+      const a = getClassifyUnsolicitedInstructionDataDecoder().decode(d);
+      return [
+        { label: "amount", value: `${fmtBrs(a.amount)} from the income inbox to unsolicited` },
+        { label: "check", value: "every issuer statement of the period is swept first: issuer income is never classified", warn: true },
+      ];
+    }
+    case MutavInstruction.BookUnsolicited: {
+      const a = getBookUnsolicitedInstructionDataDecoder().decode(d);
+      const kind = a.kind === 3 ? "BACKSTOP: MUTAV money, no shares" : a.kind === 2 ? "UNSOLICITED" : `unknown kind ${a.kind} (refused)`;
+      return [
+        { label: "kind", value: kind, warn: a.kind !== 2 },
+        { label: "amount", value: `${fmtBrs(a.amount)} into the reserve: raises NAV for every holder, no fee take` },
+        {
+          label: "ref hash",
+          value: `${bytesToHex(Uint8Array.from(a.refHash))} (${a.kind === 3 ? "sha256 of the founders' signed decision record" : "commits to the original transfer"})`,
+        },
+      ];
+    }
+    case MutavInstruction.ReturnUnsolicited: {
+      const a = getReturnUnsolicitedInstructionDataDecoder().decode(d);
+      const burn = a.destination === "11111111111111111111111111111111";
+      const source = UnsolicitedSource[a.source] ?? `unknown source ${a.source}`;
+      return [
+        { label: "source", value: `${source} (from ${ix.accounts[5] ?? "not resolvable"})` },
+        { label: "amount", value: a.source === UnsolicitedSource.Lamports ? `${a.amount} lamports` : String(a.amount) },
+        burn
+          ? { label: "burns", value: "surplus shares in pending_redemptions: raises NAV for every holder" }
+          : { label: "destination", value: `${a.destination}: must be the original source of the transfer ref_hash names`, warn: true },
+        { label: "ref hash", value: bytesToHex(Uint8Array.from(a.refHash)) },
       ];
     }
     case MutavInstruction.AdvanceQueueHead: {

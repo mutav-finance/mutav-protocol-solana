@@ -208,6 +208,80 @@ function Income() {
   );
 }
 
+const HEX32 = /^[0-9a-f]{64}$/;
+const SKIM_NAMES = ["reserve", "pending_deposits", "claims"] as const;
+
+/**
+ * Unsolicited money and backstops (ADR 0024): what `skim` would move, the
+ * `unsolicited` balance to book or return (30-day window, R$10 dust booked),
+ * and MUTAV's backstop booking (founders' written decision first).
+ */
+function Unsolicited({ mode }: { mode: Mode }) {
+  const { reserve } = useLive();
+  const u = reserve.unsolicited;
+  const [classify, setClassify] = useState("");
+  const [book, setBook] = useState("");
+  const [bookRef, setBookRef] = useState("");
+  const [backstop, setBackstop] = useState("");
+  const [backstopRef, setBackstopRef] = useState("");
+  const [ret, setRet] = useState("");
+  const [retTo, setRetTo] = useState("");
+  const [retRef, setRetRef] = useState("");
+  const amt = (x: string) => {
+    const v = parseBrs(x);
+    return v !== null && v > 0n ? v : null;
+  };
+  const ref = (x: string) => (HEX32.test(x.trim().toLowerCase()) ? x.trim().toLowerCase() : null);
+  const surplus = u ? [u.surplus.reserve, u.surplus.pendingDeposits, u.surplus.claims] : [0n, 0n, 0n];
+  const c = amt(classify);
+  const b = amt(book);
+  const bs = amt(backstop);
+  const r = amt(ret);
+  return (
+    <Sub id="money-unsolicited" title="Unsolicited money and backstops" badge={<RoleTag role="admin" prefix="booked or returned by the" />}>
+      <Note>
+        {m(`unsolicited: ${fmtBrs(u?.balance ?? 0n)} · inbox: ${fmtBrs(reserve.incomeInbox.amount)}`)} Outside NAV until booked. Return within 30 days to the original sender if asked (after screening); otherwise book it. Below R$10 is booked directly.
+      </Note>
+      <Cards>
+        {SKIM_NAMES.map((name, i) => (
+          <CrankAction key={name} title={`Skim ${name}`} note={`skim moves BRS sent straight to ${name} above its tracked total into unsolicited. Anyone may send it.`}>
+            {m(`${fmtBrs(surplus[i]!)} untracked`)}
+            <Action label={ixLabel("skim")} ix="skim" variant="outline" request={surplus[i]! > 0n ? { kind: "skim", account: i as 0 | 1 | 2 } : null} />
+          </CrankAction>
+        ))}
+        <AdminAction title="Classify inbox money" label="classify_unsolicited" mode={mode} request={c ? { kind: "classify_unsolicited", amount: c } : null} note="Only after the operator swept every issuer statement of the period: issuer income is never classified.">
+          <TextField id="adm-classify" label="Amount (BRS)" value={classify} onChange={setClassify} numeric />
+        </AdminAction>
+        <AdminAction title="Book unsolicited money" label="book_unsolicited" mode={mode} request={b && ref(bookRef) ? { kind: "book_unsolicited", amount: b, refHash: ref(bookRef)!, backstop: false } : null} note="Raises NAV for every holder; no shares, no fee take. Refused while only the locked minimum shares exist.">
+          <Grid>
+            <TextField id="adm-book-amount" label="Amount (BRS)" value={book} onChange={setBook} numeric />
+            <TextField id="adm-book-ref" label="Ref hash (hex): the original transfer" value={bookRef} onChange={setBookRef} hint={bookRef && !ref(bookRef) ? "64 hex characters" : undefined} />
+          </Grid>
+        </AdminAction>
+        <AdminAction title="Book a MUTAV backstop" label="book_unsolicited" mode={mode} request={bs && ref(backstopRef) ? { kind: "book_unsolicited", amount: bs, refHash: ref(backstopRef)!, backstop: true } : null} note="MUTAV money, no shares. Needs both founders' written decision first; the ref hash is its sha256. Accepted during a wind-down too. Disclosed on the transparency page.">
+          <Grid>
+            <TextField id="adm-backstop-amount" label="Amount (BRS)" value={backstop} onChange={setBackstop} numeric />
+            <TextField id="adm-backstop-ref" label="Ref hash (hex): sha256 of the decision record" value={backstopRef} onChange={setBackstopRef} hint={backstopRef && !ref(backstopRef) ? "64 hex characters" : undefined} />
+          </Grid>
+        </AdminAction>
+        <AdminAction
+          title="Return unsolicited BRS"
+          label="return_unsolicited"
+          mode={mode}
+          request={r && ref(retRef) && retTo.trim() ? { kind: "return_unsolicited", source: "unsolicited", amount: r, destination: retTo.trim(), refHash: ref(retRef)! } : null}
+          note="Only to the BRS account that sent it, within 30 days and after screening. Shares, foreign tokens and SOL are returned through the same instruction, composed by hand."
+        >
+          <Grid>
+            <TextField id="adm-ret-amount" label="Amount (BRS)" value={ret} onChange={setRet} numeric />
+            <TextField id="adm-ret-to" label="Sender's BRS token account" value={retTo} onChange={setRetTo} />
+            <TextField id="adm-ret-ref" label="Ref hash (hex): the original transfer" value={retRef} onChange={setRetRef} hint={retRef && !ref(retRef) ? "64 hex characters" : undefined} />
+          </Grid>
+        </AdminAction>
+      </Cards>
+    </Sub>
+  );
+}
+
 // ── Out ─────────────────────────────────────────────────────────────────────
 
 function Redemptions({ mode }: { mode: Mode }) {
@@ -359,6 +433,7 @@ export function Money({ mode }: { mode: Mode }) {
       <Deposits mode={mode} />
       <Fees mode={mode} />
       <Income />
+      <Unsolicited mode={mode} />
       <Divider>Out</Divider>
       <Redemptions mode={mode} />
       <Claims mode={mode} />

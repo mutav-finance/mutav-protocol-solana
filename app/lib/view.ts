@@ -105,6 +105,8 @@ export type ReserveAddressesView = {
   pendingDeposits: string;
   pendingRedemptions: string;
   claims: string;
+  /** Money sent unasked, until the protocol admin books or returns it (ADR 0024). */
+  unsolicited: string;
   eventAuthority: string;
   /** The `ProtocolConfig` every reserve belongs to. */
   protocol: string;
@@ -144,6 +146,8 @@ export type ReserveView = {
    * never counts toward NAV.
    */
   incomeInbox: { address: string; exists: boolean; amount: bigint };
+  /** ADR 0024: the `unsolicited` balance and what `skim` would move from each account. Absent in older fixtures. */
+  unsolicited?: { balance: bigint; surplus: { reserve: bigint; pendingDeposits: bigint; claims: bigint } };
   /** The payments token account's SPL facts, for the watcher alert (absent in older reads and tests). */
   payments?: PaymentsFacts;
   /**

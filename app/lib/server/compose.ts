@@ -108,6 +108,11 @@ import {
   getRevokeOperatorInstruction,
   getSettlePayoutInstruction,
   getSweepIncomeInstruction,
+  getSkimInstruction,
+  getClassifyUnsolicitedInstruction,
+  getBookUnsolicitedInstruction,
+  getReturnUnsolicitedInstruction,
+  UnsolicitedSource,
   getUnpauseInstruction,
   withReserveConfigs,
 } from "@mutav-finance/mutav-protocol-solana";
@@ -243,6 +248,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     pendingDeposits: address(r.addresses.pendingDeposits),
     pendingRedemptions: address(r.addresses.pendingRedemptions),
     claims: address(r.addresses.claims),
+    unsolicited: address(r.addresses.unsolicited),
     vaultAuthority: address(r.addresses.vaultAuthority),
     shareMint: address(r.addresses.shareMint),
     eventAuthority: address(r.addresses.eventAuthority),
@@ -343,6 +349,58 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     case "refresh": {
       // `refresh` takes no remaining accounts (no settlement deadline, ADR 0019).
       return [refreshIx()];
+    }
+    case "skim": {
+      // ADR 0024: permissionless; the program pins `source` to the account named.
+      const source = [a.reserve, a.pendingDeposits, a.claims][req.account];
+      if (!source) throw new ComposeError("account must be 0 (reserve), 1 (pending_deposits) or 2 (claims)");
+      return [getSkimInstruction({ ...reserveAcc, source, unsolicited: a.unsolicited, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, account: req.account }, o)];
+    }
+    case "classify_unsolicited": {
+      if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
+      const incomeInbox = await findIncomeInboxAddress({ vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram });
+      return [getClassifyUnsolicitedInstruction({ ...both, admin: signer, incomeInbox, unsolicited: a.unsolicited, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, amount: req.amount }, o)];
+    }
+    case "book_unsolicited": {
+      // ADR 0024: no shares, no take; a backstop is MUTAV's own money (ADR 0022).
+      if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
+      const refHash = bytes32(req.refHash, "refHash");
+      const [receipt] = await findIncomeReceiptPda({ reserveConfig: config, incomeRefHash: refHash }, o);
+      return [
+        getBookUnsolicitedInstruction(
+          { ...both, admin: signer, receipt, unsolicited: a.unsolicited, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, payer: signer, systemProgram: SYSTEM_PROGRAM, amount: req.amount, refHash, kind: req.backstop ? 3 : 2 },
+          o,
+        ),
+      ];
+    }
+    case "return_unsolicited": {
+      // ADR 0024: never from the income inbox or `reserve`; the destination
+      // must be the sender of the transfer `refHash` commits to (the runbook,
+      // and verify-proposal shows it).
+      if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
+      const refHash = bytes32(req.refHash, "refHash");
+      const burn = req.destination === "";
+      if (burn && req.source !== "pending_redemptions_surplus") throw new ComposeError("only surplus shares may be burned; every other return needs the original sender as destination");
+      if (!burn && !isAddress(req.destination)) throw new ComposeError("destination must be an address");
+      const destination = burn ? SYSTEM_PROGRAM : address(req.destination);
+      const own = (x: string | undefined, what: string) => {
+        if (!x || !isAddress(x)) throw new ComposeError(`${what} must be an address`);
+        return address(x);
+      };
+      const sources = {
+        unsolicited: () => ({ source: UnsolicitedSource.Unsolicited, from: a.unsolicited, mint, tokenProgram }),
+        pending_redemptions_surplus: () => ({ source: UnsolicitedSource.PendingRedemptionsSurplus, from: a.pendingRedemptions, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM }),
+        foreign: () => ({ source: UnsolicitedSource.Foreign, from: own(req.from, "from"), mint: own(req.mint, "mint"), tokenProgram: TOKEN_PROGRAM }),
+        lamports: () => ({ source: UnsolicitedSource.Lamports, from: own(req.from, "from"), mint: undefined, tokenProgram: undefined }),
+      };
+      const src = Object.hasOwn(sources, req.source) ? sources[req.source]() : null;
+      if (!src) throw new ComposeError("unknown source");
+      return [
+        getReturnUnsolicitedInstruction(
+          { ...both, admin: signer, vaultAuthority: a.vaultAuthority, from: src.from, to: burn ? undefined : destination, mint: src.mint, tokenProgram: src.tokenProgram, systemProgram: SYSTEM_PROGRAM, source: src.source, amount: req.amount, destination, refHash },
+          o,
+        ),
+      ];
     }
     case "advance_queue_head": {
       // Permissionless (spec §5.8): no signer. The request PDAs from the head,
