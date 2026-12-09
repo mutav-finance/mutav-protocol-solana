@@ -36,7 +36,7 @@ describe('compute-unit limits (opt-level z)', () => {
   });
 
   test('pay_claim keeps about 1.7x its worst case (96,657 CU): compute must never refuse a claim payment', () => {
-    expect(PAY_CLAIM_COMPUTE_UNIT_LIMIT).toBeGreaterThanOrEqual(Math.ceil(96_657 * 1.7));
+    expect(PAY_CLAIM_COMPUTE_UNIT_LIMIT).toBeGreaterThanOrEqual(Math.ceil(97_817 * 1.7));
     expect(CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT).toBeGreaterThanOrEqual(Math.ceil(228_609 * 1.5));
   });
 

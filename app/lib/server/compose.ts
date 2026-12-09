@@ -1238,7 +1238,7 @@ export const COMPUTE_UNIT_LIMITS: Partial<Record<TxRequest["kind"], number>> = {
   // Worst case 96,657 CU (approved, exhausting, both book totals clamped).
   // About 1.7x, not 1.5x: running out of compute must never act as a
   // refusal of a claim payment (PAY_CLAIM_COMPUTE_UNIT_LIMIT).
-  pay_claim: 165_000,
+  pay_claim: 170_000,
 };
 
 /**

@@ -358,8 +358,8 @@ describe("compose", () => {
     for (const k of ["fulfil_deposits", "fulfil_redeems", "refresh", "set_reserve_config", "pay_claim"] as const) {
       expect(COMPUTE_UNIT_LIMITS[k]).toBeGreaterThan(0);
     }
-    // The measured limits (scripts/devnet/lib/compute.ts): pay_claim 96,657 CU worst → 165k; the refresh bundle 228,609 → 345k.
-    expect(COMPUTE_UNIT_LIMITS.pay_claim).toBe(165_000);
+    // The measured limits (scripts/devnet/lib/compute.ts): pay_claim 97,817 CU worst → 170k; the refresh bundle 228,609 → 345k.
+    expect(COMPUTE_UNIT_LIMITS.pay_claim).toBe(170_000);
     expect(COMPUTE_UNIT_LIMITS.set_reserve_config).toBe(345_000);
     for (const units of [...Object.values(COMPUTE_UNIT_LIMITS), SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT]) {
       expect(units).toBeLessThanOrEqual(MAX_COMPUTE_UNIT_LIMIT);
@@ -471,7 +471,7 @@ describe("compose", () => {
     expect(addrs).toEqual(
       expect.arrayContaining([await bookPda(config, key), await guaranteePda(config, key, 4), await filingPda({ reserveConfig: config, agencyKey: key, agencySeq: 4, noticeRefHash: fromHex(notice) }), PAYMENTS]),
     );
-    expect(withComputeUnitLimit({ kind: "pay_claim", agencyKey, agencySeq: 4, amount: 7n, noticeRefHash: notice }, [pay!])[0]!.data).toEqual(setComputeUnitLimitInstruction(165_000).data);
+    expect(withComputeUnitLimit({ kind: "pay_claim", agencyKey, agencySeq: 4, amount: 7n, noticeRefHash: notice }, [pay!])[0]!.data).toEqual(setComputeUnitLimitInstruction(170_000).data);
     const [settle] = await composeInstructions({ kind: "settle_payout", agencyKey, agencySeq: 4, noticeRefHash: notice, pixE2eHash: "06".repeat(32) }, WALLET, { reserve: r });
     expect(identifyMutavInstruction(settle!.data!)).toBe(MutavInstruction.SettlePayout);
     await expect(composeInstructions({ kind: "pay_claim", agencyKey, agencySeq: -1, amount: 7n, noticeRefHash: notice }, WALLET, { reserve: r })).rejects.toThrow(/u32/);

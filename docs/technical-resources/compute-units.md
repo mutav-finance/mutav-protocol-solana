@@ -29,7 +29,7 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 | `fulfil_deposits`, 8 requests | `app/lib/server/compose.ts` (direct, localnet protocol admin) | 141,014 | 225,000 |
 | `fulfil_redeems`, 8 requests | `app/lib/server/compose.ts` (direct, localnet protocol admin) | 158,595 | 250,000 |
 | `refresh` | `app/lib/server/compose.ts` | 46,938 | 75,000 |
-| `pay_claim` | `app/lib/server/compose.ts`, `PAY_CLAIM_COMPUTE_UNIT_LIMIT` | 96,657 | 165,000 |
+| `pay_claim` | `app/lib/server/compose.ts`, `PAY_CLAIM_COMPUTE_UNIT_LIMIT` | 97,817 | 170,000 |
 
 `pay_claim` gets about 1.7 times its worst case, not 1.5: running out of compute must never act as a refusal of a claim payment. The limits live in [`scripts/devnet/lib/compute.ts`](../../scripts/devnet/lib/compute.ts) and in `COMPUTE_UNIT_LIMITS` / `SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT` / `SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` in [`app/lib/server/compose.ts`](../../app/lib/server/compose.ts). The pilot's `initialize` (260,000) and `set_config` bundle (275,000) limits are gone with those instructions.
 
@@ -101,7 +101,7 @@ The rows dated 2026-12-09 were measured after ADR 0038 (`amend_refs` in `Fixture
 
 **Above the 120,000 budget** (all composed with an explicit `SetComputeUnitLimit` or sent through Squads): `init_reserve` (up to 170,711), `fulfil_deposits` and `fulfil_redeems` with 8 fills (141,014 and 158,595), `set_reserve_config` with every field changed (132,812), and `refresh` + `set_reserve_config` (every field) + `refresh` in one transaction (228,609, above the 200,000 default: the 275,000 composer limit still covers it, at 1.2 times instead of 1.5).
 
-`pay_claim`'s worst case is now 96,657 CU (approved, exhausting, both book totals clamped): the composers' limit was raised from 120,000 to 165,000 in stage 4 (above).
+`pay_claim`'s worst case is now 97,817 CU (approved, exhausting, both book totals clamped): the composers' limit was raised from 120,000 to 165,000 in stage 4 and to 170,000 on 2026-12-09 (Julia), keeping about 1.7× headroom.
 
 ### Worst cases (12 fresh fixtures each, min to max)
 

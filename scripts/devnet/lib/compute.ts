@@ -22,7 +22,7 @@ export const INIT_RESERVE_COMPUTE_UNIT_LIMIT = 285_000;
  * clamped). About 1.7x, not 1.5x: running out of compute must never act as
  * a refusal of a claim payment.
  */
-export const PAY_CLAIM_COMPUTE_UNIT_LIMIT = 165_000;
+export const PAY_CLAIM_COMPUTE_UNIT_LIMIT = 170_000;
 
 /** `refresh` + `set_reserve_config` (every field) + `refresh` signed directly: worst case 228,609 CU. */
 export const CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT = 345_000;
