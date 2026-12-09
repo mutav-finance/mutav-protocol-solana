@@ -1527,12 +1527,9 @@ impl Fixture {
             c.caps.max_tvl,
         ))];
         // Revoking the pauser waits the config delay too (audit #5
-        // NEW-P2-1); `revoke_pauser` and `propose_role` then run with no
-        // pauser set.
-        let loosen_protocol = vec![
-            mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(p.fee_take_bps)),
-            mutav::PendingParam::RevokePauser { old: p.pauser },
-        ];
+        // NEW-P2-1), alone in its proposal (R5P-1); `revoke_pauser` and
+        // `propose_role` then run with no pauser set.
+        let loosen_protocol = vec![mutav::PendingParam::RevokePauser { old: p.pauser }];
 
         // A payments proposal is vetoed; a treasury proposal is activated
         // after its delay (`pilot_ready`), at the end of the list.

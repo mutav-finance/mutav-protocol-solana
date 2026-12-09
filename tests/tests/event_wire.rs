@@ -381,7 +381,6 @@ fn golden() -> Vec<(&'static str, Vec<&'static str>)> {
             "activate_config_change",
             vec![
                 "ProtocolConfigUpdated",
-                "ProtocolConfigUpdated",
                 "PauserRevoked",
                 "ProtocolConfigChangeActivated",
             ],

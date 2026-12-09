@@ -1219,6 +1219,61 @@ fn the_last_vetoers_removal_activates_after_the_delay() {
     assert_eq!(f.protocol().guardians, [d; 3]);
 }
 
+/// Audit #5 R5P-1: a role param stands alone in its proposal. A bundle that
+/// removes every vetoer (each unable to veto its own removal) is refused,
+/// as is one removal mixed with a loosening; a lone removal stays vetoable
+/// by every other vetoer and the admin.
+#[test]
+fn a_vetoer_change_must_stand_alone() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let pauser = f.pauser.insecure_clone();
+    let (g0, g1, g2) = (funded(&mut f), funded(&mut f), funded(&mut f));
+    let d = Pubkey::default();
+    let target = f.pdas.protocol;
+    f.send(
+        f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), g1.pubkey(), g2.pubkey()]),
+        &admin,
+    )
+    .unwrap();
+    let p = f.protocol();
+    let bundle = vec![
+        revoke(pauser.pubkey()),
+        guardian(&f, 0, d),
+        guardian(&f, 1, d),
+        guardian(&f, 2, d),
+        mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(p.fee_take_bps + 100)),
+        mutav::PendingParam::Protocol(ProtocolParam::MinCoverageRatioBps(p.min_coverage_ratio_bps)),
+        mutav::PendingParam::Protocol(ProtocolParam::ConfigDelaySecs(p.config_delay_secs)),
+    ];
+    assert_eq!(bundle.len(), 7);
+    for params in [
+        bundle,
+        vec![
+            guardian(&f, 0, d),
+            mutav::PendingParam::Protocol(ProtocolParam::FeeTakeBps(p.fee_take_bps + 100)),
+        ],
+        vec![revoke(pauser.pubkey()), guardian(&f, 0, d)],
+    ] {
+        let ix = f.propose_config_change_ix(&admin.pubkey(), target, params);
+        assert_mutav_err(f.send(ix, &admin), MutavError::VetoerChangeMustStandAlone);
+    }
+    for vetoer in [&g1, &g2, &pauser, &admin] {
+        let ix = f.propose_config_change_ix(&admin.pubkey(), target, vec![guardian(&f, 0, d)]);
+        f.send(ix, &admin).expect("a lone removal");
+        assert_mutav_err(
+            f.send(f.cancel_config_change_ix(&g0.pubkey(), target), &g0),
+            MutavError::CannotVetoOwnRemoval,
+        );
+        f.send(f.cancel_config_change_ix(&vetoer.pubkey(), target), vetoer)
+            .expect("another vetoer vetoes");
+    }
+    assert_eq!(
+        f.protocol().guardians,
+        [g0.pubkey(), g1.pubkey(), g2.pubkey()]
+    );
+}
+
 #[test]
 fn accept_admin_clears_the_old_admins_pending_pauser_only() {
     // The old admin's pending pauser does not survive the admin handover. A

@@ -19,7 +19,8 @@
 //!   (`StaleRoleTarget`), and that key may not cancel it
 //!   (`CannotVetoOwnRemoval`); the admin and every other vetoer may. With a
 //!   `Guardian` param, activation takes every `ReserveConfig` as remaining
-//!   accounts (`refuse_operator_keys`).
+//!   accounts (`refuse_operator_keys`). A role param stands alone in its
+//!   proposal (`VetoerChangeMustStandAlone`, audit #5 R5P-1).
 //!
 //! `set_reserve_config` / `set_protocol_config` apply tightening params at
 //! once and refuse loosening ones (`LooseningNeedsDelay`). One slot per
@@ -93,6 +94,13 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
             _ => return err!(MutavError::InvalidParameter),
         }
     }
+    // One vetoer change per proposal (audit #5 R5P-1): with one pending
+    // change per target, removals go one at a time and every other vetoer
+    // can veto each; a bundle would leave each removed key unable to veto.
+    require!(
+        (s.guardians.is_empty() && s.revoke_pauser.is_none()) || params.len() == 1,
+        MutavError::VetoerChangeMustStandAlone
+    );
     Ok(s)
 }
 

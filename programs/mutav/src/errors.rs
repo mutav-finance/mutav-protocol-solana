@@ -197,4 +197,7 @@ pub enum MutavError {
     UnsolicitedExceedsBalance,
     #[msg("This account may not be the source of a return")]
     InvalidReturnSource,
+    // -- Audit #5 follow-up. --
+    #[msg("A vetoer's removal or replacement must be the only param of its change")]
+    VetoerChangeMustStandAlone,
 }

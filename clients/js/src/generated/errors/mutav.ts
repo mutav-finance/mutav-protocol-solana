@@ -196,6 +196,8 @@ export const MUTAV_ERROR__INVALID_INCOME_KIND = 0x17c8; // 6088
 export const MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE = 0x17c9; // 6089
 /** InvalidReturnSource: This account may not be the source of a return */
 export const MUTAV_ERROR__INVALID_RETURN_SOURCE = 0x17ca; // 6090
+/** VetoerChangeMustStandAlone: A vetoer's removal or replacement must be the only param of its change */
+export const MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE = 0x17cb; // 6091
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -288,7 +290,8 @@ export type MutavError =
   | typeof MUTAV_ERROR__UNDER_COVERED
   | typeof MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE
   | typeof MUTAV_ERROR__UNSUPPORTED_MINT_EXTENSION
-  | typeof MUTAV_ERROR__UNSUPPORTED_VERSION;
+  | typeof MUTAV_ERROR__UNSUPPORTED_VERSION
+  | typeof MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE;
 
 let mutavErrorMessages: Record<MutavError, string> | undefined;
 if (process.env["NODE_ENV"] !== "production") {
@@ -384,6 +387,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE]: `The amount exceeds the source's untracked balance`,
     [MUTAV_ERROR__UNSUPPORTED_MINT_EXTENSION]: `Mint has an unsupported Token-2022 extension`,
     [MUTAV_ERROR__UNSUPPORTED_VERSION]: `Unsupported account version or status`,
+    [MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE]: `A vetoer's removal or replacement must be the only param of its change`,
   };
 }
 
