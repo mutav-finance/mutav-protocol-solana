@@ -169,10 +169,10 @@ export const PAUSER_OR_ADMIN: ReadonlySet<Instruction> = new Set(["pause", "revo
  * `activate_destination` / `cancel_destination` are `activate_pending_destination` /
  * `cancel_pending_destination` (ADR 0034);
  * `park_deposit` / `park_redeem` are the admin's `cancel_deposit` /
- * `cancel_redeem` (ADR 0030).
+ * `cancel_redeem` (ADR 0030); `approve_claims` is a batch of `approve_claim`.
  */
 export const roleOf = (ix: Instruction | TxKind): Role =>
-  ix === "set_roles" || ix === "park_deposit" || ix === "park_redeem" || ix === "cancel_destination"
+  ix === "set_roles" || ix === "park_deposit" || ix === "park_redeem" || ix === "cancel_destination" || ix === "approve_claims"
     ? "admin"
     : ix === "activate_destination"
       ? "anyone"

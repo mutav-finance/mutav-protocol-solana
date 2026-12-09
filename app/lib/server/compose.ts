@@ -112,8 +112,8 @@ import { capsError, generalConfigError, rolesError } from "../admin";
 import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
 import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
-import type { TxRequest } from "../tx-kinds";
-import { ADMIN_KINDS, EDITABLE_CAPS } from "../tx-kinds";
+import type { GuaranteeKey, TxRequest } from "../tx-kinds";
+import { ADMIN_KINDS, EDITABLE_CAPS, MAX_APPROVALS_PER_PROPOSAL } from "../tx-kinds";
 import type { Ledger, ReserveView } from "../view";
 import { READ, rpcFor } from "./chain";
 import { serverEnv, type ServerEnv } from "./env";
@@ -294,6 +294,33 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     const acc = await fetchGuarantee(rpcFor(ctx.env ?? serverEnv()), g.guarantee, READ);
     const product = await productPda(acc.data.productId, acc.data.productVersion, o);
     return { ...g, data: acc.data, product, rules: productRules(r, acc.data.productId, acc.data.productVersion) };
+  };
+
+  /**
+   * ADR 0021: the admin approves the exact amount (the filing's provision)
+   * of the revision it read. Both come from the chain, not the browser; the
+   * filing must be the PDA of the named guarantee and its notice.
+   */
+  const approveClaim = async (req: { filing: string } & GuaranteeKey): Promise<Instruction> => {
+    const g = await keyed(req);
+    const filing = await claimFilingAccount(ctx, req.filing);
+    const f = filing.data;
+    if (f.guarantee !== g.guarantee) throw new ComposeError(`filing ${req.filing} belongs to guarantee ${f.guarantee}, not ${g.guarantee}`);
+    const noticeRefHash = Uint8Array.from(f.noticeRefHash);
+    const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
+    if (claimFiling !== req.filing) throw new ComposeError(`${req.filing} is not the claim filing PDA of its guarantee and notice`);
+    if (f.status !== CLAIM_FILED) throw new ComposeError("only a filed, unpaid claim takes an approval");
+    if (f.provision <= r.config.caps.maxClaimPerCall) {
+      // ADR 0032 rule 4b: a claim filed within the cooldown after the cover moved (registration or an adjustment) needs it at any amount.
+      const at = (await fetchGuarantee(rpcFor(ctx.env ?? serverEnv()), g.guarantee, READ)).data.coverAdjustedAt;
+      if (at === 0 || f.filedAt >= at + COVER_ADJUST_CLAIM_COOLDOWN_SECS)
+        throw new ComposeError("this claim is within the operator's limit per payment and outside the cover cooldown: pay_claim pays it without an approval");
+    }
+    if (f.approvedAmount === f.provision) throw new ComposeError("this claim is already approved for its provision");
+    return getApproveClaimInstruction(
+      { ...both, admin: signer, guarantee: g.guarantee, claimFiling, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash, amount: f.provision, expectedRevision: f.revision },
+      o,
+    );
   };
 
   switch (req.kind) {
@@ -818,31 +845,15 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     }
     case "unpause":
       return [getUnpauseInstruction({ ...proto, admin: signer }, o)];
-    case "approve_claim": {
-      // ADR 0021: the admin approves the exact amount (the filing's
-      // provision) of the revision it read. Both come from the chain, not the
-      // browser; the filing must be the PDA of the named guarantee and its notice.
-      const g = await keyed(req);
-      const filing = await claimFilingAccount(ctx, req.filing);
-      const f = filing.data;
-      if (f.guarantee !== g.guarantee) throw new ComposeError(`filing ${req.filing} belongs to guarantee ${f.guarantee}, not ${g.guarantee}`);
-      const noticeRefHash = Uint8Array.from(f.noticeRefHash);
-      const claimFiling = await filingPda({ reserveConfig: config, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash }, o);
-      if (claimFiling !== req.filing) throw new ComposeError(`${req.filing} is not the claim filing PDA of its guarantee and notice`);
-      if (f.status !== CLAIM_FILED) throw new ComposeError("only a filed, unpaid claim takes an approval");
-      if (f.provision <= r.config.caps.maxClaimPerCall) {
-        // ADR 0032 rule 4b: a claim filed within the cooldown after the cover moved (registration or an adjustment) needs it at any amount.
-        const at = (await fetchGuarantee(rpcFor(ctx.env ?? serverEnv()), g.guarantee, READ)).data.coverAdjustedAt;
-        if (at === 0 || f.filedAt >= at + COVER_ADJUST_CLAIM_COOLDOWN_SECS)
-          throw new ComposeError("this claim is within the operator's limit per payment and outside the cover cooldown: pay_claim pays it without an approval");
-      }
-      if (f.approvedAmount === f.provision) throw new ComposeError("this claim is already approved for its provision");
-      return [
-        getApproveClaimInstruction(
-          { ...both, admin: signer, guarantee: g.guarantee, claimFiling, agencyKey: g.agencyKey, agencySeq: g.agencySeq, noticeRefHash, amount: f.provision, expectedRevision: f.revision },
-          o,
-        ),
-      ];
+    case "approve_claim":
+      return [await approveClaim(req)];
+    case "approve_claims": {
+      if (!Array.isArray(req.claims) || req.claims.length === 0) throw new ComposeError("no claim to approve");
+      if (req.claims.length > MAX_APPROVALS_PER_PROPOSAL) throw new ComposeError(`at most ${MAX_APPROVALS_PER_PROPOSAL} approvals fit one proposal (the member's create transaction size); propose the rest in another`);
+      if (new Set(req.claims.map((c) => c.filing)).size !== req.claims.length) throw new ComposeError("a filing is listed twice");
+      const out: Instruction[] = [];
+      for (const c of req.claims) out.push(await approveClaim(c));
+      return out;
     }
     case "park_deposit": {
       // ADR 0030: the admin's cancel parks the request; `owner` is the
@@ -1174,6 +1185,8 @@ export const COMPUTE_UNIT_LIMITS: Partial<Record<TxRequest["kind"], number>> = {
  * upgrade multisig 210,469.
  */
 export const SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT = 320_000;
+
+// A full batch takes 251,158 CU through Squads: inside SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT (0.78).
 
 /** A proposal holding the refresh, `set_reserve_config`, refresh bundle: 345,000 + Squads overhead 60,000. */
 export const SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT = 405_000;

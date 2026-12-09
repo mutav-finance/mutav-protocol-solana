@@ -48,6 +48,19 @@ export const SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT = 320_000;
  */
 export const SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT = 455_000;
 
+/**
+ * `approve_claim` batches (approve-claims.ts): at most this many per vault
+ * transaction. The member's create transaction (`vault_transaction_create` +
+ * `proposal_create`) binds: 720 bytes for one approval plus 147 per extra,
+ * 1,161 of 1,232 at four (tests/tests/compute.rs `approve_claim_batch_capacity`,
+ * 2026-12-09). The execute transaction fits eight (1,076 bytes), and Squads v4
+ * runs out of its default heap at nine.
+ */
+export const MAX_APPROVALS_PER_PROPOSAL = 4;
+
+/** Execute limit of an `approve_claim` batch: four approvals through Squads take 251,158 CU; about 1.5x. */
+export const SQUADS_APPROVE_BATCH_COMPUTE_UNIT_LIMIT = 380_000;
+
 /** A proposal holding the `refresh`, `set_reserve_config`, `refresh` bundle (caps.ts). */
 export const SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT = CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT + SQUADS_OVERHEAD_COMPUTE_UNITS;
 

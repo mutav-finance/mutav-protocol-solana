@@ -16,7 +16,7 @@ import { Action, Grid, Note, TextField, useLive } from "@/components/demo/shared
 import { AdminAction, Cards, CrankAction, DataTable, ExternalTag, Facts, Sub, WhatThis, type Mode } from "@/components/admin/shared";
 import { ConfigCard, bpsField, brsField } from "@/components/admin/ConfigCard";
 import { capsError, MAX_FEE_TAKE_BPS } from "@/lib/admin";
-import { ixLabel } from "@/lib/tx-kinds";
+import { ixLabel, MAX_APPROVALS_PER_PROPOSAL } from "@/lib/tx-kinds";
 import { conversionNav, navBoundsAround } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtPct, fmtShares, fmtSharePrice, fmtTime, parseBrs } from "@/lib/format";
 import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
@@ -250,6 +250,8 @@ function Claims({ mode }: { mode: Mode }) {
   const c = reserve.config;
   const cap = claimCap(c, reserve.state, reserve.now);
   const overCap = claimsTimeline(ledger, c.caps.maxClaimPerCall).filter((x) => x.stage === "needs_approval" || x.stage === "approved");
+  const waiting = overCap.filter((x) => x.stage === "needs_approval" && x.agencyKey !== null && x.agencySeq !== null).sort((a, b) => (a.filedAt < b.filedAt ? -1 : a.filedAt > b.filedAt ? 1 : 0));
+  const batch = waiting.slice(0, MAX_APPROVALS_PER_PROPOSAL);
   return (
     <Sub id="money-claims" title="Claim payments" badge={<RoleTag role="operator" prefix="paid by the" />}>
       <Contexts>
@@ -278,6 +280,20 @@ function Claims({ mode }: { mode: Mode }) {
         <Note>No filed claim above the operator&apos;s limit per payment ({fmtBrs(c.caps.maxClaimPerCall)}).</Note>
       ) : (
         <Cards>
+          {batch.length > 1 && (
+            <AdminAction
+              title={`Approve the day's claims (${batch.length}${waiting.length > batch.length ? ` of ${waiting.length}` : ""})`}
+              label="approve_claims"
+              mode={mode}
+              request={{ kind: "approve_claims", claims: batch.map((x) => ({ agencyKey: x.agencyKey!, agencySeq: x.agencySeq!, filing: x.filing })) }}
+            >
+              <Facts
+                now={m(`${waiting.length} claim(s) wait for an approval · ${fmtBrs(batch.reduce((t, x) => t + x.provision, 0n))} in this proposal`)}
+                bound={m(`at most ${MAX_APPROVALS_PER_PROPOSAL} approve_claim per proposal (the create transaction's size); each at its provision and revision`)}
+                does="One Squads proposal with an approve_claim for each claim below, oldest first: the daily batch. verify-proposal lists every approval and the total. Propose again for the rest."
+              />
+            </AdminAction>
+          )}
           {overCap.map((x) => {
             const refusal = claimCapRefusal(cap, x.provision, x.provision);
             return (

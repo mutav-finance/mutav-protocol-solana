@@ -198,6 +198,16 @@ export async function verify(p: {
     }
     const decoded = resolveMessage(m).map((ix) => decodeInstruction(ix, { mutavProgramIds: [intent.mutavProgramId] }));
     decoded.forEach((d, i) => printInstruction(i, d, vault, out));
+    // A daily approve_claim batch (approve-claims.ts): one line per approval, so members compare the list with the operator's.
+    const approvals = decoded.filter((d) => d.family === 'mutav' && d.name === 'approve_claim');
+    if (approvals.length) {
+      const total = approvals.reduce((t, d) => t + BigInt(d.args.amount as string), 0n);
+      out.push(`approve_claim batch: ${approvals.length} approval(s), ${total} base units in all`);
+      for (const d of approvals) {
+        const filing = d.accounts.find((a) => a.name === 'claimFiling')?.address;
+        out.push(`  filing ${filing} amount ${d.args.amount} revision ${d.args.expectedRevision} (agency seq ${d.args.agencySeq})`);
+      }
+    }
     const fatal = decoded.filter((d) => d.fatal);
     if (fatal.some((d) => d.fatal === NONCE_FATAL)) out.push('!!!!!!!! DURABLE NONCE INSTRUCTION IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     if (fatal.some((d) => d.fatal !== NONCE_FATAL)) out.push('!!!!!!!! MALFORMED INSTRUCTION FOR A KNOWN PROGRAM IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');

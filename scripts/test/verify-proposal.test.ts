@@ -89,6 +89,31 @@ const vaultTx = async (ixs: Instruction[], o: { index?: bigint; message?: VaultT
   vaultTransactionBytes({ multisig: MS, creator: MEMBER, index: o.index ?? 5n, ephemeralSignerBumps: o.ephemeral, message: o.message ?? compileMessage(await squadsVaultAddress(MS, 0), ixs) });
 
 describe('vault transactions', () => {
+  test('an approve_claim batch lists every approval and its total', async () => {
+    const { composeApproveClaims } = await import('../devnet/approve-claims');
+    const { parseConfig } = await import('../devnet/lib/config');
+    const { filled } = await import('./fixtures');
+    const { filingPda, findReserveAddresses, guaranteePda } = await import('../../clients/js/src');
+    const vault = await squadsVaultAddress(MS, 0);
+    const cfg = { ...parseConfig(filled()), admin: vault };
+    const o = { programAddress: cfg.programId };
+    const { config } = await findReserveAddresses(cfg.reserveIndex, o);
+    const key = new Uint8Array(16).fill(0xab);
+    const claims = await Promise.all(
+      [0, 1, 2, 3].map(async (i) => {
+        const noticeRefHash = new Uint8Array(32).fill(i + 1);
+        const filing = await filingPda({ reserveConfig: config, agencyKey: key, agencySeq: i, noticeRefHash }, o);
+        const data = { status: 0, revision: 1, provision: 20_000_000_000n + BigInt(i), approvedAmount: 0n, filedAt: 0, guarantee: await guaranteePda(config, key, i, o), noticeRefHash };
+        return { agencyKey: 'ab'.repeat(16), agencySeq: i, filing, data, coverAdjustedAt: 0 } as never;
+      }),
+    );
+    const ixs = await composeApproveClaims(cfg, createNoopSigner(vault), 10_000_000_000n, claims);
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx: await vaultTx(ixs) });
+    expect(r.out).toContain('approve_claim batch: 4 approval(s), 80000000006 base units in all');
+    for (const c of claims as unknown as { filing: string }[]) expect(r.out).toContain(`filing ${c.filing} amount`);
+    expect(r.out.match(/#\d mutav\.approve_claim /g)).toHaveLength(4);
+  });
+
   test('the example intent MATCHes its transaction: exit 0, digest printed', async () => {
     const tx = await vaultTx([await exampleSetConfig()]);
     const r = await run(example('set-reserve-config-max-tvl.json'), { tx });

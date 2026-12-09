@@ -593,6 +593,37 @@ describe("compose: approve_claim (ADR 0021)", () => {
   });
 });
 
+describe("compose: approve_claims, the daily batch", () => {
+  const KEY = "0c".repeat(16);
+  async function row(seq: number) {
+    const { filingPda, guaranteePda } = await import("@mutav-finance/mutav-protocol-solana");
+    const config = (await findReserveAddresses(0)).config;
+    const notice = new Uint8Array(32).fill(seq + 1);
+    const g = await guaranteePda(config, fromHex(KEY), seq);
+    const address = (await filingPda({ reserveConfig: config, agencyKey: fromHex(KEY), agencySeq: seq, noticeRefHash: notice })) as string;
+    return { address, data: { guarantee: g, noticeRefHash: notice, leg: 1, status: 0, provision: 15_000n * 1_000_000n + BigInt(seq), approvedAmount: 0n, revision: seq } as never };
+  }
+
+  it("one approve_claim per claim, in order, up to the per-proposal maximum", async () => {
+    const { getApproveClaimInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
+    const { MAX_APPROVALS_PER_PROPOSAL } = await import("../tx-kinds");
+    const r = await reserve();
+    const rows = await Promise.all([0, 1, 2, 3, 4].map(row));
+    const claims = rows.map((f, i) => ({ agencyKey: KEY, agencySeq: i, filing: f.address }));
+    const ixs = await composeInstructions({ kind: "approve_claims", claims: claims.slice(0, 4) }, PAYMENTS, { reserve: r, ledger: { filings: rows } });
+    expect(ixs.map((ix) => getApproveClaimInstructionDataDecoder().decode(ix.data!)).map((d) => [d.agencySeq, d.amount, d.expectedRevision])).toEqual(
+      [0, 1, 2, 3].map((i) => [i, 15_000n * 1_000_000n + BigInt(i), i]),
+    );
+    expect(MAX_APPROVALS_PER_PROPOSAL).toBe(4);
+    await expect(composeInstructions({ kind: "approve_claims", claims }, PAYMENTS, { reserve: r, ledger: { filings: rows } })).rejects.toThrow(/at most 4 approvals/);
+    await expect(composeInstructions({ kind: "approve_claims", claims: [] }, PAYMENTS, { reserve: r })).rejects.toThrow(/no claim/);
+    await expect(composeInstructions({ kind: "approve_claims", claims: [claims[0]!, claims[0]!] }, PAYMENTS, { reserve: r, ledger: { filings: rows } })).rejects.toThrow(/listed twice/);
+    // One bad claim refuses the whole batch.
+    const paid = { ...rows[1]!, data: { ...(rows[1]!.data as object), status: 1 } as never };
+    await expect(composeInstructions({ kind: "approve_claims", claims: claims.slice(0, 2) }, PAYMENTS, { reserve: r, ledger: { filings: [rows[0]!, paid] } })).rejects.toThrow(/only a filed, unpaid claim/);
+  });
+});
+
 describe("compose: the admin parks a request (ADR 0030) and anyone advances the head", () => {
   const OWNER = address("7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs");
   const VAULT = PAYMENTS;

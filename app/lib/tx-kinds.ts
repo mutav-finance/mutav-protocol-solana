@@ -10,6 +10,15 @@
  */
 export type GuaranteeKey = { agencyKey: string; agencySeq: number };
 
+/**
+ * `approve_claims`: the most approvals one proposal holds. The member's
+ * create transaction binds at four (1,161 of 1,232 bytes, measured by
+ * tests/tests/compute.rs `approve_claim_batch_capacity`); mirror of
+ * scripts/devnet/lib/compute.ts.
+ */
+export const MAX_APPROVALS_PER_PROPOSAL = 4;
+
+
 export type OperatorTx =
   /**
    * `agencyId` (32 bytes of hex) derives the agency key; the book is opened
@@ -182,6 +191,11 @@ export type AdminTx =
    */
   | ({ kind: "approve_claim"; filing: string } & GuaranteeKey)
   /**
+   * The daily batch (Julia 2026-12-08): up to `MAX_APPROVALS_PER_PROPOSAL`
+   * approve_claim in one Squads proposal, each checked as `approve_claim`.
+   */
+  | { kind: "approve_claims"; claims: ({ filing: string } & GuaranteeKey)[] }
+  /**
    * Park a pending request (ADR 0030): `cancel_deposit` / `cancel_redeem`
    * signed by the admin, owner = the request's owner. Nothing moves; the owner
    * collects the escrow later.
@@ -208,6 +222,7 @@ export const ADMIN_KINDS: ReadonlySet<TxKind> = new Set([
   "activate_product",
   "retire_product",
   "approve_claim",
+  "approve_claims",
   "park_deposit",
   "park_redeem",
 ]);
@@ -274,6 +289,7 @@ export const IX_LABEL: Record<string, string> = {
   park_redeem: "Set aside request",
   advance_queue_head: "Advance queue head",
   approve_claim: "Approve claim",
+  approve_claims: "Approve claims",
   cancel_cover_adjustment: "Veto cover adjustment",
 };
 

@@ -78,6 +78,21 @@ Seeds on `reserve_config` (ADR 0038 d9) add one `create_program_address` (about 
 
 The reserve-init proposal reached 0.94 of the generic 320,000 execute limit, so it now carries its own `executeComputeUnitLimit` of 455,000 (1.5 times); the test fails if it passes 0.85 of that. The same run, direct: `init_reserve` 180,617–207,617 and `pay_claim` (approved, exhausting, both totals clamped) 87,317–97,817, so the 285,000 and 165,000 composer limits are now 1.37 and 1.69 times.
 
+## `approve_claim` batches (2026-12-09)
+
+The daily batch (`scripts/devnet/approve-claims.ts`, and "Approve the day's claims" on `/admin`) packs several `approve_claim` into one Squads proposal. `approve_claim_batch_capacity` (ignored, needs `SQUADS_V4_SO`) measures it, each claim on its own guarantee (two accounts of its own per approval, the worst case). Legacy transactions, no memo, no lookup table:
+
+| Approvals | Create tx (`vault_transaction_create` + `proposal_create`) | Execute tx | Execute CU |
+|---:|---:|---:|---:|
+| 1 | 720 B | 614 B | 77,128 |
+| 2 | 867 B | 680 B | 134,794 |
+| 3 | 1,014 B | 746 B | 192,804 |
+| 4 | 1,161 B | 812 B | 251,158 |
+| 5 | 1,308 B | 878 B | 310,090 |
+| 8 | 1,749 B | 1,076 B | 488,251 |
+
+What binds: the member's create transaction carries the whole vault message (147 B per approval) and passes the 1,232-byte packet at five. The execute transaction would fit eight, and Squads v4 fails at nine with an access violation in its default 32 KiB heap. Compute is not the limit (about 58,000 CU per approval). So `MAX_APPROVALS_PER_PROPOSAL` is 4, with an execute limit of 380,000 in the scripts' payloads (1.5 times); the app's generic 320,000 also covers it (0.78). More per proposal needs a Squads transaction buffer (to lift the create limit) or an address lookup table in the vault message, which `verify-proposal` refuses today.
+
 ## Layout pass figures (2026-12-08)
 
 Measured at `opt-level = "z"` on `feat/layout-pass` (layout pass step 4.2), after the per-reserve event sequence and hash (ADR 0036 decision 14) and the durable-nonce check (ADR 0034). The `opt-level = 3` column of the earlier tables was not re-measured. Budget: no single instruction above 60% of the 200,000 default (120,000 CU); `compute_unit_table` fails if a typical call or a lifecycle call passes it, and allows only the worst cases listed below.

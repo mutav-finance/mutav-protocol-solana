@@ -597,17 +597,11 @@ mod squads {
             Pubkey::find_program_address(&seeds, &PROGRAM).0
         }
 
-        /// Create, propose and approve a vault transaction of `ixs` (the vault
-        /// the only signer), then execute it under `limit`. Returns the
-        /// execute transaction's metadata.
-        pub fn run(
-            &mut self,
-            f: &mut Fixture,
-            ixs: &[Instruction],
-            limit: u32,
-        ) -> TransactionMetadata {
-            self.index += 1;
-            let index = self.index;
+        /// The member's `vault_transaction_create`, `proposal_create`,
+        /// `proposal_approve` and `vault_transaction_execute` of the next
+        /// index for `ixs` (the vault the only signer).
+        pub fn build(&self, ixs: &[Instruction]) -> [Instruction; 4] {
+            let index = self.index + 1;
             let transaction = self.pda(index, &[]);
             let proposal = self.pda(index, &[b"proposal"]);
             let (message, keys) = compile(&self.vault, ixs);
@@ -654,14 +648,6 @@ mod squads {
                     AccountMeta::new(proposal, false),
                 ],
             );
-            let member = self.member.insecure_clone();
-            send_ixs(
-                &mut f.svm,
-                &[set_limit(1_400_000), create, propose, approve],
-                &[&member],
-            )
-            .expect("create, propose, approve");
-
             let mut metas = vec![
                 AccountMeta::new_readonly(self.address, false),
                 AccountMeta::new(proposal, false),
@@ -670,6 +656,40 @@ mod squads {
             ];
             metas.extend(keys);
             let execute = Instruction::new_with_bytes(PROGRAM, &VAULT_TRANSACTION_EXECUTE, metas);
+            [create, propose, approve, execute]
+        }
+
+        /// Serialized sizes of the member's two transactions for `ixs`: the
+        /// create (`vault_transaction_create` + `proposal_create`, as the
+        /// app sends it, no memo) and the execute (with `SetComputeUnitLimit`).
+        /// Legacy transactions, no lookup table.
+        pub fn sizes(&self, ixs: &[Instruction]) -> (usize, usize) {
+            let [create, propose, _, execute] = self.build(ixs);
+            let m = self.member.pubkey();
+            (
+                tx_size(&[create, propose], &m, 1),
+                tx_size(&[set_limit(1_400_000), execute], &m, 1),
+            )
+        }
+
+        /// Create, propose and approve a vault transaction of `ixs`, then
+        /// execute it under `limit`. Returns the execute transaction's
+        /// metadata.
+        pub fn run(
+            &mut self,
+            f: &mut Fixture,
+            ixs: &[Instruction],
+            limit: u32,
+        ) -> TransactionMetadata {
+            let [create, propose, approve, execute] = self.build(ixs);
+            self.index += 1;
+            let member = self.member.insecure_clone();
+            send_ixs(
+                &mut f.svm,
+                &[set_limit(1_400_000), create, propose, approve],
+                &[&member],
+            )
+            .expect("create, propose, approve");
             send_ixs(&mut f.svm, &[set_limit(limit), execute], &[&member])
                 .unwrap_or_else(|e| panic!("execute: {:?}\n{}", e.err, e.meta.logs.join("\n")))
         }
@@ -749,6 +769,10 @@ mod via {
             .add_program(squads::PROGRAM, &squads_so())
             .expect("add squads");
         Multisig::new(f)
+    }
+
+    pub fn admin_multisig_pub(f: &mut Fixture) -> Multisig {
+        admin_multisig(f)
     }
 
     /// A multisig whose vault is `ProtocolConfig.admin`.
@@ -919,3 +943,83 @@ fn squads_execute_overhead() {
 
 /// `SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT` in scripts/devnet/lib/compute.ts.
 const SQUADS_INIT_LIMIT: u64 = 455_000;
+
+/// A reserve with `n` filed claims above `max_claim_per_call` (1 BRS), each
+/// on its own guarantee: two accounts of its own per `approve_claim`, the
+/// worst case for a batch.
+fn filed_over_cap(n: u32) -> (Fixture, Vec<Claim>) {
+    let mut f = Fixture::new();
+    let mut c = f.config();
+    c.caps.max_claim_per_call = BRL;
+    f.write_config(&c);
+    f.fund_reserve(1_000 * BRL);
+    let k = unique_agency_key();
+    f.ready_to_register(k);
+    let claims = (0..n)
+        .map(|s| {
+            f.register_layout(layout_args(k, s, [2 * BRL, 0, 0, 0]))
+                .expect("register");
+            let c = Claim::at(k, s, 2 * BRL);
+            f.file_claim(c).expect("file");
+            c
+        })
+        .collect();
+    (f, claims)
+}
+
+/// The most a legacy transaction may serialize to (the packet size).
+const PACKET: usize = 1_232;
+
+/// `approve_claim` batching (Julia 2026-12-08: the 60-day cooldown stays,
+/// approvals go out once a day in one proposal): how many fit in one Squads
+/// vault transaction, by the create transaction's size, the execute
+/// transaction's size and compute. Prints the table; asserts the composers'
+/// `MAX_APPROVALS_PER_PROPOSAL` (scripts/devnet/lib/compute.ts) fits all three.
+#[test]
+#[ignore = "needs the Squads v4 binary: set SQUADS_V4_SO (see the module docs)"]
+fn approve_claim_batch_capacity() {
+    const MAX_APPROVALS_PER_PROPOSAL: u32 = 4;
+    const SQUADS_APPROVE_BATCH_LIMIT: u64 = 380_000;
+    println!("\n| approvals | create tx bytes | execute tx bytes | execute CU |\n| ---: | ---: | ---: | ---: |");
+    let (mut by_create, mut by_execute, mut by_cu) = (0, 0, 0);
+    // Nine approvals fail inside Squads v4 `vault_transaction_execute` with
+    // an access violation in the heap (the default 32 KiB frame): eight is
+    // the most one execute runs without a `RequestHeapFrame`.
+    for n in 1..=8u32 {
+        let (mut f, claims) = filed_over_cap(n);
+        let mut ms = via::admin_multisig_pub(&mut f);
+        let ixs: Vec<_> = claims
+            .iter()
+            .map(|c| f.approve_claim_ix(&ms.vault, *c, c.amount))
+            .collect();
+        let (create, execute) = ms.sizes(&ixs);
+        let units = cu(&ms.run(&mut f, &ixs, MAX_LIMIT as u32));
+        for c in &claims {
+            assert_eq!(f.claim_filing(c).approved_amount, c.amount);
+        }
+        println!("| {n} | {create} | {execute} | {units} |");
+        if create <= PACKET {
+            by_create = n;
+        }
+        if execute <= PACKET {
+            by_execute = n;
+        }
+        if units <= MAX_LIMIT {
+            by_cu = n;
+        }
+        if n == MAX_APPROVALS_PER_PROPOSAL {
+            assert!(
+                create <= PACKET && execute <= PACKET,
+                "{create} / {execute} bytes"
+            );
+            assert!(units < SQUADS_APPROVE_BATCH_LIMIT * 85 / 100, "{units} CU");
+        }
+    }
+    println!(
+        "\nmost approvals (of 8 tried) by the create tx size: {by_create}; by the execute tx size: {by_execute}; by 1.4M CU: {by_cu}"
+    );
+    assert_eq!(
+        by_create, MAX_APPROVALS_PER_PROPOSAL,
+        "the create transaction binds"
+    );
+}
