@@ -33,6 +33,9 @@ import {
   getProposeConfigChangeInstruction,
   MAX_PENDING_PARAMS,
   pendingConfigPda,
+  returnRefHash,
+  returnTransferProblems,
+  type TransferTransaction,
   protocolParamLoosens,
   reserveParamLoosens,
   type PendingParam,
@@ -386,11 +389,18 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       ];
     }
     case "return_unsolicited": {
-      // ADR 0024: never from the income inbox or `reserve`; the destination
-      // must be the sender of the transfer `refHash` commits to (the runbook,
-      // and verify-proposal shows it).
+      // ADR 0024: never from the income inbox or `reserve`. Audit #5 R5T-2: the
+      // original transfer is read here and the destination must be the
+      // account that sent it (or its owner), the amount at most what it sent,
+      // the transfer at most 30 days old; `ref_hash = sha256(signature)`.
+      // verify-proposal --transfer-sig runs the same check.
       if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
-      const refHash = bytes32(req.refHash, "refHash");
+      let refHash: Uint8Array;
+      try {
+        refHash = await returnRefHash(req.transferSig);
+      } catch {
+        throw new ComposeError("transferSig must be the original transfer's transaction signature (base58)");
+      }
       const burn = req.destination === "";
       if (burn && req.source !== "pending_redemptions_surplus") throw new ComposeError("only surplus shares may be burned; every other return needs the original sender as destination");
       if (!burn && !isAddress(req.destination)) throw new ComposeError("destination must be an address");
@@ -407,6 +417,17 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       };
       const src = Object.hasOwn(sources, req.source) ? sources[req.source]() : null;
       if (!src) throw new ComposeError("unknown source");
+      const tx = (await rpcFor(ctx.env ?? serverEnv())
+        .getTransaction(req.transferSig as never, { encoding: "json", maxSupportedTransactionVersion: 0, ...READ } as never)
+        .send()) as unknown as TransferTransaction | null;
+      const problems = returnTransferProblems(tx, {
+        destination: burn ? "" : destination,
+        amount: req.amount,
+        ...(src.mint ? { mint: src.mint } : {}),
+        received: src.mint ? [a.vaultAuthority] : [src.from],
+        nowSecs: Number(r.now),
+      });
+      if (problems.length) throw new ComposeError(`transfer ${req.transferSig}: ${problems.join("; ")}`);
       return [
         getReturnUnsolicitedInstruction(
           { ...both, admin: signer, vaultAuthority: a.vaultAuthority, from: src.from, to: burn ? undefined : destination, mint: src.mint, tokenProgram: src.tokenProgram, systemProgram: SYSTEM_PROGRAM, source: src.source, amount: req.amount, destination, refHash },

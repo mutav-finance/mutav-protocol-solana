@@ -19,6 +19,8 @@ import {
 } from "@solana/web3.js";
 import { AccountRole, type Address, type Instruction } from "@solana/kit";
 import {
+  bookPda,
+  getAgencyBookDecoder,
   buildAllowlist,
   conversionNav,
   identifyMutavInstruction,
@@ -31,8 +33,8 @@ import type { ServerEnv } from "./env";
 import { IN_APP_APPROVAL } from "../flags";
 import { SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT } from "./compose";
 import { baselineCovers, isConfigWrite, isLiveProposal, parseBaselineMemo, setConfigFields, staleCarry, staleCarryText, type ConfigSnapshot } from "../config-diff";
-import { contextForProposal, decodeInstruction, emptyVaultTransaction, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
-import { bytesToHex } from "../serde";
+import { contextForProposal, decodeInstruction, emptyVaultTransaction, exposureLimitKeys, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
+import { bytesToHex, fromHex } from "../serde";
 import type { ReserveView } from "../view";
 
 export type ProposalStatus = "None" | "Draft" | "Active" | "Rejected" | "Approved" | "Executing" | "Executed" | "Cancelled";
@@ -158,6 +160,17 @@ async function decodeProposals<P extends Omit<ProposalView, "decoded" | "foreign
     ctx.paymentsOwner = env.paymentsOwner;
     const money = flat.map((ix) => newMoneyAccount(ix, env.programId)).filter((a): a is string => a !== null);
     if (money.length > 0) ctx.tokenAccounts = await readMoneyAccounts(c, money);
+    // Audit #5 R5T-4: the exposure limit a proposal changes, read from its book ("from").
+    const keys = [...new Set(flat.flatMap((ix) => exposureLimitKeys(ix, env.programId)))];
+    if (keys.length > 0) {
+      const books = await Promise.all(keys.map((k) => bookPda(reserve.addresses.config as Address, fromHex(k), { programAddress: env.programId as Address })));
+      const infos = await c.getMultipleAccountsInfo(books.map((b) => pk(b)), "confirmed");
+      ctx.exposureLimits = {};
+      keys.forEach((k, i) => {
+        const info = infos[i];
+        if (info) ctx.exposureLimits![k] = getAgencyBookDecoder().decode(new Uint8Array(info.data)).exposureLimit;
+      });
+    }
   }
   const isRoot = (ix: RawInstruction) => {
     try {

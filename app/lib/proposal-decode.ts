@@ -39,7 +39,7 @@ import {
   type NavBounds,
 } from "@mutav-finance/mutav-protocol-solana";
 import { configChangeNote, configChangeRisk, configFieldValues, PROTOCOL_FIELD, RESERVE_FIELD, setConfigValues, setConfigWrites, type ConfigSnapshot } from "./config-diff";
-import { fmtBrs, fmtDuration, fmtNav } from "./format";
+import { BRS_DECIMALS, fmtBrs, fmtDuration, fmtNav, fmtUnits } from "./format";
 import { bytesToHex } from "./serde";
 
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
@@ -104,7 +104,22 @@ export type DecodeContext = {
   tokenAccounts?: Record<string, TokenAccountFacts>;
   /** PAYMENTS_OWNER, when set. */
   paymentsOwner?: string | null;
+  /** Each proposed agency's exposure limit now, by hex agency key (audit #5 R5T-4). */
+  exposureLimits?: Record<string, bigint>;
 };
+
+/** The hex agency keys a reserve `propose_config_change` sets an exposure limit for (the server reads their books). */
+export function exposureLimitKeys(ix: RawInstruction, programId: string): string[] {
+  if (ix.programId !== programId) return [];
+  try {
+    if (identifyMutavInstruction(ix.data) !== MutavInstruction.ProposeConfigChange) return [];
+    return getProposeConfigChangeInstructionDataDecoder()
+      .decode(ix.data)
+      .params.flatMap((p) => (p.__kind === "AgencyExposureLimit" ? [bytesToHex(Uint8Array.from(p.agencyKey))] : []));
+  } catch {
+    return [];
+  }
+}
 
 /**
  * The context to decode one proposal with. A proposal that can no longer
@@ -230,8 +245,13 @@ const keyOrEmpty = (k: string) => (k === DEFAULT_KEY ? "empty" : k);
 /** One `propose_config_change` param as from → to against the chain now (A-R3-1, #190). */
 function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string): ProposalDetail {
   if (p.__kind === "AgencyExposureLimit") {
-    const to = p.limit === 0n ? "0 (off)" : fmtBrs(p.limit);
-    return { label: `agency ${bytesToHex(Uint8Array.from(p.agencyKey))} exposure limit`, value: `→ ${to}: loosens, ${delay} (only a raise or off is proposed)`, warn: true };
+    const key = bytesToHex(Uint8Array.from(p.agencyKey));
+    const lim = (v: bigint) => (v === 0n ? "0 (off)" : fmtBrs(v));
+    const now = ctx.exposureLimits?.[key];
+    // R5T-4: the book is read; a tightening is accepted too and waits the delay (set_agency_exposure_limit applies it at once).
+    const loosens = now === undefined ? null : now !== 0n && (p.limit === 0n || p.limit > now);
+    const effect = loosens === null ? `(limit now not read): ${delay}` : loosens ? `loosens, ${delay}` : `tightens, accepted and applied after the delay (set_agency_exposure_limit would apply it at once)`;
+    return { label: `agency ${key} exposure limit`, value: `${now === undefined ? "" : `${lim(now)} `}→ ${lim(p.limit)}: ${effect}`, warn: true };
   }
   // Role params take a vetoer away (audit #5 NEW-P2-1). Each binds the key it removes (`old`): that key may not
   // veto it, and activation refuses it once the chain holds another key there.
@@ -251,7 +271,8 @@ function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string):
   if (!ctx.config) return { label: field, value: `→ ${to} (on-chain value not read): ${delay}`, warn: true };
   const from = configFieldValues(ctx.config)[field] ?? "—";
   const loosens = p.__kind === "Reserve" ? reserveParamLoosens(p.fields[0], ctx.config.config) : protocolParamLoosens(p.fields[0], ctx.config.protocol);
-  return { label: field, value: `${from} → ${to}: ${loosens ? `loosens, ${delay}` : "does not loosen against on-chain now: the program refuses it"}`, warn: true };
+  // R5T-4: the program accepts a tightening here too; it waits the delay like a loosening.
+  return { label: field, value: `${from} → ${to}: ${loosens ? `loosens, ${delay}` : "tightens against on-chain now: accepted and applied after the delay (set_*_config would apply it at once)"}`, warn: true };
 }
 
 function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeContext): ProposalDetail[] {
@@ -407,9 +428,12 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       const known = a.target === ctx.protocolAddress || a.target === ctx.configAddress;
       const secs = ctx.config?.protocol.configDelaySecs;
       const delay = `applies after config_delay_secs${secs === undefined ? "" : ` (${fmtDuration(secs)})`}, when anyone activates it; the admin, the pauser or a guardian may veto it`;
+      // Audit #5 R5P-1: a role param must stand alone, or the program refuses the proposal.
+      const mixed = a.params.length > 1 && a.params.some((p) => p.__kind === "Guardian" || p.__kind === "RevokePauser");
       return [
         { label: "target", value: which, warn: !known && (!!ctx.protocolAddress || !!ctx.configAddress) },
         ...a.params.map((p) => pendingParamDetail(p, ctx, delay)),
+        ...(mixed ? [{ label: "refused", value: "a guardian or pauser change must be the only param of its proposal: the program refuses this one (VetoerChangeMustStandAlone)", warn: true }] : []),
       ];
     }
     case MutavInstruction.CancelConfigChange:
@@ -460,13 +484,22 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       const a = getReturnUnsolicitedInstructionDataDecoder().decode(d);
       const burn = a.destination === "11111111111111111111111111111111";
       const source = UnsolicitedSource[a.source] ?? `unknown source ${a.source}`;
+      // R5T-8: amounts in units (BRS and shares both have 6 decimals), the mint of a foreign token shown.
+      const amount =
+        a.source === UnsolicitedSource.Lamports
+          ? `${a.amount} lamports`
+          : a.source === UnsolicitedSource.Foreign
+            ? `${a.amount} base units of mint ${ix.accounts[7] ?? "not resolvable"}`
+            : a.source === UnsolicitedSource.PendingRedemptionsSurplus
+              ? `${fmtUnits(a.amount, BRS_DECIMALS, 6)} shares`
+              : fmtBrs(a.amount);
       return [
         { label: "source", value: `${source} (from ${ix.accounts[5] ?? "not resolvable"})` },
-        { label: "amount", value: a.source === UnsolicitedSource.Lamports ? `${a.amount} lamports` : String(a.amount) },
+        { label: "amount", value: amount, warn: a.source === UnsolicitedSource.Foreign },
         burn
           ? { label: "burns", value: "surplus shares in pending_redemptions: raises NAV for every holder" }
-          : { label: "destination", value: `${a.destination}: must be the original source of the transfer ref_hash names`, warn: true },
-        { label: "ref hash", value: bytesToHex(Uint8Array.from(a.refHash)) },
+          : { label: "destination", value: `${a.destination}: must be the account that sent the transfer ref_hash names (check with verify-proposal --transfer-sig)`, warn: true },
+        { label: "ref hash", value: `${bytesToHex(Uint8Array.from(a.refHash))} (sha256 of the original transfer's signature)` },
       ];
     }
     case MutavInstruction.AdvanceQueueHead: {

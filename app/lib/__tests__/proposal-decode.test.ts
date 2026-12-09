@@ -498,20 +498,23 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from �
         { __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [config.caps.maxTvl + 1n] }] },
         { __kind: "AgencyExposureLimit", agencyKey: new Uint8Array(16).fill(1), limit: 0n },
       ]),
-      ctx(),
+      ctx({ exposureLimits: { ["01".repeat(16)]: 500n } }),
     );
     expect(d.name).toBe("ProposeConfigChange");
     expect(detail(d, "target")).toEqual({ label: "target", value: "this reserve's config", warn: false });
     expect(detail(d, "caps.max_tvl")!.value).toMatch(new RegExp(`^${config.caps.maxTvl} → ${config.caps.maxTvl + 1n}: loosens, applies after config_delay_secs`));
-    expect(detail(d, `agency ${"01".repeat(16)} exposure limit`)!.value).toMatch(/→ 0 \(off\): loosens/);
+    // R5T-4: the limit now is read from the book.
+    expect(detail(d, `agency ${"01".repeat(16)} exposure limit`)!.value).toMatch(/^R\$\s0\.00 → 0 \(off\): loosens/);
+    const lower = decodeInstruction(propose(CONFIG, [{ __kind: "AgencyExposureLimit", agencyKey: new Uint8Array(16).fill(1), limit: 100n }]), ctx({ exposureLimits: { ["01".repeat(16)]: 500n } }));
+    expect(detail(lower, `agency ${"01".repeat(16)} exposure limit`)!.value).toMatch(/tightens, accepted and applied after the delay/);
     expect(warns(d)).toEqual(["caps.max_tvl", `agency ${"01".repeat(16)} exposure limit`]);
 
     const p = decodeInstruction(propose(PROTOCOL, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [2_500] }] }]), ctx());
     expect(detail(p, "target")!.value).toBe("the protocol config");
     expect(detail(p, "fee_take_bps")).toMatchObject({ value: expect.stringMatching(/^2000 → 2500: loosens/), warn: true });
-    // A tightening the program would refuse is shown as such.
+    // A tightening is accepted too and waits the delay (audit #5 R5T-4).
     const t = decodeInstruction(propose(PROTOCOL, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [1_000] }] }]), ctx());
-    expect(detail(t, "fee_take_bps")!.value).toMatch(/does not loosen/);
+    expect(detail(t, "fee_take_bps")!.value).toMatch(/tightens against on-chain now: accepted and applied after the delay/);
   });
 
   it("guardian and pauser removals show the bound key → new, after the config delay, not vetoable by the removed key (audit #5 NEW-P2-1)", () => {
@@ -527,7 +530,11 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from �
     expect(detail(d, "guardian slot 0")!.value).toMatch(new RegExp(`^${OWNER} → empty: removes or replaces a vetoer, applies after config_delay_secs.*the removed key may not veto it`));
     expect(detail(d, "guardian slot 2")!.value).toMatch(new RegExp(`^empty → ${NEW_KEY}`));
     expect(detail(d, "pauser")!.value).toMatch(new RegExp(`^${OPERATOR} → empty .*removes a vetoer.*the pauser may not veto it`));
-    expect(warns(d)).toEqual(["guardian slot 0", "guardian slot 2", "pauser"]);
+    // Mixed role params: the program refuses the proposal (audit #5 R5P-1).
+    expect(warns(d)).toEqual(["guardian slot 0", "guardian slot 2", "pauser", "refused"]);
+    expect(detail(d, "refused")!.value).toMatch(/VetoerChangeMustStandAlone/);
+    const lone = decodeInstruction(propose(PROTOCOL, [{ __kind: "RevokePauser", old: OPERATOR }]), c);
+    expect(detail(lone, "refused")).toBeUndefined();
     // A bound key no longer in place: activation will refuse it.
     const stale = decodeInstruction(propose(PROTOCOL, [{ __kind: "Guardian", slot: 1, key: NEW_KEY, old: OWNER }, { __kind: "RevokePauser", old: OWNER }]), c);
     expect(detail(stale, "guardian slot 1")!.value).toMatch(/the slot now holds empty: activation will refuse it/);
@@ -552,9 +559,14 @@ describe("ADR 0024: unsolicited money and backstops", () => {
   it("return_unsolicited flags the destination; a burn names no destination", () => {
     const base = { ...common, admin, vaultAuthority: ANY, from: ANY, mint: MINT, tokenProgram: TOKEN, amount: 7n, refHash: new Uint8Array(32) };
     const d = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Unsolicited, destination: OWNER }, o)), ctx());
-    expect(detail(d, "destination")).toMatchObject({ warn: true, value: expect.stringContaining("original source") });
+    expect(detail(d, "destination")).toMatchObject({ warn: true, value: expect.stringContaining("verify-proposal --transfer-sig") });
+    // R5T-8: BRS in units, shares in units, a foreign mint named.
+    expect(detail(d, "amount")!.value).toMatch(/^R\$\s0\.00$/);
+    const foreign = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Foreign, destination: OWNER }, o)), ctx());
+    expect(detail(foreign, "amount")!.value).toBe(`7 base units of mint ${MINT}`);
     const burn = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, source: UnsolicitedSource.PendingRedemptionsSurplus, destination: ANY }, o)), ctx());
     expect(detail(burn, "burns")).toBeDefined();
+    expect(detail(burn, "amount")!.value).toBe("0.000007 shares");
     expect(detail(burn, "destination")).toBeUndefined();
   });
 });

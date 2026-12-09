@@ -211,6 +211,9 @@ function Income() {
 const HEX32 = /^[0-9a-f]{64}$/;
 const SKIM_NAMES = ["reserve", "pending_deposits", "claims"] as const;
 
+/** A base58 transaction signature (64 bytes: at most 88 characters). */
+const SIG = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+
 /**
  * Unsolicited money and backstops (ADR 0024): what `skim` would move, the
  * `unsolicited` balance to book or return (30-day window, R$10 dust booked),
@@ -226,7 +229,7 @@ function Unsolicited({ mode }: { mode: Mode }) {
   const [backstopRef, setBackstopRef] = useState("");
   const [ret, setRet] = useState("");
   const [retTo, setRetTo] = useState("");
-  const [retRef, setRetRef] = useState("");
+  const [retSig, setRetSig] = useState("");
   const amt = (x: string) => {
     const v = parseBrs(x);
     return v !== null && v > 0n ? v : null;
@@ -268,13 +271,13 @@ function Unsolicited({ mode }: { mode: Mode }) {
           title="Return unsolicited BRS"
           label="return_unsolicited"
           mode={mode}
-          request={r && ref(retRef) && retTo.trim() ? { kind: "return_unsolicited", source: "unsolicited", amount: r, destination: retTo.trim(), refHash: ref(retRef)! } : null}
-          note="Only to the BRS account that sent it, within 30 days and after screening. Shares, foreign tokens and SOL are returned through the same instruction, composed by hand."
+          request={r && SIG.test(retSig.trim()) && retTo.trim() ? { kind: "return_unsolicited", source: "unsolicited", amount: r, destination: retTo.trim(), transferSig: retSig.trim() } : null}
+          note="Only to the account that sent it (its token account or owner), at most what it sent, within 30 days and after screening: the server reads the transfer and checks all three; ref_hash is sha256 of the signature. Shares, foreign tokens and SOL are returned through the same instruction, composed by hand."
         >
           <Grid>
             <TextField id="adm-ret-amount" label="Amount (BRS)" value={ret} onChange={setRet} numeric />
-            <TextField id="adm-ret-to" label="Sender's BRS token account" value={retTo} onChange={setRetTo} />
-            <TextField id="adm-ret-ref" label="Ref hash (hex): the original transfer" value={retRef} onChange={setRetRef} hint={retRef && !ref(retRef) ? "64 hex characters" : undefined} />
+            <TextField id="adm-ret-to" label="Sender's BRS token account (or its owner)" value={retTo} onChange={setRetTo} />
+            <TextField id="adm-ret-sig" label="Signature of the original transfer" value={retSig} onChange={setRetSig} hint={retSig && !SIG.test(retSig.trim()) ? "a base58 transaction signature" : undefined} />
           </Grid>
         </AdminAction>
       </Cards>

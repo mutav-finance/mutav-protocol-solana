@@ -11,12 +11,13 @@ import { config, protocol, state } from "./fixtures";
 
 // No RPC in unit tests, except where a test sets `chain.shares`: then the
 // share-account reads (request_redeem's holder check) answer from that map.
-const chain = vi.hoisted(() => ({ shares: undefined as Map<string, bigint> | undefined, raw: new Map<string, Uint8Array>(), reads: [] as string[] }));
+const chain = vi.hoisted(() => ({ shares: undefined as Map<string, bigint> | undefined, raw: new Map<string, Uint8Array>(), reads: [] as string[], txs: new Map<string, unknown>() }));
 vi.mock("../server/chain", () => ({
   READ: { commitment: "confirmed" },
   rpcFor: () => {
     if (!chain.shares) throw new Error("no rpc in unit tests");
     return {
+      getTransaction: (sig: string) => ({ send: async () => chain.txs.get(sig) ?? null }),
       getAccountInfo: (at: string) => ({
         send: async () => {
           chain.reads.push(at);
@@ -755,6 +756,19 @@ describe("compose: ADR 0038 admin actions", () => {
     };
     const claim = { agencyKey: KEY, agencySeq: 1, filing };
     const NEW = address("Stake11111111111111111111111111111111111111");
+    // The original transfers the returns name (audit #5 R5T-2): NEW sent 5 BRS / 5 shares / 5 lamports in.
+    const { getBase58Decoder } = await import("@solana/kit");
+    const sig = (b: number) => getBase58Decoder().decode(new Uint8Array(64).fill(b));
+    const [SIG_BRS, SIG_SHARES, SIG_SOL] = [sig(1), sig(2), sig(3)];
+    const auth = r.addresses.vaultAuthority;
+    const tokenTx = (mint: string) => ({
+      blockTime: 0,
+      meta: { err: null, preBalances: [0, 0], postBalances: [0, 0], preTokenBalances: [{ accountIndex: 0, mint, owner: NEW, uiTokenAmount: { amount: "5" } }, { accountIndex: 1, mint, owner: auth, uiTokenAmount: { amount: "0" } }], postTokenBalances: [{ accountIndex: 0, mint, owner: NEW, uiTokenAmount: { amount: "0" } }, { accountIndex: 1, mint, owner: auth, uiTokenAmount: { amount: "5" } }] },
+      transaction: { message: { accountKeys: [address("Vote111111111111111111111111111111111111111"), r.addresses.reserve] } },
+    });
+    chain.txs.set(SIG_BRS, tokenTx(MINT));
+    chain.txs.set(SIG_SHARES, tokenTx(r.addresses.shareMint));
+    chain.txs.set(SIG_SOL, { blockTime: 0, meta: { err: null, preBalances: [10, 0], postBalances: [5, 5] }, transaction: { message: { accountKeys: [NEW, r.addresses.state] } } });
     // One request per admin kind; the config writes and the exposure limit both ways (at once, and under the delay).
     const reqs: Record<string, TxRequest[]> = {
       fulfil_deposits: [{ kind: "fulfil_deposits", count: 1 }],
@@ -781,9 +795,9 @@ describe("compose: ADR 0038 admin actions", () => {
       classify_unsolicited: [{ kind: "classify_unsolicited", amount: 5n }],
       book_unsolicited: [{ kind: "book_unsolicited", amount: 5n, refHash: "11".repeat(32), backstop: false }, { kind: "book_unsolicited", amount: 5n, refHash: "22".repeat(32), backstop: true }],
       return_unsolicited: [
-        { kind: "return_unsolicited", source: "unsolicited", amount: 5n, destination: NEW, refHash: "33".repeat(32) },
-        { kind: "return_unsolicited", source: "pending_redemptions_surplus", amount: 5n, destination: "", refHash: "44".repeat(32) },
-        { kind: "return_unsolicited", source: "lamports", amount: 5n, destination: NEW, refHash: "55".repeat(32), from: r.addresses.state },
+        { kind: "return_unsolicited", source: "unsolicited", amount: 5n, destination: NEW, transferSig: SIG_BRS },
+        { kind: "return_unsolicited", source: "pending_redemptions_surplus", amount: 5n, destination: "", transferSig: SIG_SHARES },
+        { kind: "return_unsolicited", source: "lamports", amount: 5n, destination: NEW, transferSig: SIG_SOL, from: r.addresses.state },
       ],
     };
     expect(Object.keys(reqs).sort()).toEqual([...ADMIN_KINDS].sort());
@@ -805,7 +819,7 @@ describe("compose: ADR 0038 admin actions", () => {
         if (kind !== MutavInstruction.Refresh) expect(d.details.length, where).toBeGreaterThan(0);
         if (kind === MutavInstruction.ProposeConfigChange) {
           expect(d.details.find((x) => x.label === "target")!.warn, where).toBe(false);
-          expect(d.details.filter((x) => x.label !== "target").every((x) => x.warn && /loosens, applies after config_delay_secs/.test(x.value)), where).toBe(true);
+          expect(d.details.filter((x) => x.label !== "target").every((x) => x.warn && /applies after config_delay_secs/.test(x.value)), where).toBe(true);
         }
       }
     }

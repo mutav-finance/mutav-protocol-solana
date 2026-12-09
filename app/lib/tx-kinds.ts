@@ -244,13 +244,14 @@ export type AdminTx =
    */
   | { kind: "book_unsolicited"; amount: bigint; refHash: string; backstop: boolean }
   /**
-   * Returns unsolicited money to `destination`, the source of the transfer
-   * `refHash` commits to (ADR 0024). `from` and `mint` name the account for
+   * Returns unsolicited money to `destination`, the sender of the transfer
+   * `transferSig` names (ADR 0024; checked on the server, `ref_hash` =
+   * sha256 of the signature bytes, audit #5 R5T-2). `from` and `mint` name the account for
    * `foreign` (a token account of the vault authority) and `lamports` (a
    * program account or the vault authority). `destination` empty burns
    * surplus shares (`pending_redemptions_surplus` only).
    */
-  | { kind: "return_unsolicited"; source: UnsolicitedSourceDraft; amount: bigint; destination: string; refHash: string; from?: string; mint?: string };
+  | { kind: "return_unsolicited"; source: UnsolicitedSourceDraft; amount: bigint; destination: string; transferSig: string; from?: string; mint?: string };
 
 export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx | CoverVetoTx | DestinationTx;
 export type TxKind = TxRequest["kind"];
