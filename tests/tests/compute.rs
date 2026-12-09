@@ -558,7 +558,9 @@ fn compute_unit_table() {
     t.sample("pay_claim, both book totals clamped", SAMPLES, || {
         it.next().unwrap().1
     });
-    let per_event: Vec<u64> = pays.iter().map(|(a, b)| (b - a) / 2).collect();
+    // The two runs use different agency keys, so PDA bump searches can make
+    // the drift run the cheaper one; the row is an estimate either way.
+    let per_event: Vec<u64> = pays.iter().map(|(a, b)| b.abs_diff(*a) / 2).collect();
     t.0.push((
         "one sequenced event (self-CPI + event_hash fold), from the two pay_claim rows".into(),
         *per_event.iter().min().unwrap(),

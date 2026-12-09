@@ -186,6 +186,18 @@ The pilot instruction list on one fixture (typical calls, the larger figure wher
 | `unpause` | 21,657 |
 | `withdraw_excess_rent` | 14,119 |
 
+ADR 0024 (layout pass 2.13), measured in one later run of `compute_unit_table`, in which `sweep_income` read 60,497 (compare like with like):
+
+| Instruction | CU |
+|---|---|
+| `skim` (`claims`) | 49,696 |
+| `classify_unsolicited` | 57,061 |
+| `book_unsolicited` (creates the receipt) | 65,558 |
+| `return_unsolicited`, `Unsolicited` | 51,302 |
+| `return_unsolicited`, surplus shares / burn | 52,805 / 52,582 |
+| `return_unsolicited`, `Foreign` | 49,850 |
+| `return_unsolicited`, `Lamports` (program account / vault authority) | 44,758 / 46,784 |
+
 Instructions that write `VaultState` now pay for the event sequence and the `event_hash` fold on every event they emit, and the admin instructions read the instructions sysvar to refuse durable-nonce transactions: that is most of the growth over the pilot figures below.
 
 ## Pilot figures (layout v1, before the layout pass)
