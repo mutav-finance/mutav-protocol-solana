@@ -43,6 +43,9 @@ These apply to every instruction.
 | `close_guarantee` | | ● | | | | | Runs | No |
 | `contribute_fees` | | ● | | | | | Runs | No |
 | `sweep_income` | | ● | | | | | Runs | No |
+| `classify_unsolicited` | ● | | | | | | Runs | No |
+| `book_unsolicited` | ● | | | | | | Runs | No |
+| `return_unsolicited` | ● | | | | | | Runs | No |
 | `file_claim` | | ● | | | | | Runs | Never |
 | `pay_claim` | | ● | | | | | Runs | Never |
 | `settle_payout` | | ● | | | | | Runs | Never |
@@ -55,6 +58,7 @@ These apply to every instruction.
 | `claim_assets` | | | | | ● | | Runs | No |
 | `refresh` | | | | | | ● | Runs | No |
 | `advance_queue_head` | | | | | | ● | Runs | No |
+| `skim` | | | | | | ● | Runs | No |
 
 Note: `fulfil_deposits` is allowed while the reserve is under-covered, because it is the recapitalisation path. It is still refused with `ReserveUnderwater` when the reserve is underwater (NAV per share below the smallest published unit while shares are outstanding), and by the reserve-size cap.
 

@@ -89,11 +89,11 @@ The reserve's money is split across separate token accounts, so one freeze does 
 
 ## Underwater reserve
 
-The reserve is underwater when NAV per share is below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both `fulfil_deposits` and `fulfil_redeems` then refuse with `ReserveUnderwater`, so new money never pays for old losses. An empty reserve (no shares) is not underwater. `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop. Until `book_unsolicited` ships, the operator recapitalizes with `contribute_fees` under a fresh `invoice_ref_hash` recorded as a backstop; the fee take applies, so MUTAV sends `needed / (1 − take)`. Later the admin books backstop money with `book_unsolicited` and receipt kind `BACKSTOP`. No shares are minted, so the money raises NAV for every holder. Claim payments continue within the caps throughout. Public copy says "reserve below target; MUTAV backstop active".
+The reserve is underwater when NAV per share is below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both `fulfil_deposits` and `fulfil_redeems` then refuse with `ReserveUnderwater`, so new money never pays for old losses. An empty reserve (no shares) is not underwater. `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop ([booking a backstop](#booking-a-backstop)): the protocol admin books MUTAV's money with `book_unsolicited` and receipt kind `BACKSTOP`. No shares are minted and there is no fee take, so the money raises NAV for every holder. Claim payments continue within the caps throughout. Public copy says "reserve below target; MUTAV backstop active".
 
-## Unsolicited money
+## Unsolicited money and backstops
 
-Money that arrives outside a booking path does not move NAV. The instructions below are decided ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) and arrive in a later upgrade; in the devnet binary only the `unsolicited` account exists, and such money simply sits outside NAV. Once built, it is held apart and then returned or booked. Unsolicited money is the reserve admin's responsibility.
+Money that arrives outside a booking path does not move NAV. It is held apart in `unsolicited` and then returned or booked ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), spec §5.3b; built in the layout pass, 2026-12). Unsolicited money is the reserve admin's responsibility.
 
 | Source | First step | Who |
 |---|---|---|
@@ -107,10 +107,23 @@ Runbook for BRS in `unsolicited`:
 
 1. Screen the source before any return or booking.
 2. If the sender is identified and asks within 30 days, `return_unsolicited` (source `Unsolicited`) sends it back to the source of the original transfer. The transaction signature is committed in `ref_hash` and checked when the proposal is composed.
-3. Otherwise `book_unsolicited` books it into the reserve with receipt kind `UNSOLICITED`. It raises NAV, counts in the NAV guard's inflows and mints no shares. Bookings are refused while no shares exist.
-4. Dust below R$10 is booked directly. The threshold is a runbook and app value; there is no on-chain field.
+3. Otherwise, after the 30 days, `book_unsolicited` books it into the reserve with receipt kind `UNSOLICITED`, `ref_hash` committing to the original transfer. It raises NAV, counts in the NAV guard's inflows and mints no shares. It is refused while only the locked minimum shares exist; the money waits in `unsolicited`.
+4. Dust below R$10 is booked directly, without waiting. The threshold is a runbook and app value; there is no on-chain field.
+5. Surplus shares in `pending_redemptions`: return them to the sender within the 30 days, or burn them (`destination` = the default key), which raises NAV for every holder.
 
-A return never leaves from the income inbox or from `reserve`, so issuer income can never be "returned".
+A return never leaves from the income inbox or from `reserve`, so issuer income can never be "returned". The program cannot prove where a transfer came from: `/admin` checks that `destination` is the source of the transaction named by `ref_hash`, and every signer checks it again with `verify-proposal`. The governance watch alerts on an untracked surplus in a reserve token account and on any `unsolicited` balance older than 30 days.
+
+### Booking a backstop
+
+A backstop is MUTAV's own money booked into the reserve with no shares issued. The business rules (when it may and may not be used, who decides, disclosure) are in the mutav repo, `docs/operation/45-reserve-backstop.md`. The protocol steps:
+
+1. **Written decision.** Both founders, the multisig signers, sign a decision record stating the cause, the amount, the evidence (the claims or losses it repairs, by reference) and the paying entity. No record, no booking.
+2. **Reference hash.** `ref_hash = sha256(decision record)`. The receipt at `["income", reserve, ref_hash]` makes the record book once; anyone holding the record can check it.
+3. **Screening.** The paying account is screened like any inflow before money moves.
+4. **Transfer.** MUTAV sends the BRS to `unsolicited` (or to `reserve`, then anyone runs `skim`).
+5. **Proposal.** `/admin` composes `book_unsolicited(amount, ref_hash, BACKSTOP)`; `verify-proposal` shows "MUTAV money, no shares". Squads approves and executes. No fee take; the booking counts as a verified inflow, so the NAV-move guard does not halt fills.
+6. **Wind-down.** A backstop is accepted even when only the locked minimum shares remain, so the last claims of a wound-down reserve can be paid; the money accrues to the locked shares. Unsolicited bookings, fees and issuer income stay refused there.
+7. **Disclosure.** The booking is public on-chain (`UnsolicitedBooked`, kind `BACKSTOP`, `backstop_total`); the transparency page and agency reports show its amount, date and cause category.
 
 ## Adapter emergency
 
