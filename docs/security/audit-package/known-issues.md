@@ -18,9 +18,10 @@ Every finding we know of, from every review of this repository, in one table. An
 | Benchmark and SDK issues (#159 to #166, #177) | 1 | 1 | 0 | 7 | 0 | 9 |
 | Layout-pass gaps (confirmed by the layout-pass session, 2026-12-08) | 0 | 0 | 0 | 2 | 0 | 2 |
 | Internal audit #5, layout pass (2026-12-09, `869d401`) | 0 | 4 | 0 | 26 | 0 | 30 |
-| **Total** | **68** | **18** | **12** | **103** | **11** | **212** |
+| Audit #5 follow-up review (2026-12-09, `41c854d..5ce2bcf`) | 0 | 0 | 0 | 14 | 0 | 14 |
+| **Total** | **68** | **18** | **12** | **117** | **11** | **226** |
 
-No Critical finding is known. One High is only partly fixed: PD-F1, where exact payment shipped and claim amendment and re-filing are open (#56). Open Medium findings: PD-AV-2, A2-NEW-R1-1 (#106), A2-F-R1-2 (#107), DR-P2 (off-chain), the outside review's #139, #145, #146, #147, #150 and #152. All four audit #5 Mediums (#189 to #192) are fixed in the layout pass. Partly fixed Medium: PD-AV-1, PD-AV-6, PD-F3 and A2-NEW-R1-3 (#108).
+No Critical finding is known. One High is only partly fixed: PD-F1, where exact payment shipped and claim amendment and re-filing are open (#56). Open Medium findings: PD-AV-2, A2-NEW-R1-1 (#106), A2-F-R1-2 (#107), DR-P2 (off-chain), the outside review's #139, #145, #146, #147, #150 and #152. All four audit #5 Mediums (#189 to #192) are fixed in the layout pass. Its follow-up review found one more Medium, A5F-R5-1 (a #192 bypass by batching), with a fix in progress. Partly fixed Medium: PD-AV-1, PD-AV-6, PD-F3 and A2-NEW-R1-3 (#108).
 
 ## How to read the table
 
@@ -247,6 +248,20 @@ No Critical finding is known. One High is only partly fixed: PD-F1, where exact 
 | A5-AV-P2-4 | `initialize_protocol` accepts any `rent_collector` | [audit #5](https://github.com/mutav-finance/mutav-protocol-solana/blob/feat/layout-pass/docs/reviews/2026-12-internal-audit-5.md) ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)) | Info | Open | Report only |
 | A5-D-P2-1 | Known limitations contradict themselves on the devnet build flag | [audit #5](https://github.com/mutav-finance/mutav-protocol-solana/blob/feat/layout-pass/docs/reviews/2026-12-internal-audit-5.md) ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)) | Info | Open | Report only |
 | A5-I-R3-1 | The receipts read scans everything before paging; the per-agency page always reports complete | [audit #5](https://github.com/mutav-finance/mutav-protocol-solana/blob/feat/layout-pass/docs/reviews/2026-12-internal-audit-5.md) ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)) | Info | Open | Report only |
+| A5F-R5-1 | One proposal bundling `RevokePauser` and every `Guardian` removal (plus loosenings) leaves no one able to veto: each removed key hits `CannotVetoOwnRemoval` (a #192 bypass by batching) | audit #5 follow-up review (`41c854d..5ce2bcf`) | Medium | Open | fix in progress (layout pass); fix: a vetoer-removal param must stand alone in its proposal |
+| A5F-R5P-2 | `classify_unsolicited` + `return_unsolicited` is an instant protocol-admin money path outside the config delay | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | The governance watch alerts on it now; a delay or co-signature awaits the founder |
+| A5F-R5P-4 | No counter of burned surplus shares | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | fix in progress (layout pass) |
+| A5F-R5T-2 | Docs claimed `/admin` checks the return destination | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | fix in progress (layout pass); now `ref_hash` = sha256 of the transfer signature, checked in `/admin` and `verify-proposal` |
+| A5F-R5T-3 | Runbooks still say "later upgrade" for the ADR 0024 instructions | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | fix in progress (layout pass) |
+| A5F-R5T-4 | Decoder wording for the new instructions | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | fix in progress (layout pass) |
+| A5F-R5T-5 | Two pending changes in one roles proposal fail | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | fix in progress (layout pass) |
+| A5F-R5T-6 | Watch age heuristic and dust handling for unsolicited balances | audit #5 follow-up review (`41c854d..5ce2bcf`) | Low | Open | fix in progress (layout pass) |
+| A5F-R5P-3 | The NAV credit of a surplus-share burn is approximate | audit #5 follow-up review (`41c854d..5ce2bcf`) | Info | Open | fix in progress (layout pass) |
+| A5F-R5P-5 | Same-day backdate tolerance of the `registered_day` bound | audit #5 follow-up review (`41c854d..5ce2bcf`) | Info | Open | fix in progress (layout pass) |
+| A5F-R5P-6 | The lamports return is not scoped to one reserve | audit #5 follow-up review (`41c854d..5ce2bcf`) | Info | Open | fix in progress (layout pass) |
+| A5F-R5P-7 | Unsolicited and backstop receipts share the "income" receipt seed | audit #5 follow-up review (`41c854d..5ce2bcf`) | Info | Open | fix in progress (layout pass) |
+| A5F-R5T-7 | `compose.ts` `record_liability_end` lacks the `registered_day` check; the app does not show `registeredDay` | audit #5 follow-up review (`41c854d..5ce2bcf`) | Info | Open | fix in progress (layout pass) |
+| A5F-R5T-8 | Decoder shows return amounts in raw base units and no foreign mint; the watch message contradicts itself when the pauser is removed | audit #5 follow-up review (`41c854d..5ce2bcf`) | Info | Open | fix in progress (layout pass) |
 
 ## Sources
 
