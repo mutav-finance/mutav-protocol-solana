@@ -12,6 +12,7 @@ import {
   getVaultStateEncoder,
   getVaultStateSize,
   pendingConfigPda,
+  guaranteePda,
   VAULT_STATE_DISCRIMINATOR,
   type AgencyBook,
   type VaultState,
@@ -44,6 +45,7 @@ import {
   checkUnsolicited,
   checkUnsolicitedMoves,
   checkImmediateLoosenings,
+  recoverAgencyKey,
   checkMultisig,
   checkNonces,
   checkOutflows,
@@ -617,6 +619,25 @@ describe('checkPendingAdjustments', () => {
     expect(out[0]!.message).toContain('cancel-cover-adjustment');
     expect(out[0]!.message).not.toContain('READY NOW');
     expect((await run([adjustment(1, 10_500n, 5_000n, at - 200_000)]))[0]!.message).toContain('READY NOW');
+  });
+
+  test('the alert prints the agency key recovered from the books (audit #5 S-R4-1)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const o = { programAddress: e.program.id };
+    const key = new Uint8Array(16).fill(7);
+    const at = await guaranteePda(e.reserveConfig.address, key, 1, o);
+    f.accounts.set(at, { owner: e.program.id, data: guaranteeBytes(1) });
+    f.adjustments = [{ address: 'PendingAdjX' as Address, data: { guarantee: at, covers: [10_500n, 5_000n, 0n, 0n], pendingAt: NOW - 60 } as unknown as PendingAdjustment }];
+    const other = { address: 'BookO' as Address, data: { agencyKey: new Uint8Array(16).fill(8), nextAgencySeq: 5 } as unknown as AgencyBook };
+    const mine = { address: 'BookM' as Address, data: { agencyKey: key, nextAgencySeq: 2 } as unknown as AgencyBook };
+    f.books = [other, mine];
+    expect((await checkPendingAdjustments(source(f), e, NOW))[0]!.message).toContain(`--guarantee ${at} --agency-key ${'07'.repeat(16)}`);
+    expect(await recoverAgencyKey(e.reserveConfig.address, at, 1, [other], o)).toBeNull();
+    // A book whose seq has not reached the guarantee's is skipped.
+    expect(await recoverAgencyKey(e.reserveConfig.address, at, 1, [{ data: { agencyKey: key, nextAgencySeq: 1 } }], o)).toBeNull();
+    f.books = [other];
+    expect((await checkPendingAdjustments(source(f), e, NOW))[0]!.message).toContain('no agency book derives this guarantee');
   });
 
   test('a pending adjustment of a missing guarantee is HIGH', async () => {

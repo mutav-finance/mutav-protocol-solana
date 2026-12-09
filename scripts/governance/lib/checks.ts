@@ -18,12 +18,14 @@ import {
   getGuaranteeDecoder,
   getVaultStateDecoder,
   getPendingConfigChangeDecoder,
+  guaranteePda,
   getProductDecoder,
   getProtocolConfigDecoder,
   getReserveConfigDecoder,
   pendingConfigPda,
   productPda,
   protocolPda,
+  type AgencyBook,
   type Guarantee,
   type Product,
 } from '../../../clients/js/src';
@@ -363,6 +365,26 @@ function stepBps(legs: [bigint, bigint][]): bigint {
 }
 
 /**
+ * The agency key of the guarantee at `guarantee` (audit #5 S-R4-1): the book
+ * whose key derives `guaranteePda(reserveConfig, key, agencySeq)`, or null.
+ * Only the program's own books are read, so the pauser needs no key from the
+ * operator side.
+ */
+export async function recoverAgencyKey(
+  reserveConfig: Address,
+  guarantee: Address,
+  agencySeq: number,
+  books: readonly { data: Pick<AgencyBook, 'agencyKey' | 'nextAgencySeq'> }[],
+  o: { programAddress: Address },
+): Promise<Uint8Array | null> {
+  for (const b of books) {
+    if (b.data.nextAgencySeq <= agencySeq) continue;
+    if ((await guaranteePda(reserveConfig, b.data.agencyKey, agencySeq, o)) === guarantee) return Uint8Array.from(b.data.agencyKey);
+  }
+  return null;
+}
+
+/**
  * Pending cover adjustments (ADR 0032; audit #3 NEW-R3-6; audit #4 S-1).
  * Read from the transient `PendingAdjustment` accounts, never by scanning
  * every guarantee. The pauser or a guardian may veto each one during the
@@ -408,7 +430,10 @@ export async function checkPendingAdjustments(src: WatchSource, e: ExpectedState
     });
   }
   rows.sort((a, b) => (a.readyAt < b.readyAt ? -1 : a.readyAt > b.readyAt ? 1 : 0));
+  const books = rows.length ? await src.agencyBooks(programId) : [];
   for (const p of rows.slice(0, MAX_LISTED_ADJUSTMENTS)) {
+    const key = await recoverAgencyKey(e.reserveConfig.address, p.guarantee, p.agencySeq, books, { programAddress: programId });
+    const agency = key ? `--agency-key ${Buffer.from(key).toString('hex')}` : '(no agency book derives this guarantee: check the reserve)';
     const ready = p.readyAt <= BigInt(nowSecs) ? ' (READY NOW: anyone can finalize it)' : '';
     const legs = p.legs.map(([o, n], i) => `leg ${i + 1} ${o} → ${n}`).join(', ');
     out.push({
@@ -417,7 +442,7 @@ export async function checkPendingAdjustments(src: WatchSource, e: ExpectedState
       message:
         `guarantee ${p.guarantee} (agency_seq ${p.agencySeq}): pending cover adjustment ${p.address}, ${legs}, ` +
         `step ${p.step} bps${p.atCap ? ` (the full cap, ${cap} bps)` : ''}; proposed ${iso(p.pendingAt)}, ready_at ${iso(p.readyAt)}${ready}. ` +
-        `Check it against the lease index; ${VETO} (bun run cancel-cover-adjustment --guarantee ${p.guarantee} --agency-key <hex>)`,
+        `Check it against the lease index; ${VETO} (bun run cancel-cover-adjustment --guarantee ${p.guarantee} ${agency})`,
     });
   }
   if (rows.length > MAX_LISTED_ADJUSTMENTS) {

@@ -4,13 +4,14 @@
  * Composes an UNSIGNED `cancel_cover_adjustment` for the pauser or a guardian
  * (the operator may also sign it) to sign with their own wallet, a Ledger:
  *
- *   bun scripts/release/cancel-cover-adjustment.ts --guarantee <address> --agency-key <32 hex> \
+ *   bun scripts/release/cancel-cover-adjustment.ts --guarantee <address> [--agency-key <32 hex>] \
  *     --signer <pauser or guardian> --url <rpc> --confirm-cluster devnet \
  *     [--expected governance/expected-state.devnet.json] [--out tx.b64]
  *
- * The governance watch names the guarantee address; the agency key (16
- * bytes) comes from the platform or from the guarantee's
- * `GuaranteeRegistered` event, and is checked against the guarantee PDA. It
+ * The governance watch names the guarantee address and its agency key. Without
+ * `--agency-key` the key is recovered from the program's agency books (the
+ * book whose key derives the guarantee PDA, audit #5 S-R4-1); given, it is a
+ * cross-check against the guarantee PDA. It
  * prints the transaction as base64 wire bytes, fee payer = the signer, with
  * a recent blockhash: sign and send it within about a minute. When the
  * guardian is a Squads vault, pass `--multisig <address> [--vault-index 0]
@@ -47,7 +48,9 @@ import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } fro
 import { toPayload, unsignedTransaction, writePayload } from '../devnet/lib/proposal';
 import { rpcFor } from '../devnet/lib/rpc';
 import { DEFAULT_PUBKEY, parseVaultIndex, squadsVaultAddress } from '../devnet/lib/squads';
+import { recoverAgencyKey } from '../governance/lib/checks';
 import { parseExpectedState } from '../governance/lib/expected';
+import { kitSource } from '../governance/lib/source';
 
 /** Who `cancel_cover_adjustment` accepts: the reserve's operator, the pauser or a guardian (`can_veto`). */
 export function cancelSigners(p: Pick<ProtocolConfig, 'pauser' | 'guardians'>, r: Pick<ReserveConfig, 'operator'>): Address[] {
@@ -111,7 +114,7 @@ export async function main(args: Args) {
   assertConfigCluster(guarded, e.cluster);
   const rpc = rpcFor(guarded.url);
   const at = address(req(args, 'guarantee'));
-  const agencyKey = parseAgencyKey(req(args, 'agency-key'));
+  const given = opt(args, 'agency-key');
   const multisig = opt(args, 'multisig');
   const vaultIndex = parseVaultIndex(opt(args, 'vault-index'));
   const signer = multisig ? await squadsVaultAddress(address(multisig), vaultIndex) : address(req(args, 'signer'));
@@ -128,8 +131,18 @@ export async function main(args: Args) {
   if (refused.length) throw new Error(`refused: ${refused.join('; ')}`);
   const gd = guarantee!;
   const p = pending!;
-  const derived = await guaranteePda(e.reserveConfig.address, agencyKey, gd.agencySeq, o);
-  if (derived !== at) throw new Error(`--agency-key does not derive ${at} at agency_seq ${gd.agencySeq} (got ${derived}): wrong agency key or reserve`);
+  let agencyKey: Uint8Array;
+  if (given) {
+    agencyKey = parseAgencyKey(given);
+    const derived = await guaranteePda(e.reserveConfig.address, agencyKey, gd.agencySeq, o);
+    if (derived !== at) throw new Error(`--agency-key does not derive ${at} at agency_seq ${gd.agencySeq} (got ${derived}): wrong agency key or reserve`);
+  } else {
+    const books = await kitSource(guarded.url).agencyBooks(e.program.id);
+    const found = await recoverAgencyKey(e.reserveConfig.address, at, gd.agencySeq, books, o);
+    if (!found) throw new Error(`no agency book derives ${at} at agency_seq ${gd.agencySeq} on reserve ${e.reserveConfig.address}: wrong reserve, or pass --agency-key`);
+    agencyKey = found;
+  }
+  console.log(`agency key ${Buffer.from(agencyKey).toString('hex')}`);
   const product = (await fetchProduct(rpc, await productPda(gd.productId, gd.productVersion, o), c)).data;
   const legs = gd.legs.map((l, i) => `leg ${i + 1} ${l.cover} → ${p.covers[i]}`).filter((_, i) => gd.legs[i]!.cover !== 0n || p.covers[i] !== 0n);
   const iso = (s: bigint) => new Date(Number(s) * 1000).toISOString();
