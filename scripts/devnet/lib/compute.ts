@@ -32,12 +32,21 @@ export const SQUADS_OVERHEAD_COMPUTE_UNITS = 60_000;
 
 /**
  * The transaction that runs Squads v4 `vault_transaction_execute` for any
- * proposal these scripts write, except the refresh bundle. Worst case: one
- * `init_reserve` through the admin multisig (170,711 + Squads overhead); the
+ * proposal these scripts write, except the refresh bundle and the reserve
+ * init. Worst case: one `init_reserve` alone through the admin multisig
+ * (241,636 CU measured through Squads v4, 2026-12-09); the
  * durable-nonce check adds about 2,000 CU to each admin instruction
  * (layout pass 3.1), inside the margin.
  */
 export const SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT = 320_000;
+
+/**
+ * The reserve-init proposal (init.ts --step reserve): `init_reserve` +
+ * `set_reserve_config(MaxNewCoverPerPeriod)` in one vault transaction.
+ * Measured through Squads v4 in LiteSVM: 284,309–302,309 CU (2026-12-09),
+ * 0.94 of SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT; about 1.5x here.
+ */
+export const SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT = 455_000;
 
 /** A proposal holding the `refresh`, `set_reserve_config`, `refresh` bundle (caps.ts). */
 export const SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT = CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT + SQUADS_OVERHEAD_COMPUTE_UNITS;

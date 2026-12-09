@@ -33,6 +33,7 @@ import {
   productV1,
 } from './lib/compose';
 import { loadConfig, type DeployConfig } from './lib/config';
+import { SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT } from './lib/compute';
 import { checkReserveMint, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
 import { toPayload, writePayload } from './lib/proposal';
 import { accountData, accountInfo, rpcFor, type ReadRpc } from './lib/rpc';
@@ -55,7 +56,7 @@ export const INIT_STEPS = ['protocol', 'product', 'reserve', 'promote'] as const
 export type InitStep = (typeof INIT_STEPS)[number];
 
 /** The step's instructions after its order checks against the chain; throws when out of order. */
-export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitStep): Promise<{ title: string; ixs: Instruction[] }> {
+export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitStep): Promise<{ title: string; ixs: Instruction[]; executeComputeUnitLimit?: number }> {
   const o = { programAddress: cfg.programId };
   const protocol = await fetchMaybeProtocolConfig(rpc, await protocolPda(o));
   if (step === 'protocol') {
@@ -86,7 +87,11 @@ export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitSte
     }
     const mintFailures = checkReserveMint(await accountInfo(rpc, cfg.reserveMint), cfg);
     if (mintFailures.length) throw new Error(`refusing to init the reserve:\n  ${mintFailures.join('\n  ')}`);
-    return { title: `MUTAV: init_reserve(${cfg.reserveIndex}) for ${cfg.reserveMint} (sandbox)`, ixs: [await composeInitReserve(cfg, admin), ...(await composeSetNewCoverBudget(cfg, admin))] };
+    return {
+      title: `MUTAV: init_reserve(${cfg.reserveIndex}) for ${cfg.reserveMint} (sandbox)`,
+      ixs: [await composeInitReserve(cfg, admin), ...(await composeSetNewCoverBudget(cfg, admin))],
+      executeComputeUnitLimit: SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT,
+    };
   }
   if (!reserve.exists) throw new Error(`reserve ${cfg.reserveIndex} not found: run --step reserve first`);
   if ((reserve.data.statusFlags & RESERVE_SANDBOX) === 0) throw new Error(`reserve ${cfg.reserveIndex} is already out of its sandbox`);
@@ -103,12 +108,12 @@ export async function main(args: Args) {
   const upgradeVault = await assertUpgradeAuthorityIsVault(cfg);
   const rpc = rpcFor(guarded.url);
   if (!(await fetchEncodedAccount(rpc, cfg.programId)).exists) throw new Error(`program ${cfg.programId} is not deployed at ${guarded.url}`);
-  const { title, ixs } = await composeStep(rpc, cfg, step);
+  const { title, ixs, executeComputeUnitLimit } = await composeStep(rpc, cfg, step);
   const [multisig, vaultIndex, vault] =
     step === 'protocol'
       ? [cfg.upgradeSquads.multisig, cfg.upgradeSquads.vaultIndex, upgradeVault]
       : [cfg.squads.multisig, cfg.squads.vaultIndex, cfg.admin];
-  writePayload(req(args, 'out'), toPayload({ title, cluster: cfg.cluster, multisig, vaultIndex, vault }, ixs));
+  writePayload(req(args, 'out'), toPayload({ title, cluster: cfg.cluster, multisig, vaultIndex, vault, executeComputeUnitLimit }, ixs));
 }
 
 if (import.meta.main) await main(parseArgs());

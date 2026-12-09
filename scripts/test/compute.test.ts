@@ -9,6 +9,7 @@ import {
   MAX_COMPUTE_UNIT_LIMIT,
   setComputeUnitLimitInstruction,
   SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT,
+  SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT,
 } from '../devnet/lib/compute';
 import { composeSetAllowlistRoot } from '../devnet/lib/compose';
 import { parseConfig } from '../devnet/lib/config';
@@ -25,7 +26,7 @@ describe('compute-unit limits (opt-level z)', () => {
   });
 
   test('limits stay within the runtime maximum and above the 200k default', () => {
-    for (const units of [INIT_RESERVE_COMPUTE_UNIT_LIMIT, CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT]) {
+    for (const units of [INIT_RESERVE_COMPUTE_UNIT_LIMIT, CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT]) {
       expect(units).toBeGreaterThan(200_000);
       expect(units).toBeLessThanOrEqual(MAX_COMPUTE_UNIT_LIMIT);
     }
@@ -37,6 +38,12 @@ describe('compute-unit limits (opt-level z)', () => {
   test('pay_claim keeps about 1.7x its worst case (96,657 CU): compute must never refuse a claim payment', () => {
     expect(PAY_CLAIM_COMPUTE_UNIT_LIMIT).toBeGreaterThanOrEqual(Math.ceil(96_657 * 1.7));
     expect(CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT).toBeGreaterThanOrEqual(Math.ceil(228_609 * 1.5));
+  });
+
+  test('the reserve-init proposal (init_reserve + new-cover budget) keeps 1.5x its Squads worst case (302,309 CU)', () => {
+    expect(SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT).toBeGreaterThanOrEqual(Math.ceil(302_309 * 1.5));
+    // 302,309 is 0.94 of the generic execute limit: too thin to share it.
+    expect(302_309 / SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT).toBeGreaterThan(0.85);
   });
 
   test('every proposal payload names the execute limit', async () => {

@@ -21,7 +21,8 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 
 | Transaction | Composed by | Worst case (z) | `SetComputeUnitLimit` |
 |---|---|---:|---:|
-| Squads `vault_transaction_execute`, any proposal but the config bundle | `app/lib/server/squads.ts` (execute); `executeComputeUnitLimit` in every proposal payload from `scripts/devnet/*` and `scripts/release/upgrade-proposal.ts` (`SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT`) | `init_reserve` 170,711 + Squads overhead (25,000–60,000) | 320,000 |
+| Squads `vault_transaction_execute`, any proposal but the config bundle and the reserve init | `app/lib/server/squads.ts` (execute); `executeComputeUnitLimit` in every proposal payload from `scripts/devnet/*` and `scripts/release/upgrade-proposal.ts` (`SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT`) | `init_reserve` alone through Squads 241,636 | 320,000 |
+| Squads execute of the reserve-init proposal: `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)` (`init.ts --step reserve`) | `executeComputeUnitLimit` in that payload (`SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT`) | 302,309 through Squads (0.94 of 320,000) | 455,000 |
 | Squads execute of the `refresh` + `set_reserve_config` + `refresh` bundle (`caps.ts`) | `SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` (app and scripts) | 228,609 + Squads overhead | 405,000 |
 | `refresh` + `set_reserve_config` (every field) + `refresh`, signed directly | `app/lib/server/compose.ts` (localnet protocol admin), `CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` | 228,609 | 345,000 |
 | `init_reserve`, signed directly | `scripts/devnet/dry-run.ts`, `tests-fork/happy-path.ts`, `app/scripts/seed.ts` (localnet), `INIT_RESERVE_COMPUTE_UNIT_LIMIT` | 189,617 (with the locked minimum shares, ADR 0038 d1) | 285,000 |
@@ -61,11 +62,27 @@ Measured at `opt-level = "z"` after ADR 0038 (locked minimum shares, NAV-guard b
 
 Seeds on `reserve_config` (ADR 0038 d9) add one `create_program_address` (about 1,500 CU) to the 13 contexts that lacked them. The composer limits above still hold: `init_reserve` 285,000 (1.5 times), `pay_claim` 165,000 (1.66 times), the fills 225,000 and 250,000, the config bundle 345,000.
 
+## Through Squads after ADR 0038 (2026-12-09)
+
+`squads_execute_overhead`, 6 fresh fixtures each, the whole execute transaction. Squads v4 binary from the devnet harness (SHA-256 `97fb2a5c…bef0664d`, not the 2026-10-11 mainnet dump below).
+
+| Call | opt-level z |
+|---|---:|
+| `initialize_protocol`, through the upgrade multisig | 51,431 |
+| `init_reserve`, through the admin multisig | 228,136–241,636 |
+| `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)`, the reserve-init proposal | 284,309–302,309 |
+| `fulfil_deposits`, 8 whole fills | 193,216 |
+| `fulfil_redeems`, 8 whole fills | 214,556 |
+| `refresh` + `set_reserve_config` (every field, tightened) + `refresh` | 242,833 |
+| `approve_claim` | 77,128 |
+
+The reserve-init proposal reached 0.94 of the generic 320,000 execute limit, so it now carries its own `executeComputeUnitLimit` of 455,000 (1.5 times); the test fails if it passes 0.85 of that. The same run, direct: `init_reserve` 180,617–207,617 and `pay_claim` (approved, exhausting, both totals clamped) 87,317–97,817, so the 285,000 and 165,000 composer limits are now 1.37 and 1.69 times.
+
 ## Layout pass figures (2026-12-08)
 
 Measured at `opt-level = "z"` on `feat/layout-pass` (layout pass step 4.2), after the per-reserve event sequence and hash (ADR 0036 decision 14) and the durable-nonce check (ADR 0034). The `opt-level = 3` column of the earlier tables was not re-measured. Budget: no single instruction above 60% of the 200,000 default (120,000 CU); `compute_unit_table` fails if a typical call or a lifecycle call passes it, and allows only the worst cases listed below.
 
-The rows marked "not measured" are instructions the 4.2 `compute_unit_table` run did not reach; add them to `Fixture::layout_steps` at the next run.
+The rows dated 2026-12-09 were measured after ADR 0038 (`amend_refs` in `Fixture::layout_steps`; `promote_reserve`, `accept_role`, `cancel_pending_operator` and `clear_fulfil_halt` in `other_admin_calls`); the ADR 0038 instructions are in the table above.
 
 **Above the 120,000 budget** (all composed with an explicit `SetComputeUnitLimit` or sent through Squads): `init_reserve` (up to 170,711), `fulfil_deposits` and `fulfil_redeems` with 8 fills (141,014 and 158,595), `set_reserve_config` with every field changed (132,812), and `refresh` + `set_reserve_config` (every field) + `refresh` in one transaction (228,609, above the 200,000 default: the 275,000 composer limit still covers it, at 1.2 times instead of 1.5).
 
@@ -96,14 +113,14 @@ The pilot instruction list on one fixture (typical calls, the larger figure wher
 
 | Instruction | opt-level z |
 |---|---:|
-| `accept_role` | not measured |
+| `accept_role` (pauser) | 32,073 (2026-12-09) |
 | `accept_admin` | 26,304 |
 | `accept_operator` | 47,025 |
 | `activate_pending_destination` (payments / treasury) | 50,735 |
 | `activate_pending_destination` (rent collector) | 46,439 |
 | `activate_product` | 22,720 |
 | `adjust_cover` | 68,351–74,351 |
-| `amend_refs` | not measured (added in step 2.10, after the 4.2 run) |
+| `amend_refs` | 49,882 (2026-12-09) |
 | `advance_queue_head` | 33,643 |
 | `approve_claim` | 43,330 |
 | `cancel_cover_adjustment` | 52,067–52,137 |
@@ -111,11 +128,11 @@ The pilot instruction list on one fixture (typical calls, the larger figure wher
 | `cancel_pending` | 21,330 |
 | `cancel_pending_destination` (payments / treasury) | 44,034 |
 | `cancel_pending_destination` (rent collector) | 43,353 |
-| `cancel_pending_operator` | not measured |
+| `cancel_pending_operator` | 46,534 (2026-12-09) |
 | `cancel_redeem` | 68,336 |
 | `claim_assets` | 60,189 |
 | `claim_shares` | 58,339 |
-| `clear_fulfil_halt` | not measured |
+| `clear_fulfil_halt` | 41,056 (2026-12-09) |
 | `close_claim_filing` | 54,411–54,426 |
 | `close_guarantee` | 54,629–54,667 |
 | `close_guarantee_account` | 38,725 |
@@ -130,7 +147,7 @@ The pilot instruction list on one fixture (typical calls, the larger figure wher
 | `open_agency_book` | 35,108–42,608 |
 | `pause` | 19,944 |
 | `pay_claim` | 71,316–76,217 |
-| `promote_reserve` | not measured |
+| `promote_reserve` | 46,426 (2026-12-09) |
 | `propose_admin` | 21,772 |
 | `propose_destination` (payments / treasury) | 48,329 |
 | `propose_destination` (rent collector) | 44,310 |

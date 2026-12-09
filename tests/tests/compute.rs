@@ -25,11 +25,11 @@ use std::collections::BTreeMap;
 use anchor_lang::{
     prelude::{pubkey, AccountMeta, Pubkey},
     solana_program::instruction::Instruction,
-    AnchorSerialize,
+    AnchorSerialize, InstructionData, ToAccountMetas,
 };
 use litesvm::types::TransactionMetadata;
 use mutav::{
-    constants::{MAX_FULFIL_BATCH, MIN_CLOSE_DELAY_SECS},
+    constants::{MAX_FULFIL_BATCH, MIN_CLOSE_DELAY_SECS, ROLE_OPERATOR, ROLE_PAUSER},
     ReserveParam,
 };
 use mutav_tests::helpers::*;
@@ -344,6 +344,44 @@ fn pay_with_and_without_drift() -> (u64, u64) {
     (run(false), run(true))
 }
 
+/// The admin and role calls neither list runs, one fixture each:
+/// `promote_reserve`, `accept_role` (pauser), `cancel_pending_operator`,
+/// `clear_fulfil_halt`.
+fn other_admin_calls() -> BTreeMap<String, u64> {
+    let mut out = BTreeMap::new();
+    let mut f = Fixture::uninitialized();
+    f.initialize(f.init_args()).expect("initialize");
+    out.insert("promote_reserve".into(), cu(&f.promote().expect("promote")));
+
+    let admin = f.admin.insecure_clone();
+    let a = admin.pubkey();
+    let (pa, op) = (Keypair::new(), Keypair::new());
+    f.svm.airdrop(&pa.pubkey(), 1_000_000_000).unwrap();
+    f.send(f.propose_role_ix(&a, ROLE_PAUSER, pa.pubkey()), &admin)
+        .expect("propose pauser");
+    let ix = f.accept_role_ix(&pa.pubkey(), ROLE_PAUSER);
+    out.insert(
+        "accept_role".into(),
+        cu(&f.send(ix, &pa).expect("accept_role")),
+    );
+    f.send(f.propose_role_ix(&a, ROLE_OPERATOR, op.pubkey()), &admin)
+        .expect("propose operator");
+    let ix = f.cancel_pending_ix(&a, ROLE_OPERATOR);
+    out.insert(
+        "cancel_pending_operator".into(),
+        cu(&f.send(ix, &admin).expect("cancel_pending_operator")),
+    );
+
+    let mut st = f.state();
+    st.fulfil_halted = true;
+    f.write_state(&st);
+    out.insert(
+        "clear_fulfil_halt".into(),
+        cu(&f.clear_fulfil_halt().expect("clear_fulfil_halt")),
+    );
+    out
+}
+
 /// 60% of the 200,000 default (plan step 4.2): the budget of one
 /// instruction.
 const BUDGET: u64 = DEFAULT_LIMIT * 6 / 10;
@@ -416,6 +454,11 @@ fn compute_unit_table() {
     let mut layout = Table::default();
     for name in runs[0].keys() {
         let mut it = runs.iter();
+        layout.sample(name.clone(), SAMPLES, || it.next().unwrap()[name]);
+    }
+    let others: Vec<_> = (0..SAMPLES).map(|_| other_admin_calls()).collect();
+    for name in others[0].keys() {
+        let mut it = others.iter();
         layout.sample(name.clone(), SAMPLES, || it.next().unwrap()[name]);
     }
     let pays: Vec<_> = (0..SAMPLES).map(|_| pay_with_and_without_drift()).collect();
@@ -747,6 +790,50 @@ mod via {
         cu(&ms.run(&mut f, &[ix], MAX_LIMIT as u32))
     }
 
+    /// The reserve-init proposal `scripts/devnet/init.ts --step reserve`
+    /// writes: `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)`
+    /// (ADR 0038 d2) in one vault transaction.
+    pub fn init_reserve_with_new_cover() -> u64 {
+        let mut f = Fixture::uninitialized();
+        let mut ms = multisig(&mut f);
+        let mut args = f.init_args();
+        args.admin = ms.vault;
+        f.initialize_protocol(&args).expect("initialize_protocol");
+        let mut a = f.init_accounts();
+        a.payer = ms.vault;
+        let payer = f.payer.insecure_clone();
+        a.locked_source = locked_source(
+            &mut f.svm,
+            &payer,
+            &f.reserve_mint.clone(),
+            &ms.vault,
+            &f.token_program.clone(),
+        );
+        let init = init_reserve_ix(&a, &ms.vault, args.reserve_args(0));
+        let budget = Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::SetReserveConfig {
+                params: vec![ReserveParam::MaxNewCoverPerPeriod(1_350_000 * BRL)],
+            }
+            .data(),
+            mutav::accounts::SetReserveConfig {
+                admin: ms.vault,
+                protocol: f.pdas.protocol,
+                reserve_config: f.pdas.config,
+                state: f.pdas.state,
+                treasury_account: a.treasury,
+                payments_account: a.payments,
+                instructions_sysvar: IX_SYSVAR,
+                event_authority: f.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        );
+        let meta = ms.run(&mut f, &[init, budget], MAX_LIMIT as u32);
+        assert_eq!(f.config().caps.max_new_cover_per_period, 1_350_000 * BRL);
+        cu(&meta)
+    }
+
     pub fn fill_deposits() -> u64 {
         let (mut f, seqs) = pending_deposits(MAX_FULFIL_BATCH as usize);
         let mut ms = admin_multisig(&mut f);
@@ -764,9 +851,11 @@ mod via {
     pub fn set_config_bundle() -> u64 {
         let mut f = Fixture::new();
         let mut ms = admin_multisig(&mut f);
+        // A loosening waits its delay (ADR 0038 d7): the widest direct call.
+        let params = tighten_every_field(&mut f);
         let ixs = [
             f.refresh_ix(),
-            f.set_config_ix(&ms.vault, every_field_changed(&f)),
+            f.set_config_ix(&ms.vault, params),
             f.refresh_ix(),
         ];
         cu(&ms.run(&mut f, &ixs, MAX_LIMIT as u32))
@@ -796,6 +885,11 @@ fn squads_execute_overhead() {
         k,
         via::init_reserve,
     );
+    let init_budget = t.sample(
+        "init_reserve + set_reserve_config(MaxNewCoverPerPeriod), the init.ts reserve proposal",
+        k,
+        via::init_reserve_with_new_cover,
+    );
     t.sample(
         format!("fulfil_deposits, {n} whole fills"),
         k,
@@ -815,4 +909,13 @@ fn squads_execute_overhead() {
     t.print(&format!(
         "Squads v4 vault_transaction_execute transaction, SetComputeUnitLimit included ({k} fresh fixtures each)"
     ));
+    // The init proposal runs under SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT
+    // (scripts/devnet/lib/compute.ts): keep a 15% margin.
+    assert!(
+        init_budget < SQUADS_INIT_LIMIT * 85 / 100,
+        "init proposal {init_budget} CU, limit {SQUADS_INIT_LIMIT}"
+    );
 }
+
+/// `SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT` in scripts/devnet/lib/compute.ts.
+const SQUADS_INIT_LIMIT: u64 = 455_000;
