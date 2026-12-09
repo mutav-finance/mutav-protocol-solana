@@ -238,8 +238,9 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(console_.getByLabel("Notice reference")).toHaveValue("NTC-PF-0001");
     await expect(console_.getByRole("combobox", { name: "Guarantee" })).toContainText("left");
     await expect(page.getByRole("figure", { name: "Claim-payment caps" })).toContainText("R$ 2,500 / R$ 20,000");
-    // register, close, contribute_fees, sweep_income (ADR 0017), file, pay, settle.
-    await expect(page.getByRole("table", { name: "Operator duties" }).locator("tbody tr")).toHaveCount(7);
+    // open_agency_book, register, adjust_cover, cancel_cover_adjustment, record_liability_end, amend_refs,
+    // close, contribute_fees, sweep_income (ADR 0017), file, pay, settle, record_late_settlement (lib/operator.ts DUTIES).
+    await expect(page.getByRole("table", { name: "Operator duties" }).locator("tbody tr")).toHaveCount(13);
     await expect(page.getByRole("heading", { name: "If the operator key is compromised" })).toBeVisible();
     await noBannedWords(page);
   });
