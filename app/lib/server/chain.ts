@@ -542,6 +542,39 @@ async function eventsOf(env: ServerEnv, signature: string, config: string): Prom
   return out;
 }
 
+/** Oldest landed transaction that may open the `?fresh` window. */
+export const FRESH_TX_MAX_AGE_SECS = 120;
+
+type FreshTx = { blockTime: number | null; meta: { err: unknown; loadedAddresses?: { writable: string[]; readonly: string[] } | null } | null; transaction: { message: { accountKeys: string[] } } } | null;
+
+/**
+ * Audit #5 A-R3-2: a transaction opens the `?fresh` window only if it
+ * succeeded, landed in the last FRESH_TX_MAX_AGE_SECS, and touches this
+ * reserve (its `ReserveConfig` or reserve token account). A failed, old or
+ * foreign signature never does.
+ */
+export function opensFresh(tx: FreshTx, reserve: { config: string; reserve: string }, nowSecs: number): boolean {
+  if (!tx?.meta || tx.meta.err != null || tx.blockTime === null || nowSecs - tx.blockTime > FRESH_TX_MAX_AGE_SECS) return false;
+  const keys = [...tx.transaction.message.accountKeys, ...(tx.meta.loadedAddresses?.writable ?? []), ...(tx.meta.loadedAddresses?.readonly ?? [])];
+  return keys.includes(reserve.config) || keys.includes(reserve.reserve);
+}
+
+/** Landed transactions already read for `opensFresh`: a poll loop asks the RPC once per signature. */
+const freshTxs = new Lru<string, FreshTx>(256);
+
+export async function landedOnReserve(env: ServerEnv, signature: string, nowSecs = Date.now() / 1000): Promise<boolean> {
+  let tx = freshTxs.get(signature);
+  if (tx === undefined) {
+    tx = (await rpcFor(env)
+      .getTransaction(signature as never, { ...READ, encoding: "json", maxSupportedTransactionVersion: 0 } as never)
+      .send()) as unknown as FreshTx;
+    // Not indexed yet: ask again on the next poll.
+    if (!tx) return false;
+    freshTxs.set(signature, tx);
+  }
+  return opensFresh(tx, (await readReserveShared(env)).addresses, nowSecs);
+}
+
 /** Time a history read spends decoding uncached transactions before it answers with what it has. */
 export const FILLS_BUDGET_MS = 5_000;
 /** Signatures read per history page on the reserve token account. */

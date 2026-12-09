@@ -87,3 +87,24 @@ describe("?fresh only after a transaction route ran (audit #4 A-3)", async () =>
     expect(isFresh(req, 1_000 + FRESH_WINDOW_MS)).toBe(false);
   });
 });
+
+describe("only a recent successful transaction on this reserve opens ?fresh (audit #5 A-R3-2)", async () => {
+  const { opensFresh, FRESH_TX_MAX_AGE_SECS } = await import("../server/chain");
+  const reserve = { config: "Cfg", reserve: "Res" };
+  const tx = (o: { err?: unknown; blockTime?: number | null; keys?: string[]; loaded?: string[] } = {}) => ({
+    blockTime: o.blockTime === undefined ? 1_000 : o.blockTime,
+    meta: { err: o.err ?? null, loadedAddresses: { writable: o.loaded ?? [], readonly: [] } },
+    transaction: { message: { accountKeys: o.keys ?? ["Payer", "Cfg"] } },
+  });
+  it("opens for a recent success touching the config or the reserve account (loaded addresses included)", () => {
+    expect(opensFresh(tx(), reserve, 1_010)).toBe(true);
+    expect(opensFresh(tx({ keys: ["Payer"], loaded: ["Res"] }), reserve, 1_010)).toBe(true);
+  });
+  it("never for a failed, old, undated, missing or foreign transaction", () => {
+    expect(opensFresh(tx({ err: { InstructionError: [0, "Custom"] } }), reserve, 1_010)).toBe(false);
+    expect(opensFresh(tx(), reserve, 1_000 + FRESH_TX_MAX_AGE_SECS + 1)).toBe(false);
+    expect(opensFresh(tx({ blockTime: null }), reserve, 1_010)).toBe(false);
+    expect(opensFresh(null, reserve, 1_010)).toBe(false);
+    expect(opensFresh(tx({ keys: ["Payer", "Other"] }), reserve, 1_010)).toBe(false);
+  });
+});
