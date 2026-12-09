@@ -198,6 +198,8 @@ export const MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE = 0x17c9; // 6089
 export const MUTAV_ERROR__INVALID_RETURN_SOURCE = 0x17ca; // 6090
 /** VetoerChangeMustStandAlone: A vetoer's removal or replacement must be the only param of its change */
 export const MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE = 0x17cb; // 6091
+/** FilingStillOpen: The claim filing is still open: settle it with settle_payout */
+export const MUTAV_ERROR__FILING_STILL_OPEN = 0x17cc; // 6092
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -233,6 +235,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH
   | typeof MUTAV_ERROR__FEATURE_NOT_SUPPORTED
   | typeof MUTAV_ERROR__FILING_NOT_CLOSABLE
+  | typeof MUTAV_ERROR__FILING_STILL_OPEN
   | typeof MUTAV_ERROR__FULFIL_HALTED
   | typeof MUTAV_ERROR__GUARANTEE_CAP_EXCEEDED
   | typeof MUTAV_ERROR__GUARANTEE_HAS_PAYMENTS
@@ -329,6 +332,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,
     [MUTAV_ERROR__FEATURE_NOT_SUPPORTED]: `Feature not supported by this program version`,
     [MUTAV_ERROR__FILING_NOT_CLOSABLE]: `The claim filing is not settled, or its settle grace has not passed`,
+    [MUTAV_ERROR__FILING_STILL_OPEN]: `The claim filing is still open: settle it with settle_payout`,
     [MUTAV_ERROR__FULFIL_HALTED]: `Fulfilment is halted by the NAV-move guard`,
     [MUTAV_ERROR__GUARANTEE_CAP_EXCEEDED]: `Per-guarantee cap exceeded`,
     [MUTAV_ERROR__GUARANTEE_HAS_PAYMENTS]: `Guarantee has claim payments`,

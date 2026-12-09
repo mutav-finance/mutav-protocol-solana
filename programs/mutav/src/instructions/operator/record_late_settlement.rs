@@ -1,11 +1,12 @@
 //! `record_late_settlement` (plan §3.4): records a settlement made after its
-//! filing was closed for rent. Event only: it reads no record and writes
-//! nothing.
+//! filing was closed for rent. Event only: it writes nothing. The filing's
+//! address must be empty (closed for rent), so a live filing settles through
+//! `settle_payout` only (audit #5 E-P1-1).
 
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{SEGMENT_SEED, STATE_SEED},
+    constants::{FILING_SEED, SEGMENT_SEED, STATE_SEED},
     errors::MutavError,
     events::LateSettlementRecorded,
     state::{ReserveConfig, VaultState},
@@ -13,6 +14,7 @@ use crate::{
 
 #[event_cpi]
 #[derive(Accounts)]
+#[instruction(agency_key: [u8; 16], agency_seq: u32, notice_ref_hash: [u8; 32])]
 pub struct RecordLateSettlement<'info> {
     pub operator: Signer<'info>,
 
@@ -32,6 +34,22 @@ pub struct RecordLateSettlement<'info> {
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: the filing's address, bound by seeds; must hold no data and not
+    /// be ours, i.e. closed for rent (or never filed).
+    #[account(
+        seeds = [
+            FILING_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+            notice_ref_hash.as_ref(),
+        ],
+        bump,
+        constraint = claim_filing.data_is_empty() && *claim_filing.owner != crate::ID
+            @ MutavError::FilingStillOpen,
+    )]
+    pub claim_filing: UncheckedAccount<'info>,
 }
 
 pub fn handle_record_late_settlement(

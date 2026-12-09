@@ -149,11 +149,6 @@ fn mixed_run() -> Fixture {
     step(&mut f, "settle_payout", |f| {
         f.settle_payout(settled, [0x5e; 32]).unwrap()
     });
-    step(&mut f, "record_late_settlement", |f| {
-        let op = f.operator.insecure_clone();
-        let ix = f.record_late_settlement_ix(&op.pubkey(), paid, unique_hash());
-        f.send(ix, &op).unwrap()
-    });
     step(&mut f, "contribute_fees", |f| {
         f.inject_shares(1_000 * BRL);
         f.contribute(1_000 * BRL).0.unwrap()
@@ -174,6 +169,12 @@ fn mixed_run() -> Fixture {
             send_ixs(&mut f.svm, &[ix], &[&f.payer.insecure_clone()]).unwrap()
         });
     }
+    // Only once the filing is reclaimed (audit #5 E-P1-1).
+    step(&mut f, "record_late_settlement", |f| {
+        let op = f.operator.insecure_clone();
+        let ix = f.record_late_settlement_ix(&op.pubkey(), paid, unique_hash());
+        f.send(ix, &op).unwrap()
+    });
     step(&mut f, "close_guarantee_account", |f| {
         let ix = f.close_guarantee_account_ix(k, s);
         send_ixs(&mut f.svm, &[ix], &[&f.payer.insecure_clone()]).unwrap()

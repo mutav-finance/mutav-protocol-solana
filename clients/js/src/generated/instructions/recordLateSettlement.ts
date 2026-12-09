@@ -36,13 +36,14 @@ import {
 import {
   getAccountMetaFactory,
   getAddressFromResolvedInstructionAccount,
+  getNonNullResolvedInstructionInput,
   type InstructionAccountInput,
   type InstructionAccountInputAddress,
   type InstructionSignerInput,
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findStatePda } from "../pdas";
+import { findClaimFilingPda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const RECORD_LATE_SETTLEMENT_DISCRIMINATOR: ReadonlyUint8Array =
@@ -59,6 +60,7 @@ export type RecordLateSettlementInstruction<
   TAccountOperator extends string | AccountMeta<string> = string,
   TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountClaimFiling extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -76,6 +78,9 @@ export type RecordLateSettlementInstruction<
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountClaimFiling extends string
+        ? ReadonlyAccount<TAccountClaimFiling>
+        : TAccountClaimFiling,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -142,6 +147,7 @@ export type RecordLateSettlementAsyncInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
@@ -150,6 +156,8 @@ export type RecordLateSettlementAsyncInput<
   reserveConfig: TAccountReserveConfig;
   /** Written for the event sequence only (ADR 0036 decision 14a). */
   state?: TAccountState;
+  /** be ours, i.e. closed for rent (or never filed). */
+  claimFiling?: TAccountClaimFiling;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   agencyKey: RecordLateSettlementInstructionDataArgs["agencyKey"];
@@ -162,6 +170,7 @@ export async function getRecordLateSettlementInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
@@ -170,6 +179,7 @@ export async function getRecordLateSettlementInstructionAsync<
     TAccountOperator,
     TAccountReserveConfig,
     TAccountState,
+    TAccountClaimFiling,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -188,6 +198,10 @@ export async function getRecordLateSettlementInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountClaimFiling,
+      InstructionAccountInputAddress<TAccountClaimFiling>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -218,6 +232,11 @@ export async function getRecordLateSettlementInstructionAsync<
       isWritable: false,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    claimFiling: {
+      value: input.claimFiling ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -249,12 +268,36 @@ export async function getRecordLateSettlementInstructionAsync<
       { programAddress },
     );
   }
+  if (!accounts.claimFiling.value) {
+    accounts.claimFiling.value = await findClaimFilingPda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
+        ),
+        noticeRefHash: getNonNullResolvedInstructionInput(
+          "noticeRefHash",
+          args.noticeRefHash,
+        ),
+      },
+      { programAddress },
+    );
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -277,6 +320,10 @@ export async function getRecordLateSettlementInstructionAsync<
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountClaimFiling,
+      InstructionAccountInputAddress<TAccountClaimFiling>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -292,6 +339,7 @@ export type RecordLateSettlementInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
@@ -300,6 +348,8 @@ export type RecordLateSettlementInput<
   reserveConfig: TAccountReserveConfig;
   /** Written for the event sequence only (ADR 0036 decision 14a). */
   state: TAccountState;
+  /** be ours, i.e. closed for rent (or never filed). */
+  claimFiling: TAccountClaimFiling;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   agencyKey: RecordLateSettlementInstructionDataArgs["agencyKey"];
@@ -312,6 +362,7 @@ export function getRecordLateSettlementInstruction<
   TAccountOperator extends InstructionSignerInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
@@ -320,6 +371,7 @@ export function getRecordLateSettlementInstruction<
     TAccountOperator,
     TAccountReserveConfig,
     TAccountState,
+    TAccountClaimFiling,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -337,6 +389,10 @@ export function getRecordLateSettlementInstruction<
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountClaimFiling,
+    InstructionAccountInputAddress<TAccountClaimFiling>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -366,6 +422,11 @@ export function getRecordLateSettlementInstruction<
       isWritable: false,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    claimFiling: {
+      value: input.claimFiling ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -390,6 +451,7 @@ export function getRecordLateSettlementInstruction<
       getAccountMeta("operator", accounts.operator),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -412,6 +474,10 @@ export function getRecordLateSettlementInstruction<
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountClaimFiling,
+      InstructionAccountInputAddress<TAccountClaimFiling>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -432,8 +498,10 @@ export type ParsedRecordLateSettlementInstruction<
     reserveConfig: TAccountMetas[1];
     /** Written for the event sequence only (ADR 0036 decision 14a). */
     state: TAccountMetas[2];
-    eventAuthority: TAccountMetas[3];
-    program: TAccountMetas[4];
+    /** be ours, i.e. closed for rent (or never filed). */
+    claimFiling: TAccountMetas[3];
+    eventAuthority: TAccountMetas[4];
+    program: TAccountMetas[5];
   };
   data: RecordLateSettlementInstructionData;
 };
@@ -446,12 +514,12 @@ export function parseRecordLateSettlementInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedRecordLateSettlementInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 5) {
+  if (instruction.accounts.length < 6) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 5,
+        expectedAccountMetas: 6,
       },
     );
   }
@@ -467,6 +535,7 @@ export function parseRecordLateSettlementInstruction<
       operator: getNextAccount(),
       reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      claimFiling: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

@@ -1241,6 +1241,34 @@ fn record_late_settlement_needs_the_operator_and_a_hash() {
     }
 }
 
+#[test]
+fn record_late_settlement_refuses_a_live_filing_and_takes_a_reclaimed_one() {
+    // Audit #5 E-P1-1: the filing's address must be empty.
+    let (mut f, k) = book(10_000 * BRL, 10_000 * BRL, 0);
+    let c = on(k, BRL);
+    let op = f.operator.insecure_clone();
+    f.file_claim(c).unwrap();
+    let late = |f: &Fixture| f.record_late_settlement_ix(&op.pubkey(), c, unique_hash());
+    let ix = late(&f);
+    assert_mutav_err(f.send(ix, &op), MutavError::FilingStillOpen);
+    f.approve_claim(c).unwrap();
+    f.pay_claim(c).unwrap();
+    f.settle_payout(c, unique_hash()).unwrap();
+    let ix = late(&f);
+    assert_mutav_err(f.send(ix, &op), MutavError::FilingStillOpen);
+
+    f.end_and_release(k, 0).unwrap();
+    f.enable_reclaim();
+    let delay_end = f.record(&k, 0).closed_at as i64 + f.config().close_delay_secs;
+    let grace = f.config().settle_grace_secs;
+    set_time(&mut f.svm, delay_end + grace + 1);
+    let ix = f.close_claim_filing_ix(k, 0, &c.notice);
+    send_ixs(&mut f.svm, &[ix], &[&f.payer.insecure_clone()]).unwrap();
+    let ix = late(&f);
+    let meta = f.send(ix, &op).expect("reclaimed filing");
+    assert_eq!(events::<LateSettlementRecorded>(&meta).len(), 1);
+}
+
 // ---------------------------------------------------------------------------
 // Roles, version guard, padding
 // ---------------------------------------------------------------------------

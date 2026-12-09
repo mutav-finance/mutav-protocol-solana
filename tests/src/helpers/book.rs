@@ -1036,6 +1036,7 @@ impl Fixture {
                 operator: *signer,
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
+                claim_filing: filing_pda(&self.pdas.config, &c.k, c.s, &c.notice),
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -1172,7 +1173,7 @@ impl Fixture {
     /// Operator instructions for the pilot list, each valid in this order on
     /// a fresh fixture: contribute a fee, register a guarantee (on a reserve
     /// funded while building the list), file a claim on it, pay it, settle
-    /// the payout, record a late settlement, void another guarantee
+    /// the payout, record a late settlement (of an empty filing address), void another guarantee
     /// (registered while building the list), record the first one's
     /// liability end, amend its documents.
     /// Fresh ids on every call, so the list can be built many times.
@@ -1236,7 +1237,8 @@ impl Fixture {
             ),
             (
                 "record_late_settlement",
-                self.record_late_settlement_ix(&op.pubkey(), claim, unique_hash()),
+                // A filing never made here: a live one is refused (E-P1-1).
+                self.record_late_settlement_ix(&op.pubkey(), Claim::at(k, seq, BRL), unique_hash()),
                 op.insecure_clone(),
             ),
             (

@@ -200,4 +200,6 @@ pub enum MutavError {
     // -- Audit #5 follow-up. --
     #[msg("A vetoer's removal or replacement must be the only param of its change")]
     VetoerChangeMustStandAlone,
+    #[msg("The claim filing is still open: settle it with settle_payout")]
+    FilingStillOpen,
 }

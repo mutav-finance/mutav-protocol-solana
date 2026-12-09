@@ -1017,8 +1017,8 @@ ADR 0038 d5 (#106): the reverse gear for a fake or mistaken filing, until `amend
 
 #### `record_late_settlement(agency_key, agency_seq, notice_ref_hash, settlement_hash)`
 
-- **Signer:** operator. **Accounts:** `R`, `S` (writable, for the event sequence). Event only: it records a settlement that arrived after the filing was reclaimed (§5.9), so the settlement trail stays complete.
-- **Rules:** operator; `settlement_hash ≠ 0` (`InvalidParameter`). It does not check that the filing was closed (an open question). **Event:** `LateSettlementRecorded { agency_key, agency_seq, notice_ref_hash, settlement_hash }`.
+- **Signer:** operator. **Accounts:** `R`, `S` (writable, for the event sequence), the filing's PDA (read-only, bound by seeds). Event only: it records a settlement that arrived after the filing was reclaimed (§5.9), so the settlement trail stays complete.
+- **Rules:** operator; `settlement_hash ≠ 0` (`InvalidParameter`); the filing's PDA holds no data and is not program-owned, i.e. reclaimed or never filed (`FilingStillOpen`; a live filing settles through `settle_payout`; audit #5 E-P1-1). **Event:** `LateSettlementRecorded { agency_key, agency_seq, notice_ref_hash, settlement_hash }`.
 
 ### 5.5 Investor capital (async)
 
