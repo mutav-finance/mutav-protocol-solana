@@ -6,12 +6,13 @@
  * (`decodeMutavEvents`, `foldEvent`), or from an agency book by seq.
  */
 import {
-  fetchEncodedAccounts,
+  parseBase64RpcAccount,
   getAddressEncoder,
   getBase58Decoder,
   getBase64Encoder,
   type Account,
   type Address,
+  type Commitment,
   type GetAccountInfoApi,
   type GetMultipleAccountsApi,
   type GetProgramAccountsApi,
@@ -55,6 +56,12 @@ import { coverageFromAccounts } from './preview';
 export type ReadRpc = Rpc<GetAccountInfoApi & GetMultipleAccountsApi>;
 export type ScanRpc = Rpc<GetProgramAccountsApi>;
 type ProgramOpt = { programAddress?: Address };
+/**
+ * Read consistency (audit #5 C-R3-1, C-R3-2): the commitment of every read,
+ * and the oldest slot a response may come from. Pass the caller's own read
+ * commitment so a list and its book agree.
+ */
+export type ReadContext = { commitment?: Commitment; minContextSlot?: bigint };
 
 const b58 = getBase58Decoder();
 const b64 = getBase64Encoder();
@@ -85,7 +92,7 @@ async function scan<T extends object>(
   discriminator: ReadonlyUint8Array,
   decode: (b: Uint8Array) => T,
   match: { offset: number; bytes: ReadonlyUint8Array },
-  o: ProgramOpt,
+  o: ProgramOpt & ReadContext,
 ): Promise<Account<T>[]> {
   const memcmp = (offset: number, bytes: ReadonlyUint8Array) => ({
     memcmp: { offset: BigInt(offset), bytes: b58.decode(bytes), encoding: 'base58' as const },
@@ -93,7 +100,7 @@ async function scan<T extends object>(
   const filters = [memcmp(0, discriminator), memcmp(match.offset, match.bytes)];
   const programAddress = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
   const rows = (await rpc
-    .getProgramAccounts(programAddress, { encoding: 'base64', filters } as never)
+    .getProgramAccounts(programAddress, { encoding: 'base64', filters, ...readConfig(o) } as never)
     .send()) as unknown as { pubkey: Address; account: { data: [string, string]; lamports: bigint; owner: Address; executable: boolean; space: bigint } }[];
   return rows.map(({ pubkey, account }) => {
     const data = b64.encode(account.data[0]) as Uint8Array;
@@ -110,6 +117,17 @@ async function scan<T extends object>(
 
 /** Most keys one `getMultipleAccounts` call takes. */
 export const MULTIPLE_ACCOUNTS_CHUNK = 100;
+
+const readConfig = (r: ReadContext) => ({
+  ...(r.commitment ? { commitment: r.commitment } : {}),
+  ...(r.minContextSlot !== undefined ? { minContextSlot: r.minContextSlot } : {}),
+});
+
+/** `getMultipleAccounts` with the response's context slot. */
+async function multiple(rpc: ReadRpc, addrs: Address[], r: ReadContext): Promise<{ slot: bigint; accounts: MaybeEncodedAccount[] }> {
+  const { context, value } = await rpc.getMultipleAccounts(addrs, { encoding: 'base64', ...readConfig(r) }).send();
+  return { slot: BigInt(context.slot), accounts: value.map((v, i) => parseBase64RpcAccount(addrs[i]!, v)) };
+}
 
 /** Decode `a` as `T` only if MUTAV owns it and it carries `disc`; else `null`. */
 function decodeOwned<T>(
@@ -137,8 +155,17 @@ export type BookRecord = { agencySeq: number; address: Address; guarantee: Guara
 export async function listGuaranteesByBook(
   rpc: ReadRpc,
   s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; from: number; to: number },
-  o: ProgramOpt = {},
+  o: ProgramOpt & ReadContext = {},
 ): Promise<BookRecord[]> {
+  return (await readBook(rpc, s, o)).records;
+}
+
+/** `listGuaranteesByBook` with the context slot of every chunk. */
+async function readBook(
+  rpc: ReadRpc,
+  s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; from: number; to: number },
+  o: ProgramOpt & ReadContext,
+): Promise<{ records: BookRecord[]; slots: bigint[] }> {
   const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
   if (!Number.isInteger(s.from) || !Number.isInteger(s.to) || s.from < 0 || s.to < s.from) {
     throw new RangeError('invalid agency_seq range');
@@ -146,15 +173,17 @@ export async function listGuaranteesByBook(
   const seqs = Array.from({ length: s.to - s.from }, (_, i) => s.from + i);
   const addrs = await Promise.all(seqs.map((q) => guaranteePda(s.reserveConfig, s.agencyKey, q, o)));
   const out: BookRecord[] = [];
+  const slots: bigint[] = [];
   for (let i = 0; i < addrs.length; i += MULTIPLE_ACCOUNTS_CHUNK) {
-    const chunk = await fetchEncodedAccounts(rpc, addrs.slice(i, i + MULTIPLE_ACCOUNTS_CHUNK));
-    chunk.forEach((a, j) => {
+    const { slot, accounts } = await multiple(rpc, addrs.slice(i, i + MULTIPLE_ACCOUNTS_CHUNK), o);
+    slots.push(slot);
+    accounts.forEach((a, j) => {
       const g = decodeOwned(a, GUARANTEE_DISCRIMINATOR, (b) => getGuaranteeDecoder().decode(b), program);
       if (g && g.agencySeq !== seqs[i + j]) throw new Error(`${a.address} stores agency_seq ${g.agencySeq}`);
       out.push({ agencySeq: seqs[i + j]!, address: a.address, guarantee: g });
     });
   }
-  return out;
+  return { records: out, slots };
 }
 
 /** `Guarantee.status` of a closed record (still on chain until reclaimed). */
@@ -166,7 +195,7 @@ export type AgencyBookReport = {
   /** One line per failed assertion; empty when `ok`. */
   failures: string[];
   book: AgencyBook;
-  /** `VaultState.event_seq` the reads are consistent at. */
+  /** `VaultState.event_seq` at the first read of the bracket. */
   eventSeq: bigint;
   /** Records `0 .. book.next_agency_seq`, by seq. */
   records: BookRecord[];
@@ -187,10 +216,18 @@ export const VERIFY_MAX_ATTEMPTS = 5;
  * 4. `book.next_agency_seq` = `expectedCount`, the agency's own count of
  *    signed guarantees, when given.
  *
- * The book and `VaultState` are read together before and after the records;
- * every book and guarantee writer also writes `VaultState.event_seq`, so an
- * unchanged `event_seq` proves the reads are one consistent state. If it
- * moved, the whole read is retried (at most `VERIFY_MAX_ATTEMPTS` times).
+ * The book and `VaultState` are read together before and after the records,
+ * every read after the first with `minContextSlot` (audit #5 C-R3-1): the
+ * records from the first read's slot, the second head from the newest
+ * record slot; a response outside `[before, after]` is a retry. The bracket
+ * is the book's own bytes: every writer of a total the checks use writes
+ * the book, so unchanged bytes mean one consistent state for this agency
+ * even while the rest of the reserve moves. `VaultState.event_seq` is the
+ * secondary bracket: a failed check with unchanged book bytes but a moved
+ * `event_seq` may be a write undone in between (bytes A, B, A), so it is
+ * re-read; a failure that holds on a quiet read, or on every attempt, is
+ * reported. A book that never holds still for `VERIFY_MAX_ATTEMPTS` reads
+ * throws.
  *
  * Documents: open each one against its record's `refsRoot` with
  * `openDocument` (leaf format v1, ADR 0036 decision 15b) and the salts and
@@ -199,28 +236,34 @@ export const VERIFY_MAX_ATTEMPTS = 5;
 export async function verifyAgencyBook(
   rpc: ReadRpc,
   s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; expectedCount?: number },
-  o: ProgramOpt = {},
+  o: ProgramOpt & ReadContext = {},
 ): Promise<AgencyBookReport> {
   const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
   const [state] = await findStatePda({ reserveConfig: s.reserveConfig }, o);
   const book = await bookPda(s.reserveConfig, s.agencyKey, o);
-  const head = async () => {
-    const [st, bk] = await fetchEncodedAccounts(rpc, [state, book]);
+  const head = async (minContextSlot?: bigint) => {
+    const { slot, accounts } = await multiple(rpc, [state, book], { commitment: o.commitment, minContextSlot });
+    const [st, bk] = accounts;
     const vs = decodeOwned(st!, VAULT_STATE_DISCRIMINATOR, (b) => getVaultStateDecoder().decode(b), program);
     const ab = decodeOwned(bk!, AGENCY_BOOK_DISCRIMINATOR, (b) => getAgencyBookDecoder().decode(b), program);
     if (!vs) throw new Error(`reserve state ${state} not found`);
     if (!ab) throw new Error(`agency book ${book} not found`);
-    return { eventSeq: vs.eventSeq, book: ab };
+    return { slot, eventSeq: vs.eventSeq, book: ab, bytes: (bk as { data: Uint8Array }).data };
   };
+  const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
+  let lastFailed: AgencyBookReport | null = null;
   for (let attempt = 0; attempt < VERIFY_MAX_ATTEMPTS; attempt++) {
-    const before = await head();
-    const records = await listGuaranteesByBook(
+    const before = await head(o.minContextSlot);
+    if (o.minContextSlot !== undefined && before.slot < o.minContextSlot) continue;
+    const { records, slots } = await readBook(
       rpc,
       { reserveConfig: s.reserveConfig, agencyKey: s.agencyKey, from: 0, to: before.book.nextAgencySeq },
-      o,
+      { ...o, minContextSlot: before.slot },
     );
-    const after = await head();
-    if (after.eventSeq !== before.eventSeq) continue;
+    const newest = slots.reduce((m, x) => (x > m ? x : m), before.slot);
+    const after = await head(newest);
+    if (slots.some((x) => x < before.slot || x > after.slot) || after.slot < before.slot) continue;
+    if (!sameBytes(before.bytes, after.bytes)) continue;
     const b = before.book;
     const live = records.flatMap((r) => (r.guarantee && r.guarantee.status !== GUARANTEE_CLOSED ? [r.guarantee] : []));
     const cover = live.reduce((t, g) => t + g.legs.reduce((u, l) => u + l.cover - l.paid, 0n), 0n);
@@ -233,7 +276,7 @@ export async function verifyAgencyBook(
     if (s.expectedCount !== undefined && s.expectedCount !== b.nextAgencySeq) {
       failures.push(`next_agency_seq ${b.nextAgencySeq} != expected ${s.expectedCount}`);
     }
-    return {
+    const report = {
       ok: failures.length === 0,
       failures,
       book: b,
@@ -241,8 +284,14 @@ export async function verifyAgencyBook(
       records,
       reclaimed: records.filter((r) => !r.guarantee).map((r) => r.agencySeq),
     };
+    if (failures.length && after.eventSeq !== before.eventSeq) {
+      lastFailed = report;
+      continue;
+    }
+    return report;
   }
-  throw new Error(`reserve kept moving: event_seq changed on ${VERIFY_MAX_ATTEMPTS} attempts`);
+  if (lastFailed) return lastFailed;
+  throw new Error(`agency book kept moving: its bytes changed on ${VERIFY_MAX_ATTEMPTS} attempts`);
 }
 
 /**
@@ -256,7 +305,7 @@ const GUARANTEE_FIELD_OFFSET = 40;
  * `getProgramAccounts`: discriminator and guarantee). A filing's address
  * also derives from its notice with `filingPda`.
  */
-export const fetchClaimFilingsForGuarantee = (rpc: ScanRpc, guarantee: Address, o: ProgramOpt = {}) =>
+export const fetchClaimFilingsForGuarantee = (rpc: ScanRpc, guarantee: Address, o: ProgramOpt & ReadContext = {}) =>
   scan<ClaimFiling>(rpc, CLAIM_FILING_DISCRIMINATOR, (b) => getClaimFilingDecoder().decode(b), {
     offset: GUARANTEE_FIELD_OFFSET,
     bytes: getAddressEncoder().encode(guarantee),

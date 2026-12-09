@@ -381,7 +381,8 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
     const from = page ? Math.min(Math.max(0, page.from), next) : Math.max(0, next - BOOK_PAGE);
     const to = Math.min(next, from + Math.min(BOOK_PAGE, budget));
     const agencyKey = bytesToHex(new Uint8Array(b.data.agencyKey));
-    const recs = await listGuaranteesByBook(rpc, { reserveConfig: config, agencyKey: b.data.agencyKey, from, to }, o);
+    // The books are read at READ, so the list is too (audit #5 C-R3-2).
+    const recs = await listGuaranteesByBook(rpc, { reserveConfig: config, agencyKey: b.data.agencyKey, from, to }, { ...o, ...READ });
     for (const x of recs) if (x.guarantee) guarantees.push({ address: x.address, agencyKey, data: x.guarantee });
   }
   if (guarantees.length >= MAX_LISTED_GUARANTEES) truncated.push(`list capped at ${MAX_LISTED_GUARANTEES} guarantees`);
@@ -391,7 +392,7 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
   if (withFilings.length > MAX_FILING_LOOKUPS) truncated.push(`filings of ${withFilings.length - MAX_FILING_LOOKUPS} guarantees not read`);
   const filings = (
     await mapLimit(withFilings.slice(0, MAX_FILING_LOOKUPS), async (g) =>
-      (await fetchClaimFilingsForGuarantee(rpc as never, g.address as Address, o)).map((f) => ({ address: f.address as string, data: f.data })),
+      (await fetchClaimFilingsForGuarantee(rpc as never, g.address as Address, { ...o, ...READ })).map((f) => ({ address: f.address as string, data: f.data })),
     )
   ).flat();
 

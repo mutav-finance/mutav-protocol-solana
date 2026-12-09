@@ -199,24 +199,81 @@ describe('agency verifier (ADR 0036 §5)', () => {
     expect(verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).rejects.toThrow();
   });
 
-  test('re-reads when event_seq moves, and gives up after the attempt limit', async () => {
+  test('a reserve that moves elsewhere does not block the check (audit #5 C-R3-1)', async () => {
     const { rpc, a } = await agency();
     let calls = 0;
     const orig = rpc.getMultipleAccounts.bind(rpc);
-    // Bump event_seq on every head read for the first 3 reads, so attempt 1 sees a move.
-    rpc.getMultipleAccounts = (addrs: Address[]) => {
-      if (addrs[0] === a.state && calls++ < 2) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: BigInt(calls) }));
-      return orig(addrs);
-    };
-    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
-    expect(r.ok).toBe(true);
-    expect(r.eventSeq).toBe(2n);
-
     rpc.getMultipleAccounts = (addrs: Address[]) => {
       if (addrs[0] === a.state) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: BigInt(++calls) }));
       return orig(addrs);
     };
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.ok).toBe(true);
+    expect(r.eventSeq).toBe(1n);
+  });
+
+  test('re-reads while the book moves, and gives up after the attempt limit', async () => {
+    const { rpc, a, setBook } = await agency();
+    let n = 0;
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    // The book changes between the first head and the second, twice.
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state && n++ < 3) setBook({ claimsFiledCount: n });
+      return orig(addrs);
+    };
+    expect((await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).ok).toBe(true);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state) setBook({ claimsFiledCount: ++n });
+      return orig(addrs);
+    };
     expect(verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).rejects.toThrow(/kept moving/);
+  });
+
+  test('a failure under a moved event_seq is re-read; a lasting one is reported', async () => {
+    const { rpc, a } = await agency();
+    const g3 = await guaranteePda(a.config, KEY, 3);
+    const real = rpc.accounts.get(g3)!;
+    let calls = 0;
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    // Attempt 1: seq 3 reads as gone while event_seq moves (a write undone in between); attempt 2 is quiet.
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      calls++;
+      if (addrs[0] === a.state) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: calls < 3 ? BigInt(calls) : 9n }));
+      if (calls === 2) rpc.accounts.delete(g3);
+      else rpc.accounts.set(g3, real);
+      return orig(addrs);
+    };
+    expect((await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).ok).toBe(true);
+    rpc.accounts.delete(g3);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: BigInt(++calls) }));
+      return orig(addrs);
+    };
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.failures[0]).toBe('live records 1 != guarantee_count 2');
+  });
+
+  test('passes the commitment and a rising minContextSlot; a response from before the first read is a retry (audit #5 C-R3-1, C-R3-2)', async () => {
+    const { rpc, a } = await agency();
+    const seen: { commitment?: string; minContextSlot?: bigint }[] = [];
+    const slots = [10n, 12n, 13n];
+    rpc.getMultipleAccounts = ((addrs: Address[], cfg: { commitment?: string; minContextSlot?: bigint }) => {
+      seen.push({ commitment: cfg.commitment, minContextSlot: cfg.minContextSlot });
+      const slot = slots[seen.length - 1] ?? 20n;
+      return { send: async () => ({ context: { slot }, value: addrs.map((x) => (rpc as unknown as { info(a: string): unknown }).info(x)) }) };
+    }) as never;
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY }, { commitment: 'confirmed' });
+    expect(r.ok).toBe(true);
+    expect(seen).toEqual([
+      { commitment: 'confirmed', minContextSlot: undefined },
+      { commitment: 'confirmed', minContextSlot: 10n },
+      { commitment: 'confirmed', minContextSlot: 12n },
+    ]);
+    // A record chunk older than the first head read is refused and the read retried.
+    seen.length = 0;
+    slots.splice(0, 3, 10n, 9n, 13n, 14n, 15n, 16n);
+    expect((await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).ok).toBe(true);
+    expect(seen.length).toBe(6);
   });
 
   test('a missing book throws', async () => {
