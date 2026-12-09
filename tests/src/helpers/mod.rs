@@ -114,6 +114,32 @@ pub fn create_brs_mint(svm: &mut LiteSVM, payer: &Keypair, freeze_authority: &Pu
         .expect("create BRS mint")
 }
 
+/// A token account for `mint` owned by `owner` holding `LOCKED_MIN_SHARES`:
+/// what `init_reserve` takes from its payer (ADR 0038 d1). The fixture's
+/// payer is the mint authority of every test mint.
+pub fn locked_source(
+    svm: &mut LiteSVM,
+    payer: &Keypair,
+    mint: &Pubkey,
+    owner: &Pubkey,
+    token_program: &Pubkey,
+) -> Pubkey {
+    let acc = create_token_account(svm, payer, mint, owner, token_program);
+    let ix = anchor_spl::token_2022::spl_token_2022::instruction::mint_to(
+        token_program,
+        mint,
+        &acc,
+        &payer.pubkey(),
+        &[],
+        mutav::constants::LOCKED_MIN_SHARES,
+    )
+    .unwrap();
+    // A mint whose new accounts start frozen cannot fund it; `init_reserve`
+    // refuses such a mint before it would move anything.
+    let _ = send_ix(svm, ix, &[payer]);
+    acc
+}
+
 /// A token account for `mint` owned by `owner`, under `token_program`.
 pub fn create_token_account(
     svm: &mut LiteSVM,
@@ -288,6 +314,7 @@ pub struct Pdas {
     pub pending_redemptions: Pubkey,
     pub claims: Pubkey,
     pub unsolicited: Pubkey,
+    pub locked_shares: Pubkey,
     pub event_authority: Pubkey,
 }
 
@@ -307,6 +334,7 @@ impl Pdas {
             pending_redemptions: pda(&[PENDING_REDEMPTIONS_SEED, c]),
             claims: pda(&[CLAIMS_SEED, c]),
             unsolicited: pda(&[UNSOLICITED_SEED, c]),
+            locked_shares: pda(&[LOCKED_SHARES_SEED, c]),
             event_authority: pda(&[b"__event_authority"]),
         }
     }
@@ -346,6 +374,8 @@ pub struct InitAccounts {
     pub reserve_token_program: Pubkey,
     pub treasury: Pubkey,
     pub payments: Pubkey,
+    /// The payer's reserve-mint account holding `LOCKED_MIN_SHARES`.
+    pub locked_source: Pubkey,
 }
 
 /// The income inbox (ADR 0017): the vault authority's associated token
@@ -452,6 +482,8 @@ pub fn init_reserve_ix(a: &InitAccounts, admin: &Pubkey, args: InitReserveArgs) 
                 &a.reserve_mint,
                 &a.reserve_token_program,
             ),
+            locked_shares: p.locked_shares,
+            locked_source: a.locked_source,
             treasury_account: a.treasury,
             payments_account: a.payments,
             reserve_token_program: a.reserve_token_program,
@@ -501,6 +533,8 @@ pub struct Fixture {
     pub payments_owner: Pubkey,
     pub treasury: Pubkey,
     pub payments: Pubkey,
+    /// The payer's funded source for `init_reserve`'s locked shares.
+    pub locked_source: Pubkey,
     pub pdas: Pdas,
 }
 
@@ -539,6 +573,13 @@ impl Fixture {
         );
         // The role keys hold SOL, as real ones do: the admin pays the
         // owner's token account when it cancels a deposit (ADR 0023).
+        let locked_source = locked_source(
+            &mut svm,
+            &payer,
+            &reserve_mint,
+            &payer.pubkey(),
+            &token_program,
+        );
         let (admin, operator, pauser) = (Keypair::new(), Keypair::new(), Keypair::new());
         for k in [&admin, &operator, &pauser] {
             svm.airdrop(&k.pubkey(), 10_000_000_000).expect("airdrop");
@@ -557,6 +598,7 @@ impl Fixture {
             payments_owner,
             treasury,
             payments,
+            locked_source,
             pdas: Pdas::new(0),
         }
     }
@@ -596,6 +638,7 @@ impl Fixture {
             reserve_token_program: self.token_program,
             treasury: self.treasury,
             payments: self.payments,
+            locked_source: self.locked_source,
         }
     }
 
@@ -634,6 +677,13 @@ impl Fixture {
             )
         };
         let (treasury, payments) = (account(), account());
+        let locked_source = locked_source(
+            &mut self.svm,
+            &payer,
+            &mint,
+            &payer.pubkey(),
+            &TOKEN_PROGRAM,
+        );
         let accts = InitAccounts {
             payer: payer.pubkey(),
             upgrade_authority: payer.pubkey(),
@@ -641,6 +691,7 @@ impl Fixture {
             reserve_token_program: TOKEN_PROGRAM,
             treasury,
             payments,
+            locked_source,
         };
         let admin = self.admin.pubkey();
         let mut args = self.init_args().reserve_args(index);

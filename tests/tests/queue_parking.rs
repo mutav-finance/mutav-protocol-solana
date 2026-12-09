@@ -165,7 +165,7 @@ fn a_reassigned_brs_account_cannot_wedge_the_deposit_queue() {
     assert_eq!(s.pending_deposits_total, 10_000 * BRL, "still owed");
     assert_eq!(
         s.brs_balance,
-        4_000 * BRL,
+        4_000 * BRL + LOCKED_MIN_SHARES,
         "parked BRS is not in the reserve"
     );
     f.assert_capital_invariants("after the fill");

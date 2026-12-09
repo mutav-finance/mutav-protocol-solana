@@ -9,6 +9,7 @@ use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 use crate::instructions::admin::refuse_advance_nonce;
+use crate::instructions::capital::reanchor_guard;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -20,7 +21,6 @@ use crate::{
     },
     instructions::operator::coverage_snapshot,
     math::{conversion_nav, shares_for},
-    pricing::published_nav,
     state::{DepositRequest, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -232,14 +232,6 @@ pub fn handle_fulfil_deposits(
     }
 
     let state = &mut ctx.accounts.state;
-    // The first shares seed the NAV-move guard's baseline (ADR 0023), so the
-    // window up to the next `refresh` is measured from the NAV the first
-    // depositors received. Inflows are refused at zero supply, so there is
-    // nothing to net out.
-    if state.shares_outstanding == 0 && shares_outstanding > 0 {
-        state.nav_per_share = published_nav(net_assets, shares_outstanding)?;
-        state.inflow_nav = 0;
-    }
     state.brs_balance = state
         .brs_balance
         .checked_add(total_assets)
@@ -258,6 +250,9 @@ pub fn handle_fulfil_deposits(
         .minted_shares_total
         .checked_add(total_shares)
         .ok_or(MutavError::MathOverflow)?;
+    if fills > 0 {
+        reanchor_guard(state, net_assets)?;
+    }
     let (deposited_assets_total, minted_shares_total) =
         (state.deposited_assets_total, state.minted_shares_total);
 

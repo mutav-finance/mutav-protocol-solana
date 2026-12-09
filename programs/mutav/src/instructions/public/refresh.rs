@@ -103,23 +103,24 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
     let max_nav_move_bps = reserve_config.caps.max_nav_move_bps;
     let state = &mut ctx.accounts.state;
 
-    // 3. NAV-move guard (spec §7): measured against the last published NAV,
-    // which is 0 only when no shares were outstanding, and net of the NAV per
-    // share that verified inflows added since then (ADR 0017), so guarantee
-    // fees and swept income never trip it, even when fills changed the share
-    // count in between. A frozen reserve counted as 0 is a measured move, and
-    // so is the thaw. Only the admin's `clear_fulfil_halt` clears the flag
+    // 3. NAV-move guard (spec §7): measured against the guard's baseline
+    // (ADR 0038 d4), net of the NAV per share that verified inflows added
+    // since it was anchored (ADR 0017), so guarantee fees and swept income
+    // never trip it, even when fills changed the share count in between.
+    // `refresh` never moves the baseline or resets the inflows: only a
+    // protocol-admin fill inside its `nav_bounds` and `clear_fulfil_halt`
+    // re-anchor it, so `[file_claim, refresh] × n` cannot walk NAV past the
+    // bound (#140). A frozen reserve counted as 0 is a measured move, and so
+    // is the thaw. Only the admin's `clear_fulfil_halt` clears the flag
     // (ADR 0015).
     let (prev_nav, inflow) = (state.nav_per_share, state.inflow_nav);
+    let baseline = state.nav_guard_baseline;
     let moved_nav = guard_nav(nav, inflow);
-    let exceeded = nav_move_exceeds(prev_nav, moved_nav, max_nav_move_bps);
+    let exceeded = nav_move_exceeds(baseline, moved_nav, max_nav_move_bps);
     let raised = exceeded && !state.fulfil_halted;
     if exceeded {
         state.fulfil_halted = true;
     }
-    // The published NAV below includes the inflows: they start the next
-    // window at zero.
-    state.inflow_nav = 0;
 
     // 4. Mode (spec §6).
     let (from, to) = (state.mode, sol.mode());
@@ -140,7 +141,7 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
             FulfilHaltRaised {
                 reserve: config_key,
                 ts: now,
-                prev_nav_per_share: prev_nav,
+                prev_nav_per_share: baseline,
                 guard_nav: moved_nav,
                 inflow_nav: inflow,
                 max_nav_move_bps,

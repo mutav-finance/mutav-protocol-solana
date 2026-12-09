@@ -276,7 +276,6 @@ fn activation_needs_the_pending_key_and_a_known_kind() {
 fn money_flows_keep_the_current_account_during_the_delay() {
     let mut f = Fixture::new();
     f.fund_reserve(50_000 * BRL);
-    f.inject_shares(1_000 * BRL);
     let (payments, treasury) = (f.payments, f.treasury);
     let new_payments = f.token_account(&Pubkey::new_unique());
     let new_treasury = f.token_account(&Pubkey::new_unique());
@@ -293,6 +292,8 @@ fn money_flows_keep_the_current_account_during_the_delay() {
     let op = f.operator.insecure_clone();
     let ix = f.pay_claim_ix(&op.pubkey(), c, &new_payments);
     assert_mutav_err(f.send(ix, &op), MutavError::InvalidPaymentsAccount);
+    // Within the registration cooldown (ADR 0038 d6).
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).expect("pay_claim to the current account");
     assert_eq!(
         (f.balance(&payments), f.balance(&new_payments)),
@@ -316,6 +317,7 @@ fn money_flows_keep_the_current_account_during_the_delay() {
     f.install_destination(DEST_TREASURY, &new_treasury).unwrap();
     let c = Claim::on(&g, 50 * BRL);
     f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).unwrap();
     assert_eq!(f.balance(&new_payments), 50 * BRL);
     f.contribute(1_000 * BRL).0.unwrap();

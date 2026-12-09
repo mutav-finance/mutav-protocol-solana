@@ -365,6 +365,8 @@ fn the_void_released_matrix() {
     for reason in [CLOSE_VOID, CLOSE_RELEASED] {
         assert_mutav_err(f.close_guarantee(k, s, reason), MutavError::OpenClaims);
     }
+    // Within the registration cooldown (ADR 0038 d6).
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).unwrap();
     let before = snap(&f, &k, s);
     assert_mutav_err(
@@ -407,6 +409,7 @@ fn an_exhausted_guarantee_is_released_at_once() {
     let (k, s) = g.key();
     let c = Claim::at(k, s, 1_000 * BRL);
     f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).unwrap();
     assert_eq!(f.record(&k, s).status, GUARANTEE_EXHAUSTED);
     assert_mutav_err(

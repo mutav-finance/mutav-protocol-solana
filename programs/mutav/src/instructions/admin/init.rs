@@ -21,11 +21,11 @@
 //! (`token_guard::check_reserve_mint`), which also refuses a transfer-fee
 //! config authority (ADR 0020).
 
-use anchor_lang::{prelude::*, solana_program::bpf_loader_upgradeable};
+use anchor_lang::{prelude::*, solana_program::bpf_loader_upgradeable, system_program};
 use anchor_spl::{
     associated_token::{get_associated_token_address_with_program_id, AssociatedToken},
-    token::Token,
-    token_interface::{Mint, TokenAccount, TokenInterface},
+    token::{self, Token},
+    token_interface::{self, Mint, TokenAccount, TokenInterface},
 };
 
 use crate::instructions::admin::refuse_advance_nonce;
@@ -262,6 +262,24 @@ pub struct InitReserve<'info> {
     #[account(mut)]
     pub income_inbox: UncheckedAccount<'info>,
 
+    /// The locked minimum shares (ADR 0038 d1): `["locked_shares",
+    /// reserve_config]`, a share token account whose token authority is
+    /// itself, so no instruction can ever move, burn or redeem them. Created
+    /// in the handler (its authority is its own address).
+    /// CHECK: seeds checked here; created and initialised by the handler.
+    #[account(mut, seeds = [LOCKED_SHARES_SEED, reserve_config.key().as_ref()], bump)]
+    pub locked_shares: UncheckedAccount<'info>,
+
+    /// The payer's reserve-mint token account: pays `LOCKED_MIN_SHARES`
+    /// base units into the reserve at par.
+    #[account(
+        mut,
+        token::mint = reserve_mint,
+        token::authority = payer,
+        token::token_program = reserve_token_program,
+    )]
+    pub locked_source: Box<InterfaceAccount<'info, TokenAccount>>,
+
     /// MUTAV treasury token account (BRS); receives the fee take.
     pub treasury_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
@@ -301,8 +319,7 @@ pub fn handle_init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> 
         Installing::Both,
     )?;
     create_income_inbox(&ctx)?;
-    // No seed deposit (spec §12 Q20, decided 2026-10-06): the reserve starts
-    // with zero shares and `V = 1` handles the empty-reserve conversion.
+    lock_min_shares(&ctx)?;
 
     let reserve_key = ctx.accounts.reserve_config.key();
     let protocol_key = ctx.accounts.protocol.key();
@@ -345,7 +362,15 @@ pub fn handle_init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> 
     state.version = PROGRAM_LAYOUT_VERSION;
     state.bump = ctx.bumps.state;
     state.reserve_config = reserve_key;
-    // Empty accounting: mode Normal (0), every total and queue seq 0.
+    // The locked minimum shares, booked as a deposit at par (ADR 0038 d1):
+    // `shares_outstanding >= LOCKED_MIN_SHARES` from here on. Mode Normal
+    // (0), every other total and queue seq 0.
+    state.brs_balance = LOCKED_MIN_SHARES;
+    state.deposited_assets_total = LOCKED_MIN_SHARES;
+    state.minted_shares_total = LOCKED_MIN_SHARES;
+    state.shares_outstanding = LOCKED_MIN_SHARES;
+    state.nav_per_share = NAV_SCALE;
+    state.nav_guard_baseline = NAV_SCALE;
 
     ctx.accounts.protocol.reserve_count = args
         .reserve_index
@@ -374,6 +399,7 @@ pub fn handle_init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> 
         risk_band_max: r.risk_band_max,
         close_delay_secs: r.close_delay_secs,
         settle_grace_secs: r.settle_grace_secs,
+        locked_shares: LOCKED_MIN_SHARES,
     };
     emit_event!(ctx, event);
     Ok(())
@@ -499,5 +525,71 @@ fn create_income_inbox(ctx: &Context<InitReserve>) -> Result<()> {
         a.system_program.to_account_info(),
         a.reserve_token_program.to_account_info(),
         a.associated_token_program.key(),
+    )
+}
+
+/// Creates the locked-shares token account, mints `LOCKED_MIN_SHARES` into
+/// it and moves as many reserve-mint base units from the payer into the
+/// reserve (ADR 0038 d1). The account's token authority is its own PDA,
+/// which only this instruction ever signs for, and only to create it.
+fn lock_min_shares(ctx: &Context<InitReserve>) -> Result<()> {
+    let a = &ctx.accounts;
+    let reserve_key = a.reserve_config.key();
+    let locked_seeds: &[&[u8]] = &[
+        LOCKED_SHARES_SEED,
+        reserve_key.as_ref(),
+        &[ctx.bumps.locked_shares],
+    ];
+    let space = anchor_spl::token::TokenAccount::LEN;
+    system_program::create_account(
+        CpiContext::new_with_signer(
+            a.system_program.key(),
+            system_program::CreateAccount {
+                from: a.payer.to_account_info(),
+                to: a.locked_shares.to_account_info(),
+            },
+            &[locked_seeds],
+        ),
+        Rent::get()?.minimum_balance(space),
+        space as u64,
+        &a.share_token_program.key(),
+    )?;
+    token::initialize_account3(CpiContext::new(
+        a.share_token_program.key(),
+        token::InitializeAccount3 {
+            account: a.locked_shares.to_account_info(),
+            mint: a.share_mint.to_account_info(),
+            authority: a.locked_shares.to_account_info(),
+        },
+    ))?;
+    let authority_seeds: &[&[u8]] = &[
+        AUTHORITY_SEED,
+        reserve_key.as_ref(),
+        &[ctx.bumps.vault_authority],
+    ];
+    token::mint_to(
+        CpiContext::new_with_signer(
+            a.share_token_program.key(),
+            token::MintTo {
+                mint: a.share_mint.to_account_info(),
+                to: a.locked_shares.to_account_info(),
+                authority: a.vault_authority.to_account_info(),
+            },
+            &[authority_seeds],
+        ),
+        LOCKED_MIN_SHARES,
+    )?;
+    token_interface::transfer_checked(
+        CpiContext::new(
+            a.reserve_token_program.key(),
+            token_interface::TransferChecked {
+                from: a.locked_source.to_account_info(),
+                mint: a.reserve_mint.to_account_info(),
+                to: a.reserve.to_account_info(),
+                authority: a.payer.to_account_info(),
+            },
+        ),
+        LOCKED_MIN_SHARES,
+        a.reserve_mint.decimals,
     )
 }

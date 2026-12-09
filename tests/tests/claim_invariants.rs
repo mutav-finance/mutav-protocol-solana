@@ -171,6 +171,11 @@ fn run(seed: u64, steps: usize) {
                     3 => (p + 1 + rng.below(p), false),
                     _ => (p, true),
                 };
+                if ok {
+                    // Registration starts the claim cooldown (ADR 0038 d6).
+                    f.approve_claim(c.amount(amount))
+                        .unwrap_or_else(|e| panic!("{ctx} approve: {:?}", e.err));
+                }
                 let res = f.pay_claim(c.amount(amount));
                 if ok {
                     res.unwrap_or_else(|e| panic!("{ctx} pay {amount}: {:?}", e.err));
@@ -189,6 +194,7 @@ fn run(seed: u64, steps: usize) {
     while let Some((c, p)) = book.open.pop() {
         now += period;
         set_time(&mut f.svm, now);
+        f.approve_claim(c.amount(p)).unwrap();
         f.pay_claim(c.amount(p))
             .unwrap_or_else(|e| panic!("seed {seed:#x} drain: {:?}", e.err));
         book.assert_matches(&f, "drain");

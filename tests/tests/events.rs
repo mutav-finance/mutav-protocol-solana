@@ -274,6 +274,7 @@ fn every_new_event_decodes_and_every_guarantee_state_hashes_its_record() {
     let g = f.registered(guarantee_args(unique_hash(), 1_000 * BRL, 0));
     let c = Claim::on(&g, 100 * BRL);
     f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap();
     let mut b = f.book(&g.k);
     (b.remaining_cover_sum, b.provisions_sum) = (0, 0);
     f.write_book(&b);

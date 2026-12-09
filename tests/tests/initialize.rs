@@ -48,6 +48,13 @@ fn second_reserve_accounts(f: &mut Fixture) -> InitAccounts {
         )
     };
     let (treasury, payments) = (account(), account());
+    let locked_source = locked_source(
+        &mut f.svm,
+        &payer,
+        &other_mint,
+        &payer.pubkey(),
+        &TOKEN_PROGRAM,
+    );
     InitAccounts {
         payer: payer.pubkey(),
         upgrade_authority: payer.pubkey(),
@@ -55,6 +62,7 @@ fn second_reserve_accounts(f: &mut Fixture) -> InitAccounts {
         reserve_token_program: TOKEN_PROGRAM,
         treasury,
         payments,
+        locked_source,
     }
 }
 
@@ -143,17 +151,35 @@ fn initialize_creates_the_reserve() {
     assert_eq!(s.version, PROGRAM_LAYOUT_VERSION);
     assert_eq!(s.reserve_config, p.config);
     assert_eq!(s.mode, MODE_NORMAL);
-    assert_eq!(s.brs_balance, 0);
-    assert_eq!(s.shares_outstanding, 0);
+    // The locked minimum shares, booked as a deposit at par (ADR 0038 d1).
+    assert_eq!(s.brs_balance, LOCKED_MIN_SHARES);
+    assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES);
+    assert_eq!(
+        (s.deposited_assets_total, s.minted_shares_total),
+        (LOCKED_MIN_SHARES, LOCKED_MIN_SHARES)
+    );
+    assert_eq!(
+        (s.nav_per_share, s.nav_guard_baseline),
+        (NAV_SCALE, NAV_SCALE)
+    );
+    assert_eq!(f.balance(&p.reserve), LOCKED_MIN_SHARES);
+    assert_eq!(f.balance(&p.locked_shares), LOCKED_MIN_SHARES);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES);
+    assert_eq!(f.balance(&f.locked_source), 0, "paid by the payer");
+    // The locked shares' token authority is their own PDA.
+    let locked = f.svm.get_account(&p.locked_shares).unwrap();
+    assert_eq!(locked.owner, TOKEN_PROGRAM);
+    assert_eq!(&locked.data[32..64], p.locked_shares.as_ref());
     assert_eq!(s.next_redeem_seq, 0);
     assert!(!s.fulfil_halted);
     assert_eq!((s.income_total, s.inflow_nav), (0, 0));
-    assert_eq!(s._reserved, [0; 564]);
+    assert_eq!(s._reserved, [0; 556]);
 
-    // Share mint: 6 dp, mint and freeze authority = vault authority, no supply.
+    // Share mint: 6 dp, mint and freeze authority = vault authority; the
+    // supply is the locked minimum (ADR 0038 d1).
     let m = mint_at(&f, &p.share_mint);
     assert_eq!(m.decimals, SHARE_DECIMALS);
-    assert_eq!(m.supply, 0);
+    assert_eq!(m.supply, LOCKED_MIN_SHARES);
     assert_eq!(m.mint_authority, Some(p.authority).into());
     assert_eq!(m.freeze_authority, Some(p.authority).into());
     assert_eq!(
@@ -171,7 +197,13 @@ fn initialize_creates_the_reserve() {
         let t = token_at(&f, &addr);
         assert_eq!(t.owner, p.authority);
         assert_eq!(t.mint, mint);
-        assert_eq!(t.amount, 0);
+        // `reserve` holds the locked minimum's BRS (ADR 0038 d1).
+        let held = if addr == p.reserve {
+            LOCKED_MIN_SHARES
+        } else {
+            0
+        };
+        assert_eq!(t.amount, held);
     }
     // The income inbox (ADR 0017): the vault authority's associated token
     // account for BRS, empty, and not one of the reserve's PDA accounts.

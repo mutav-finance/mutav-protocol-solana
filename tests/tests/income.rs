@@ -30,8 +30,8 @@ fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
 fn funded() -> Fixture {
     let mut f = Fixture::new();
     set_time(&mut f.svm, 1_760_000_000);
-    f.fund_reserve(100_000 * BRL);
-    f.inject_shares(100_000 * BRL);
+    // 100,000 with the locked minimum (ADR 0038 d1).
+    f.fund_reserve_to(100_000 * BRL);
     f
 }
 
@@ -88,8 +88,9 @@ fn initialize_succeeds_when_a_third_party_created_the_inbox_first() {
     f.initialize(f.init_args())
         .expect("idempotent create succeeds");
     assert_eq!(f.balance(&inbox), 7);
-    // The dust is untracked: nothing counts toward NAV.
-    assert_eq!(f.state().brs_balance, 0);
+    // The dust is untracked: nothing counts toward NAV (only the locked
+    // minimum, ADR 0038 d1).
+    assert_eq!(f.state().brs_balance, LOCKED_MIN_SHARES);
 }
 
 #[test]
@@ -528,6 +529,7 @@ fn pay_claim_is_unaffected_and_never_spends_the_inbox() {
     f.file_claim(c).unwrap();
     f.pay_income(4_000 * BRL);
     f.sweep(1_000 * BRL).0.unwrap();
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).expect("pay_claim");
     // The unswept 3,000 stays in the inbox; only tracked reserve BRS paid.
     assert_eq!(f.balance(&f.income_inbox()), 3_000 * BRL);
@@ -627,8 +629,13 @@ fn deposits_before_and_after_a_payment_get_the_expected_shares() {
     let a = f.investor(10_000 * BRL);
     let b = f.investor(11_000 * BRL);
     let list = f.allowlist(&[a.pubkey(), b.pubkey()]);
-    let shares_a = f.deposit(&a, &list, 10_000 * BRL);
-    assert_eq!(shares_a, 10_000 * BRL, "A buys at NAV 1.0");
+    // 10,000 with the locked minimum (ADR 0038 d1).
+    let shares_a = f.deposit(&a, &list, 10_000 * BRL - LOCKED_MIN_SHARES);
+    assert_eq!(
+        shares_a,
+        10_000 * BRL - LOCKED_MIN_SHARES,
+        "A buys at NAV 1.0"
+    );
 
     f.pay_and_sweep(1_000 * BRL);
     assert_eq!(f.nav(), NAV_SCALE + 100_000_000, "NAV 1.10");
@@ -638,8 +645,12 @@ fn deposits_before_and_after_a_payment_get_the_expected_shares() {
     let shares_b = f.deposit(&b, &list, 11_000 * BRL);
     assert_eq!(shares_b, expected_b);
     // B paid 11,000 for the shares A got for 10,000: the income accrued to
-    // A, who held shares when it was swept.
-    assert_eq!(shares_b, shares_a);
+    // A, who held shares when it was swept. (A's are 10,000 less the
+    // locked minimum, which shared the income too.)
+    assert!(
+        shares_b.abs_diff(10_000 * BRL) <= 1,
+        "{shares_b} {shares_a}"
+    );
     assert_eq!(
         f.nav(),
         NAV_SCALE + 100_000_000,

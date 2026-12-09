@@ -705,6 +705,14 @@ mod via {
         f.initialize_protocol(&args).expect("initialize_protocol");
         let mut a = f.init_accounts();
         a.payer = ms.vault;
+        let payer = f.payer.insecure_clone();
+        a.locked_source = locked_source(
+            &mut f.svm,
+            &payer,
+            &f.reserve_mint.clone(),
+            &ms.vault,
+            &f.token_program.clone(),
+        );
         let ix = init_reserve_ix(&a, &ms.vault, args.reserve_args(0));
         cu(&ms.run(&mut f, &[ix], MAX_LIMIT as u32))
     }

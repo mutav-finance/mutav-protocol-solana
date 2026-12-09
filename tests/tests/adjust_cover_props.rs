@@ -908,7 +908,7 @@ impl<'a> H<'a> {
             paused: false,
             frozen: false,
             under: false,
-            funded: s.fund,
+            funded: s.fund + LOCKED_MIN_SHARES,
             paid_total: 0,
             total: 0,
             provisions: 0,
@@ -1498,7 +1498,8 @@ impl<'a> H<'a> {
                 closed_at: 0,
                 close_reason: 0,
                 pending: None,
-                adjusted_at: 0,
+                // Registration starts the claim cooldown (ADR 0038 d6).
+                adjusted_at: self.m.now,
                 anchor: 0,
             });
         }

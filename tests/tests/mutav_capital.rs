@@ -24,7 +24,10 @@ fn mutav_capital_wallet_deposits_and_redeems_through_the_queue() {
     // Fees raise NAV for every holder pro rata, MUTAV included; they never
     // mint shares.
     f.contribute(5_000 * BRL).0.unwrap(); // net 4,000
-    assert_eq!(f.state().shares_outstanding, 50_000 * BRL);
+    assert_eq!(
+        f.state().shares_outstanding,
+        50_000 * BRL + LOCKED_MIN_SHARES
+    );
     assert_eq!(f.balance(&m.shares), 30_000 * BRL);
 
     // MUTAV's redemption waits in FIFO order behind an earlier request.
@@ -93,7 +96,7 @@ fn fulfil_deposits_works_in_under_coverage() {
     let meta = f.fulfil_deposits(1, &[d]).expect("recapitalization");
     assert_eq!(events::<DepositsFulfilled>(&meta)[0].assets, 20_000 * BRL);
     let s = f.state();
-    assert_eq!(s.brs_balance, 50_000 * BRL);
+    assert_eq!(s.brs_balance, 50_000 * BRL + LOCKED_MIN_SHARES);
     assert!(s.brs_balance >= s.coverage_required, "covered again");
     f.claim_shares(&m, d).unwrap();
     assert_eq!(f.balance(&m.shares), 20_000 * BRL);

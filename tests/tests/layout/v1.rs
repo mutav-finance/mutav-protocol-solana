@@ -159,7 +159,8 @@ pub const VAULT_STATE: OffsetTable = &[
     ("closed_history_root", 508, 32),
     ("closed_history_count", 540, 8),
     ("mutation_seq", 548, 8),
-    ("_reserved", 556, 564),
+    ("nav_guard_baseline", 556, 8),
+    ("_reserved", 564, 556),
     ("event_seq", 1120, 8),
     ("event_hash", 1128, 32),
     ("_reserved_tail", 1160, 24),
@@ -489,7 +490,8 @@ fn offsets_match_plan_section_2() {
         "guarantees_created" => guarantees_created,
         "closed_history_root" => closed_history_root,
         "closed_history_count" => closed_history_count,
-        "mutation_seq" => mutation_seq, "_reserved" => _reserved,
+        "mutation_seq" => mutation_seq,
+        "nav_guard_baseline" => nav_guard_baseline, "_reserved" => _reserved,
         "event_seq" => event_seq, "event_hash" => event_hash,
         "_reserved_tail" => _reserved_tail,
     );
@@ -677,14 +679,16 @@ fn padding_holds_every_planned_carve() {
     assert!(padding_of(CAPS) >= 3 * 8);
 
     // VaultState: phase-2 `InstantExitState` 88 + buffer earmark 8, the
-    // notice counter 4, the ADR 0012 counters 16; the ADR 0034 d4 new-cover
-    // ring `[u64; 31]` + anchor; `tree_registry` + `registry_root`. The
-    // event sequence and hash (ADR 0036 decision 14e) are appended after
-    // `_reserved` with 24 more reserved, so these earmarks are untouched.
-    let state_planned = (88 + 8 + 4 + 16) + (31 * 8 + 8) + (32 + 32);
-    assert_eq!(state_planned, 436);
+    // notice counter 4, the ADR 0012 counters 16; the ADR 0038 d2 new-cover
+    // ring `[u32; 31]` + `u32` anchor (128, replacing ADR 0034's 256);
+    // `tree_registry` + `registry_root`. `nav_guard_baseline` (ADR 0038 d4)
+    // is carved. The event sequence and hash (ADR 0036 decision 14e) are
+    // appended after `_reserved` with 24 more reserved, so these earmarks
+    // are untouched.
+    let state_planned = (88 + 8 + 4 + 16) + (31 * 4 + 4) + (32 + 32);
+    assert_eq!(state_planned, 308);
     let state_reserved = VAULT_STATE.iter().find(|f| f.0 == "_reserved").unwrap().2;
-    assert_eq!(state_reserved - state_planned, 128);
+    assert_eq!(state_reserved - state_planned, 248);
     assert!(state_reserved - state_planned >= SINGLETON_FLOOR);
     assert_eq!(VAULT_STATE.last().unwrap(), &("_reserved_tail", 1160, 24));
 
@@ -723,7 +727,7 @@ fn padding_holds_every_planned_carve() {
     // The structs carry the padding of the tables.
     assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 185);
     assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 496);
-    assert_eq!(zeroed::<VaultState>()._reserved.len(), 564);
+    assert_eq!(zeroed::<VaultState>()._reserved.len(), 556);
     assert_eq!(zeroed::<Product>()._reserved.len(), 127);
     assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 194);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 19);

@@ -104,7 +104,7 @@ fn open_agency_book_refusals() {
 /// A funded fixture with product 1 v1 eligible and the book of `k` open.
 fn ready(capital: u64) -> (Fixture, [u8; 16]) {
     let mut f = Fixture::new();
-    f.fund_reserve(capital);
+    f.fund_reserve_to(capital);
     let k = unique_agency_key();
     f.ready_to_register(k);
     (f, k)
@@ -164,7 +164,8 @@ fn register_creates_the_record_and_moves_book_and_state() {
             g.cover_anniversary_at,
             g.cover_adjusted_at
         ),
-        (0, 0, 0, 0)
+        // Registration starts the claim cooldown (ADR 0038 d6).
+        (0, 0, 0, clock(&f.svm).unix_timestamp as u32)
     );
     assert_eq!(g._reserved, [0; 19]);
 
@@ -481,12 +482,13 @@ fn the_cap_and_free_capital_bound_a_registration() {
         f.register_layout(layout_args(k, 0, [cap, 1, 0, 0])),
         MutavError::GuaranteeCapExceeded,
     );
-    let (mut f, k) = ready(BRL);
+    // R$20 in all: the locked minimum is R$10 (ADR 0038 d1).
+    let (mut f, k) = ready(20 * BRL);
     assert_mutav_err(
-        f.register_layout(layout_args(k, 0, [BRL + 1, 0, 0, 0])),
+        f.register_layout(layout_args(k, 0, [20 * BRL + 1, 0, 0, 0])),
         MutavError::InsufficientFreeCapital,
     );
-    f.register_layout(layout_args(k, 0, [BRL, 0, 0, 0]))
+    f.register_layout(layout_args(k, 0, [20 * BRL, 0, 0, 0]))
         .expect("exactly the free capital");
 }
 

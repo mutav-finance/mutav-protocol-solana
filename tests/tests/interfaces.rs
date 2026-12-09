@@ -517,7 +517,10 @@ fn lifetime_capital_counters_and_fill_events() {
     let s = f.state();
     assert_eq!(
         (s.deposited_assets_total, s.minted_shares_total),
-        (5_000 * BRL, 5_000 * BRL)
+        (
+            5_000 * BRL + LOCKED_MIN_SHARES,
+            5_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     let fills = events::<DepositFilled>(&meta);
     assert_eq!(fills.len(), 2);
@@ -528,11 +531,19 @@ fn lifetime_capital_counters_and_fill_events() {
             fills[0].shares_outstanding_after,
             fills[0].net_assets_after
         ),
-        (d0, 3_000 * BRL, 3_000 * BRL, 3_000 * BRL)
+        (
+            d0,
+            3_000 * BRL,
+            3_000 * BRL + LOCKED_MIN_SHARES,
+            3_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     assert_eq!(
         (fills[1].shares_outstanding_after, fills[1].net_assets_after),
-        (5_000 * BRL, 5_000 * BRL)
+        (
+            5_000 * BRL + LOCKED_MIN_SHARES,
+            5_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     let batch = events::<DepositsFulfilled>(&meta);
     assert_eq!(
@@ -540,7 +551,10 @@ fn lifetime_capital_counters_and_fill_events() {
             batch[0].deposited_assets_total,
             batch[0].minted_shares_total
         ),
-        (5_000 * BRL, 5_000 * BRL)
+        (
+            5_000 * BRL + LOCKED_MIN_SHARES,
+            5_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     f.claim_shares(&inv[0], d0).unwrap();
     let (_, r0) = f.request_redeem(&inv[0], &list, 1_000 * BRL);
@@ -558,7 +572,10 @@ fn lifetime_capital_counters_and_fill_events() {
     // Monotonic: a second deposit adds to the totals.
     let (_, d2) = f.request_deposit(&inv[1], &list, 1_000 * BRL);
     f.fulfil_deposits(1, &[d2]).unwrap();
-    assert_eq!(f.state().deposited_assets_total, 6_000 * BRL);
+    assert_eq!(
+        f.state().deposited_assets_total,
+        6_000 * BRL + LOCKED_MIN_SHARES
+    );
 }
 
 #[test]
@@ -609,7 +626,7 @@ fn refresh_publishes_the_guard_inputs_and_raises_the_halt_once() {
             0,
             st.nav_per_share,
             st.shares_outstanding,
-            5_000 * BRL,
+            (10_000 * BRL + LOCKED_MIN_SHARES) / 2,
             true
         )
     );

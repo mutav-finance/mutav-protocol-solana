@@ -12,6 +12,7 @@ use solana_signer::Signer;
 /// (ADR 0023), so every fee test starts after them.
 fn reserve() -> Fixture {
     let mut f = Fixture::new();
+    // Holders beyond the locked minimum (ADR 0038 d1), no BRS of theirs.
     f.inject_shares(1_000 * BRL);
     f
 }
@@ -35,9 +36,9 @@ fn contribute_splits_take_to_treasury_and_net_to_reserve() {
 
     assert_eq!(f.balance(&source), 0);
     assert_eq!(f.balance(&treasury), 2_000 * BRL);
-    assert_eq!(f.balance(&f.pdas.reserve), 8_000 * BRL);
+    assert_eq!(f.balance(&f.pdas.reserve), 8_000 * BRL + LOCKED_MIN_SHARES);
     let s = f.state();
-    assert_eq!(s.brs_balance, 8_000 * BRL);
+    assert_eq!(s.brs_balance, 8_000 * BRL + LOCKED_MIN_SHARES);
     assert_eq!(s.fees_in_total, 8_000 * BRL);
     assert_eq!(s.fee_take_total, 2_000 * BRL);
 
@@ -74,8 +75,8 @@ fn contribute_splits_take_to_treasury_and_net_to_reserve() {
 #[test]
 fn demo_fee_raises_nav() {
     let mut f = Fixture::new();
-    f.fund_reserve(100_000 * BRL);
-    f.inject_shares(100_000 * BRL);
+    // 100,000 with the locked minimum.
+    f.fund_reserve(100_000 * BRL - LOCKED_MIN_SHARES);
     assert_eq!(f.nav(), NAV_SCALE);
     let supply = f.share_supply();
 
@@ -101,7 +102,7 @@ fn take_rounds_down_in_the_reserves_favour() {
     res.unwrap();
     let r = f.fee_receipt(&invoice);
     assert_eq!((r.take, r.net), (0, 4));
-    assert_eq!(f.state().brs_balance, 10);
+    assert_eq!(f.state().brs_balance, 10 + LOCKED_MIN_SHARES);
     assert_eq!(f.balance(&f.config().treasury_account), 1);
 }
 
@@ -113,7 +114,7 @@ fn zero_take_sends_everything_to_the_reserve() {
     let (res, invoice) = f.contribute(5_000 * BRL);
     res.unwrap();
     assert_eq!(f.balance(&treasury), 0);
-    assert_eq!(f.state().brs_balance, 5_000 * BRL);
+    assert_eq!(f.state().brs_balance, 5_000 * BRL + LOCKED_MIN_SHARES);
     assert_eq!(f.state().fee_take_total, 0);
     assert_eq!(f.fee_receipt(&invoice).take, 0);
 }
@@ -126,7 +127,7 @@ fn maximum_take_is_thirty_percent() {
     let (res, invoice) = f.contribute(10_000 * BRL);
     res.unwrap();
     assert_eq!(f.balance(&treasury), 3_000 * BRL);
-    assert_eq!(f.state().brs_balance, 7_000 * BRL);
+    assert_eq!(f.state().brs_balance, 7_000 * BRL + LOCKED_MIN_SHARES);
     let r = f.fee_receipt(&invoice);
     assert_eq!((r.take, r.net), (3_000 * BRL, 7_000 * BRL));
 }
@@ -134,7 +135,7 @@ fn maximum_take_is_thirty_percent() {
 #[test]
 fn the_take_never_touches_stable_assets() {
     let mut f = reserve();
-    f.fund_reserve(50_000 * BRL);
+    f.fund_reserve(50_000 * BRL - LOCKED_MIN_SHARES);
     let (res, _) = f.contribute(1_000 * BRL);
     res.unwrap();
     let s = f.state();
@@ -329,7 +330,7 @@ fn contribute_works_while_paused_and_in_under_coverage() {
     let (res, _) = f.contribute(1_000 * BRL);
     res.expect("under-covered");
     let s = f.state();
-    assert_eq!(s.brs_balance, 1_600 * BRL);
+    assert_eq!(s.brs_balance, 1_600 * BRL + LOCKED_MIN_SHARES);
     assert_eq!(s.mode, MODE_UNDER_COVERED);
 }
 

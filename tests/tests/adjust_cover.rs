@@ -624,12 +624,35 @@ fn the_cooldown_runs_from_the_proposal_and_then_the_per_call_cap_applies() {
 }
 
 #[test]
-fn a_guarantee_never_adjusted_pays_without_approval() {
+fn a_guarantee_never_adjusted_pays_without_approval_after_the_cooldown() {
+    // Registration started the cooldown (ADR 0038 d6); a year later it is
+    // long over.
     let (mut f, g) = setup();
-    assert_eq!(f.view(&g.key()).cover_adjusted_at, 0);
+    assert_eq!(f.view(&g.key()).cover_adjusted_at, T0);
     let c = Claim::on(&g, D);
     f.file_claim(c).unwrap();
-    f.pay_claim(c).expect("no cooldown without an adjustment");
+    f.pay_claim(c).expect("cooldown over");
+}
+
+/// #143: close VOID and re-register with a higher cover, then file and pay
+/// at once: the registration starts the cooldown, so the claim needs the
+/// protocol admin's approval (ADR 0038 d6).
+#[test]
+fn registration_starts_the_claim_cooldown() {
+    let (mut f, g) = setup();
+    let now0 = now(&f);
+    close(&mut f, g.key(), CLOSE_VOID).unwrap();
+    let g2 = f.registered(guarantee_args(g.agency_id, D + 1_000 * BRL, E));
+    assert_eq!(f.view(&g2.key()).cover_adjusted_at, now0);
+    let c = Claim::on(&g2, BRL);
+    f.file_claim(c).unwrap();
+    assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
+    // Filed 61 days after registration: the normal rules.
+    let g3 = f.registered(guarantee_args(g.agency_id, D, E));
+    set_time(&mut f.svm, now0 + 61 * 86_400);
+    let c3 = Claim::on(&g3, BRL);
+    f.file_claim(c3).unwrap();
+    f.pay_claim(c3).expect("registered 61 days ago");
 }
 
 #[test]
@@ -753,7 +776,7 @@ fn adjust_is_refused_on_a_frozen_reserve() {
 fn the_increase_must_fit_in_free_capital() {
     // Funded with exactly the cover at c = 1.0: no room for the increase.
     let mut f = Fixture::new();
-    f.fund_reserve(D + E);
+    f.fund_reserve(D + E - LOCKED_MIN_SHARES);
     f.set_config(vec![ReserveParam::MaxCoverAdjustBps(CAP_BPS)])
         .unwrap();
     set_time(&mut f.svm, T0);
@@ -841,7 +864,7 @@ fn a_proposal_moves_nothing_until_finalized() {
         ),
         (a.default_cover, a.exit_cover, a.refs_hash, T0 + YEAR)
     );
-    assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (0, 0));
+    assert_eq!((x.cover_adjusted_at, x.cover_anniversary_at), (T0, 0));
     let s = f.state();
     assert_eq!(
         (s.remaining_cover_total, s.coverage_required),

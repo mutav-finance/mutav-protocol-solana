@@ -217,10 +217,31 @@ pub fn guarantee_args(agency_id: [u8; 32], default_cover: u64, exit_cover: u64) 
 }
 
 impl Fixture {
-    /// Credits `amount` BRS to the reserve: mints it into the `reserve` token
-    /// account and adds it to the tracked `brs_balance`, as an inflow from an
-    /// instruction built in a later task would (invariant 4 holds).
+    /// Credits `amount` BRS to the reserve as a filled deposit at par would:
+    /// mints it into the `reserve` token account, adds it to `brs_balance`
+    /// and `deposited_assets_total`, and injects as many shares (invariants
+    /// 4 and 5 hold). At par, a reserve at NAV 1.0 stays there, so the
+    /// NAV-move guard (ADR 0038 d4) sees no move from the funding.
     pub fn fund_reserve(&mut self, amount: u64) {
+        self.fund_reserve_brs(amount);
+        let mut s = self.state();
+        s.deposited_assets_total += amount;
+        s.minted_shares_total += amount;
+        self.write_state(&s);
+        self.inject_shares(amount);
+    }
+
+    /// `fund_reserve` up to a `brs_balance` of `total`: on a fresh reserve,
+    /// `total` with the locked minimum included (ADR 0038 d1), so capacity
+    /// edges stay where a test puts them.
+    pub fn fund_reserve_to(&mut self, total: u64) {
+        let have = self.state().brs_balance;
+        self.fund_reserve(total - have);
+    }
+
+    /// Credits `amount` BRS to the reserve with no shares: the token
+    /// account and `brs_balance` only. NAV per share rises.
+    pub fn fund_reserve_brs(&mut self, amount: u64) {
         let payer = self.payer.insecure_clone();
         let (mint, reserve) = (self.reserve_mint, self.pdas.reserve);
         MintTo::new(&mut self.svm, &payer, &mint, &reserve, amount)
@@ -1116,10 +1137,9 @@ impl Fixture {
     pub fn book_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
         let op = self.operator.insecure_clone();
         let cover = 10_000 * BRL;
+        // Funded at par: the list runs on a reserve with holders, so inflows
+        // are taken (ADR 0038 d1).
         self.fund_reserve(cover);
-        // Inflows wait for the first shares (ADR 0023): the list runs on a
-        // reserve with holders.
-        self.inject_shares(cover);
         let args = guarantee_args(unique_hash(), cover, 0);
         let k = args.k;
         // Best effort: the list is also built mid-sequence (paused, under
@@ -1131,7 +1151,9 @@ impl Fixture {
         let other_seq = seq.saturating_sub(1);
         let source = self.operator_brs(1_000 * BRL);
         let fee = self.contribute_fees_ix(self.fee_accounts(source), unique_hash(), 1_000 * BRL);
-        let claim = Claim::at(k, seq, 1_000 * BRL);
+        // Small against the reserve, so the fills later in the list stay
+        // inside the NAV-move guard (ADR 0038 d4: refresh never re-anchors).
+        let claim = Claim::at(k, seq, 50 * BRL);
         let payments = self.config().payments_account;
         let refs_root = args.refs_hash;
         let register = self.register_guarantee_ix(&op.pubkey(), args.clone());

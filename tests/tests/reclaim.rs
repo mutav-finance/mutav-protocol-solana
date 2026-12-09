@@ -42,6 +42,7 @@ fn closed_with_filings() -> Closed {
     let paid = Claim::on(&g, 200 * BRL);
     for c in [settled, paid] {
         f.file_claim(c).unwrap();
+        f.approve_claim(c).unwrap();
         f.pay_claim(c).unwrap();
     }
     f.settle_payout(settled, [0x5e; 32]).unwrap();
@@ -158,6 +159,7 @@ fn a_guarantee_not_closed_keeps_its_records() {
     let (k, s) = g.key();
     let x = Claim::on(&g, 100 * BRL);
     f.file_claim(x).unwrap();
+    f.approve_claim(x).unwrap();
     f.pay_claim(x).unwrap();
     f.settle_payout(x, [1; 32]).unwrap();
     f.enable_reclaim();
@@ -258,6 +260,7 @@ fn ten_filings_of_one_guarantee_close_in_one_transaction() {
     let claims: Vec<Claim> = (0..10).map(|_| Claim::on(&g, 100 * BRL)).collect();
     for c in &claims {
         f.file_claim(*c).unwrap();
+        f.approve_claim(*c).unwrap();
         f.pay_claim(*c).unwrap();
         f.settle_payout(*c, [7; 32]).unwrap();
     }

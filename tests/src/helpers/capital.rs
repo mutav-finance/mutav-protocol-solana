@@ -735,14 +735,8 @@ impl Fixture {
     /// after `book_instructions`: request two deposits, cancel one, fulfil,
     /// claim the shares, request two redemptions, cancel one, fulfil, claim
     /// the assets, crank the heads, refresh. Building the list allowlists a fresh
-    /// investor (by injecting the root) and, if the reserve holds BRS but no
-    /// shares (funding injected by `book_instructions`), injects shares at
-    /// NAV 1.0 so the deposit buys a normal amount.
+    /// investor (by injecting the root).
     pub fn capital_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
-        let s = self.state();
-        if s.shares_outstanding == 0 && s.brs_balance > 0 {
-            self.inject_shares(s.brs_balance);
-        }
         let inv = self.investor(10_000 * super::BRL);
         let tree = Allowlist::new(&[inv.pubkey()]);
         let mut c = self.config();

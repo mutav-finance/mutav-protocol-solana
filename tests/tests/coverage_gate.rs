@@ -31,7 +31,7 @@ fn free_capital(f: &Fixture) -> u64 {
 #[test]
 fn demo_registration_over_capacity_is_refused() {
     let mut f = Fixture::new();
-    f.fund_reserve(50_000 * BRL);
+    f.fund_reserve_to(50_000 * BRL);
     f.register(guarantee_args(unique_hash(), 20_000 * BRL, 10_000 * BRL))
         .expect("R$30k");
     f.register(guarantee_args(unique_hash(), 20_000 * BRL, 0))
@@ -56,7 +56,7 @@ fn demo_registration_over_capacity_is_refused() {
 #[test]
 fn registration_fits_exactly_up_to_free_capital() {
     let mut f = Fixture::new();
-    f.fund_reserve(12_345 * BRL + 678);
+    f.fund_reserve_to(12_345 * BRL + 678);
     let free = free_capital(&f);
     assert_mutav_err(
         f.register(guarantee_args(unique_hash(), free + 1, 0)),
@@ -81,7 +81,7 @@ fn coverage_after_rounds_up_with_c_above_one() {
     let mut c = f.config();
     c.coverage_ratio_bps = 15_000;
     f.write_config(&c);
-    f.fund_reserve(30_000 * BRL);
+    f.fund_reserve_to(30_000 * BRL);
     assert_mutav_err(
         f.register(guarantee_args(unique_hash(), 20_000 * BRL + 1, 0)),
         MutavError::InsufficientFreeCapital,
@@ -98,7 +98,7 @@ fn provisions_do_not_shrink_registration_capacity() {
     // Invariant 6: a provision lowers NAV, never `stable_assets`, so it is
     // not counted twice against coverage.
     let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    f.fund_reserve_to(10_000 * BRL);
     let mut s = f.state();
     s.provisions = 4_000 * BRL;
     f.write_state(&s);
@@ -115,7 +115,7 @@ fn registration_at_the_coverage_floor() {
         MIN_COVERAGE_RATIO_BPS,
     )])
     .unwrap();
-    f.fund_reserve(10_000 * BRL);
+    f.fund_reserve_to(10_000 * BRL);
     for _ in 0..3 {
         f.register(guarantee_args(unique_hash(), 30_000 * BRL, 0))
             .expect("R$30k at c = 0.10");
@@ -145,7 +145,7 @@ fn provisions_bind_coverage_below_one_and_block_registration() {
         MIN_COVERAGE_RATIO_BPS,
     )])
     .unwrap();
-    f.fund_reserve(10_000 * BRL);
+    f.fund_reserve_to(10_000 * BRL);
     let g1 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
     let g2 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
     let g1 = f.registered(g1);

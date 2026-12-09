@@ -25,6 +25,7 @@ fn reserve() -> (Fixture, GuaranteeArgs) {
 fn paid_claim(f: &mut Fixture, g: &GuaranteeArgs, amount: u64) -> Claim {
     let c = Claim::on(g, amount);
     f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).unwrap();
     c
 }
@@ -67,7 +68,11 @@ fn a_frozen_reserve_is_detected_and_excluded() {
     );
     // The frozen balance does not count: fail closed into under-coverage.
     let s = f.state();
-    assert_eq!(s.brs_balance, 30_000 * BRL, "tracked balance unchanged");
+    assert_eq!(
+        s.brs_balance,
+        30_000 * BRL + LOCKED_MIN_SHARES,
+        "tracked balance unchanged"
+    );
     assert_eq!(s.mode, MODE_UNDER_COVERED);
     let mc = events::<ModeChanged>(&meta);
     assert_eq!(
@@ -86,7 +91,7 @@ fn a_frozen_reserve_is_detected_and_excluded() {
     assert!(events::<ReserveFrozenDetected>(&meta).is_empty());
     assert_eq!(
         events::<StateRefreshed>(&meta)[0].stable_assets,
-        30_000 * BRL
+        30_000 * BRL + LOCKED_MIN_SHARES
     );
     assert_eq!(f.state().mode, MODE_NORMAL);
 }
@@ -112,14 +117,16 @@ fn a_freeze_and_the_thaw_both_trip_the_nav_move_guard() {
     assert_mutav_err(f.clear_fulfil_halt(), MutavError::ReserveFrozen);
     assert!(f.state().fulfil_halted);
 
-    // With the collapsed baseline kept, the thaw is a measured move too.
+    // `refresh` never moves the guard's baseline (ADR 0038 d4): the freeze
+    // did not collapse it, so the thaw back to it is no move.
+    assert_eq!(f.state().nav_guard_baseline, NAV_SCALE);
     let mut s = f.state();
     s.fulfil_halted = false;
     f.write_state(&s);
     f.set_frozen(&reserve, false);
     f.refresh().unwrap();
     let s = f.state();
-    assert!(s.fulfil_halted, "the thaw trips the guard");
+    assert!(!s.fulfil_halted, "back at the baseline");
     assert_eq!(s.nav_per_share, NAV_SCALE);
 }
 
@@ -137,7 +144,7 @@ fn frozen_escrow_accounts_are_reported_but_not_in_stable_assets() {
     assert_eq!(ev, vec![deposits, claims]);
     assert_eq!(
         events::<StateRefreshed>(&meta)[0].stable_assets,
-        30_000 * BRL
+        30_000 * BRL + LOCKED_MIN_SHARES
     );
     assert_eq!(f.state().mode, MODE_NORMAL);
 }
@@ -153,6 +160,10 @@ fn state_refreshed_carries_the_surplus() {
     let ev = &events::<StateRefreshed>(&meta)[0];
     assert_eq!(
         (ev.stable_assets, ev.coverage_required, ev.surplus),
-        (30_000 * BRL, 20_000 * BRL, 10_000 * BRL)
+        (
+            30_000 * BRL + LOCKED_MIN_SHARES,
+            20_000 * BRL,
+            10_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
 }

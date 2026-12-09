@@ -62,6 +62,10 @@ pub const INCOME_SEED: &[u8] = b"income";
 /// instructions that move money in and out of it come in a later upgrade.
 pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 
+/// The locked minimum shares' token account: `["locked_shares",
+/// reserve_config]` (ADR 0038 d1). Its token authority is itself.
+pub const LOCKED_SHARES_SEED: &[u8] = b"locked_shares";
+
 /// `DepositRequest`: `["deposit", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
 pub const DEPOSIT_SEED: &[u8] = b"deposit";
 /// `RedeemRequest`: `["redeem", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
@@ -153,10 +157,16 @@ pub const SHARE_DECIMALS: u8 = 6;
 /// Exponent `k` of the share-conversion virtual offset `V = 10^k` (spec §4).
 /// Decided 2026-10-06 (spec §12 Q20): `k = 0`, so one share is worth 1 BRS at
 /// launch (both mints have 6 decimals). No seed deposit is minted at
-/// `initialize`.
+/// `initialize`; ADR 0038 d1 locks `LOCKED_MIN_SHARES` instead.
 pub const VIRTUAL_OFFSET_EXP: u32 = 0;
 /// The virtual offset `V = 10^k` (spec §4).
 pub const VIRTUAL_OFFSET: u64 = 10u64.pow(VIRTUAL_OFFSET_EXP);
+
+/// Shares minted at `init_reserve` to `["locked_shares", reserve_config]`,
+/// never moved, burned or redeemed, paid at par by the `init_reserve` payer
+/// (ADR 0038 d1; 10 BRS, founder decision 2026-12-08). `shares_outstanding
+/// >= LOCKED_MIN_SHARES` always; inflows are refused while it is equal.
+pub const LOCKED_MIN_SHARES: u64 = 10_000_000;
 
 /// Scale of `nav_per_share`, `nav_at_fulfil` and `nav_at_fill`: BRS base units per share base
 /// unit, times `10^9`, so `NAV_SCALE` is NAV 1.0 (spec §8, decided 2026-10-06).
@@ -598,7 +608,7 @@ mod tests {
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
     /// deploy. The pilot's `"claim"` is not listed: it prefixes `"claims"`,
     /// which is why `FILING_SEED` replaced it.
-    const LIVE_SEEDS: [&[u8]; 19] = [
+    const LIVE_SEEDS: [&[u8]; 20] = [
         PROTOCOL_SEED,
         SEGMENT_SEED,
         STATE_SEED,
@@ -618,6 +628,7 @@ mod tests {
         GUARANTEE_SEED,
         FILING_SEED,
         ADJUSTMENT_SEED,
+        LOCKED_SHARES_SEED,
     ];
 
     /// Spec §14.7 item 9: across every pair of live, reserved and retired
@@ -631,7 +642,7 @@ mod tests {
             .chain(RETIRED_SEEDS.iter())
             .copied()
             .collect();
-        assert_eq!(all.len(), 19 + 8 + 4);
+        assert_eq!(all.len(), 20 + 8 + 4);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(
@@ -674,6 +685,7 @@ mod tests {
                 "guarantee",
                 "filing",
                 "adjustment",
+                "locked_shares",
             ]
         );
         assert_eq!(

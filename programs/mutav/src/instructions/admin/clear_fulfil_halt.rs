@@ -87,6 +87,7 @@ pub fn handle_clear_fulfil_halt(
     nav_bounds.check(nav)?;
     state.fulfil_halted = false;
     state.nav_per_share = nav;
+    state.nav_guard_baseline = nav;
     // The new baseline already includes every inflow so far, so the next
     // `refresh` must not subtract them again (ADR 0017).
     state.inflow_nav = 0;

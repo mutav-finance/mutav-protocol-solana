@@ -167,20 +167,32 @@ fn a_claim_is_paid_when_the_stress_buffer_leaves_the_reserve_under_covered() {
 // ===========================================================================
 
 #[test]
-fn inflows_are_refused_until_the_first_shares() {
+fn inflows_are_refused_while_only_the_locked_shares_exist() {
+    // ADR 0038 d1: refused at `shares_outstanding <= LOCKED_MIN_SHARES`,
+    // before the first fill and again after a full wind-down, so no inflow
+    // ends up behind shares nobody can redeem.
     let (mut f, list, inv) = setup(1, 10_000 * BRL);
+    assert_eq!(f.state().shares_outstanding, LOCKED_MIN_SHARES);
     assert_mutav_err(f.contribute(1_000 * BRL).0, MutavError::NoSharesOutstanding);
     f.pay_income(500 * BRL);
     let inbox = f.income_inbox();
     assert_mutav_err(f.sweep(500 * BRL).0, MutavError::NoSharesOutstanding);
     assert_eq!(f.balance(&inbox), 500 * BRL, "income waits in the inbox");
-    assert_eq!(f.state().brs_balance, 0);
+    assert_eq!(f.state().brs_balance, LOCKED_MIN_SHARES);
 
     f.deposit(&inv[0], &list, 10_000 * BRL);
     f.contribute(1_000 * BRL)
         .0
         .expect("fees after the first fill");
     f.sweep(500 * BRL).0.expect("income after the first fill");
+
+    // Every holder leaves: only the locked shares remain, inflows refused.
+    let held = f.balance(&inv[0].shares);
+    let (r, seq) = f.request_redeem(&inv[0], &list, held);
+    r.unwrap();
+    f.fulfil_redeems(1, u64::MAX, &[seq]).unwrap();
+    assert_eq!(f.state().shares_outstanding, LOCKED_MIN_SHARES);
+    assert_mutav_err(f.contribute(1_000 * BRL).0, MutavError::NoSharesOutstanding);
 }
 
 // ===========================================================================
@@ -219,12 +231,13 @@ fn fills_refuse_an_underwater_reserve() {
 }
 
 #[test]
-fn a_first_deposit_into_an_empty_reserve_is_not_underwater() {
-    // Zero shares and zero net assets is an empty reserve, not an
-    // underwater one.
+fn a_first_deposit_converts_at_par_over_the_locked_shares() {
     let (mut f, list, inv) = setup(1, 10_000 * BRL);
-    f.deposit(&inv[0], &list, 10_000 * BRL);
-    assert_eq!(f.state().shares_outstanding, 10_000 * BRL);
+    assert_eq!(f.deposit(&inv[0], &list, 10_000 * BRL), 10_000 * BRL);
+    assert_eq!(
+        f.state().shares_outstanding,
+        10_000 * BRL + LOCKED_MIN_SHARES
+    );
 }
 
 // ===========================================================================
@@ -232,23 +245,27 @@ fn a_first_deposit_into_an_empty_reserve_is_not_underwater() {
 // ===========================================================================
 
 #[test]
-fn the_first_deposit_seeds_the_guard_and_the_last_redemption_clears_it() {
+fn the_guard_starts_at_par_and_a_full_redemption_keeps_the_locked_shares() {
     let (mut f, list, inv) = setup(1, 10_000 * BRL);
-    assert_eq!(f.state().nav_per_share, 0);
+    let s = f.state();
+    assert_eq!(
+        (s.nav_per_share, s.nav_guard_baseline),
+        (NAV_SCALE, NAV_SCALE)
+    );
     f.deposit(&inv[0], &list, 10_000 * BRL);
     let s = f.state();
     assert_eq!(
-        s.nav_per_share,
-        published_nav(10_000 * BRL, 10_000 * BRL).unwrap()
+        s.nav_guard_baseline,
+        published_nav(10_000 * BRL + LOCKED_MIN_SHARES, s.shares_outstanding).unwrap()
     );
-    assert_eq!((s.nav_per_share, s.inflow_nav), (NAV_SCALE, 0));
+    assert_eq!((s.nav_guard_baseline, s.inflow_nav), (NAV_SCALE, 0));
 
     let (r, seq) = f.request_redeem(&inv[0], &list, 10_000 * BRL);
     r.unwrap();
     f.fulfil_redeems(1, u64::MAX, &[seq]).unwrap();
     let s = f.state();
-    assert_eq!(s.shares_outstanding, 0);
-    assert_eq!((s.nav_per_share, s.inflow_nav), (0, 0));
+    assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES);
+    assert_eq!((s.nav_guard_baseline, s.inflow_nav), (NAV_SCALE, 0));
 }
 
 /// Holders of 90,000 at NAV 1.0, a 30,000 guarantee and the guard at 1%.

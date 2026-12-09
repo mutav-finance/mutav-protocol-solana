@@ -13,6 +13,7 @@ use anchor_spl::{
 };
 
 use crate::instructions::admin::refuse_advance_nonce;
+use crate::instructions::capital::reanchor_guard;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -294,13 +295,17 @@ pub fn handle_fulfil_redeems(
         .checked_add(paid)
         .ok_or(MutavError::MathOverflow)?;
     state.shares_outstanding = shares_outstanding;
-    // The last shares leave: the NAV-move guard's baseline is cleared, so the
-    // next first deposit seeds it afresh (ADR 0023) and no stale NAV is
-    // compared against a new supply.
-    if shares_outstanding == 0 {
-        state.nav_per_share = 0;
-        state.inflow_nav = 0;
-    }
+    // A fill re-anchors the guard (ADR 0038 d4). The locked shares never
+    // leave, so the supply never reaches zero (ADR 0038 d1).
+    let net_after = Coverage::compute(&CoverageInputs {
+        brs_balance,
+        remaining_cover_total: state.remaining_cover_total,
+        coverage_ratio_bps: ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
+        provisions: state.provisions,
+        stress_buffer: ctx.accounts.reserve_config.caps.stress_buffer,
+    })?
+    .net_assets;
+    reanchor_guard(state, net_after)?;
     state.pending_redeem_shares = state
         .pending_redeem_shares
         .checked_sub(burned)

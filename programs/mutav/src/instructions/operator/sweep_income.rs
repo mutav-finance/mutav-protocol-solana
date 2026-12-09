@@ -100,10 +100,10 @@ pub fn handle_sweep_income(
     // (ADR 0017).
     require!(amount > 0, MutavError::InvalidParameter);
     require!(is_valid_period(period), MutavError::InvalidParameter);
-    // Inflows wait for the first shares (ADR 0023): the income stays in the
-    // inbox until the first deposit is filled.
+    // Inflows wait for shares beyond the locked minimum (ADR 0023, ADR 0038
+    // d1): the income stays in the inbox until a deposit is filled.
     require!(
-        ctx.accounts.state.shares_outstanding > 0,
+        ctx.accounts.state.shares_outstanding > LOCKED_MIN_SHARES,
         MutavError::NoSharesOutstanding
     );
 

@@ -2,13 +2,16 @@
 //! `_reserved` all zero, and bytes a newer binary may have written into
 //! `_reserved` survive every instruction (accounts are updated in place).
 
-use mutav::{constants::PROGRAM_LAYOUT_VERSION, state::ReserveConfig};
+use mutav::{
+    constants::{LOCKED_MIN_SHARES, NAV_SCALE, PROGRAM_LAYOUT_VERSION},
+    state::ReserveConfig,
+};
 use mutav_tests::helpers::*;
 
 /// Top-level `_reserved` length of `ReserveConfig`, `VaultState` and
 /// `ProtocolConfig` (the ADR 0033 layouts).
 const CONFIG_PAD: usize = 496;
-const STATE_PAD: usize = 564;
+const STATE_PAD: usize = 556;
 const PROTOCOL_PAD: usize = 185;
 /// `VaultState._reserved_tail`, after `event_seq` and `event_hash`.
 const STATE_TAIL_PAD: usize = 24;
@@ -50,7 +53,7 @@ fn inject_noise(f: &mut Fixture, seed: u64) {
 
 #[test]
 fn init_leaves_padding_zero() {
-    let f = Fixture::new();
+    let mut f = Fixture::new();
     let c = f.config();
     for (i, pad) in config_padding(&c).iter().enumerate() {
         assert!(pad.iter().all(|b| *b == 0), "config padding region {i}");
@@ -68,6 +71,34 @@ fn init_leaves_padding_zero() {
     assert_eq!(raw[8], PROGRAM_LAYOUT_VERSION);
     assert_eq!(raw[10], 0, "mode");
     assert_eq!(&raw[11..43], f.pdas.config.as_ref());
+    // Apart from the locked minimum shares booked at par (ADR 0038 d1).
+    let mut s = f.state();
+    assert_eq!(
+        (
+            s.brs_balance,
+            s.shares_outstanding,
+            s.deposited_assets_total,
+            s.minted_shares_total
+        ),
+        (
+            LOCKED_MIN_SHARES,
+            LOCKED_MIN_SHARES,
+            LOCKED_MIN_SHARES,
+            LOCKED_MIN_SHARES
+        )
+    );
+    assert_eq!(
+        (s.nav_per_share, s.nav_guard_baseline),
+        (NAV_SCALE, NAV_SCALE)
+    );
+    s.brs_balance = 0;
+    s.shares_outstanding = 0;
+    s.deposited_assets_total = 0;
+    s.minted_shares_total = 0;
+    s.nav_per_share = 0;
+    s.nav_guard_baseline = 0;
+    f.write_state(&s);
+    let raw = f.raw(&f.pdas.state);
     assert!(
         raw[43..1120].iter().all(|b| *b == 0),
         "state not empty at init"
@@ -117,7 +148,7 @@ fn padding_bytes_are_where_the_layout_says() {
     let c = f.raw(&f.pdas.config);
     assert_eq!(&c[c.len() - CONFIG_PAD..], noise(42, CONFIG_PAD).as_slice());
     let s = f.raw(&f.pdas.state);
-    assert_eq!(&s[556..556 + STATE_PAD], noise(142, STATE_PAD).as_slice());
+    assert_eq!(&s[564..564 + STATE_PAD], noise(142, STATE_PAD).as_slice());
     assert_eq!(
         &s[s.len() - STATE_TAIL_PAD..],
         noise(342, STATE_TAIL_PAD).as_slice()

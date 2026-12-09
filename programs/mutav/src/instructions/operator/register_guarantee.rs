@@ -123,6 +123,7 @@ pub fn handle_register_guarantee(
     let reserve_config = &ctx.accounts.reserve_config;
     let product = &ctx.accounts.product;
     let state = &mut ctx.accounts.state;
+    let now = Clock::get()?.unix_timestamp;
 
     // Rules 3–5: not paused, not sandboxed, normal mode (stored, and checked
     // inline, spec §6), not frozen.
@@ -232,6 +233,10 @@ pub fn handle_register_guarantee(
         };
     }
     g.refs_root = args.refs_root;
+    // Registration starts the claim cooldown (ADR 0038 d6, #143): the field
+    // means "when the cover was last set", so close VOID and re-register
+    // with a higher cover cannot skip `approve_claim`.
+    g.cover_adjusted_at = u32::try_from(now).map_err(|_| MutavError::MathOverflow)?;
 
     let mut record = [0u8; GUARANTEE_RECORD_LEN];
     g.serialize(&mut record.as_mut_slice())?;
@@ -241,7 +246,7 @@ pub fn handle_register_guarantee(
         ctx,
         GuaranteeRegistered {
             reserve,
-            ts: Clock::get()?.unix_timestamp,
+            ts: now,
             guarantee_id: args.guarantee_id,
             agency_key: args.agency_key,
             agency_seq: args.agency_seq,

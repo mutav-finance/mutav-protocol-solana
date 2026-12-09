@@ -57,11 +57,16 @@ pub struct VaultState {
     pub closed_history_count: u64,
     /// `+= 1` on every guarantee mutation; carried by `GuaranteeState`.
     pub mutation_seq: u64,
+    /// The NAV-move guard's baseline (ADR 0038 d4, #140): `NAV_SCALE` at
+    /// `init_reserve`; re-anchored only by a protocol-admin fill inside its
+    /// `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads it, never
+    /// writes it.
+    pub nav_guard_baseline: u64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
-    /// the ADR 0012 counters 16, the ADR 0034 d4 new-cover ring 256, the
+    /// the ADR 0012 counters 16, the ADR 0038 d2 new-cover ring 128, the
     /// registry tree and root 64.
-    pub _reserved: [u8; 564],
+    pub _reserved: [u8; 556],
     /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
     /// of this reserve, in emission order; each reserve event carries it.
     /// Appended after `_reserved` so its earmarks and the R9 floor stay.

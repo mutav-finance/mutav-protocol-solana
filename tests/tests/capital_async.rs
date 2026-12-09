@@ -101,7 +101,8 @@ fn request_deposit_escrows_and_queues() {
     // Pending deposits are excluded from `stable_assets` and NAV.
     assert_eq!(s.brs_balance, before.brs_balance);
     assert_eq!(s.shares_outstanding, before.shares_outstanding);
-    assert_eq!(coverage(&f.config(), &s).stable_assets, 0);
+    // Only the locked minimum (ADR 0038 d1).
+    assert_eq!(coverage(&f.config(), &s).stable_assets, LOCKED_MIN_SHARES);
 
     assert_eq!(f.balance(&f.pdas.pending_deposits), 5_000 * BRL);
     assert_eq!(f.balance(&a.brs), 45_000 * BRL);
@@ -364,7 +365,10 @@ fn first_deposit_mints_one_share_per_base_unit() {
     let s = f.state();
     assert_eq!(
         (s.brs_balance, s.shares_outstanding),
-        (10_000 * BRL, 10_000 * BRL)
+        (
+            10_000 * BRL + LOCKED_MIN_SHARES,
+            10_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     assert_eq!(f.nav(), NAV_SCALE);
     f.assert_capital_invariants("first deposit");
@@ -380,9 +384,15 @@ fn fulfil_deposits_prices_at_the_nav_at_fulfil_in_fifo_order() {
     let (r, c_seq) = f.request_deposit(&inv[2], &list, 3_000 * BRL);
     r.unwrap();
     // ... then guarantee fees raise NAV before the admin fulfils.
-    f.contribute(2_500 * BRL).0.unwrap(); // net 2,000 → NAV 1.2
+    f.contribute(2_500 * BRL).0.unwrap(); // net 2,000 → NAV ~1.2
     let (so, na) = (f.state().shares_outstanding, net_assets(&f));
-    assert_eq!((so, na), (10_000 * BRL, 12_000 * BRL));
+    assert_eq!(
+        (so, na),
+        (
+            10_000 * BRL + LOCKED_MIN_SHARES,
+            12_000 * BRL + LOCKED_MIN_SHARES
+        )
+    );
     let b_shares = shares_for(6_000 * BRL, so, na).unwrap();
     let c_shares = shares_for(3_000 * BRL, so + b_shares, na + 6_000 * BRL).unwrap();
     let nav_b = conversion_nav(so, na).unwrap();
@@ -398,14 +408,14 @@ fn fulfil_deposits_prices_at_the_nav_at_fulfil_in_fifo_order() {
     assert!(b_shares < 6_000 * BRL, "bought above 1.0");
 
     let s = f.state();
-    assert_eq!(s.brs_balance, 21_000 * BRL);
+    assert_eq!(s.brs_balance, 21_000 * BRL + LOCKED_MIN_SHARES);
     assert_eq!(s.pending_deposits_total, 0);
     assert_eq!(s.shares_outstanding, so + b_shares + c_shares);
     assert_eq!(s.deposit_head, c_seq + 1);
-    assert_eq!(f.balance(&f.pdas.reserve), 21_000 * BRL);
+    assert_eq!(f.balance(&f.pdas.reserve), 21_000 * BRL + LOCKED_MIN_SHARES);
     assert_eq!(f.balance(&f.pdas.pending_deposits), 0);
     // NAV per share never falls on a deposit (rounding favours the reserve).
-    assert!(f.nav() >= 1_200_000_000 - 1);
+    assert!(f.nav() >= mutav::coverage::nav_per_share(na, so).unwrap() - 1);
 
     let ev = events::<DepositsFulfilled>(&meta);
     assert_eq!(ev.len(), 1);
@@ -478,12 +488,13 @@ fn fulfil_deposits_tvl_cap_at_the_boundary() {
     for i in &inv[..3] {
         f.deposit(i, &list, 30_000 * BRL);
     }
-    // stable_assets 90,000; max_tvl 100,000.
-    let (r, seq) = f.request_deposit(&inv[3], &list, 10_000 * BRL + 1);
+    // stable_assets 90,000 + the locked 10; max_tvl 100,000.
+    let room = 10_000 * BRL - LOCKED_MIN_SHARES;
+    let (r, seq) = f.request_deposit(&inv[3], &list, room + 1);
     r.unwrap();
     assert_mutav_err(f.fulfil_deposits(1, &[seq]), MutavError::TvlCapExceeded);
     f.cancel_deposit(&inv[3], seq).unwrap();
-    let (r, seq) = f.request_deposit(&inv[3], &list, 10_000 * BRL);
+    let (r, seq) = f.request_deposit(&inv[3], &list, room);
     r.unwrap();
     f.fulfil_deposits(1, &[seq - 1, seq])
         .expect("exactly at the cap");
@@ -568,7 +579,7 @@ fn request_redeem_escrows_shares() {
     assert_eq!((s.next_redeem_seq, s.redeem_head), (1, 0));
     assert_eq!(s.pending_redeem_shares, 4_000 * BRL);
     // Escrowed shares stay outstanding until a fill burns them.
-    assert_eq!(s.shares_outstanding, 10_000 * BRL);
+    assert_eq!(s.shares_outstanding, 10_000 * BRL + LOCKED_MIN_SHARES);
     assert_eq!(f.balance(&f.pdas.pending_redemptions), 4_000 * BRL);
     assert_eq!(f.balance(&a.shares), 6_000 * BRL);
     let ev = events::<RedeemRequested>(&meta);
@@ -594,8 +605,18 @@ fn request_redeem_rules() {
         f.request_redeem(a, &list, min_shares - 1).0,
         MutavError::RequestTooSmall,
     );
+    // The fewest shares worth more than `max_request` at this NAV.
+    let over = mutav::math::mul_div_u128(
+        (30_000 * BRL + 1) as u128,
+        so as u128 + 1,
+        na as u128 + 1,
+        mutav::math::Rounding::Up,
+    )
+    .unwrap() as u64;
+    assert!(assets_for(over, so, na).unwrap() > 30_000 * BRL);
+    assert!(assets_for(over - 1, so, na).unwrap() <= 30_000 * BRL);
     assert_mutav_err(
-        f.request_redeem(a, &list, 24_000 * BRL + 1).0,
+        f.request_redeem(a, &list, over).0,
         MutavError::RequestTooLarge,
     );
     assert_mutav_err(
@@ -781,7 +802,10 @@ fn queue_book() -> (Fixture, Allowlist, Vec<Investor>) {
     let (mut f, list, inv) = holders(3, 30_000 * BRL);
     f.register(guarantee_args(unique_hash(), 30_000 * BRL, 0))
         .unwrap();
-    assert_eq!(coverage(&f.config(), &f.state()).free_capital, 60_000 * BRL);
+    assert_eq!(
+        coverage(&f.config(), &f.state()).free_capital,
+        60_000 * BRL + LOCKED_MIN_SHARES
+    );
     (f, list, inv)
 }
 
@@ -807,7 +831,7 @@ fn fulfil_redeems_fills_the_head_at_the_nav_of_the_fill() {
     assert_eq!((r.nav_at_fill, r.filled_at), (nav, T0 + 500));
 
     let s = f.state();
-    assert_eq!(s.brs_balance, 93_000 * BRL - value);
+    assert_eq!(s.brs_balance, 93_000 * BRL + LOCKED_MIN_SHARES - value);
     assert_eq!(s.claimable_assets_total, value);
     assert_eq!(s.shares_outstanding, so - 20_000 * BRL);
     assert_eq!(s.pending_redeem_shares, 0);
@@ -873,7 +897,10 @@ fn whole_fills_stop_at_a_head_that_does_not_fit() {
     // A second guarantee leaves free capital 30,000.
     f.register(guarantee_args(unique_hash(), 30_000 * BRL, 0))
         .unwrap();
-    assert_eq!(coverage(&f.config(), &f.state()).free_capital, 30_000 * BRL);
+    assert_eq!(
+        coverage(&f.config(), &f.state()).free_capital,
+        30_000 * BRL + LOCKED_MIN_SHARES
+    );
 
     let meta = f
         .fulfil_redeems(3, u64::MAX, &[sa, sb, sc])
@@ -891,7 +918,7 @@ fn whole_fills_stop_at_a_head_that_does_not_fit() {
     assert_eq!(f.state().redeem_head, sb);
     assert_eq!(events::<RedeemFilled>(&meta).len(), 1);
     let batch = &events::<RedeemsFulfilled>(&meta)[0];
-    assert_eq!(batch.idle_free_capital, 5_000 * BRL);
+    assert_eq!(batch.idle_free_capital, 5_000 * BRL + LOCKED_MIN_SHARES);
 
     // A call that fills nothing fails.
     assert_mutav_err(
@@ -1001,7 +1028,8 @@ fn fulfil_redeems_gates() {
     wallets.push(m.pubkey());
     let list2 = f.allowlist(&wallets);
     let _ = list;
-    f.deposit(&m, &list2, 10_000 * BRL);
+    // Up to the TVL cap with the locked minimum (ADR 0038 d1).
+    f.deposit(&m, &list2, 10_000 * BRL - LOCKED_MIN_SHARES);
     let (_, seq) = f.request_redeem(&m, &list2, 5_000 * BRL);
     for s in [
         f.operator.insecure_clone(),
@@ -1352,7 +1380,14 @@ fn a_deposit_that_would_mint_zero_shares_is_not_filled() {
     let ix =
         f.request_deposit_limit_ix(&a.pubkey(), &a.brs, 1_000 * BRL, 0, list.proof(&a.pubkey()));
     f.send_as(ix, &a.key).unwrap();
-    inject(&mut f, |s| s.brs_balance += 2_000 * BRL);
+    // NAV so high that 1,000 BRL buys less than one share (the locked
+    // shares are the whole supply); the guard baseline follows, so this is
+    // about the zero-share rule.
+    inject(&mut f, |s| {
+        s.brs_balance += 20_000_000_000 * BRL;
+        s.nav_guard_baseline =
+            mutav::pricing::published_nav(s.brs_balance, s.shares_outstanding).unwrap();
+    });
     let escrow = f.balance(&f.pdas.pending_deposits);
     let before = f.state();
     assert_mutav_err(

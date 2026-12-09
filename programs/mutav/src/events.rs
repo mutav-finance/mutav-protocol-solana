@@ -354,6 +354,9 @@ pub struct ReserveInitialized {
     pub risk_band_max: u8,
     pub close_delay_secs: i64,
     pub settle_grace_secs: i64,
+    /// Shares minted to `["locked_shares", reserve]` and BRS booked at par
+    /// (ADR 0038 d1).
+    pub locked_shares: u64,
 }
 
 /// `promote_reserve` cleared the sandbox (ADR 0033 §7).

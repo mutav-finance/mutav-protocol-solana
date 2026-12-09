@@ -92,11 +92,11 @@ pub fn handle_contribute_fees(
 ) -> Result<()> {
     // Never paused, never coverage-gated (ADR 0009).
     require!(amount > 0, MutavError::InvalidParameter);
-    // Inflows wait for the first shares (ADR 0023): with no shares, the fee
-    // would be priced into the first deposit instead of the reserve's
-    // holders. The fee waits with the operator.
+    // Inflows wait for shares beyond the locked minimum (ADR 0023, ADR 0038
+    // d1): otherwise the fee would sit behind shares nobody can redeem. The
+    // fee waits with the operator.
     require!(
-        ctx.accounts.state.shares_outstanding > 0,
+        ctx.accounts.state.shares_outstanding > LOCKED_MIN_SHARES,
         MutavError::NoSharesOutstanding
     );
 

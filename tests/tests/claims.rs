@@ -28,7 +28,8 @@ const T: i64 = 1_760_000_000;
 /// `[default_cover, exit_cover, 0, 0]` registered as the record `(k, 0)`.
 fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, [u8; 16]) {
     let mut f = Fixture::new();
-    f.fund_reserve(capital);
+    // `capital` in all, the locked minimum included (ADR 0038 d1).
+    f.fund_reserve(capital - LOCKED_MIN_SHARES);
     let k = unique_agency_key();
     f.ready_to_register(k);
     f.register_layout(layout_args(k, 0, [default_cover, exit_cover, 0, 0]))
@@ -177,7 +178,6 @@ fn file_claim_books_the_provision() {
 #[test]
 fn demo_filed_claim_lowers_nav() {
     let (mut f, k) = book(100_000 * BRL, 20_000 * BRL, 0);
-    f.inject_shares(100_000 * BRL);
     assert_eq!(f.nav(), NAV_SCALE);
     let stable = coverage(&f.config(), &f.state()).stable_assets;
 

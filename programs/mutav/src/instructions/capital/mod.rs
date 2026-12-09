@@ -70,9 +70,9 @@ impl NavBounds {
 }
 
 /// The fills' own NAV-move guard (ADR 0023): the rule `refresh` applies,
-/// evaluated inline at the NAV the fill would use. Measured from the last
-/// published NAV (`state.nav_per_share`, the guard's baseline) to the NAV
-/// now, net of the NAV per share verified inflows added since
+/// evaluated inline at the NAV the fill would use. Measured from the guard's
+/// baseline (`state.nav_guard_baseline`, ADR 0038 d4) to the NAV now, net of
+/// the NAV per share verified inflows added since it was anchored
 /// (`state.inflow_nav`, ADR 0017). A move beyond `max_nav_move_bps` refuses
 /// with `FulfilHalted`: no fill runs across a move the guard would halt,
 /// even before a `refresh` records it. The refusal changes nothing; the next
@@ -85,7 +85,7 @@ pub(crate) fn require_nav_within_guard(
     let published = published_nav(net_assets, state.shares_outstanding)?;
     let moved = guard_nav(published, state.inflow_nav);
     require!(
-        !nav_move_exceeds(state.nav_per_share, moved, max_nav_move_bps),
+        !nav_move_exceeds(state.nav_guard_baseline, moved, max_nav_move_bps),
         MutavError::FulfilHalted
     );
     Ok(())
@@ -200,6 +200,15 @@ pub fn deposit_request_address(reserve_config: &Pubkey, seq: u64) -> Pubkey {
         &crate::ID,
     )
     .0
+}
+
+/// Re-anchors the NAV-move guard after a protocol-admin fill that ran inside
+/// its `nav_bounds` (ADR 0038 d4): the baseline becomes the NAV after the
+/// fill, which includes every inflow so far, so `inflow_nav` restarts at 0.
+pub(crate) fn reanchor_guard(state: &mut VaultState, net_assets: u64) -> Result<()> {
+    state.nav_guard_baseline = published_nav(net_assets, state.shares_outstanding)?;
+    state.inflow_nav = 0;
+    Ok(())
 }
 
 /// `RedeemRequest` PDA of `seq`.
