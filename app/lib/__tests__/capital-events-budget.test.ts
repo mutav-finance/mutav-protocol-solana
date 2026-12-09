@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { getBase58Decoder } from "@solana/kit";
+import { EVENT_IX_TAG, eventAuthorityPda } from "@mutav-finance/mutav-protocol-solana";
 import { Lru, readEvents } from "../server/chain";
 import type { ServerEnv } from "../server/env";
 import type { ReserveView } from "../view";
@@ -10,6 +12,8 @@ let server: Server;
 let url = "";
 let txCalls = 0;
 let txStatus = 200;
+/** When set, getTransaction answers this transaction (an event the client cannot decode). */
+let txBody: unknown = null;
 beforeAll(async () => {
   server = createServer((req, res) => {
     let body = "";
@@ -24,7 +28,7 @@ beforeAll(async () => {
         }
       }
       const sig = (n: number) => `${String(params[0]).slice(0, 4)}${n}`.padEnd(88, "1");
-      const result = method === "getSignaturesForAddress" ? [0, 1, 2].map((n) => ({ signature: sig(n), err: null, slot: 1, blockTime: null, memo: null, confirmationStatus: "confirmed" })) : null;
+      const result = method === "getSignaturesForAddress" ? [0, 1, 2].map((n) => ({ signature: sig(n), err: null, slot: 1, blockTime: null, memo: null, confirmationStatus: "confirmed" })) : method === "getTransaction" ? txBody : null;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
     });
@@ -60,6 +64,26 @@ describe("readEvents: one signature page on the reserve account, a time budget i
       expect(r.missing).toBe(3);
     } finally {
       txStatus = 200;
+    }
+  });
+});
+
+describe("readEvents: an event the client does not know (audit #5 A-R3-4)", () => {
+  it("skips the transaction and counts it as undecoded instead of failing the read", async () => {
+    const program = env().programId as string;
+    const authority = await eventAuthorityPda({ programAddress: program as never });
+    const data = getBase58Decoder().decode(Uint8Array.from([...EVENT_IX_TAG, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
+    txBody = {
+      slot: 1,
+      blockTime: null,
+      meta: { err: null, innerInstructions: [{ index: 0, instructions: [{ programIdIndex: 0, accounts: [1], data }] }], loadedAddresses: { writable: [], readonly: [] } },
+      transaction: { signatures: ["Unk1".padEnd(88, "1")], message: { accountKeys: [program, authority] } },
+    };
+    try {
+      const r = await readEvents(env(), { addresses: { reserve: "Unk11111111111111111111111111111111111111111", config: "Cfg" } } as unknown as ReserveView, { budgetMs: 60_000 });
+      expect(r).toMatchObject({ capital: [], claims: [], missing: 0, undecoded: 3 });
+    } finally {
+      txBody = null;
     }
   });
 });

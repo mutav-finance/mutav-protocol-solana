@@ -89,12 +89,18 @@ export type Ledger = {
    * transactions, which the next reads fill in.
    */
   fillsMissing?: number;
+  /**
+   * Recent transactions whose events this app's client cannot decode (a
+   * program upgrade added an event): skipped and counted, never a failed
+   * read (audit #5 A-R3-4).
+   */
+  eventsUndecoded?: number;
 };
 
 /** The ledger's account reads (/api/accounts): what coverage, claims and the queue need. */
 export type LedgerAccounts = Pick<Ledger, "books" | "guarantees" | "filings" | "deposits" | "redeems" | "listing">;
 /** The ledger's history (/api/history): receipts, capital-queue fills and claim payments, the heavy read. */
-export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing">;
+export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing" | "eventsUndecoded">;
 
 export type ReserveAddressesView = {
   config: string;

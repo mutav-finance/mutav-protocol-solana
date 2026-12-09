@@ -464,7 +464,7 @@ export async function readLedgerHistory(env = serverEnv(), reserve?: ReserveView
   // `kind` (ADR 0019): 1 = FEE, 0 = ISSUER_STATEMENT.
   const [fees, income] = await Promise.all([timed(newest(1)), timed(newest(0))]);
   const out: LedgerHistory = { capitalEvents: ev.capital, claimPayments: ev.claims, registrations: ev.registrations, fees, income };
-  return ev.missing > 0 ? { ...out, fillsMissing: ev.missing } : out;
+  return { ...out, ...(ev.missing > 0 ? { fillsMissing: ev.missing } : {}), ...(ev.undecoded > 0 ? { eventsUndecoded: ev.undecoded } : {}) };
 }
 
 /** The whole ledger: its account reads and its history (the operator, admin and demo consoles). */
@@ -495,7 +495,7 @@ export function readHistoryCached(env: ServerEnv, opts: { fresh?: boolean; allow
 // which returns nothing for a failed transaction (audit #4 E-2) and checks
 // the program id and the event authority.
 
-type TxEvents = { capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: [string, bigint][] };
+type TxEvents = { capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: [string, bigint][]; undecoded: number };
 
 /** Confirmed transactions never change: decode each signature once per server process (LRU, A-4). */
 const eventCache = new Lru<string, TxEvents>(2048);
@@ -506,9 +506,18 @@ async function eventsOf(env: ServerEnv, signature: string, config: string): Prom
   const tx = (await rpcFor(env)
     .getTransaction(signature as never, { ...READ, encoding: "json", maxSupportedTransactionVersion: 0 } as never)
     .send()) as unknown as JsonTransactionResult | null;
-  const out: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [] };
+  const out: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [], undecoded: 0 };
   if (!tx) return out;
-  for (const d of await decodeMutavEvents(tx, { programAddress: env.programId })) {
+  let decoded: Awaited<ReturnType<typeof decodeMutavEvents>>;
+  try {
+    decoded = await decodeMutavEvents(tx, { programAddress: env.programId });
+  } catch {
+    // An event this client does not know (a newer program): skip the transaction and count it (audit #5 A-R3-4).
+    out.undecoded = 1;
+    eventCache.set(signature, out);
+    return out;
+  }
+  for (const d of decoded) {
     const e = d.event as { reserve?: string };
     if (e.reserve !== config) continue;
     if (d.name === "DepositsFulfilled" || d.name === "RedeemsFulfilled") {
@@ -546,7 +555,7 @@ export const EVENT_PAGE = 100;
  * RPC is busy, the rest are left for the next read (decoded transactions are
  * cached) and counted in `missing`. Any other failure is not masked.
  */
-export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number }> {
+export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number; undecoded: number }> {
   const rpc = rpcFor(env);
   const now = opts.now ?? Date.now;
   const rows = await rpc.getSignaturesForAddress(r.addresses.reserve as Address, { ...READ, limit: EVENT_PAGE }).send();
@@ -555,7 +564,7 @@ export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetM
   let missing = 0;
   // A cold instance decodes up to EVENT_PAGE transactions: a few at a time, not one burst.
   const all = await mapLimit(sigs, async (s): Promise<TxEvents> => {
-    const none: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [] };
+    const none: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [], undecoded: 0 };
     if (!eventCache.has(s) && now() > deadline) {
       missing++;
       return none;
@@ -574,5 +583,6 @@ export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetM
     registrations: all.flatMap((x) => x.registrations),
     refTimes: new Map(all.flatMap((x) => x.refTimes)),
     missing,
+    undecoded: all.reduce((t, x) => t + x.undecoded, 0),
   };
 }
