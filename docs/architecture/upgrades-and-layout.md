@@ -8,7 +8,7 @@ Authority is split across two Squads v4 multisigs with the same members.
 
 | Multisig | Holds | Time lock: devnet | Time lock: real-money pilot |
 |---|---|---|---|
-| **Admin multisig** | `VaultConfig.admin`: configuration, roles, guardians, fills, parking requests, claim approvals, unpause. Later also unsolicited money | 5 minutes | 24 hours |
+| **Admin multisig** | `VaultConfig.admin`: configuration, roles, guardians, fills, parking requests, claim approvals, unpause, unsolicited money | 5 minutes | 24 hours |
 | **Upgrade multisig** | The program upgrade authority, the IDL, `initialize` | 1 hour | 7 days |
 
 Why two:
@@ -151,7 +151,6 @@ These arrive without migration, as carves or new accounts:
 | Exit fallback fill path | Uses `max_queue_wait_secs`, already carved (0, off) |
 | Claim-notice gate | A counter carved from `VaultState` padding; `ClaimNotice` is a new account. Built with the exit fallback |
 | Fiança lifecycle fields, `reinstate_guarantee` and the remaining Wave 2 claim instructions (`amend_claim`, `refile_claim`, withdrawal) | The grown `Guarantee` and `ClaimFiling` padding; `max_reinstate_age` is already carved, and `approved_amount` and `revision` are in use by `approve_claim` |
-| Unsolicited money (`skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`) | The `unsolicited` account exists; `INCOME_KIND_UNSOLICITED` and `INCOME_KIND_BACKSTOP` are reserved |
 | Adapters and a second reserve asset | `adapter_count` and `adapter_bitmap`, already carved at 0, and one `AdapterState` PDA per adapter ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) |
 | Phase-2 instant exit | Exit parameters carved from `VaultConfig` and `InstantExitState` from `VaultState`; `SUPPORTED_FEATURES` stays 0 until then |
 | A take on issuer income | A carve, once a take is decided (spec §12 Q47) |

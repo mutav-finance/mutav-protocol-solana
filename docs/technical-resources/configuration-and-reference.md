@@ -160,11 +160,11 @@ Statuses, legs, kinds and modes are `u8` constants, never Borsh enums. An unknow
 | `ClaimFiling.status` | `FILED = 0`, `PAID = 1`, `WITHDRAWN = 2`, `SETTLED = 3`. Append-only. This binary moves `FILED → PAID → SETTLED`; `SETTLED` is terminal. `WITHDRAWN` is reserved for the later claim withdrawal and is neither written nor accepted. |
 | `DepositRequest.status` | `PENDING = 0`, `FULFILLED = 1` |
 | `RedeemRequest.status` | `PENDING = 0`, `FILLED = 1`. A cancelled request is closed. |
-| `IncomeReceipt.kind` | `ISSUER_STATEMENT = 0`, `FEE = 1`. Reserved for later upgrades: `UNSOLICITED = 2`, `BACKSTOP = 3`. |
+| `IncomeReceipt.kind` | `ISSUER_STATEMENT = 0`, `FEE = 1`, `UNSOLICITED = 2`, `BACKSTOP = 3` (the last two written by `book_unsolicited`, seed `"unasked"`). |
 | Roles (`propose_role`, `accept_role`, `cancel_pending`) | `ROLE_OPERATOR = 1`, `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3` (`cancel_pending` only; the admin handover uses `propose_admin` / `accept_admin`) |
 | `advance_queue_head` queue | `QUEUE_DEPOSIT = 1`, `QUEUE_REDEEM = 2` |
 
-Argument enums are Borsh enums, append-only: `ConfigParam` (one variant per settable field), `Eligibility` (`Merkle { proof }` only; an attestation variant is appended when built). The `Source` of the later `return_unsolicited` will be one too.
+Argument enums are Borsh enums, append-only: `ConfigParam` (one variant per settable field), `Eligibility` (`Merkle { proof }` only; an attestation variant is appended when built). The `Source` of `return_unsolicited` is one too.
 
 ## Account sizes
 

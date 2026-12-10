@@ -27,7 +27,7 @@ Looks after the reserve's financial health and security through ceilings. It nev
 | Fill the deposit and redemption queues within NAV bounds it sets; park a pending request for its owner to collect; clear a NAV halt | Be held by a single key at L1 or above |
 | Pause and unpause; revoke the operator | Sign anything it has not decoded, or pre-sign a transaction that stays valid for later use (the Drift lesson, [litepaper §6](../litepaper.md#6-governance-and-separation-of-powers)) |
 | Approve the exact amount of a claim above the per-call cap | |
-| Later: book and return unsolicited money; move assets between the reserve and adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | |
+| Book and return unsolicited money and book MUTAV's backstop. Later: move assets between the reserve and adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | |
 
 ### Upgrade authority
 

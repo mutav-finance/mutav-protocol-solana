@@ -47,7 +47,7 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 
 | Term | Meaning |
 |---|---|
-| Backstop | MUTAV's own BRS added to the reserve without minting shares, so it raises NAV for every holder. Used to recapitalise the reserve. In the devnet binary MUTAV sends it through `contribute_fees` with a fresh reference recorded as a backstop (MUTAV's take applies, so it sends the amount needed divided by 1 − take). Booking by the admin with receipt kind `BACKSTOP` comes with the unsolicited-money upgrade. |
+| Backstop | MUTAV's own BRS added to the reserve without minting shares, so it raises NAV for every holder. Used to recapitalise the reserve. MUTAV sends it to the `unsolicited` account and the admin books it with `book_unsolicited`, receipt kind `BACKSTOP`. No fee take applies, and it works even when no shares are outstanding. |
 | BRS | A BRL stablecoin on Solana issued by Nora. The reserve's only asset in v1. Classic SPL token, 6 decimals. |
 | Coverage ratio (`c`) | The share of all remaining cover the reserve must hold. Program floor 0.10, program maximum 1.0. Devnet and pilot value 0.25 (ADR 0028). |
 | Coverage gate | The check that refuses a new guarantee or a redemption fill if the reserve could not hold the required coverage afterwards. It never applies to claim payments. |
@@ -69,7 +69,7 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 | Treasury account | MUTAV's BRS token account that receives the fee take. Not part of the reserve. |
 | Underwater | NAV per share below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse with `ReserveUnderwater`; cancels stay open. An empty reserve with no shares is not underwater. |
 | Under-coverage | Stable assets below coverage required. New guarantees and redemptions stop; claims keep being paid. Public label: "reserve below target; MUTAV backstop active". |
-| Unsolicited money | BRS or other tokens that arrived outside a booking path. They do not move NAV. With a planned upgrade they are held in a separate `unsolicited` account. The admin returns it to the original sender (within 30 days of a request) or books it (receipt kind `UNSOLICITED`). Dust below R$10 is booked directly; that threshold is an off-chain runbook value. |
+| Unsolicited money | BRS or other tokens that arrived outside a booking path. They do not move NAV. `skim` and `classify_unsolicited` move them into a separate `unsolicited` account. The admin returns them through MUTAV's compliance account, which refunds the sender off-chain (within 30 days of a request), or books them (receipt kind `UNSOLICITED`). Dust below R$10 is booked directly; that threshold is an off-chain runbook value. |
 
 ## Capital
 
@@ -113,7 +113,7 @@ Writing rules, for people and agents:
 | Term | Meaning |
 |---|---|
 | Admin app | mutav-app's `apps/admin`, the back-office console MUTAV staff use at admin.mutav.finance. Off-chain: it has no on-chain authority. It is not the protocol admin. See [Authority](#authority). |
-| Anyone | Any signer. May run the permissionless cranks `refresh` and `advance_queue_head` (and `skim`, once it ships). |
+| Anyone | Any signer. May run the permissionless cranks `refresh`, `advance_queue_head` and `skim`. |
 | Guardian | One of up to three keys, appointed by the admin in one step with `set_guardians`, that can only pause. Cannot revoke, unpause or change anything. Devnet: 1 guardian. With the first adapter upgrade, guardians may also take the risk-reducing adapter actions of ADR 0027. |
 | MUTAV staff | People with a `mutavStaff` role (`admin`, `compliance`, `support` or `treasury`) in mutav-app's Convex backend. Off-chain: the role grants back-office actions and no on-chain authority. The staff admin role is not the protocol admin. See [Authority](#authority). |
 | Operator | The operator key (MUTAV's today; may be held by a separate company, [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md)): a hot key that runs contracts, agencies and the whole guarantee and claim cycle. Every operator registry action can be reversed by another operator action. Only `pay_claim` is irreversible, and it is bounded by the admin's caps. |

@@ -224,7 +224,7 @@ Two kinds of revenue enter the reserve without minting shares, so they raise NAV
 
 The mechanism is a flywheel in capacity, not a promise to anyone: revenue retained in the reserve raises the surplus, and a larger surplus can back more cover. Reserve shares also absorb every claim payment, so their value can fall as well as rise. MUTAV sets no return target and makes no return projection.
 
-Money sent outside these paths moves nothing: tracked accounting ignores it, and it is held apart for the admin to book or return ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); those instructions ship later). Every unit in the reserve traces to a fee or income receipt or a deposit request.
+Money sent outside these paths moves nothing: tracked accounting ignores it, and it is held apart for the admin to book or return ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); built since the devnet release). Every unit in the reserve traces to a fee or income receipt or a deposit request.
 
 ---
 
@@ -437,7 +437,7 @@ The protocol is new, upgradeable software that has had internal reviews but **no
 
 **Before outside capital.** The claim-notice gate and the exit fallback, built together ([ADR 0025](decisions/0025-exit-fallback-cooldown-exit.md)); transfer-restricted shares; and an **independent security audit**, auditor and date not yet chosen.
 
-**Later.** Booking of unsolicited money and the guarantor's disclosed backstop ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md)); adapters and a second reserve asset (ADR 0027, proposed); the full guarantee lifecycle with an end-of-obligation record and claims tail (ADR 0012); and an external completeness attestation. Caps rise only through the time-locked multisig, after an external audit.
+**Later.** The guarantor's disclosed backstop amount ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); the backstop booking and the other unsolicited-money instructions are built since the devnet release); adapters and a second reserve asset (ADR 0027, proposed); the full guarantee lifecycle with an end-of-obligation record and claims tail (ADR 0012); and an external completeness attestation. Caps rise only through the time-locked multisig, after an external audit.
 
 ---
 

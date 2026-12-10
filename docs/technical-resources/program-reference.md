@@ -64,7 +64,7 @@ Note: `fulfil_deposits` is allowed while the reserve is under-covered, because i
 
 Pause stops only capital flows and new guarantees: `request_deposit`, `request_redeem`, `fulfil_deposits`, `fulfil_redeems` and `register_guarantee`. Every other instruction runs under pause. It never stops a claim and never traps a holder's money. Only the admin unpauses. The coverage gate (and the under-covered mode check) applies to `register_guarantee` and `fulfil_redeems` only ([ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md)).
 
-Planned for later upgrades, not in this binary: `amend_claim`, `refile_claim`, claim withdrawal, `reinstate_guarantee`, the unsolicited-money instructions (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, `skim`, the surplus-share burn), the adapter instructions and instant exit. Their planned design is kept below, marked as a later upgrade.
+Planned for later upgrades, not in this binary: `amend_claim`, `refile_claim`, claim withdrawal, `reinstate_guarantee`, the adapter instructions and instant exit. The unsolicited-money instructions (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, `skim`, the surplus-share burn) are built in the layout pass, after the devnet binary. Their planned design is kept below, marked as a later upgrade.
 
 ## Upgrade authority
 
@@ -206,27 +206,27 @@ The admin may also sign `cancel_deposit` for a pending deposit, for example when
 | Errors | `Unauthorized`, `UnsupportedVersion`, `ClaimNotFiled`, `InvalidParameter`, `ExpectedAmountMismatch`, `ClaimRevisionMismatch` |
 | Event | `ClaimApproved { guarantee_id, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call }` (`previous_amount`: the approval it replaces, 0 = none) |
 
-### Unsolicited money (later upgrade)
+### Unsolicited money
 
-Not in this binary: `initialize` creates the `unsolicited` token account, and the instructions below come with a later upgrade. Planned design.
+Built in the layout pass, after the devnet binary. `initialize` creates the `unsolicited` token account.
 
-Unsolicited money is BRS, or another token, that arrived outside a booking path. It is the reserve admin's responsibility. No money gets stuck: it is returned to its source or booked into the reserve. A return never leaves from the income inbox or from `reserve`, so issuer income can never be returned. None of these instructions is pause-gated ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)).
+Unsolicited money is BRS, or another token, that arrived outside a booking path. It is the reserve admin's responsibility. No money gets stuck: it is returned through MUTAV's compliance account or booked into the reserve. A return never leaves from the income inbox or from `reserve`, so issuer income can never be returned. None of these instructions is pause-gated ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)).
 
 #### `classify_unsolicited(amount)`
 
 | | |
 |---|---|
-| Effects | Moves BRS from the income inbox into `unsolicited`. Used for money that is on no issuer statement, after the operator has swept every statement of the period. |
-| Event | One event per call. |
+| Effects | Moves BRS from the income inbox into `unsolicited`. Used for money that is on no issuer statement, only after every issuer statement of the period is swept. |
+| Event | `UnsolicitedClassified` |
 
 #### `book_unsolicited(amount, ref_hash, kind)`
 
 | | |
 |---|---|
 | Args | `kind`: `UNSOLICITED` (2) or `BACKSTOP` (3). Any other kind is refused. |
-| Rules | Refused while `shares_outstanding == 0`. |
-| Effects | Moves BRS from `unsolicited` into `reserve` as an inflow. `brs_balance` and NAV rise and the amount counts in `inflow_nav`. No shares are minted. Creates an `IncomeReceipt` of that kind. MUTAV's own backstop money is booked with `BACKSTOP` ([ADR 0022](../decisions/0022-coverage-stress-buffer-underwater-reserve.md)). |
-| Event | One event per booking. |
+| Rules | Kind `UNSOLICITED` is refused with `NoSharesOutstanding` while `shares_outstanding == 0`; kind `BACKSTOP` is accepted, so a wound-down reserve can be recapitalised. |
+| Effects | Moves BRS from `unsolicited` into `reserve` as an inflow. `brs_balance` and NAV rise and the amount counts in `inflow_nav`. No shares are minted, no fee take, not counted in `fees_in_total`. Creates an `IncomeReceipt` of that kind at `["unasked", config, ref_hash]` (audit #5 R5P-7) and adds to `unsolicited_total` or `backstop_total`. MUTAV's own backstop money is booked with `BACKSTOP` ([ADR 0022](../decisions/0022-coverage-stress-buffer-underwater-reserve.md)); `contribute_fees` is never the backstop path. |
+| Event | `UnsolicitedBooked` |
 
 #### `return_unsolicited(source, amount, destination, ref_hash)`
 
@@ -239,10 +239,10 @@ Unsolicited money is BRS, or another token, that arrived outside a booking path.
 
 | | |
 |---|---|
-| Rules | Only to the source of the original transfer: `ref_hash` commits to that transaction's signature, and the admin console checks the source when it composes the proposal. Sources are screened first. A `Foreign` return checks that the mint is owned by the classic SPL Token program, never Token-2022. A `Lamports` return never takes an account below its rent-exempt minimum. |
-| Event | One event per return. |
+| Rules | Only to MUTAV's compliance account (`ProtocolConfig.compliance_account`, set through `propose_destination(DEST_COMPLIANCE)` with the 48 h destination delay and a veto; audit #5 R5T-2). Refunds and screening happen off-chain. `ref_hash` commits to the original transaction's signature. A `Foreign` return checks that the mint is owned by the classic SPL Token program, never Token-2022. A `Lamports` return never takes an account below its rent-exempt minimum. |
+| Event | `UnsolicitedReturned` |
 
-Surplus shares in `pending_redemptions` may instead be burned by the admin when they are not returned. Burning raises NAV per share for every holder, like a booking.
+Surplus shares in `pending_redemptions` may instead be burned by the admin when they are not returned (counter `burned_surplus_shares_total`). Burning raises NAV per share for every holder, like a booking.
 
 ## Operator
 
@@ -290,7 +290,7 @@ Not in this binary. `max_reinstate_age` is already in the config. Planned design
 | | |
 |---|---|
 | Signer | Operator, who also signs the BRS transfer from its own account. |
-| Rules | `amount > 0`. The source is the operator's own BRS token account (never a delegate). BRS mint and token program. Treasury matches the config. The fee receipt (an `IncomeReceipt` with `kind = FEE`, under the `"fee"` seed prefix) must not exist. Refused with `NoSharesOutstanding` while `shares_outstanding == 0`: the first deposit must be filled first. Never paused, never coverage-gated. Also MUTAV's interim recapitalisation path when the reserve is underwater: a fresh `invoice_ref_hash` records the backstop, no shares are minted, and the take applies, so MUTAV sends `needed / (1 − take)` ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)). |
+| Rules | `amount > 0`. The source is the operator's own BRS token account (never a delegate). BRS mint and token program. Treasury matches the config. The fee receipt (an `IncomeReceipt` with `kind = FEE`, under the `"fee"` seed prefix) must not exist. Refused with `NoSharesOutstanding` while `shares_outstanding == 0`: the first deposit must be filled first. Never paused, never coverage-gated. Not the backstop path: MUTAV's backstop is booked with `book_unsolicited(kind = BACKSTOP)`, which also works with no shares outstanding (audit #5 R5T-3). |
 | Effects | `take = floor(amount × fee_take_bps / 10_000)` to the treasury; `net = amount − take` to `reserve`; `brs_balance += net`; lifetime counters; `inflow_nav` updated. Creates the `IncomeReceipt` with `kind = FEE`. Never mints shares. |
 | Errors | `Unauthorized`, `InvalidParameter`, `InvalidMint`, `InvalidTokenProgram`, `InvalidTreasuryAccount`, `NoSharesOutstanding`; account in use on a duplicate invoice. |
 | Event | `FeesContributed { invoice_ref_hash, gross, take, net, fees_in_total, fee_take_total, brs_balance }` |
@@ -459,9 +459,7 @@ stateDiagram-v2
 | Errors | `InvalidParameter`, `QueueOrderViolation`, `UnsupportedVersion` |
 | Event | `QueueHeadsAdvanced { redeem_head, deposit_head }` |
 
-#### `skim(account)` (later upgrade)
-
-Not in this binary. Planned design:
+#### `skim(account)`
 
 | | |
 |---|---|
@@ -514,7 +512,7 @@ Every event carries `config` and `ts`. Existing events never change fields after
 | `FulfilHaltCleared` | `nav_per_share` |
 | `ClaimApproved` | `guarantee_id, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call` |
 
-Events of the later upgrades (claim amendment and withdrawal, reinstatement, unsolicited money, the claim-notice gate, adapters) are appended when those features are built. Dead events were removed before the freeze ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)).
+Events of the later upgrades (claim amendment and withdrawal, reinstatement, the claim-notice gate, adapters) are appended when those features are built. The unsolicited-money events are listed with their instructions above. Dead events were removed before the freeze ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)).
 
 ## Errors
 
