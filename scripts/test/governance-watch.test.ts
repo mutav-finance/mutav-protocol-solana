@@ -1065,17 +1065,31 @@ describe('checkUnsolicitedMoves (audit #5 R5P-2)', () => {
       { signature: 'old', blockTime: NOW - e.reserve.outflowWindowSecs - 1, err: null },
     ];
     f.events = {
-      c: [{ name: 'UnsolicitedClassified', event: { amount: 7n } }],
-      r: [{ name: 'UnsolicitedReturned', event: { amount: 5n, source: 0, mint: A, destination: B } }],
-      b: [{ name: 'UnsolicitedReturned', event: { amount: 3n, source: 1, mint: A, destination: DEFAULT_PUBKEY } }, { name: 'StateRefreshed', event: {} }],
+      c: [{ name: 'UnsolicitedClassified', event: { amount: 7_000_000n } }],
+      r: [{ name: 'UnsolicitedReturned', event: { amount: 1_234_500_000n, source: 0, mint: A, destination: B } }],
+      b: [{ name: 'UnsolicitedReturned', event: { amount: 3_000_000n, source: 1, mint: A, destination: DEFAULT_PUBKEY } }, { name: 'StateRefreshed', event: {} }],
       x: [{ name: 'UnsolicitedClassified', event: { amount: 1n } }],
       old: [{ name: 'UnsolicitedClassified', event: { amount: 9n } }],
     };
     const out = await checkUnsolicitedMoves(source(f), e, NOW);
     expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH']);
-    expect(out[0]!.message).toContain('classify_unsolicited moved 7 base units');
-    expect(out[1]!.message).toContain(`returned 5 (source 0, mint ${A}) to ${B}`);
+    // Audit #5 R5T-8: BRS and shares in units.
+    expect(out[0]!.message).toContain('classify_unsolicited moved 7 BRS');
+    expect(out[1]!.message).toContain(`returned 1,234.5 BRS (source 0) to ${B}`);
     expect(out[2]!.message).toContain('burned 3 surplus shares');
+  });
+
+  test('foreign tokens and lamports stay in base units, with the mint (audit #5 R5T-8)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [{ signature: 'f', blockTime: NOW - 60, err: null }, { signature: 'l', blockTime: NOW - 60, err: null }];
+    f.events = {
+      f: [{ name: 'UnsolicitedReturned', event: { amount: 42n, source: 2, mint: A, destination: B } }],
+      l: [{ name: 'UnsolicitedReturned', event: { amount: 9n, source: 3, mint: DEFAULT_PUBKEY, destination: B } }],
+    };
+    const out = await checkUnsolicitedMoves(source(f), e, NOW);
+    expect(out[0]!.message).toContain(`returned 42 base units of mint ${A} (source 2)`);
+    expect(out[1]!.message).toContain('returned 9 lamports (source 3)');
   });
 
   test('a scan stopped at its bound is HIGH', async () => {

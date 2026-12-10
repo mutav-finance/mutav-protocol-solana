@@ -531,6 +531,11 @@ export const LIMIT_ALERT_PCT = 70n;
 export const MAX_LISTED_AGENCIES = 20;
 /** The program's `RESERVE_DECIMALS`: the new-cover ring counts whole units. */
 const UNIT = 1_000_000n;
+/** Base units of a 6-decimal amount (BRS, shares) as units: 1234500000 → "1,234.5". */
+export const units = (v: bigint) => {
+  const frac = (v % UNIT).toString().padStart(6, '0').replace(/0+$/, '');
+  return `${(v / UNIT).toLocaleString('en-US')}${frac ? `.${frac}` : ''}`;
+};
 
 const pct = (used: bigint, cap: bigint) => (used * 100n) / cap;
 
@@ -620,7 +625,7 @@ export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSe
   ] as const) {
     const surplus = (await balance(a)) - tracked;
     if (surplus > UNSOLICITED_ALERT_UNITS) {
-      out.push({ severity: 'HIGH', check, message: `${label}: ${name} ${a} holds ${surplus} untracked above its tracked ${tracked}; run skim, then return or book it (docs/security/incident-response.md#unsolicited-money-and-backstops)` });
+      out.push({ severity: 'HIGH', check, message: `${label}: ${name} ${a} holds ${units(surplus)} BRS untracked above its tracked ${units(tracked)} BRS; run skim, then return or book it (docs/security/incident-response.md#unsolicited-money-and-backstops)` });
     }
   }
   if ((await balance(at.unsolicited)) <= UNSOLICITED_ALERT_UNITS) return out;
@@ -722,10 +727,14 @@ export async function checkUnsolicitedMoves(
   const done = await scanEvents(src, e.program.id, at.state, nowSecs - e.reserve.outflowWindowSecs, o, (ev, sig) => {
     const x = ev.event;
     if (ev.name === 'UnsolicitedClassified') {
-      out.push({ severity: 'HIGH', check, message: `${label}: classify_unsolicited moved ${x.amount} base units from the income inbox to unsolicited (${sig}); confirm every issuer statement of the period was swept first` });
+      out.push({ severity: 'HIGH', check, message: `${label}: classify_unsolicited moved ${units(x.amount as bigint)} BRS from the income inbox to unsolicited (${sig}); confirm every issuer statement of the period was swept first` });
     } else if (ev.name === 'UnsolicitedReturned') {
       const burn = x.destination === DEFAULT_PUBKEY;
-      const what = burn ? `burned ${x.amount} surplus shares` : `returned ${x.amount} (source ${x.source}, mint ${x.mint}) to ${x.destination}`;
+      // Audit #5 R5T-8: BRS and shares (both 6 decimals) in units; lamports and foreign tokens raw, with the mint.
+      const amount = x.amount as bigint;
+      const shown =
+        x.source === 3 ? `${amount} lamports` : x.source === 2 ? `${amount} base units of mint ${x.mint}` : x.source === 1 ? `${units(amount)} shares` : `${units(amount)} BRS`;
+      const what = burn ? `burned ${units(amount)} surplus shares` : `returned ${shown} (source ${x.source}) to ${x.destination}`;
       out.push({ severity: 'HIGH', check, message: `${label}: return_unsolicited ${what} (${sig}); confirm it with the return runbook (sender screened, ref_hash = sha256 of the original transfer's signature)` });
     }
   });
