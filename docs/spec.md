@@ -602,7 +602,7 @@ assets_for(shares) = floor(shares × (net_assets + 1) / (shares_outstanding + V)
 **Invariants** (asserted in tests after every instruction):
 
 1. `stable_assets` uses only tracked balances (and, once adapters exist, their bounded prices), never raw token balances or unverifiable inputs.
-2. For every guarantee and every leg: `paid ≤ cover` and `provision ≤ cover − paid`; an unused leg of the product has `cover = 0`. These hold with several open filings on one leg too, because a payment never takes cover that another open filing has provisioned (§5.4 `pay_claim` rule 2).
+2. For every guarantee and every leg: `paid ≤ cover` and `provision ≤ cover − paid`; an unused leg of the product has `cover = 0`. These hold with several open filings on one leg too, because a payment pays exactly its own filing's provision (§5.4 `pay_claim` rule 2, ADR 0021), never cover another open filing has provisioned.
 3. `remaining_cover_total = Σ remaining_cover(g)` over guarantees that are not `CLOSED`; `provisions = Σ` open `ClaimFiling.provision`.
 4. Token-account balances are at least the tracked amounts: `reserve ≥ brs_balance`, `pending_deposits ≥ pending_deposits_total`, `claims ≥ claimable_assets_total`, `pending_redemptions ≥ pending_redeem_shares`. The income inbox tracks nothing, so all of its balance is untracked until `sweep_income` moves a statement into `reserve` (ADR 0017).
 5. `share_mint.supply + unclaimed_shares ≤ shares_outstanding`, where `unclaimed_shares = Σ shares_out` of fulfilled, unclaimed deposits; the difference is the shares holders burned themselves with the token program, which stay in `shares_outstanding` (a burn never moves NAV; audit #5 F-P2-1). Shares escrowed in `pending_redemptions` are still minted, so they stay in `shares_outstanding` until a fill burns them (see §12, NAV denominator).
@@ -963,7 +963,7 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
   - `FullyProvisioned`: the `ClaimFiling` exists, is `FILED`, and the leg is provisioned for its whole remaining cover (`leg_provision == leg_cover − leg_paid`), so no later payment on that leg can exceed what NAV already reflects (ties to PC-12, §12 Q13);
   - `Withdrawn`: MUTAV dropped the notice (rent was paid, or the claim was not approved).
 
-  A notice is never closed merely because a smaller provision was filed: `pay_claim` may pay up to the filing's provision plus the leg's unprovisioned cover ([ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md)), which can exceed the filed provision. Otherwise `NoticeNotResolved`. Closes the notice (rent to the operator); `pending_notices −= 1`.
+  A notice is never closed merely because a smaller provision was filed: `pay_claim` pays exactly the filing's provision ([ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md)), so a larger debt needs its own filing for the rest of the leg's cover. Otherwise `NoticeNotResolved`. Closes the notice (rent to the operator); `pending_notices −= 1`.
 - **Liveness:** while any notice is open the queues wait. MUTAV can always reopen them by provisioning the leg fully (`FullyProvisioned`), which only lowers NAV, in the reserve's favour. The transparency page shows every open notice and its age and flags any open longer than 15 days.
 - **Errors:** `InvalidGuaranteeStatus`, `NoticeNotResolved`, `ClaimNotFiled`; account-already-in-use on a duplicate notice.
 - **Events:** `ClaimNoticeFlagged { agency_key, agency_seq, notice_ref_hash }`, `ClaimNoticeClosed { agency_key, agency_seq, notice_ref_hash, reason }`.
@@ -995,7 +995,7 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
 - **Rules:**
   1. The filing exists and is `FILED` (`ClaimNotFiled`).
   2. `expected_amount == filing.provision` (`ExpectedAmountMismatch`); the payment `amount` is the provision, `> 0` (`InvalidParameter`).
-  3. `amount ≤ filing.provision + (cover − paid − provision)` of the leg ([ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md)); checked, so a broken invariant 2 surfaces as `MathOverflow`.
+  3. A defensive consistency check, implied by rule 2: `amount ≤ filing.provision + (cover − paid − provision)` of the leg (the [ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md) bound, which ADR 0021 narrowed to "pays exactly the provision"); checked, so a broken invariant 2 surfaces as `MathOverflow`.
   4. **Per-call cap:** above `caps.max_claim_per_call`, `filing.approved_amount == amount` (`ClaimCallCapExceeded`). Bank-first payment while the approval waits (ADR 0021).
   4b. **After a registration or a cover adjustment** (ADR 0032, audit #3 NEW-R1-1; ADR 0038 d6, #143: `register_guarantee` sets `cover_adjusted_at = now`, so close `VOID` and re-register with a higher cover cannot skip the approval): if `cover_adjusted_at ≠ 0` and `filed_at < cover_adjusted_at + COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 days, a program constant), `approved_amount == amount` at any amount (`ClaimNeedsApproval`).
   5. **Claim window** (ADR 0019): roll the 31-day ring to today, then `Σ claim_day_buckets + amount ≤ caps.max_claim_per_period` (`ClaimPeriodCapExceeded`).
