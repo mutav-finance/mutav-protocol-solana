@@ -69,20 +69,23 @@ sequenceDiagram
   Dev->>Dev: dry-run.ts on a local validator
   Dev->>Chain: deploy.ts: guards, program deploy
   Dev->>Chain: set upgrade authority to the upgrade vault
-  Dev->>Up: init.ts: initialize proposal
+  Dev->>Up: init.ts --step protocol: initialize proposal
   Up->>Chain: execute after 1 h time lock
+  Dev->>Ad: init.ts --step product, then --step reserve (sandbox)
   Dev->>Ad: allowlist.ts: set_allowlist_root proposal
-  Dev->>Ad: roles, caps and set_guardians proposals
+  Dev->>Ad: roles.ts: roles and set_guardians proposals
   Ad->>Chain: execute after 5 min time lock
   Keys->>Chain: accept_role, if roles were proposed
+  Dev->>Ad: init.ts --step promote (runs the sandbox verify first)
+  Dev->>Ad: caps.ts: caps out of the sandbox
   Dev->>Chain: verify.ts: read-only checks
 ```
 
 | Step | Command | What it does |
 |---|---|---|
-| 0. Rehearse | `bun scripts/devnet/dry-run.ts --program-keypair <path>` | Full flow on a throwaway local validator, plus one allowlisted `request_deposit` that proves the root and proofs match the program. The validator always stops and its temp dir is deleted. |
+| 0. Rehearse | `bun scripts/devnet/dry-run.ts --program-keypair <path>` | Full flow on a throwaway local validator, plus one allowlisted `request_deposit` that proves the root and proofs match the program. It runs init.ts's real promote step twice, as a devnet config with one guardian: refused before the roles, the guardian and the root, passing after them (audit #5 S-R4-5). The validator always stops and its temp dir is deleted. |
 | 1. Deploy | `bun scripts/devnet/deploy.ts --config <cfg> --url <rpc> --confirm-cluster devnet --payer <path> --upgrade-authority <upgrade vault> --expected-hash <hash>` | Refuses a `.so` whose executable hash (`solana-verify get-executable-hash`) is not `--expected-hash`. Runs the guards below, then `solana program deploy` with the deployer as temporary upgrade authority, then `set-upgrade-authority` to the upgrade vault. If the handover fails, it prints the exact retry command and exits non-zero. It re-reads ProgramData to confirm. Build with `solana-verify build` first so the hash is reproducible. |
-| 2. Initialize | `bun scripts/devnet/init.ts --config <cfg> --url <rpc> --confirm-cluster devnet --out init.json` | Writes `initialize` as an unsigned proposal for the upgrade multisig, whose vault signs and pays rent. Send the vault about 0.1 SOL first. Reads the chain first: the reserve mint must be owned by the configured token program and have 6 decimals. |
+| 2. Initialize | `bun scripts/devnet/init.ts --config <cfg> --url <rpc> --confirm-cluster devnet --step <protocol\|product\|reserve\|promote> --out init.json` | One proposal per step, in that order. `protocol`: `initialize_protocol` for the upgrade multisig, whose vault signs and pays rent (send it about 0.1 SOL first; the rent collector must not be an account of the program). `product`: `create_product`, then, after the config delay, `activate_product`. `reserve`: `init_reserve` in its sandbox (the reserve mint must be owned by the configured token program and have 6 decimals). `promote`: only after steps 3 and 4 have executed: it runs the sandbox verify (roles, guardians and the two-vetoer floor, allowlist root, config) and refuses until it passes (audit #5 S-R4-5). |
 | 3. Allowlist | `bun scripts/devnet/allowlist.ts --config <cfg> --proofs proofs.json --out allowlist.json` | Builds the Merkle tree, writes every owner's proof for the app to serve, and the `set_allowlist_root` proposal. |
 | 4. Roles and caps | `roles.ts`, `caps.ts` | Optional. Role changes are two-step: the admin proposes (`propose_role`, with `cancel_pending` first when another handover is pending), the new key accepts with `accept_role` within 72 hours. A set pauser is replaced in two runs (audit #5 NEW-P2-1): the first proposes `propose_config_change([RevokePauser])`, which activates after the config delay unless a guardian or the admin vetoes it; once it has, the next run proposes the new key. `roles.ts` also cancels a pending operator or pauser handover the config does not ask for. A pending admin handover is kept if the config names it as `nextAdmin`; otherwise `roles.ts` refuses unless `--cancel-admin` is passed. Every cancellation is logged and named in the proposal title. `set_config` proposals are sparse: they carry only the fields they change, and are wrapped as `refresh, set_config, refresh` when `c`, the NAV-move bound or the stress buffer changes, and the proposal memo lists them. The config's optional `guardians` (up to 3; none when empty) are applied by `roles.ts`, which appends `set_guardians` when the chain differs. |
 | 5. Verify | `bun scripts/devnet/verify.ts --config <cfg> --url <rpc> --confirm-cluster devnet --expected-hash <hash>` | Read-only post-deploy checks, below. `initialize` does not set the allowlist root, so run it only after the allowlist proposal (step 3) has executed, or the root check fails. |

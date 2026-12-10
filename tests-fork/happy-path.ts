@@ -185,10 +185,12 @@ export async function forkHappyPath(programKeypair?: string) {
       minCoverageRatioBps: 1_000,
       maxCoverAdjustBpsCeiling: 5_000,
       rentCollector: capital!.address,
+      configDelaySecs: 172_800,
       settleGraceSecs: 30 * 86_400,
       caps: {
         maxTvl: '100000000000', maxCoverPerGuarantee: '30000000000', maxClaimPerCall: '10000000000',
         maxClaimPerPeriod: '20000000000', minRequest: '1000000000', maxRequest: '30000000000', maxNavMoveBps: 10_000,
+        maxNewCoverPerPeriod: '1350000000000',
       },
       allowlist: [capital!.address, investor!.address],
     });

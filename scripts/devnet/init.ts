@@ -92,10 +92,10 @@ export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitSte
     const readyAt = product.data.createdAt + protocol.data.configDelaySecs;
     return { title: `MUTAV: activate_product(${args.productId}, ${args.version}) (valid from ${new Date(Number(readyAt) * 1000).toISOString()})`, ixs: await composeActivateProduct(cfg, admin, args.productId, args.version) };
   }
-  // ProductStatus ACTIVE = 1.
-  if (!product.exists || product.data.status !== 1) throw new Error(`product ${args.productId} v${args.version} is not active: run --step product first`);
   const reserve = await fetchMaybeReserveConfig(rpc, await reservePda(cfg.reserveIndex, o));
   if (step === 'reserve') {
+    // ProductStatus ACTIVE = 1. Checked here only: an existing reserve already passed it.
+    if (!product.exists || product.data.status !== 1) throw new Error(`product ${args.productId} v${args.version} is not active: run --step product first`);
     if (reserve.exists) throw new Error(`reserve ${cfg.reserveIndex} already exists (${reserve.address})`);
     if (protocol.data.reserveCount !== cfg.reserveIndex) {
       throw new Error(`the next reserve index is ${protocol.data.reserveCount}, the config says ${cfg.reserveIndex}`);

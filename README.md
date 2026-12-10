@@ -147,12 +147,17 @@ bun scripts/devnet/deploy.ts --config $CFG --url $RPC --confirm-cluster devnet \
 # 3. Proposals. init.json is for the upgrade multisig (fund its vault with ~0.1 SOL
 #    first: it pays rent for initialize); the others are for the admin multisig.
 #    init.ts refuses a reserve mint without 6 decimals or under another token program.
-bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --out init.json
+#    One step per proposal, in order; execute each before the next.
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step protocol --out init.json
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step product  --out product.json  # twice: create, then activate after the config delay
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step reserve  --out reserve.json  # in its sandbox
 bun scripts/devnet/allowlist.ts --config $CFG --proofs allowlist-proofs.json --out allowlist.json
-#    … execute both, then if needed:
-#    roles.ts also cancels any pending operator or pauser handover the config does not ask for.
+#    roles.ts sets the roles and the guardians (two vetoers besides the admin off localnet), and cancels any
+#    pending operator or pauser handover the config does not ask for.
 #    A pending admin is kept if the config names it as `nextAdmin`; otherwise roles.ts refuses unless --cancel-admin is passed.
-bun scripts/devnet/roles.ts     --config $CFG --out roles.json
+bun scripts/devnet/roles.ts     --config $CFG --url $RPC --confirm-cluster devnet --out roles.json
+#    … execute them, then promote: it runs the sandbox verify first and refuses until it passes (audit #5 S-R4-5).
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step promote  --out promote.json
 bun scripts/devnet/caps.ts      --config $CFG --url $RPC --confirm-cluster devnet --out caps.json
 
 # 4. Post-deploy checks. initialize does not set the allowlist root: run this only after

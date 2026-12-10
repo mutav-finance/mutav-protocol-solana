@@ -9,12 +9,15 @@
  * Solana CLI, which deploys to the local validator.
  *
  * deploy (deploy.ts) → initialize_protocol → create_product(1, 1) (its
- * activation waits the config delay, audit #5 NEW-P2-2) → init_reserve(0) (sandbox) → promote_reserve →
- * propose_operator and its accept (a set pauser is replaced only after
- * the config delay, audit #5 NEW-P2-1, so the pauser stays) →
- * set_reserve_config (caps out of the sandbox) → set_allowlist_root →
- * post-deploy checks, plus one allowlisted `request_deposit` to prove the
- * root and proofs match the program (plan §7.2).
+ * activation waits the config delay, audit #5 NEW-P2-2) → init_reserve(0) (sandbox) →
+ * init.ts's real promote step, refused while the roles and the root are not set
+ * (audit #5 S-R4-5) → propose_operator and its accept (a set pauser is replaced
+ * only after the config delay, audit #5 NEW-P2-1, so the pauser stays) →
+ * set_guardians (one guardian) → set_allowlist_root → the promote step again,
+ * run as a devnet config with one guardian, which now passes → promote_reserve →
+ * set_reserve_config (caps out of the sandbox) → post-deploy checks, plus one
+ * allowlisted `request_deposit` to prove the root and proofs match the program
+ * (plan §7.2).
  *
  * The Squads vault is stood in for by a throwaway in-memory key (no Squads
  * program locally): the same composers that write the devnet proposals build
@@ -49,11 +52,11 @@ import {
   composeCreateProduct,
   composeInitializeProtocol,
   composeInitReserve,
-  composePromoteReserve,
   composeProposeRoles,
   composeSetNewCoverBudget,
   composeSetAllowlistRoot,
   composeSetCaps,
+  composeSetGuardians,
   ROLE_OPERATOR,
   programDataAddress,
   TOKEN_PROGRAM,
@@ -64,6 +67,7 @@ import { run } from './lib/exec';
 import { airdrop, assertNoProcess, LocalCluster, send, tempDir } from './lib/local';
 import { accountData, fetchChain } from './lib/rpc';
 import { deploy } from './deploy';
+import { composeStep } from './init';
 
 const RPC_PORT = 28899;
 const URL = `http://127.0.0.1:${RPC_PORT}`;
@@ -116,7 +120,7 @@ export async function dryRun(programKeypair?: string) {
     console.log(`validator pid ${validator.pid} at ${URL}`);
 
     // Stand-ins: the Squads vault, roles, money-account owners, investor.
-    const [vault, op1, pause1, op2, capital, treasuryOwner, paymentsOwner, investor] = await newSigners(8);
+    const [vault, op1, pause1, op2, capital, treasuryOwner, paymentsOwner, investor, guardian] = await newSigners(9);
     for (const s of [vault!, investor!]) await airdrop(rpc, s.address, 10);
 
     step('test BRS mint (classic SPL, 6 dp) and money accounts');
@@ -154,6 +158,8 @@ export async function dryRun(programKeypair?: string) {
       minCoverageRatioBps: 1_000,
       maxCoverAdjustBpsCeiling: 5_000,
       rentCollector: capital!.address,
+      // The default build (`anchor build`): initialize_protocol writes 48 h.
+      configDelaySecs: 172_800,
       settleGraceSecs: 30 * 86_400,
       caps: {
         maxTvl: '50000000000',
@@ -192,24 +198,38 @@ export async function dryRun(programKeypair?: string) {
     await sendAs(vault!, await composeSetNewCoverBudget(cfg, vault!));
     const a = await findReserveAddresses(0, { programAddress: programId });
 
-    step('promote_reserve');
-    await sendAs(vault!, [await composePromoteReserve(cfg, vault!)]);
+    // Audit #5 S-R4-5: init.ts's real promote step, as a devnet config with one guardian (the vetoer floor and
+    // the guardian check apply off localnet). Before the roles, the guardian and the root it must refuse.
+    const rotated: DeployConfig = { ...cfg, operator: op2!.address, cluster: 'devnet', guardians: [guardian!.address] };
+    step('promote step before the roles and the root: refused');
+    const refused = await composeStep(rpc, rotated, 'promote').then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    if (!refused?.includes('refusing to promote')) throw new Error(`the promote step did not refuse: ${refused ?? 'it composed promote_reserve'}`);
+    console.log(refused.split('\n').slice(0, 4).join('\n'));
 
     // The pauser is not rotated: replacing a set pauser waits the config delay (audit #5 NEW-P2-1).
     step('propose_operator + accept (rotate the operator, ADR 0020)');
-    const rotated = { ...cfg, operator: op2!.address };
     const before = await fetchChain(rpc, cfg);
     await sendAs(vault!, await composeProposeRoles(rotated, before, vault!));
     await airdrop(rpc, op2!.address, 1);
     await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!)]);
 
-    step('set_reserve_config (sparse: the sandbox caps to the file, max_tvl raised)');
-    const raised = { ...cfg, caps: { ...cfg.caps, maxTvl: 100_000n * BRL } };
-    await sendAs(vault!, [setComputeUnitLimitInstruction(CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT), ...(await composeSetCaps(raised, await fetchChain(rpc, cfg), vault!))]);
+    step('set_guardians (one guardian: with the pauser, two vetoers besides the admin)');
+    await sendAs(vault!, await composeSetGuardians(rotated, (await fetchChain(rpc, cfg)).protocol, vault!));
 
     step('set_allowlist_root');
     const tree = await buildAllowlist(cfg.allowlist);
     await sendAs(vault!, [await composeSetAllowlistRoot(cfg, tree.root, vault!)]);
+
+    step('promote step (init.ts): passes, then promote_reserve');
+    const promote = await composeStep(rpc, rotated, 'promote');
+    await sendAs(vault!, promote.ixs);
+
+    step('set_reserve_config (sparse: the sandbox caps to the file, max_tvl raised)');
+    const raised = { ...cfg, caps: { ...cfg.caps, maxTvl: 100_000n * BRL } };
+    await sendAs(vault!, [setComputeUnitLimitInstruction(CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT), ...(await composeSetCaps(raised, await fetchChain(rpc, cfg), vault!))]);
 
     step('post-deploy checks');
     const pd = await accountData(rpc, await programDataAddress(programId));

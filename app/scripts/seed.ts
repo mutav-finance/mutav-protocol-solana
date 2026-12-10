@@ -140,6 +140,8 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     minCoverageRatioBps: 1_000,
     maxCoverAdjustBpsCeiling: 5_000,
     rentCollector: s("treasuryOwner").address,
+    // The short-delays build (checked below): initialize_protocol writes 60 s.
+    configDelaySecs: 60,
     reserveIndex: 0,
     jurisdiction: "BR",
     settleGraceSecs: "2592000",
