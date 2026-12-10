@@ -160,12 +160,17 @@ export async function listGuaranteesByBook(
   return (await readBook(rpc, s, o)).records;
 }
 
-/** `listGuaranteesByBook` with the context slot of every chunk. */
+/**
+ * `listGuaranteesByBook` with the context slot of every chunk. With `book`,
+ * the book PDA is key 0 of every chunk (so 99 records per chunk) and its
+ * bytes in each response are returned (audit #5 C-R3-1).
+ */
 async function readBook(
   rpc: ReadRpc,
   s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; from: number; to: number },
   o: ProgramOpt & ReadContext,
-): Promise<{ records: BookRecord[]; slots: bigint[] }> {
+  book?: Address,
+): Promise<{ records: BookRecord[]; slots: bigint[]; bookCopies: (Uint8Array | null)[] }> {
   const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
   if (!Number.isInteger(s.from) || !Number.isInteger(s.to) || s.from < 0 || s.to < s.from) {
     throw new RangeError('invalid agency_seq range');
@@ -174,16 +179,20 @@ async function readBook(
   const addrs = await Promise.all(seqs.map((q) => guaranteePda(s.reserveConfig, s.agencyKey, q, o)));
   const out: BookRecord[] = [];
   const slots: bigint[] = [];
-  for (let i = 0; i < addrs.length; i += MULTIPLE_ACCOUNTS_CHUNK) {
-    const { slot, accounts } = await multiple(rpc, addrs.slice(i, i + MULTIPLE_ACCOUNTS_CHUNK), o);
-    slots.push(slot);
+  const bookCopies: (Uint8Array | null)[] = [];
+  const size = book ? MULTIPLE_ACCOUNTS_CHUNK - 1 : MULTIPLE_ACCOUNTS_CHUNK;
+  for (let i = 0; i < addrs.length; i += size) {
+    const res = await multiple(rpc, [...(book ? [book] : []), ...addrs.slice(i, i + size)], o);
+    slots.push(res.slot);
+    const accounts = book ? res.accounts.slice(1) : res.accounts;
+    if (book) bookCopies.push(res.accounts[0]!.exists ? (res.accounts[0] as { data: Uint8Array }).data : null);
     accounts.forEach((a, j) => {
       const g = decodeOwned(a, GUARANTEE_DISCRIMINATOR, (b) => getGuaranteeDecoder().decode(b), program);
       if (g && g.agencySeq !== seqs[i + j]) throw new Error(`${a.address} stores agency_seq ${g.agencySeq}`);
       out.push({ agencySeq: seqs[i + j]!, address: a.address, guarantee: g });
     });
   }
-  return { records: out, slots };
+  return { records: out, slots, bookCopies };
 }
 
 /** `Guarantee.status` of a closed record (still on chain until reclaimed). */
@@ -217,17 +226,24 @@ export const VERIFY_MAX_ATTEMPTS = 5;
  *    signed guarantees, when given.
  *
  * The book and `VaultState` are read together before and after the records,
- * every read after the first with `minContextSlot` (audit #5 C-R3-1): the
- * records from the first read's slot, the second head from the newest
- * record slot; a response outside `[before, after]` is a retry. The bracket
- * is the book's own bytes: every writer of a total the checks use writes
- * the book, so unchanged bytes mean one consistent state for this agency
- * even while the rest of the reserve moves. `VaultState.event_seq` is the
- * secondary bracket: a failed check with unchanged book bytes but a moved
- * `event_seq` may be a write undone in between (bytes A, B, A), so it is
- * re-read; a failure that holds on a quiet read, or on every attempt, is
- * reported. A book that never holds still for `VERIFY_MAX_ATTEMPTS` reads
- * throws.
+ * every read after the first with `minContextSlot` (a freshness bound, not a
+ * consistency one: audit #5 C-R3-1): the records from the first read's slot,
+ * the second head from the newest record slot; a response outside
+ * `[before, after]` is a retry. Consistency comes from the book itself: it
+ * is key 0 of every record chunk (99 records each), and the read is accepted
+ * only if every copy is byte-equal to the first head's. Each
+ * `getMultipleAccounts` answers from one slot, so each chunk's records were
+ * read against those exact book bytes. Invariant (program): every
+ * instruction that changes a record field the checks use (status, a leg's
+ * `cover`, `paid` or `provision`) writes the book in the same instruction;
+ * `next_agency_seq` and `claims_filed_count` only grow, and `withdraw_filing`
+ * and `close_guarantee` only lower the totals they touch. So equal bytes
+ * across chunks can hide a change only if another change restored every
+ * book field exactly (bytes A, B, A). `VaultState.event_seq` is
+ * informational: a failed check with equal book bytes but a moved
+ * `event_seq` is re-read once more, and a failure that holds on a quiet
+ * read, or on every attempt, is reported. A book that never holds still for
+ * `VERIFY_MAX_ATTEMPTS` reads throws.
  *
  * Documents: open each one against its record's `refsRoot` with
  * `openDocument` (leaf format v1, ADR 0036 decision 15b) and the salts and
@@ -255,15 +271,16 @@ export async function verifyAgencyBook(
   for (let attempt = 0; attempt < VERIFY_MAX_ATTEMPTS; attempt++) {
     const before = await head(o.minContextSlot);
     if (o.minContextSlot !== undefined && before.slot < o.minContextSlot) continue;
-    const { records, slots } = await readBook(
+    const { records, slots, bookCopies } = await readBook(
       rpc,
       { reserveConfig: s.reserveConfig, agencyKey: s.agencyKey, from: 0, to: before.book.nextAgencySeq },
       { ...o, minContextSlot: before.slot },
+      book,
     );
     const newest = slots.reduce((m, x) => (x > m ? x : m), before.slot);
     const after = await head(newest);
     if (slots.some((x) => x < before.slot || x > after.slot) || after.slot < before.slot) continue;
-    if (!sameBytes(before.bytes, after.bytes)) continue;
+    if (!sameBytes(before.bytes, after.bytes) || bookCopies.some((c) => !c || !sameBytes(c, before.bytes))) continue;
     const b = before.book;
     const live = records.flatMap((r) => (r.guarantee && r.guarantee.status !== GUARANTEE_CLOSED ? [r.guarantee] : []));
     const cover = live.reduce((t, g) => t + g.legs.reduce((u, l) => u + l.cover - l.paid, 0n), 0n);

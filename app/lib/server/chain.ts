@@ -357,9 +357,53 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
   const rpc = rpcFor(env);
   const o = { programAddress: env.programId };
   const config = r.addresses.config as Address;
-  const truncated: string[] = [];
+  // Audit #5 C-R3-2: the full listing is bracketed by a fresh VaultState read before and after (every
+  // book and guarantee writer emits a reserve event, so bumps event_seq); a moved event_seq is re-read once.
+  if (page) return pageAccounts(page, await listBooks(env, r, page));
+  const stateNow = async () => decodeVaultState((await fetchEncodedAccounts(rpc, [r.addresses.state as Address], READ))[0]! as never).data;
+  let listed: Listed | undefined;
+  let fresh = r.state;
+  let moved = true;
+  for (let attempt = 0; attempt < 2 && moved; attempt++) {
+    const before = await stateNow();
+    listed = await listBooks(env, r);
+    fresh = await stateNow();
+    moved = fresh.eventSeq !== before.eventSeq;
+  }
+  const { books, guarantees, filings, truncated } = listed!;
 
-  // A page reads its one book by PDA; the default read lists this reserve's books.
+  const depSeqs = seqRange(r.state.nextDepositSeq);
+  const redSeqs = seqRange(r.state.nextRedeemSeq);
+  const [depAddrs, redAddrs] = await Promise.all([
+    Promise.all(depSeqs.map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0])),
+    Promise.all(redSeqs.map(async (seq) => (await findRedeemRequestPda({ config, seq }, o))[0])),
+  ]);
+  // getMultipleAccounts takes at most ACCOUNT_BATCH addresses per call.
+  const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
+  const [depAccs, redAccs] = await Promise.all([
+    Promise.all(chunks(depAddrs).map((c) => fetchAllMaybeDepositRequest(rpc, c, READ))).then((x) => x.flat()),
+    Promise.all(chunks(redAddrs).map((c) => fetchAllMaybeRedeemRequest(rpc, c, READ))).then((x) => x.flat()),
+  ]);
+
+  return {
+    books: books.map((b) => ({ address: b.address as string, data: b.data })),
+    guarantees,
+    filings,
+    deposits: depAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
+    redeems: redAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
+    // Against the fresh state, not the cached one (C-R3-2); a reserve that kept moving is said so, not "incomplete".
+    listing: moved ? { complete: false, problems: [...truncated, "the reserve changed while reading: refresh to compare the lists with its totals"] } : reconcileListing(fresh, books, guarantees, truncated),
+  };
+}
+
+type Listed = Pick<LedgerAccounts, "books" | "guarantees" | "filings"> & { truncated: string[] };
+
+/** The books (one by PDA for a page, else this reserve's by scan), their newest records and the filings of those with any. */
+async function listBooks(env: ServerEnv, r: ReserveView, page?: { agency: string; from: number }): Promise<Listed> {
+  const rpc = rpcFor(env);
+  const o = { programAddress: env.programId };
+  const config = r.addresses.config as Address;
+  const truncated: string[] = [];
   const allBooks = page
     ? (await fetchEncodedAccounts(rpc, [await bookPda(config, fromHex(page.agency), o)], READ)).flatMap((a) =>
         a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: getAgencyBookDecoder().decode(a.data as Uint8Array) }] : [],
@@ -396,39 +440,19 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
     )
   ).flat();
 
-  if (page) {
-    // A page is one book's records: no queue reads (audit #5 A-R3-3); complete only if it lists the whole book.
-    const problems = books.length ? [...truncated, ...bookProblems(books, guarantees)] : [`no agency book ${page.agency} on this reserve`];
-    return {
-      books: books.map((b) => ({ address: b.address as string, data: b.data })),
-      guarantees,
-      filings,
-      deposits: [],
-      redeems: [],
-      listing: { complete: problems.length === 0, problems },
-    };
-  }
+  return { books, guarantees, filings, truncated };
+}
 
-  const depSeqs = seqRange(r.state.nextDepositSeq);
-  const redSeqs = seqRange(r.state.nextRedeemSeq);
-  const [depAddrs, redAddrs] = await Promise.all([
-    Promise.all(depSeqs.map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0])),
-    Promise.all(redSeqs.map(async (seq) => (await findRedeemRequestPda({ config, seq }, o))[0])),
-  ]);
-  // getMultipleAccounts takes at most ACCOUNT_BATCH addresses per call.
-  const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
-  const [depAccs, redAccs] = await Promise.all([
-    Promise.all(chunks(depAddrs).map((c) => fetchAllMaybeDepositRequest(rpc, c, READ))).then((x) => x.flat()),
-    Promise.all(chunks(redAddrs).map((c) => fetchAllMaybeRedeemRequest(rpc, c, READ))).then((x) => x.flat()),
-  ]);
-
+/** A page is one book's records: no queue reads (audit #5 A-R3-3); complete only if it lists the whole book. */
+function pageAccounts(page: { agency: string; from: number }, { books, guarantees, filings, truncated }: Listed): LedgerAccounts {
+  const problems = books.length ? [...truncated, ...bookProblems(books, guarantees)] : [`no agency book ${page.agency} on this reserve`];
   return {
     books: books.map((b) => ({ address: b.address as string, data: b.data })),
     guarantees,
     filings,
-    deposits: depAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
-    redeems: redAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
-    listing: reconcileListing(r.state, books, guarantees, truncated),
+    deposits: [],
+    redeems: [],
+    listing: { complete: problems.length === 0, problems },
   };
 }
 

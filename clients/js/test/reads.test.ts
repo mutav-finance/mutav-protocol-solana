@@ -276,6 +276,30 @@ describe('agency verifier (ADR 0036 §5)', () => {
     expect(seen.length).toBe(6);
   });
 
+  test('the book is key 0 of every record chunk; a chunk whose copy differs is a retry (audit #5 C-R3-1)', async () => {
+    const { rpc, a, setBook } = await agency();
+    const book = await bookPda(a.config, KEY);
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    const chunks: Address[][] = [];
+    let moved = 0;
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === book) {
+        chunks.push(addrs);
+        // The first record chunk sees another book (a write, then its exact undo before the second head).
+        if (moved++ === 0) {
+          setBook({ claimsFiledCount: 7 });
+          const r = orig(addrs);
+          return { send: async () => { const out = await r.send(); setBook({}); return out; } };
+        }
+      }
+      return orig(addrs);
+    };
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.ok).toBe(true);
+    expect(chunks.length).toBe(2);
+    expect(chunks[0]!.length).toBe(5);
+  });
+
   test('a missing book throws', async () => {
     const { rpc, a } = await setup();
     expect(verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).rejects.toThrow(/agency book/);
