@@ -12,6 +12,7 @@ import {
   getVaultStateEncoder,
   getVaultStateSize,
   pendingConfigPda,
+  operatorKeyPda,
   guaranteePda,
   VAULT_STATE_DISCRIMINATOR,
   type AgencyBook,
@@ -933,6 +934,17 @@ describe('pending config change (ADR 0038 d7)', () => {
     );
     return [at, { owner: e.program.id, data }] as const;
   };
+  test('a protocol role key with an operator-key marker is CRITICAL; a marker another program owns is not (audit #5 AV-P2-2)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const marker = await operatorKeyPda(e.protocol.pauser, { programAddress: e.program.id });
+    f.accounts.set(marker, { owner: DEFAULT_PUBKEY, data: new Uint8Array(0) });
+    expect(await checkProtocol(source(f), e, NOW)).toEqual([]);
+    f.accounts.set(marker, { owner: e.program.id, data: new Uint8Array(8) });
+    const out = await checkProtocol(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['CRITICAL']);
+    expect(out[0]!.message).toContain(`${e.protocol.pauser} holds a protocol role`);
+  });
   test('an account another program owns at the pending-config PDA is HIGH, not a pending change (audit #5 S-R4-4)', async () => {
     const e = expected();
     const f = await matching(e);

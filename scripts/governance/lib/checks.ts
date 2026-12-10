@@ -15,6 +15,7 @@ import { type ReadonlyUint8Array, getAddressEncoder, getProgramDerivedAddress, g
 import {
   claimWindowPaid,
   findReserveAddresses,
+  operatorKeyPda,
   getGuaranteeDecoder,
   getVaultStateDecoder,
   getPendingConfigChangeDecoder,
@@ -224,6 +225,13 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   const vetoers = independentVetoersAfter(p, []);
   if (e.cluster !== 'localnet' && vetoers.length < MIN_INDEPENDENT_VETOERS) {
     out.push(crit(`${vetoers.length} vetoer${vetoers.length === 1 ? '' : 's'} besides the admin (pauser and guardians): ${e.cluster} needs at least ${MIN_INDEPENDENT_VETOERS}, so a removal always leaves an independent vetoer; appoint a guardian (set_guardians)`));
+  }
+  // Audit #5 AV-P2-2: a key ever used as an operator (its permanent ["operator_key", key] marker exists,
+  // owned by the program) never holds a protocol role. Bounded: at most 7 role keys, one read each.
+  const roleKeys = [...new Set([p.admin, p.pauser, ...p.guardians, p.pendingAdmin, p.pendingPauser])].filter((k) => k !== DEFAULT_PUBKEY);
+  for (const k of roleKeys) {
+    const marker = await src.account(await operatorKeyPda(k, { programAddress: e.program.id }));
+    if (marker?.owner === e.program.id) out.push(crit(`${k} holds a protocol role (or a pending one) but was used as an operator key (OperatorKey marker): the program refuses this; check the chain and the program`));
   }
   if (p.pendingAdmin !== DEFAULT_PUBKEY) {
     out.push(pending(check, 'admin handover', p.pendingAdmin, { readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt }, nowSecs, 'the pauser or a guardian cancels it with cancel_pending(ROLE_ADMIN) before ready_at'));
