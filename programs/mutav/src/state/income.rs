@@ -11,8 +11,9 @@ use crate::constants::{
 };
 
 /// Seeds: `["income", reserve_config, ref_hash]` for issuer statements,
-/// unsolicited money and backstops (one namespace, so a reference books once
-/// whatever its kind), and
+/// `["unasked", reserve_config, ref_hash]` for unsolicited money and
+/// backstops (one namespace for both, so a reference books once whatever its
+/// kind; audit #5 R5P-7), and
 /// `["fee", reserve_config, ref_hash]` for guarantee fees (separate prefixes,
 /// so an invoice and a statement can never collide). Never closed; written
 /// once, at creation (plan D11: 32 bytes reserved, 143 B).
