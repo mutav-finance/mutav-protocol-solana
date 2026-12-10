@@ -189,7 +189,7 @@ Status on 2026-10-25 against the devnet test deploy ([`deployments/devnet.json`]
 | 17 | Reserve cap | `caps.max_tvl` | R$1M | Met |
 | 18 | NAV-move guard below 100% | `caps.max_nav_move_bps` | `10_000` (100%, guard off in effect) | **Not met** |
 | 19 | Monitoring | Operator-activity feed in the app; payments-owner watcher; `ModeChanged` alert via the mutav-app indexer | Activity feed in the app; watcher and alerts not confirmed | **Not met** |
-| 20 | No keys in the audited surface; mainnet refused by tooling | `check-no-keys.sh` in CI; `lib/cluster.ts` and script genesis checks | Enforced | Met |
+| 20 | No keys in the audited surface; mainnet refused by tooling | `check-no-keys.sh` in CI (a grep lint, not a proof: it skips binary files and simple renames evade it, [#149](https://github.com/mutav-finance/mutav-protocol-solana/issues/149)); `lib/cluster.ts` and script genesis checks | Linted in CI; mainnet refusal enforced | Met |
 | 21 | Issuer freeze authority disclosed and raised | Disclosure pages; issuer conversation | Disclosed | **Not met** (not yet raised) |
 
 Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): an on-chain advance-nonce refusal for row 7, and a no-spending-limit check next to row 6.
