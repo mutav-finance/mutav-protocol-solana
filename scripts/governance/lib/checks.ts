@@ -33,7 +33,7 @@ import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, programDataHash } from '../../devnet/lib/hash';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
-import { independentVetoersAfter } from '../../release/lib/decode';
+import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 import { intentPath, type ExpectedMultisig, type ExpectedState } from './expected';
 import type { TxBalances, WatchSource } from './source';
 
@@ -214,8 +214,12 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   const g = nonDefault(p.guardians);
   const gw = nonDefault(pe.guardians);
   if (JSON.stringify(g) !== JSON.stringify(gw)) out.push(crit(`guardians are [${g.join(', ')}], expected [${gw.join(', ')}]`));
-  // Audit #5 NEW-P2-1: a vetoer may not veto its own removal, so off localnet at least one guardian must be set.
-  if (e.cluster !== 'localnet' && g.length === 0) out.push(crit(`no guardian is set: ${e.cluster} needs at least one, so a pauser removal has a vetoer besides the admin`));
+  // Audit #5 NEW-P2-1: a vetoer may not veto its own removal and role fills are instant, so off localnet two
+  // independent vetoers besides the admin must be set.
+  const vetoers = independentVetoersAfter(p, []);
+  if (e.cluster !== 'localnet' && vetoers.length < MIN_INDEPENDENT_VETOERS) {
+    out.push(crit(`${vetoers.length} vetoer${vetoers.length === 1 ? '' : 's'} besides the admin (pauser and guardians): ${e.cluster} needs at least ${MIN_INDEPENDENT_VETOERS}, so a removal always leaves an independent vetoer; appoint a guardian (set_guardians)`));
+  }
   if (p.pendingAdmin !== DEFAULT_PUBKEY) {
     out.push(pending(check, 'admin handover', p.pendingAdmin, { readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt }, nowSecs, 'the pauser or a guardian cancels it with cancel_pending(ROLE_ADMIN) before ready_at'));
   }
@@ -337,9 +341,12 @@ async function pendingConfigChange(
   const veto = removed.length ? `the admin or a vetoer other than ${removed.join(', ')} vetoes it with cancel_config_change before ready_at` : VETO_CONFIG;
   const f = pending(check, `${label} config change [${params}]${roles}`, target, { readyAt: p.readyAt, expiresAt: p.expiresAt }, nowSecs, veto);
   const out = [f];
-  // Audit #5 R5P-1: the last vetoer besides the admin going is CRITICAL on its own line.
-  if (protocol && vetoers.length && f.severity === 'CRITICAL' && independentVetoersAfter(protocol, p.params as never).length === 0) {
+  // Audit #5 R5P-1, NEW-P2-1: going under the floor of independent vetoers is CRITICAL on its own line.
+  const left = protocol && vetoers.length ? independentVetoersAfter(protocol, p.params as never) : null;
+  if (left && f.severity === 'CRITICAL' && left.length === 0) {
     out.push({ severity: 'CRITICAL', check, message: `${label} config change removes the last vetoer besides the admin: after it, nobody independent can veto a change; veto it (${veto}) unless another guardian is appointed first` });
+  } else if (left && f.severity === 'CRITICAL' && left.length < MIN_INDEPENDENT_VETOERS) {
+    out.push({ severity: 'CRITICAL', check, message: `${label} config change leaves ${left.length} vetoer besides the admin (${left.join(', ')}), under the floor of ${MIN_INDEPENDENT_VETOERS}: veto it (${veto}) unless the replacement is appointed first` });
   }
   return out;
 }

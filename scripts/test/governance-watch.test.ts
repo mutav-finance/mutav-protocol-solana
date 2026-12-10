@@ -505,7 +505,7 @@ describe('checkProtocol', () => {
       f.accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e) });
       const out = await checkProtocol(source(f), e, NOW);
       if (cluster === 'localnet') expect(out).toEqual([]);
-      else expect(out.map((x) => [x.severity, x.message])).toEqual([['CRITICAL', `protocol ${e.protocol.address}: no guardian is set: devnet needs at least one, so a pauser removal has a vetoer besides the admin`]]);
+      else expect(out.map((x) => [x.severity, x.message])).toEqual([['CRITICAL', `protocol ${e.protocol.address}: 1 vetoer besides the admin (pauser and guardians): devnet needs at least 2, so a removal always leaves an independent vetoer; appoint a guardian (set_guardians)`]]);
     }
   });
 
@@ -933,7 +933,9 @@ describe('pending config change (ADR 0038 d7)', () => {
     const [at, acc] = await pendingRole(e, [{ __kind: 'RevokePauser', old: e.protocol.pauser }] as never);
     f.accounts.set(at, acc);
     const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
-    expect(live).toHaveLength(1);
+    // One guardian left: under the floor of two (NEW-P2-1), its own CRITICAL.
+    expect(live).toHaveLength(2);
+    expect(live[1]!.message).toContain(`leaves 1 vetoer besides the admin (${e.protocol.guardians[0]}), under the floor of 2`);
     expect(live[0]!.severity).toBe('CRITICAL');
     expect(live[0]!.message).toContain(`changes the vetoers (pauser ${e.protocol.pauser} revoked; only the others can veto)`);
     expect(live[0]!.message).toContain(`the admin or a vetoer other than the pauser ${e.protocol.pauser} vetoes it`);

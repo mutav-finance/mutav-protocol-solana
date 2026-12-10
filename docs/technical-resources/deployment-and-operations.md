@@ -105,7 +105,7 @@ Members create each proposal in the admin console (or the Squads app) and approv
 - Upgrade authority equals the configured upgrade vault.
 - `feature_flags == 0`.
 - Admin, operator, pauser and the allowlist root are as configured. No operator, pauser or admin handover is pending. The guardians are exactly the config's `guardians` (none when the list is empty or absent).
-- Off localnet (devnet, and mainnet when it comes), at least one guardian is set (audit #5 NEW-P2-1). A vetoer may not veto its own removal, so without a guardian only the admin could veto a pauser's revocation. The program cannot know its cluster, so `verify.ts` and the governance watch enforce it, not the program.
+- Off localnet (devnet, and mainnet when it comes), at least two vetoers besides the admin are set: the pauser and a guardian, or two guardians (audit #5 NEW-P2-1). A vetoer may not veto its own removal and filling an empty seat is instant, so with one vetoer left a compromised admin fills the vacated seat with its own key and removes the last honest vetoer after one delay. The program cannot know its cluster, so `verify.ts`, `verify-proposal` and the governance watch enforce the floor, not the program. Appoint the replacement before proposing any removal ([runbook](../security/incident-response.md#rotating-a-vetoer)).
 - Every other `VaultConfig` field equals the config file: `c`, fee take, every cap including `max_nav_move_bps` and the stress buffer, decimals 6, mint, token program, money accounts, capital wallet.
 - On devnet, the locked devnet values of ADR 0028 (`DEVNET_LOCKED` in `scripts/devnet/lib/compare.ts`).
 - The reserve mint is owned by the configured token program and has 6 decimals.

@@ -108,7 +108,7 @@ Each level includes every requirement of the level below. L1 collects what the r
 - **Operator.** A separate key, stored outside the repository with owner-only permissions. Claim caps are set to the values planned for L1.
 - **Builds.** The deployed executable's hash is recorded with the commit and the build method.
 - **Review.** Internal review before each deploy.
-- **Pauser.** A separate pauser key and at least one guardian.
+- **Pauser.** A separate pauser key and at least one guardian: two vetoers besides the admin (audit #5 NEW-P2-1).
 - **Limits.** The reserve cap and claim caps are set to the L1 values.
 - **Keys.** No signing key in the program, the client or the app; tooling refuses mainnet.
 
@@ -128,7 +128,7 @@ Each level includes every requirement of the level below. L1 collects what the r
   - An internal security audit of the exact release commit.
   - An independent security review by reviewers outside MUTAV. Whether it is a full audit is open.
 - **Pauser.**
-  - A pauser key distinct from every other role, plus at least one guardian.
+  - A pauser key distinct from every other role, plus at least two guardians, so a rotation never drops below two vetoers besides the admin (audit #5 NEW-P2-1).
   - A published incident runbook covering operator, pauser and admin compromise, a frozen reserve and an upgrade rollback ([Incident response](incident-response.md)).
   - A drill of that runbook before capital goes in **(proposed)**.
 - **Limits.**

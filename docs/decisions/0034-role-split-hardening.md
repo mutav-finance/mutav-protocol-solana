@@ -174,7 +174,7 @@ Placement under ADR 0033: guardians and the pauser sit at the protocol level and
 
 ## Consequences
 
-- **Positive.** A fast key can stop new risk at once and never loosen. A lost protocol admin no longer means a permanent pause. Redirecting claim money needs about 3 days and survives any one guardian's veto. Fake cover is bounded per window. Spending limits cannot quietly bypass the lock.
+- **Positive.** A fast key can stop new risk at once and never loosen. A lost protocol admin no longer means a permanent pause. Redirecting claim money needs about 3 days and can be vetoed by any one guardian, as long as two vetoers besides the admin stay set (audit #5 NEW-P2-1: an ops floor, not a program rule). Fake cover is bounded per window. Spending limits cannot quietly bypass the lock.
 - **Negative.** More instructions, more fields in the audit scope, a longer path for a real change of destination or protocol admin, and more ways for a compromised fast key to grief new business (bounded by the 24 h it takes to remove it).
 - **Neutral.** Claims and exits are never blocked by any fast power. The operator's worst case stays the claim caps.
 - **Program.** `tighten`, `activate_pending_destination`, `cancel_pending_destination`, possibly `cancel_pending_adjustment`; the instructions-sysvar account on protocol-admin instructions; new fields `paused_until`, a pause counter, `max_new_cover_per_period` and its buckets, the pending destinations; errors `NotTighter`, `DurableNonceRefused`, `NewCoverBudgetExceeded`, `DestinationPending`. IDL and Codama client change.

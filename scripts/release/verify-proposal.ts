@@ -26,7 +26,7 @@ import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } fro
 import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compose';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
-import { decodeInstruction, independentVetoersAfter, isRoleParam, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
+import { decodeInstruction, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
 import { getProtocolConfigDecoder, operatorKeyPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
@@ -280,6 +280,8 @@ async function checkConfigChanges(decoded: DecodedInstruction[], programId: Addr
     const left = independentVetoersAfter(getProtocolConfigDecoder().decode(acc.data), params);
     out.push(`  vetoers left besides the admin after it activates: ${left.length ? left.join(', ') : 'none'}`);
     if (left.length === 0) failures.push('propose_config_change removes the last vetoer besides the admin: nobody independent could veto the next change; appoint another guardian first (set_guardians fills an empty slot at once)');
+    // NEW-P2-1: appoint the replacement before proposing a removal.
+    else if (left.length < MIN_INDEPENDENT_VETOERS) failures.push(`propose_config_change leaves ${left.length} vetoer besides the admin, under the floor of ${MIN_INDEPENDENT_VETOERS}: appoint the replacement first (set_guardians fills an empty slot at once), then propose the removal`);
   }
   return failures;
 }

@@ -69,8 +69,12 @@ flowchart LR
 
 The pauser can revoke the operator, which pauses operator actions, claim payments included, until the admin's time lock lets a new `propose_role` through and the new operator accepts. If the pauser key is ever lost to someone else, recovery follows the same path.
 
-- The admin removes the pauser at once with `revoke_pauser`, and proposes a new one with `propose_role(PAUSER, key)` in the same Squads proposal that proposes the new operator. `revoke_operator` leaves the pending pauser alone, so a doubtful pauser cannot cancel its own replacement.
+- The admin removes the pauser through `propose_config_change` with a lone `RevokePauser` param, after the config delay (audit #5 NEW-P2-1; `revoke_pauser` only clears a pending pauser), and proposes a new one with `propose_role(PAUSER, key)` once the seat is empty. A doubtful pauser cannot veto its own removal. Appoint another guardian first if the removal would leave fewer than two vetoers besides the admin ([Rotating a vetoer](#rotating-a-vetoer)).
 - Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+
+### Rotating a vetoer
+
+Appoint the replacement before proposing any removal (audit #5 NEW-P2-1). Filling an empty guardian slot (`set_guardians`) is instant; removing or replacing a vetoer waits the config delay, and the removed key may not veto it. Keep at least two vetoers besides the admin (pauser and guardians) at every step: with one left, a compromised admin could fill the vacated seat with its own key and remove the last honest vetoer after one delay. `verify-proposal` fails a removal that leaves fewer than two, and the governance watch rates it CRITICAL.
 
 ## Admin key compromise
 

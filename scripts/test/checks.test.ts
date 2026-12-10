@@ -51,12 +51,13 @@ describe('postDeployChecks', () => {
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, guardians: [OTHER] })[0]).toContain(`expected [${OTHER}]`);
   });
 
-  test('off localnet at least one guardian is set (audit #5 NEW-P2-1)', () => {
+  test('off localnet two vetoers besides the admin are set (audit #5 NEW-P2-1)', () => {
     const c = (guardians: Address[]) => chain({ guardians });
+    const pauser = chain().protocol.pauser;
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, cluster: 'devnet' })).toEqual([
-      'no guardian is set: a devnet deploy needs at least one (set_guardians), so a pauser removal has a vetoer besides the admin',
+      `${pauser === D ? 0 : 1} vetoer${pauser === D ? 's' : ''} besides the admin (pauser and guardians): a devnet deploy needs at least 2 (set_guardians), so a removal always leaves an independent vetoer`,
     ]);
-    expect(postDeployChecks(programData(VAULT), c([D, OTHER, D]), { ...e, cluster: 'devnet' })).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), c([D, OTHER, D]), { ...e, cluster: 'devnet' })).toEqual(pauser === D ? [expect.stringContaining('1 vetoer besides')] : []);
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, cluster: 'localnet' })).toEqual([]);
   });
 

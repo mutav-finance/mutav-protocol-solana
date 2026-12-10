@@ -5,6 +5,7 @@
 import { address, getAddressDecoder, type Address } from '@solana/kit';
 import type { ProtocolConfig, ReserveConfig } from '../../../clients/js/src';
 import { programDataHash } from './hash';
+import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 
 const DEFAULT_ADDRESS = address('11111111111111111111111111111111');
 
@@ -84,7 +85,7 @@ export type Expected = {
   guardians?: Address[];
   /** Whether the reserve should still be in its sandbox (before `promote_reserve`). Unchecked when absent. */
   sandboxed?: boolean;
-  /** The config's cluster: any but localnet needs at least one guardian (audit #5 NEW-P2-1). Unchecked when absent. */
+  /** The config's cluster: any but localnet needs two vetoers besides the admin (audit #5 NEW-P2-1). Unchecked when absent. */
   cluster?: string;
 };
 
@@ -140,10 +141,13 @@ export function postDeployChecks(
       out.push(`guardians are [${got.join(', ')}], expected [${want.join(', ')}]`);
     }
   }
-  // Audit #5 NEW-P2-1: the pauser may not veto its own removal, so without a guardian nobody but the admin
-  // vetoes it. The program cannot know the cluster: the deploy checks enforce it.
-  if (e.cluster && e.cluster !== 'localnet' && !p.guardians.some((g) => g !== DEFAULT_ADDRESS)) {
-    out.push(`no guardian is set: a ${e.cluster} deploy needs at least one (set_guardians), so a pauser removal has a vetoer besides the admin`);
+  // Audit #5 NEW-P2-1: a vetoer may not veto its own removal and role fills are instant, so safety needs two
+  // independent vetoers besides the admin. The program cannot know the cluster: the deploy checks enforce it.
+  if (e.cluster && e.cluster !== 'localnet') {
+    const left = independentVetoersAfter(p, []);
+    if (left.length < MIN_INDEPENDENT_VETOERS) {
+      out.push(`${left.length} vetoer${left.length === 1 ? '' : 's'} besides the admin (pauser and guardians): a ${e.cluster} deploy needs at least ${MIN_INDEPENDENT_VETOERS} (set_guardians), so a removal always leaves an independent vetoer`);
+    }
   }
   if (p.paused) out.push('protocol is paused');
   if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);

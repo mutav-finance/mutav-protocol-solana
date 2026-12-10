@@ -616,6 +616,10 @@ describe('audit #5 follow-up checks', () => {
     r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, G1, DEFAULT], PAUSER)] });
     expect(r.out).not.toContain('removes the last vetoer');
     expect(r.out).toContain(`vetoers left besides the admin after it activates: ${PAUSER}, ${G1}`);
+    expect(r.out).not.toContain('under the floor');
+    // NEW-P2-1: one left is under the floor of two: appoint the replacement first.
+    r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], PAUSER)] });
+    expect(r.out).toContain('leaves 1 vetoer besides the admin, under the floor of 2: appoint the replacement first');
   });
 
   test("a role key's operator marker is computed, never trusted (AV-P2-2)", async () => {

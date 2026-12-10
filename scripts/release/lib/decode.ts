@@ -215,6 +215,13 @@ export const MIXED_VETOER_FATAL = 'mixed vetoer change: a Guardian or RevokePaus
  * R5P-1): the pauser unless revoked, and each guardian slot as set. Empty
  * means only the admin, the key the vetoes guard against, could veto.
  */
+/**
+ * Two independent vetoers besides the admin (audit #5 NEW-P2-1, ops floor): role fills are instant, so
+ * with one left a compromised admin fills a vacated seat with its own key and removes the last honest
+ * vetoer after one delay. No on-chain count can stop that; verify, verify-proposal and the watch hold it.
+ */
+export const MIN_INDEPENDENT_VETOERS = 2;
+
 export function independentVetoersAfter(p: { admin: string; pauser: string; guardians: readonly string[] }, params: readonly RoleParam[]): string[] {
   let pauser = p.pauser;
   const g = [...p.guardians];
