@@ -64,6 +64,7 @@ export async function protocolLib() {
     // The layout-pass init sequence (plan §7.2): protocol → product → reserve (sandbox) → promote.
     composeInitializeProtocol: compose.composeInitializeProtocol as (cfg: unknown, s: { upgradeAuthority: KeyPairSigner; payer: KeyPairSigner }) => Promise<Instruction>,
     composeCreateProduct: compose.composeCreateProduct as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
+    composeActivateProduct: compose.composeActivateProduct as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
     composeInitReserve: compose.composeInitReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
     composeSetNewCoverBudget: compose.composeSetNewCoverBudget as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
     composePromoteReserve: compose.composePromoteReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,

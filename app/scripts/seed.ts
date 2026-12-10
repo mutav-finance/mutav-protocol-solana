@@ -165,7 +165,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   await p.send(rpc, s("admin"), [await p.composeSetAllowlistRoot(cfg, tree.root, s("admin"))]);
   const reserveAddrs = await findReserveAddresses(0);
   const config = reserveAddrs.config;
-  log(`ProtocolConfig ${reserveAddrs.protocol}, reserve 0 ReserveConfig ${config}, product 1 v1 active`);
+  log(`ProtocolConfig ${reserveAddrs.protocol}, reserve 0 ReserveConfig ${config}, product 1 v1 created`);
   const delay = (await fetchProtocolConfig(rpc, reserveAddrs.protocol)).data.configDelaySecs;
   if (delay > SHORT_DELAY_SECS)
     throw new Error(`config_delay_secs is ${delay} s: build the program with \`anchor build --ignore-keys -p mutav -- --features short-delays\` for localnet (ADR 0038 loosenings would wait ${delay} s)`);
@@ -177,6 +177,8 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   // Raising them is a loosening (ADR 0038 d7): proposed now, activated after config_delay_secs (60 s with short-delays).
   await go("admin", { kind: "set_reserve_config", caps: { maxTvl: 300_000n * BRL, maxRequest: 100_000n * BRL } }, "set_reserve_config: propose the caps out of the sandbox");
   await activatePending(url, config, s("pauser"));
+  // Product activation waits the config delay from its creation (audit #5 NEW-P2-2); activatePending just waited longer.
+  await p.send(rpc, s("admin"), await p.composeActivateProduct(cfg, s("admin")));
   await go("capital", { kind: "request_deposit", assets: 30_000n * BRL }, "request_deposit R$30,000 from the capital wallet");
   await go("admin", { kind: "fulfil_deposits", count: 1 }, "fulfil_deposits (admin)");
   await go("capital", { kind: "claim_shares", seq: 0n }, "claim_shares");

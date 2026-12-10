@@ -1060,16 +1060,18 @@ describe('checkImmediateLoosenings (audit #5 NEW-P2-2)', () => {
     ];
     f.events = {
       p: [{ name: 'ReservePromoted', event: {} }, { name: 'AllowlistRootUpdated', event: { root: new Uint8Array(32).fill(0xab) } }],
-      u: [{ name: 'Unpaused', event: { by: A } }, { name: 'ProductStatusChanged', event: { product: B, productId: 2, productVersion: 1, status: 1, by: A } }, { name: 'ProductStatusChanged', event: { status: 2 } }],
+      u: [{ name: 'Unpaused', event: { by: A } }, { name: 'ProductCreated', event: { product: B } }, { name: 'ProductStatusChanged', event: { product: B, productId: 2, productVersion: 1, status: 1, by: A } }, { name: 'ProductStatusChanged', event: { status: 2 } }],
       x: [{ name: 'Unpaused', event: { by: A } }],
       old: [{ name: 'ReservePromoted', event: {} }],
     };
     const out = await checkImmediateLoosenings(source(f), e, NOW);
-    expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH', 'HIGH']);
+    expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH', 'HIGH', 'HIGH']);
     expect(out[0]!.message).toContain('promote_reserve (p)');
     expect(out[1]!.message).toContain(`set_allowlist_root to ${'ab'.repeat(32)}`);
     expect(out[2]!.message).toContain(`unpause by ${A} (u)`);
-    expect(out[3]!.message).toContain(`activate_product 2 v1 (${B})`);
+    expect(out[3]!.message).toContain(`create_product ${B} (u)`);
+    expect(out[3]!.message).toContain('retire it');
+    expect(out[4]!.message).toContain(`activate_product 2 v1 (${B})`);
   });
 
   test('a scan stopped at its bound is HIGH', async () => {

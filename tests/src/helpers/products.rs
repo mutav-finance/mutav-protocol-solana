@@ -2,8 +2,8 @@
 //! builders and the account reader.
 
 use anchor_lang::{
-    prelude::Pubkey, solana_program::instruction::Instruction, AccountDeserialize, InstructionData,
-    ToAccountMetas,
+    prelude::Pubkey, solana_program::instruction::Instruction, AccountDeserialize,
+    AccountSerialize, InstructionData, ToAccountMetas,
 };
 use litesvm::types::TransactionResult;
 use mutav::{constants::*, state::Product, CreateProductArgs, LegRulesInput};
@@ -141,8 +141,30 @@ impl Fixture {
         )
     }
 
-    /// `activate_product(id, version)` signed by the admin.
+    /// Backdates a draft's `created_at` by the config delay, so it may be
+    /// activated now (audit #5 NEW-P2-2) without moving the clock.
+    pub fn age_product(&mut self, id: u16, version: u16) {
+        let addr = product_pda(id, version);
+        let Some(acc) = self.svm.get_account(&addr) else {
+            return;
+        };
+        let mut p = Product::try_deserialize(&mut acc.data.as_slice()).expect("decode product");
+        let delay = self
+            .protocol()
+            .config_delay_secs
+            .max(mutav::constants::MIN_CONFIG_DELAY_SECS);
+        p.created_at = p
+            .created_at
+            .min(super::clock(&self.svm).unix_timestamp - delay);
+        let mut data = Vec::new();
+        p.try_serialize(&mut data).unwrap();
+        self.write_raw(&addr, &data);
+    }
+
+    /// `activate_product(id, version)` signed by the admin, after
+    /// `age_product` (the delay is tested with `activate_product_ix`).
     pub fn activate_product(&mut self, id: u16, version: u16) -> TransactionResult {
+        self.age_product(id, version);
         let admin: Keypair = self.admin.insecure_clone();
         let ix = self.activate_product_ix(&admin.pubkey(), id, version);
         self.send(ix, &admin)

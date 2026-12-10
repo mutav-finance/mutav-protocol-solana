@@ -11,7 +11,9 @@
  *   pays (fund it with ~0.05 SOL first). It names the admin multisig's vault
  *   (`squads`) as `ProtocolConfig.admin`, the pauser, the fee take, the
  *   coverage floor, the cover-adjust ceiling and the rent collector.
- * - `product`: `create_product(1, 1)` + `activate_product` (plan D10), admin.
+ * - `product`: `create_product(1, 1)` (plan D10), admin. Run it again once
+ *   `config_delay_secs` has passed since the creation for `activate_product`
+ *   (audit #5 NEW-P2-2: guardians may retire the draft meanwhile).
  * - `reserve`: `init_reserve(reserveIndex)` in its sandbox, with the sandbox
  *   caps (plan D6), then `set_reserve_config` of the new-cover budget
  *   (ADR 0038 d2), admin. The admin vault pays the rent (~0.1 SOL).
@@ -29,6 +31,7 @@ import { createNoopSigner, fetchEncodedAccount, type Address, type Instruction }
 import { buildAllowlist, fetchMaybeProduct, fetchMaybeProtocolConfig, fetchMaybeReserveConfig, productPda, protocolPda, reservePda } from '../../clients/js/src';
 import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } from './lib/cli';
 import {
+  composeActivateProduct,
   composeCreateProduct,
   composeInitializeProtocol,
   composeInitReserve,
@@ -81,8 +84,11 @@ export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitSte
   const args = productV1();
   const product = await fetchMaybeProduct(rpc, await productPda(args.productId, args.version, o));
   if (step === 'product') {
-    if (product.exists) throw new Error(`product ${args.productId} v${args.version} already exists (${product.address})`);
-    return { title: `MUTAV: create_product(${args.productId}, ${args.version}) + activate_product`, ixs: await composeCreateProduct(cfg, admin, args) };
+    if (!product.exists) return { title: `MUTAV: create_product(${args.productId}, ${args.version})`, ixs: await composeCreateProduct(cfg, admin, args) };
+    // ProductStatus DRAFT = 0: activation waits the config delay from creation (audit #5 NEW-P2-2).
+    if (product.data.status !== 0) throw new Error(`product ${args.productId} v${args.version} is not a draft (${product.address})`);
+    const readyAt = product.data.createdAt + protocol.data.configDelaySecs;
+    return { title: `MUTAV: activate_product(${args.productId}, ${args.version}) (valid from ${new Date(Number(readyAt) * 1000).toISOString()})`, ixs: await composeActivateProduct(cfg, admin, args.productId, args.version) };
   }
   // ProductStatus ACTIVE = 1.
   if (!product.exists || product.data.status !== 1) throw new Error(`product ${args.productId} v${args.version} is not active: run --step product first`);

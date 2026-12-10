@@ -432,3 +432,39 @@ fn retired_is_final() {
     let p = f.product(1, 1);
     assert_eq!(p.status, PRODUCT_RETIRED);
 }
+
+/// Audit #5 NEW-P2-2: a new product version reaches every reserve whose
+/// mask has its id, so activation waits the config delay counted from
+/// `created_at`; in that window the pauser or a guardian retires the draft
+/// (the veto).
+#[test]
+fn activation_waits_the_config_delay_from_creation() {
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, 1_900_000_000);
+    f.create_product(product_v1()).expect("create");
+    let delay = f.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+    let ready = f.product(1, 1).created_at + delay;
+    assert_eq!(ready, 1_900_000_000 + delay);
+    let admin = f.admin.insecure_clone();
+    for t in [1_900_000_000, ready - 1] {
+        set_time(&mut f.svm, t);
+        let ix = f.activate_product_ix(&admin.pubkey(), 1, 1);
+        assert_mutav_err(f.send(ix, &admin), MutavError::LooseningNeedsDelay);
+        assert_eq!(f.product(1, 1).status, PRODUCT_DRAFT);
+    }
+    set_time(&mut f.svm, ready);
+    let ix = f.activate_product_ix(&admin.pubkey(), 1, 1);
+    f.send(ix, &admin).expect("ready");
+    assert_eq!(f.product(1, 1).activated_at, ready);
+
+    // The veto: the pauser retires a draft inside the window.
+    let mut v2 = product_v1();
+    v2.version = 2;
+    f.create_product(v2).expect("create v2");
+    let pauser = f.pauser.insecure_clone();
+    let ix = f.retire_product_ix(&pauser.pubkey(), 1, 2);
+    f.send(ix, &pauser).expect("veto");
+    set_time(&mut f.svm, ready + delay);
+    let ix = f.activate_product_ix(&admin.pubkey(), 1, 2);
+    assert_mutav_err(f.send(ix, &admin), MutavError::ProductNotActive);
+}

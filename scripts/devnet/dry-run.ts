@@ -8,8 +8,8 @@
  * ~/.config/solana/mutav/mutav-keypair.json). It is only handed to the
  * Solana CLI, which deploys to the local validator.
  *
- * deploy (deploy.ts) → initialize_protocol → create_product(1, 1) +
- * activate_product → init_reserve(0) (sandbox) → promote_reserve →
+ * deploy (deploy.ts) → initialize_protocol → create_product(1, 1) (its
+ * activation waits the config delay, audit #5 NEW-P2-2) → init_reserve(0) (sandbox) → promote_reserve →
  * propose_operator and its accept (a set pauser is replaced only after
  * the config delay, audit #5 NEW-P2-1, so the pauser stays) →
  * set_reserve_config (caps out of the sandbox) → set_allowlist_root →
@@ -184,7 +184,7 @@ export async function dryRun(programKeypair?: string) {
     step('initialize_protocol (signed by the upgrade authority = vault stand-in)');
     await sendAs(vault!, [await composeInitializeProtocol(cfg, { upgradeAuthority: vault!, payer: vault! })]);
 
-    step('create_product(1, 1) + activate_product');
+    step('create_product(1, 1) (activation waits the config delay: not run here)');
     await sendAs(vault!, await composeCreateProduct(cfg, vault!));
 
     step('init_reserve(0), in its sandbox');

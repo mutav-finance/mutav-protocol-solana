@@ -299,6 +299,21 @@ pub fn handle_activate_product(ctx: Context<SetProductStatus>) -> Result<()> {
         MutavError::ProductNotActive
     );
     let now = Clock::get()?.unix_timestamp;
+    // A new product version loosens what reaches every reserve, so it waits
+    // the config delay from its creation; guardians veto with
+    // `retire_product` (audit #5 NEW-P2-2, ADR 0038 d7).
+    let delay = ctx
+        .accounts
+        .protocol
+        .config_delay_secs
+        .max(MIN_CONFIG_DELAY_SECS);
+    let ready_at = ctx
+        .accounts
+        .product
+        .created_at
+        .checked_add(delay)
+        .ok_or(MutavError::MathOverflow)?;
+    require!(now >= ready_at, MutavError::LooseningNeedsDelay);
     ctx.accounts.product.activated_at = now;
     set_status(ctx, PRODUCT_ACTIVE, now)
 }

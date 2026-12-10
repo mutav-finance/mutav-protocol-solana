@@ -670,10 +670,12 @@ const PRODUCT_ACTIVE = 1;
  * Loosenings that take effect at once by design (audit #5 NEW-P2-2; spec
  * §5.10, known limitations): `promote_reserve` (`ReservePromoted`) and
  * `set_allowlist_root` (`AllowlistRootUpdated`) on the reserve state,
- * `unpause` (`Unpaused`) and `activate_product` (`ProductStatusChanged` to
- * ACTIVE) on the `ProtocolConfig`. Each one in the last
- * `reserve.outflowWindowSecs` is HIGH: confirm it was a planned admin act.
- * Same bounded scan as `checkUnsolicitedMoves`.
+ * `unpause` (`Unpaused`) on the `ProtocolConfig`. A product version waits
+ * the config delay from its creation, so `create_product` (`ProductCreated`)
+ * is the alert that leaves time to veto (retire the draft), and its
+ * activation (`ProductStatusChanged` to ACTIVE) is still reported. Each one
+ * in the last `reserve.outflowWindowSecs` is HIGH: confirm it was a planned
+ * admin act. Same bounded scan as `checkUnsolicitedMoves`.
  */
 export async function checkImmediateLoosenings(
   src: WatchSource,
@@ -696,6 +698,9 @@ export async function checkImmediateLoosenings(
   const protocolDone = await scanEvents(src, e.program.id, e.protocol.address, since, o, (ev, sig) => {
     const x = ev.event;
     if (ev.name === 'Unpaused') high(`protocol: unpause by ${x.by} (${sig}) ${confirm}`);
+    else if (ev.name === 'ProductCreated') {
+      high(`protocol: create_product ${x.product} (${sig}): a draft activates after the config delay; if it was not planned, retire it (retire_product, pauser or guardian) before then`);
+    }
     else if (ev.name === 'ProductStatusChanged' && Number(x.status) === PRODUCT_ACTIVE) {
       high(`protocol: activate_product ${x.productId} v${x.productVersion} (${x.product}) by ${x.by} (${sig}) ${confirm}`);
     }

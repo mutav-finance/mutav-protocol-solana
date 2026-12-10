@@ -184,16 +184,25 @@ export function productV1(): CreateProductArgs {
   };
 }
 
-/** `create_product(args)` then `activate_product`, one admin proposal. The admin vault pays the rent. */
+/**
+ * `create_product(args)`, one admin proposal. The admin vault pays the rent.
+ * Activation is a later proposal: it waits `config_delay_secs` from creation
+ * (audit #5 NEW-P2-2; `composeActivateProduct`).
+ */
 export async function composeCreateProduct(cfg: DeployConfig, admin: TransactionSigner, args = productV1()): Promise<Instruction[]> {
   if (args.version !== 1) throw new Error('only version 1 is composed here (a later version names its previous one)');
   const a = await reserveOf(cfg);
   const product = await productPda(args.productId, args.version, opts(cfg));
   const base = { protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId };
-  return [
-    getCreateProductInstruction({ ...base, admin, payer: admin, product, args }, opts(cfg)),
-    getActivateProductInstruction({ ...base, authority: admin, product, productId: args.productId, version: args.version }, opts(cfg)),
-  ];
+  return [getCreateProductInstruction({ ...base, admin, payer: admin, product, args }, opts(cfg))];
+}
+
+/** `activate_product(id, version)`, admin; valid once `created_at + config_delay_secs` has passed. */
+export async function composeActivateProduct(cfg: DeployConfig, admin: TransactionSigner, productId = 1, version = 1): Promise<Instruction[]> {
+  const a = await reserveOf(cfg);
+  const product = await productPda(productId, version, opts(cfg));
+  const base = { protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId };
+  return [getActivateProductInstruction({ ...base, authority: admin, product, productId, version }, opts(cfg))];
 }
 
 /** Pilot eligibility (plan D17): product 1 only, every risk band. */

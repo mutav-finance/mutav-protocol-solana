@@ -1429,6 +1429,7 @@ impl Fixture {
                 (f.create_product_ix(&a.pubkey(), p), a)
             }),
             ("activate_product", |f, _| {
+                f.age_product(2, 1);
                 let a = admin(f);
                 (f.activate_product_ix(&a.pubkey(), 2, 1), a)
             }),
