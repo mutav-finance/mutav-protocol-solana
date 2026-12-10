@@ -273,7 +273,7 @@ export function LiabilityEndForm({ p = "" }: { p?: string }) {
         </Field>
       </Grid>
       <Note>{END_REASONS[reason].note}</Note>
-      {picked && <Note>Registered on {new Date(picked.data.registeredDay * 86_400_000).toISOString().slice(0, 10)} (UTC day): a stated end before that day is refused.</Note>}
+      <Note>A past end is accepted, but the claims tail never starts before the UTC day after it is recorded.</Note>
       <RoleWarning need="operator" />
       <Action label="Record liability end" ix="record_liability_end" request={picked ? { kind: "record_liability_end", agencyKey: picked.agencyKey, agencySeq: picked.data.agencySeq, reason: Number(reason) } : null} variant="outline" />
     </div>

@@ -182,7 +182,9 @@ pub enum MutavError {
     #[msg("The pending config change's delay has not passed")]
     ConfigChangeNotReady,
     // -- Audit #5. --
-    #[msg("The liability end is before the guarantee's registration day")]
+    /// Unused since the L-P1-1 swap to `end_recorded_day`; kept so later
+    /// codes do not renumber.
+    #[msg("Unused (was: liability end before registration)")]
     EndBeforeRegistration,
     #[msg("The key this change removes is no longer in place")]
     StaleRoleTarget,

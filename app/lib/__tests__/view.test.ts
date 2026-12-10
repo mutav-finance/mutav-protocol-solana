@@ -63,11 +63,13 @@ describe("coverage", () => {
 
   it("closeRefusal mirrors D26: no ACTIVE → RELEASED; VOID only active with nothing paid; RELEASED after the claims tail", () => {
     const p = { claimsTailSecs: 100n };
-    const g = (status: number, over: { openClaims?: number; paid?: bigint; liabilityEndTs?: number } = {}) => ({
+    const g = (status: number, over: { openClaims?: number; paid?: bigint; liabilityEndTs?: number; endRecordedDay?: number } = {}) => ({
       status,
       openClaims: over.openClaims ?? 0,
       legs: [{ paid: over.paid ?? 0n }],
       liabilityEndTs: over.liabilityEndTs ?? 0,
+      // Day -1: the recording floor is 0, so the stated end alone counts.
+      endRecordedDay: over.endRecordedDay ?? -1,
     });
     expect(closeRefusal(g(0), 1, p, 1_000n)).toMatch(/never released directly/);
     expect(closeRefusal(g(0), 2, p, 1_000n)).toBeNull();
@@ -78,6 +80,9 @@ describe("coverage", () => {
     expect(closeRefusal(g(3, { liabilityEndTs: 899 }), 1, p, 1_000n)).toBeNull();
     expect(closeRefusal(g(2, { liabilityEndTs: 899, openClaims: 1 }), 1, p, 1_000n)).toMatch(/open claim/);
     expect(closeRefusal(g(1), 1, p, 1_000n)).toMatch(/closed already/);
+    // Audit #5 L-P1-1: a backdated end's tail starts the day after it was recorded.
+    expect(closeRefusal(g(3, { liabilityEndTs: 1, endRecordedDay: 10 }), 1, p, 11n * 86_400n + 100n)).toMatch(/claims tail runs until 950500/);
+    expect(closeRefusal(g(3, { liabilityEndTs: 1, endRecordedDay: 10 }), 1, p, 11n * 86_400n + 101n)).toBeNull();
   });
 });
 

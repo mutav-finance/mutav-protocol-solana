@@ -2015,13 +2015,6 @@ impl<'a> H<'a> {
             let g = &self.m.gs[gi];
             if g.active && !g.exhausted && g.dp + g.ep > 0 {
                 let (k, s) = g.ks();
-                // `Warp::Back` can put the clock before a registration; an
-                // end may not predate the registration day (L-P1-1).
-                let day = i64::from(self.f.record(&k, s).registered_day) * 86_400;
-                if self.m.now < day {
-                    self.m.now = day;
-                    set_time(&mut self.f.svm, day);
-                }
                 let raws = self.raws();
                 let res = self.f.record_liability_end(k, s, 1, self.m.now as u32);
                 self.expect("end", Ok(()), res, raws)?;
@@ -2030,7 +2023,8 @@ impl<'a> H<'a> {
             }
         }
         if ended {
-            self.m.now += product_v1().claims_tail_secs;
+            // The tail starts the UTC day after the end is recorded (L-P1-1).
+            self.m.now += product_v1().claims_tail_secs + 86_400 + 1;
             set_time(&mut self.f.svm, self.m.now);
         }
         for gi in 0..self.m.gs.len() {

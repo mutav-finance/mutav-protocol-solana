@@ -99,7 +99,8 @@ fn keys_returned_ends_the_liability_at_the_stated_time() {
         ),
         (
             (T0 + 5 * DAY) as u32,
-            T0 + 5 * DAY + tail(),
+            // Recorded on day T0 + 10 DAY: the tail starts the next day.
+            ((T0 + 10 * DAY) / DAY + 1) * DAY + tail(),
             true,
             GUARANTEE_ENDED
         )
@@ -232,32 +233,35 @@ fn record_liability_end_refusals() {
         .expect("ts == now");
 }
 
-/// Audit #5 L-P1-1: a stated end may not predate the registration day, so a
-/// backdated end cannot start the claims tail in the past and release the
-/// guarantee at once. The bound is the UTC day (`registered_day`), so an end
-/// earlier on the registration day is accepted.
+/// Audit #5 L-P1-1: an end backdated to just after registration, recorded
+/// years later, cannot start the claims tail in the past. The tail runs from
+/// the UTC day after the recording, so the guarantee stays in required
+/// coverage, and claims can be filed, for the full tail.
 #[test]
-fn a_stated_end_before_registration_is_refused() {
+fn a_backdated_end_cannot_skip_the_claims_tail() {
     let (mut f, k, s) = setup();
-    let day_start = T0 - T0 % DAY;
-    assert_eq!(f.record(&k, s).registered_day as i64, T0 / DAY);
-    set_time(&mut f.svm, T0 + DAY);
-    let before = snap(&f, &k, s);
-    for ts in [1u32, (day_start - 1) as u32] {
+    let recorded = T0 + 2 * 365 * DAY;
+    set_time(&mut f.svm, recorded);
+    f.record_liability_end(k, s, KEYS_RETURNED, (T0 + 1) as u32)
+        .expect("a past end is accepted");
+    let g = f.record(&k, s);
+    assert_eq!(
+        (g.liability_end_ts, g.end_recorded_day as i64),
+        ((T0 + 1) as u32, recorded / DAY)
+    );
+    let until = (recorded / DAY + 1) * DAY + tail();
+    assert_eq!(g.tail_until(&f.product(1, 1)).unwrap(), until);
+    for t in [recorded, until - 1] {
+        set_time(&mut f.svm, t);
+        let before = snap(&f, &k, s);
         assert_mutav_err(
-            f.record_liability_end(k, s, KEYS_RETURNED, ts),
-            MutavError::EndBeforeRegistration,
+            f.close_guarantee(k, s, CLOSE_RELEASED),
+            MutavError::ClaimsTailOpen,
         );
+        assert_eq!(snap(&f, &k, s), before, "t = {t}");
     }
-    assert_eq!(snap(&f, &k, s), before);
-    // The guarantor-notice path is unaffected (its end is now + notice).
-    f.record_liability_end(k, s, NOTICE, 0).expect("notice");
-    // At the registration day's start, and at registration itself: fine.
-    f.record_liability_end(k, s, KEYS_RETURNED, T0 as u32)
-        .expect("ts == registration");
-    f.record_liability_end(k, s, KEYS_RETURNED, day_start as u32)
-        .expect("ts == registration day");
-    assert_eq!(f.record(&k, s).liability_end_ts as i64, day_start);
+    set_time(&mut f.svm, until + 1);
+    f.close_guarantee(k, s, CLOSE_RELEASED).expect("tail over");
 }
 
 #[test]
@@ -418,7 +422,14 @@ fn the_void_released_matrix() {
         f.close_guarantee(k, s, CLOSE_VOID),
         MutavError::InvalidGuaranteeStatus,
     );
-    set_time(&mut f.svm, T0 + DAY + tail());
+    // Recorded on day T0 + DAY: the tail starts the next UTC day (L-P1-1).
+    let start = ((T0 + DAY) / DAY + 1) * DAY;
+    set_time(&mut f.svm, start + tail() - 1);
+    assert_mutav_err(
+        f.close_guarantee(k, s, CLOSE_RELEASED),
+        MutavError::ClaimsTailOpen,
+    );
+    set_time(&mut f.svm, start + tail() + 1);
     let meta = f.close_guarantee(k, s, CLOSE_RELEASED).unwrap();
     let ev = events::<GuaranteeClosed>(&meta);
     assert_eq!(

@@ -13,7 +13,7 @@ use crate::{
     constants::{
         CLOSE_RELEASED, CLOSE_VOID, GUARANTEE_ACTIVE, GUARANTEE_ENDED, GUARANTEE_ENDING,
         GUARANTEE_EXHAUSTED, GUARANTEE_SIZE, MAX_LEGS, PENDING_ADJUSTMENT_SIZE,
-        PROGRAM_LAYOUT_VERSION,
+        PROGRAM_LAYOUT_VERSION, SECONDS_PER_DAY,
     },
     errors::MutavError,
 };
@@ -64,10 +64,11 @@ pub struct Guarantee {
     pub closed_at: u32,
     pub cover_anniversary_at: u32,
     pub cover_adjusted_at: u32,
-    /// UTC day of registration (`unix_ts / 86_400`), the lower bound of a
-    /// recorded liability end (audit #5 L-P1-1). A day, not a second, so R9
-    /// keeps 16 bytes after the `payer_slot` earmark.
-    pub registered_day: u16,
+    /// UTC day (`unix_ts / 86_400`) the current liability end was recorded,
+    /// `0` until then (audit #5 L-P1-1). The claims tail never starts before
+    /// the next UTC day, so a backdated end cannot release at once. A day,
+    /// not a second, so R9 keeps 16 bytes after the `payer_slot` earmark.
+    pub end_recorded_day: u16,
     /// Zeroed. Never read or written by logic. The last byte is earmarked
     /// for `payer_slot`.
     pub _reserved: [u8; 17],
@@ -125,9 +126,13 @@ impl Guarantee {
         })
     }
 
-    /// End of the claims tail: `liability_end_ts + product.claims_tail_secs`.
+    /// End of the claims tail: `max(liability_end_ts, (end_recorded_day + 1)
+    /// × 86_400) + product.claims_tail_secs` (audit #5 L-P1-1). The tail runs
+    /// from the end or from the day after it was recorded, whichever is later.
     pub fn tail_until(&self, product: &Product) -> Result<i64> {
-        Ok((self.liability_end_ts as i64)
+        let recorded = (i64::from(self.end_recorded_day) + 1) * SECONDS_PER_DAY;
+        Ok(i64::from(self.liability_end_ts)
+            .max(recorded)
             .checked_add(product.claims_tail_secs)
             .ok_or(MutavError::MathOverflow)?)
     }
@@ -294,11 +299,14 @@ mod tests {
         let p = product(100);
         let mut g: Guarantee = zeroed();
         assert_eq!(code(g.can_file(&p, 1_000_000)), None);
-        g.liability_end_ts = 1_000;
+        g.liability_end_ts = 1_000_000;
         for s in [GUARANTEE_ENDING, GUARANTEE_ENDED] {
             g.status = s;
-            assert_eq!(code(g.can_file(&p, 1_100)), None);
-            assert_eq!(code(g.can_file(&p, 1_101)), e(MutavError::ClaimsTailEnded));
+            assert_eq!(code(g.can_file(&p, 1_000_100)), None);
+            assert_eq!(
+                code(g.can_file(&p, 1_000_101)),
+                e(MutavError::ClaimsTailEnded)
+            );
         }
         for s in [GUARANTEE_CLOSED, GUARANTEE_EXHAUSTED] {
             g.status = s;
@@ -310,7 +318,7 @@ mod tests {
     fn the_close_matrix() {
         let p = product(100);
         let mut g: Guarantee = zeroed();
-        g.liability_end_ts = 1_000;
+        g.liability_end_ts = 1_000_000;
         let at = |g: &Guarantee, r, now| code(g.close_allowed(r, &p, now));
         // Unknown reasons.
         assert_eq!(at(&g, 0, 0), e(MutavError::InvalidParameter));
@@ -330,22 +338,46 @@ mod tests {
         // ENDING / ENDED: RELEASED once the tail has run out.
         for s in [GUARANTEE_ENDING, GUARANTEE_ENDED] {
             g.status = s;
-            assert_eq!(at(&g, CLOSE_RELEASED, 1_099), e(MutavError::ClaimsTailOpen));
-            assert_eq!(at(&g, CLOSE_RELEASED, 1_100), None);
             assert_eq!(
-                at(&g, CLOSE_VOID, 1_100),
+                at(&g, CLOSE_RELEASED, 1_000_099),
+                e(MutavError::ClaimsTailOpen)
+            );
+            assert_eq!(at(&g, CLOSE_RELEASED, 1_000_100), None);
+            assert_eq!(
+                at(&g, CLOSE_VOID, 1_000_100),
                 e(MutavError::InvalidGuaranteeStatus)
             );
         }
         // CLOSED: never again.
         g.status = GUARANTEE_CLOSED;
         assert_eq!(
-            at(&g, CLOSE_RELEASED, 9_999),
+            at(&g, CLOSE_RELEASED, 9_999_999),
             e(MutavError::InvalidGuaranteeStatus)
         );
         // An open claim refuses every close first.
         g.status = GUARANTEE_EXHAUSTED;
         g.open_claims = 1;
         assert_eq!(at(&g, CLOSE_RELEASED, 0), e(MutavError::OpenClaims));
+    }
+
+    /// Audit #5 L-P1-1: the tail starts no earlier than the UTC day after
+    /// the end was recorded, whatever end was stated.
+    #[test]
+    fn a_backdated_end_starts_the_tail_after_the_recording_day() {
+        let p = product(100);
+        let mut g: Guarantee = zeroed();
+        g.status = GUARANTEE_ENDED;
+        g.liability_end_ts = 1;
+        g.end_recorded_day = 400;
+        let start = 401 * SECONDS_PER_DAY;
+        assert_eq!(g.tail_until(&p).unwrap(), start + 100);
+        assert_eq!(code(g.can_file(&p, start + 100)), None);
+        assert_eq!(
+            code(g.close_allowed(CLOSE_RELEASED, &p, start + 99)),
+            e(MutavError::ClaimsTailOpen)
+        );
+        // An end after the recording day's end keeps its own tail.
+        g.liability_end_ts = (start + 5) as u32;
+        assert_eq!(g.tail_until(&p).unwrap(), start + 105);
     }
 }

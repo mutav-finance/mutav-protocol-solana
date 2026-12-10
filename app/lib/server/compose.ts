@@ -509,9 +509,6 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const byNotice = (rules & END_BY_GUARANTOR_NOTICE) !== 0;
       const ts = byNotice ? 0 : (req.ts ?? Number(r.now));
       if (!byNotice && (ts <= 0 || BigInt(ts) > r.now)) throw new ComposeError("the end date must be in the past (now or earlier)");
-      // Audit #5 L-P1-1, R5T-7: never before the registration's UTC day (the program refuses it, EndBeforeRegistration).
-      const from = g.data.registeredDay * 86_400;
-      if (!byNotice && ts < from) throw new ComposeError(`the end date is before the guarantee's registration day (${fmtTime(BigInt(from)).slice(0, 10)} UTC)`);
       return [
         getRecordLiabilityEndInstruction(
           { ...reserveAcc, operator: signer, book: g.book, guarantee: g.guarantee, product: g.product, agencyKey: g.agencyKey, agencySeq: g.agencySeq, reason: req.reason, ts },

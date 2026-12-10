@@ -100,7 +100,7 @@ async function build() {
       closedAt: 0,
       coverAnniversaryAt: 0,
       coverAdjustedAt: 0,
-      registeredDay: 0,
+      endRecordedDay: 0,
       reserved: zeros(17),
       ...rest,
     };

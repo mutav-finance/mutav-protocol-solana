@@ -278,10 +278,11 @@ export function coverageRows(guarantees: GuaranteeRow[]): CoverageRow[] {
  * Why `close_guarantee(reason)` would be refused now (D26, strict ADR 0012,
  * `Guarantee::close_allowed`), or null: VOID only from ACTIVE with nothing
  * paid and no open claim; RELEASED from EXHAUSTED, or from ENDING / ENDED
- * once the claims tail (`liability_end_ts + claims_tail_secs`) has run out.
+ * once the claims tail has run out: `max(liability_end_ts, (end_recorded_day + 1)
+ * × 86_400) + claims_tail_secs` (audit #5 L-P1-1).
  */
 export function closeRefusal(
-  g: { status: number; openClaims: number; legs: { paid: bigint }[]; liabilityEndTs: number },
+  g: { status: number; openClaims: number; legs: { paid: bigint }[]; liabilityEndTs: number; endRecordedDay: number },
   reason: number,
   product: Pick<Product, "claimsTailSecs"> | null,
   now: bigint,
@@ -297,7 +298,9 @@ export function closeRefusal(
   if (g.status === GUARANTEE_ACTIVE) return "an active guarantee is never released directly (D26): record its liability end first, then wait out the claims tail";
   if (g.status !== GUARANTEE_ENDING && g.status !== GUARANTEE_ENDED) return "the guarantee is closed already";
   if (!product) return "the guarantee's product is not read here";
-  const tailEnd = BigInt(g.liabilityEndTs) + product.claimsTailSecs;
+  const end = BigInt(g.liabilityEndTs);
+  const recorded = BigInt(g.endRecordedDay + 1) * 86_400n;
+  const tailEnd = (end > recorded ? end : recorded) + product.claimsTailSecs;
   return now <= tailEnd ? `the claims tail runs until ${tailEnd} (now ${now})` : null;
 }
 

@@ -1055,7 +1055,8 @@ fn guarantee_padding_is_zero_at_init_and_preserved() {
     set_time(&mut f.svm, 1_700_000_000);
     f.record_liability_end(k, sq, 1, 1_700_000_000).unwrap();
     assert_eq!(f.record(&k, sq)._reserved, [0xa5; 17]);
-    set_time(&mut f.svm, 1_700_000_000 + product_v1().claims_tail_secs);
+    let until = f.record(&k, sq).tail_until(&f.product(1, 1)).unwrap();
+    set_time(&mut f.svm, until + 1);
     f.close_guarantee(k, sq, CLOSE_RELEASED).unwrap();
     assert_eq!(f.record(&k, sq)._reserved, [0xa5; 17]);
 }

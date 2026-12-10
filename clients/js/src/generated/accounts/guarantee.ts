@@ -82,11 +82,12 @@ export type Guarantee = {
   coverAnniversaryAt: number;
   coverAdjustedAt: number;
   /**
-   * UTC day of registration (`unix_ts / 86_400`), the lower bound of a
-   * recorded liability end (audit #5 L-P1-1). A day, not a second, so R9
-   * keeps 16 bytes after the `payer_slot` earmark.
+   * UTC day (`unix_ts / 86_400`) the current liability end was recorded,
+   * `0` until then (audit #5 L-P1-1). The claims tail never starts before
+   * the next UTC day, so a backdated end cannot release at once. A day,
+   * not a second, so R9 keeps 16 bytes after the `payer_slot` earmark.
    */
-  registeredDay: number;
+  endRecordedDay: number;
   /**
    * Zeroed. Never read or written by logic. The last byte is earmarked
    * for `payer_slot`.
@@ -125,11 +126,12 @@ export type GuaranteeArgs = {
   coverAnniversaryAt: number;
   coverAdjustedAt: number;
   /**
-   * UTC day of registration (`unix_ts / 86_400`), the lower bound of a
-   * recorded liability end (audit #5 L-P1-1). A day, not a second, so R9
-   * keeps 16 bytes after the `payer_slot` earmark.
+   * UTC day (`unix_ts / 86_400`) the current liability end was recorded,
+   * `0` until then (audit #5 L-P1-1). The claims tail never starts before
+   * the next UTC day, so a backdated end cannot release at once. A day,
+   * not a second, so R9 keeps 16 bytes after the `payer_slot` earmark.
    */
-  registeredDay: number;
+  endRecordedDay: number;
   /**
    * Zeroed. Never read or written by logic. The last byte is earmarked
    * for `payer_slot`.
@@ -161,7 +163,7 @@ export function getGuaranteeEncoder(): FixedSizeEncoder<GuaranteeArgs> {
       ["closedAt", getU32Encoder()],
       ["coverAnniversaryAt", getU32Encoder()],
       ["coverAdjustedAt", getU32Encoder()],
-      ["registeredDay", getU16Encoder()],
+      ["endRecordedDay", getU16Encoder()],
       ["reserved", fixEncoderSize(getBytesEncoder(), 17)],
     ]),
     (value) => ({ ...value, discriminator: GUARANTEE_DISCRIMINATOR }),
@@ -191,7 +193,7 @@ export function getGuaranteeDecoder(): FixedSizeDecoder<Guarantee> {
     ["closedAt", getU32Decoder()],
     ["coverAnniversaryAt", getU32Decoder()],
     ["coverAdjustedAt", getU32Decoder()],
-    ["registeredDay", getU16Decoder()],
+    ["endRecordedDay", getU16Decoder()],
     ["reserved", fixDecoderSize(getBytesDecoder(), 17)],
   ]);
 }

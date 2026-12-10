@@ -182,7 +182,7 @@ export const MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED = 0x17c1; // 6081
 export const MUTAV_ERROR__LOOSENING_NEEDS_DELAY = 0x17c2; // 6082
 /** ConfigChangeNotReady: The pending config change's delay has not passed */
 export const MUTAV_ERROR__CONFIG_CHANGE_NOT_READY = 0x17c3; // 6083
-/** EndBeforeRegistration: The liability end is before the guarantee's registration day */
+/** EndBeforeRegistration: Unused (was: liability end before registration) */
 export const MUTAV_ERROR__END_BEFORE_REGISTRATION = 0x17c4; // 6084
 /** StaleRoleTarget: The key this change removes is no longer in place */
 export const MUTAV_ERROR__STALE_ROLE_TARGET = 0x17c5; // 6085
@@ -327,7 +327,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__DESTINATION_PENDING]: `A destination of this kind is already pending`,
     [MUTAV_ERROR__DUPLICATE_PARAM]: `A config parameter appears more than once`,
     [MUTAV_ERROR__DURABLE_NONCE_REFUSED]: `An admin instruction may not run in a durable-nonce transaction`,
-    [MUTAV_ERROR__END_BEFORE_REGISTRATION]: `The liability end is before the guarantee's registration day`,
+    [MUTAV_ERROR__END_BEFORE_REGISTRATION]: `Unused (was: liability end before registration)`,
     [MUTAV_ERROR__EXCEEDS_REMAINING_COVER]: `Amount exceeds the remaining cover`,
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,
     [MUTAV_ERROR__FEATURE_NOT_SUPPORTED]: `Feature not supported by this program version`,

@@ -686,8 +686,11 @@ impl Fixture {
         super::set_time(&mut self.svm, now);
         self.record_liability_end(k, s, 1, now as u32)
             .expect("record_liability_end");
-        let tail = self.product(1, 1).claims_tail_secs;
-        super::set_time(&mut self.svm, now + tail);
+        let until = self
+            .record(&k, s)
+            .tail_until(&self.product(1, 1))
+            .expect("tail");
+        super::set_time(&mut self.svm, until + 1);
         self.close_guarantee(k, s, CLOSE_RELEASED)
     }
 
@@ -1506,9 +1509,11 @@ impl Fixture {
                 )
             }),
             ("close_guarantee", |f, lc| {
-                let g = f.record(&lc.k, lc.s);
-                let tail = f.product(1, 1).claims_tail_secs;
-                warp_to(f, g.liability_end_ts as i64 + tail);
+                let until = f
+                    .record(&lc.k, lc.s)
+                    .tail_until(&f.product(1, 1))
+                    .expect("tail");
+                warp_to(f, until + 1);
                 let o = op(f);
                 (
                     f.close_guarantee_ix(&o.pubkey(), lc.k, lc.s, CLOSE_RELEASED),

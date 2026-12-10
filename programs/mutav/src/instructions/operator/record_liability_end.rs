@@ -116,11 +116,6 @@ pub fn handle_record_liability_end(
         u32::try_from(end).map_err(|_| MutavError::MathOverflow)?
     } else {
         require!(ts > 0 && i64::from(ts) <= now, MutavError::InvalidParameter);
-        // A backdated end would start the claims tail in the past (L-P1-1).
-        require!(
-            i64::from(ts) >= i64::from(g.registered_day) * SECONDS_PER_DAY,
-            MutavError::EndBeforeRegistration
-        );
         ts
     };
 
@@ -128,6 +123,9 @@ pub fn handle_record_liability_end(
     g.liability_end_ts = end;
     if moved {
         g.end_reason = reason;
+        // The tail starts no earlier than the next UTC day (L-P1-1).
+        g.end_recorded_day =
+            u16::try_from(now / SECONDS_PER_DAY).map_err(|_| MutavError::MathOverflow)?;
     }
     if rules & END_RETURNS_ASSET != 0 {
         g.flags |= G_FLAG_RETURNED;

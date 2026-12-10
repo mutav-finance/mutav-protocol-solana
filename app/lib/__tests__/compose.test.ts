@@ -990,21 +990,15 @@ describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2
     await refused(0, 0, amend({ reason: 5 }), /reason/);
   });
 
-  it("record_liability_end refuses an end before the registration's UTC day (audit #5 R5T-7)", async () => {
+  it("record_liability_end accepts a past end: the program starts the tail after the recording day (audit #5 L-P1-1)", async () => {
     const { productPda } = await import("@mutav-finance/mutav-protocol-solana");
-    const day = 20_000;
-    const r = { ...(await reserve()), now: BigInt(day * 86_400 + 50_000) };
+    const r = { ...(await reserve()), now: BigInt(20_000 * 86_400) };
     r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1, endReasonRules: [0, 1 << 7, 0, 0, 0, 0, 0, 0] } as never }];
-    const at = async (ts: number) =>
-      run(async () => {
-        await guarantee(0);
-        const k = await import("@mutav-finance/mutav-protocol-solana");
-        const g = await k.guaranteePda((await findReserveAddresses(0)).config, fromHex(KEY), SEQ);
-        new DataView(chain.raw.get(g)!.buffer).setUint16(173, day, true);
-        return composeInstructions({ kind: "record_liability_end", agencyKey: KEY, agencySeq: SEQ, reason: 1, ts }, WALLET, { reserve: r, env: serverEnv({}) });
-      });
-    await expect(at(day * 86_400 - 1)).rejects.toThrow(/before the guarantee's registration day \(2024-10-04 UTC\)/);
-    expect(await at(day * 86_400)).toHaveLength(1);
+    const out = await run(async () => {
+      await guarantee(0);
+      return composeInstructions({ kind: "record_liability_end", agencyKey: KEY, agencySeq: SEQ, reason: 1, ts: 1 }, WALLET, { reserve: r, env: serverEnv({}) });
+    });
+    expect(out).toHaveLength(1);
   });
 
   it("file_claim sends the debt calculation commitment and accrued-until it is given, never defaults", async () => {
