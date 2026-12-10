@@ -330,23 +330,33 @@ fn book_refuses_other_kinds_bad_amounts_strangers_and_freezes() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn return_sends_brs_back_from_unsolicited_only() {
+fn return_sends_brs_to_the_compliance_account_from_unsolicited_only() {
     let mut f = funded();
     stray_to_unsolicited(&mut f, 10 * BRL);
     let brs = f.state().brs_balance;
-    let sender = f.token_account(&Pubkey::new_unique());
     let a = admin(&f);
     let r = unique_hash();
+    // No compliance account yet (audit #5 R5T-2): refused.
+    let stranger = f.token_account(&Pubkey::new_unique());
     let ix = f.return_unsolicited_ix(
         &a.pubkey(),
-        f.return_brs_accounts(sender),
+        f.return_brs_accounts(stranger),
+        Unsolicited,
+        BRL,
+        r,
+    );
+    assert_mutav_err(f.send(ix, &a), MutavError::ComplianceAccountNotSet);
+    let compliance = f.set_compliance();
+    let to = f.token_account(&compliance);
+    let ix = f.return_unsolicited_ix(
+        &a.pubkey(),
+        f.return_brs_accounts(to),
         Unsolicited,
         6 * BRL,
-        sender,
         r,
     );
     let meta = f.send(ix, &a).expect("return");
-    assert_eq!(f.balance(&sender), 6 * BRL);
+    assert_eq!(f.balance(&to), 6 * BRL);
     assert_eq!(f.balance(&f.pdas.unsolicited), 4 * BRL);
     assert_eq!(f.state().brs_balance, brs);
     let ev = events::<UnsolicitedReturned>(&meta);
@@ -359,18 +369,26 @@ fn return_sends_brs_back_from_unsolicited_only() {
             ev[0].destination,
             ev[0].ref_hash
         ),
-        (0, f.pdas.unsolicited, f.reserve_mint, 6 * BRL, sender, r)
+        (0, f.pdas.unsolicited, f.reserve_mint, 6 * BRL, to, r)
     );
 
     assert_mutav_err(
-        f.return_unsolicited(f.return_brs_accounts(sender), Unsolicited, 4 * BRL + 1),
+        f.return_unsolicited(f.return_brs_accounts(to), Unsolicited, 4 * BRL + 1),
         MutavError::UnsolicitedExceedsBalance,
     );
+    // Never to anyone else: another owner's token account, or the
+    // compliance wallet itself for a token.
+    for other in [stranger, compliance] {
+        assert_mutav_err(
+            f.return_unsolicited(f.return_brs_accounts(other), Unsolicited, BRL),
+            MutavError::InvalidParameter,
+        );
+    }
     // Never from `reserve` or the income inbox, under any source.
     f.pay_income(5 * BRL);
     for from in [f.pdas.reserve, f.income_inbox(), f.pdas.claims] {
         for source in [Unsolicited, Foreign] {
-            let mut acc = f.return_brs_accounts(sender);
+            let mut acc = f.return_brs_accounts(to);
             acc.from = from;
             assert_mutav_err(
                 f.return_unsolicited(acc, source, BRL),
@@ -378,25 +396,15 @@ fn return_sends_brs_back_from_unsolicited_only() {
             );
         }
     }
-    // The destination argument and the account agree.
-    let ix = f.return_unsolicited_ix(
-        &a.pubkey(),
-        f.return_brs_accounts(sender),
-        Unsolicited,
-        BRL,
-        Pubkey::new_unique(),
-        r,
-    );
-    assert_mutav_err(f.send(ix, &a), MutavError::InvalidParameter);
     // Only surplus shares may be burned.
-    let mut acc = f.return_brs_accounts(sender);
+    let mut acc = f.return_brs_accounts(to);
     acc.to = None;
     assert_mutav_err(
         f.return_unsolicited(acc, Unsolicited, BRL),
         MutavError::InvalidParameter,
     );
     // The mint is pinned.
-    let mut acc = f.return_brs_accounts(sender);
+    let mut acc = f.return_brs_accounts(to);
     acc.mint = Some(f.pdas.share_mint);
     assert_mutav_err(
         f.return_unsolicited(acc, Unsolicited, BRL),
@@ -404,18 +412,11 @@ fn return_sends_brs_back_from_unsolicited_only() {
     );
     // A stranger is refused; the pause does not stop it.
     let op = f.operator.insecure_clone();
-    let ix = f.return_unsolicited_ix(
-        &op.pubkey(),
-        f.return_brs_accounts(sender),
-        Unsolicited,
-        BRL,
-        sender,
-        r,
-    );
+    let ix = f.return_unsolicited_ix(&op.pubkey(), f.return_brs_accounts(to), Unsolicited, BRL, r);
     assert_mutav_err(f.send(ix, &op), MutavError::Unauthorized);
     let ix = f.pause_ix(&f.admin.pubkey());
     f.send(ix, &a).expect("pause");
-    f.return_unsolicited(f.return_brs_accounts(sender), Unsolicited, BRL)
+    f.return_unsolicited(f.return_brs_accounts(to), Unsolicited, BRL)
         .expect("return while paused");
 }
 
@@ -448,7 +449,19 @@ fn shares_sent_to_escrow() -> (Fixture, Investor, u64) {
 fn surplus_shares_go_back_and_escrow_stays() {
     let (mut f, inv, shares) = shares_sent_to_escrow();
     let pr = f.pdas.pending_redemptions;
-    let acc = f.return_shares_accounts(Some(inv.shares));
+    let compliance = f.set_compliance();
+    let share_mint = f.pdas.share_mint;
+    let to = f.create_ata(&compliance, &share_mint, &TOKEN_PROGRAM);
+    // Not to the sender's own account: only the compliance account.
+    assert_mutav_err(
+        f.return_unsolicited(
+            f.return_shares_accounts(Some(inv.shares)),
+            PendingRedemptionsSurplus,
+            1,
+        ),
+        MutavError::InvalidParameter,
+    );
+    let acc = f.return_shares_accounts(Some(to));
     assert_mutav_err(
         f.return_unsolicited(acc, PendingRedemptionsSurplus, 1_000 * BRL + 1),
         MutavError::UnsolicitedExceedsBalance,
@@ -456,9 +469,10 @@ fn surplus_shares_go_back_and_escrow_stays() {
     f.return_unsolicited(acc, PendingRedemptionsSurplus, 1_000 * BRL)
         .expect("return shares");
     assert_eq!(f.balance(&pr), 2_000 * BRL, "escrow untouched");
-    assert_eq!(f.balance(&inv.shares), shares - 2_000 * BRL);
+    assert_eq!(f.balance(&inv.shares), shares - 3_000 * BRL);
+    assert_eq!(f.balance(&to), 1_000 * BRL);
     // Wrong mint or program for this source.
-    let mut acc = f.return_shares_accounts(Some(inv.shares));
+    let mut acc = f.return_shares_accounts(Some(to));
     acc.token_program = Some(f.token_program);
     acc.mint = Some(f.reserve_mint);
     assert_mutav_err(
@@ -523,8 +537,8 @@ fn foreign_tokens_go_back_and_protected_mints_never_do() {
     litesvm_token::MintTo::new(&mut f.svm, &payer, &other, &held, 50)
         .send()
         .unwrap();
-    let sender_owner = Pubkey::new_unique();
-    let sender = f.create_ata(&sender_owner, &other, &TOKEN_PROGRAM);
+    let compliance = f.set_compliance();
+    let sender = f.create_ata(&compliance, &other, &TOKEN_PROGRAM);
     let acc = ReturnAccounts {
         from: held,
         to: Some(sender),
@@ -583,7 +597,7 @@ fn foreign_tokens_go_back_and_protected_mints_never_do() {
 #[test]
 fn lamports_go_back_above_the_rent_exempt_minimum() {
     let mut f = funded();
-    let dest = Pubkey::new_unique();
+    let dest = f.set_compliance();
     let none = |from| ReturnAccounts {
         from,
         to: Some(dest),

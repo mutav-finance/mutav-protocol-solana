@@ -175,21 +175,27 @@ const MUTAV_RISK: Record<string, Risk> = {
   skim: { level: 'caution', note: 'permissionless; moves untracked BRS above a tracked total into unsolicited (ADR 0024)' },
   classify_unsolicited: { level: 'high', note: 'moves BRS from the income inbox to unsolicited: only after every issuer statement of the period was swept (ADR 0024)' },
   book_unsolicited: { level: 'high', note: 'books BRS from unsolicited into the reserve: raises NAV for every holder, no shares, no fee take (ADR 0024)' },
-  return_unsolicited: { level: 'high', note: 'sends unsolicited money out of the program: destination must be the original source of the transfer named by ref_hash (ADR 0024)' },
+  return_unsolicited: { level: 'high', note: "sends unsolicited money out of the program, only to MUTAV's compliance account (the program checks it; audit #5 R5T-2): ref_hash must name the original transfer (ADR 0024)" },
 };
 
+/** A return's `to`; `undefined` for a burn (the optional account absent, encoded as the program id). */
+function returnTo(accounts: DecodedAccount[], programId: string): string | undefined {
+  const to = accounts.find((a) => a.name === 'to')?.address;
+  return to === undefined || to === programId ? undefined : to;
+}
+
 /** Arg-dependent notes for the ADR 0024 instructions. */
-function unsolicitedRisk(name: string, args: Record<string, unknown>): Risk[] {
+function unsolicitedRisk(name: string, args: Record<string, unknown>, to: string | undefined): Risk[] {
   if (name === 'book_unsolicited' && Number(args.kind) === 3) {
     return [{ level: 'high', note: `BACKSTOP: MUTAV money, no shares; ref_hash must be sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record)` }];
   }
   if (name === 'return_unsolicited') {
     const src = (args.source as number | { __kind?: string }) ?? '';
     const kind = typeof src === 'object' ? src.__kind : ['Unsolicited', 'PendingRedemptionsSurplus', 'Foreign', 'Lamports'][src];
-    if (args.destination === '11111111111111111111111111111111') {
+    if (to === undefined) {
       return [{ level: 'high', note: `burns ${String(args.amount)} surplus shares in pending_redemptions: raises NAV for every holder` }];
     }
-    return [{ level: 'critical', note: `${kind} return to ${String(args.destination)}: check it is the sender of the transaction ref_hash commits to, and that the sender was screened` }];
+    return [{ level: 'high', note: `${kind} return of ${String(args.amount)} to ${to}, which the program requires to be the compliance account or its token account; MUTAV screens and refunds the sender off-chain` }];
   }
   return [];
 }
@@ -249,7 +255,7 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
     name,
     args: toJson(args) as Record<string, Json>,
     ...n,
-    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args)],
+    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args, returnTo(n.accounts, ix.programId))],
     // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
     ...(mixed ? { fatal: MIXED_VETOER_FATAL } : {}),
     ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),

@@ -154,8 +154,11 @@ fn padding_bytes_are_where_the_layout_says() {
         noise(342, STATE_TAIL_PAD).as_slice()
     );
     let p = f.raw(&f.pdas.protocol);
+    // `_reserved` ends where the compliance fields (80 bytes, audit #5
+    // R5T-2) begin.
+    let end = p.len() - 80;
     assert_eq!(
-        &p[p.len() - PROTOCOL_PAD..],
+        &p[end - PROTOCOL_PAD..end],
         noise(242, PROTOCOL_PAD).as_slice()
     );
 }

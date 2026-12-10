@@ -21,7 +21,17 @@ use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-const KINDS: [u8; 3] = [DEST_PAYMENTS, DEST_TREASURY, DEST_RENT_COLLECTOR];
+const KINDS: [u8; 4] = [
+    DEST_PAYMENTS,
+    DEST_TREASURY,
+    DEST_RENT_COLLECTOR,
+    DEST_COMPLIANCE,
+];
+
+/// Kinds on `ProtocolConfig` (its log and `Protocol*` events).
+fn on_protocol(kind: u8) -> bool {
+    matches!(kind, DEST_RENT_COLLECTOR | DEST_COMPLIANCE)
+}
 
 fn funded(f: &mut Fixture) -> Keypair {
     let k = Keypair::new();
@@ -31,7 +41,7 @@ fn funded(f: &mut Fixture) -> Keypair {
 
 /// A valid new destination of `kind`.
 fn fresh(f: &mut Fixture, kind: u8) -> Pubkey {
-    if kind == DEST_RENT_COLLECTOR {
+    if on_protocol(kind) {
         Pubkey::new_unique()
     } else {
         f.token_account(&Pubkey::new_unique())
@@ -42,6 +52,7 @@ fn current(f: &Fixture, kind: u8) -> Pubkey {
     match kind {
         DEST_PAYMENTS => f.config().payments_account,
         DEST_TREASURY => f.config().treasury_account,
+        DEST_COMPLIANCE => f.protocol().compliance_account,
         _ => f.protocol().rent_collector,
     }
 }
@@ -50,6 +61,7 @@ fn pending(f: &Fixture, kind: u8) -> Pubkey {
     match kind {
         DEST_PAYMENTS => f.config().pending_payments_account,
         DEST_TREASURY => f.config().pending_treasury_account,
+        DEST_COMPLIANCE => f.protocol().pending_compliance_account,
         _ => f.protocol().pending_rent_collector,
     }
 }
@@ -83,7 +95,7 @@ fn updates(meta: &litesvm::types::TransactionMetadata) -> Vec<(u16, Pubkey)> {
 /// The account whose log carries `kind`'s events: the reserve for the money
 /// accounts, the protocol for the rent collector.
 fn log_of(f: &Fixture, kind: u8) -> Pubkey {
-    if kind == DEST_RENT_COLLECTOR {
+    if on_protocol(kind) {
         f.pdas.protocol
     } else {
         f.pdas.config
@@ -94,6 +106,7 @@ fn ids(kind: u8) -> (u16, u16) {
     match kind {
         DEST_PAYMENTS => (field::PAYMENTS_ACCOUNT, field::PENDING_PAYMENTS),
         DEST_TREASURY => (field::TREASURY_ACCOUNT, field::PENDING_TREASURY),
+        DEST_COMPLIANCE => (field::COMPLIANCE_ACCOUNT, field::PENDING_COMPLIANCE),
         _ => (field::RENT_COLLECTOR, field::PENDING_RENT_COLLECTOR),
     }
 }
@@ -115,7 +128,7 @@ fn a_destination_takes_effect_48_hours_after_its_proposal_and_not_before() {
         assert_eq!(current(&f, kind), old, "kind {kind}: nothing installed yet");
         let log = log_of(&f, kind);
         assert_eq!(updates(&meta), vec![(ids(kind).1, log)]);
-        let ev = if kind == DEST_RENT_COLLECTOR {
+        let ev = if on_protocol(kind) {
             let e = &events::<ProtocolDestinationProposed>(&meta)[0];
             (e.protocol, e.kind, e.key, e.effective_at, e.expires_at)
         } else {
@@ -145,7 +158,7 @@ fn a_destination_takes_effect_48_hours_after_its_proposal_and_not_before() {
             (Pubkey::default(), 0, 0)
         );
         assert_eq!(updates(&meta), vec![(ids(kind).0, log), (ids(kind).1, log)]);
-        let ev = if kind == DEST_RENT_COLLECTOR {
+        let ev = if on_protocol(kind) {
             let e = &events::<ProtocolDestinationActivated>(&meta)[0];
             (e.protocol, e.kind, e.old, e.new)
         } else {
@@ -262,7 +275,7 @@ fn activation_needs_the_pending_key_and_a_known_kind() {
         let other = fresh(&mut f, kind);
         assert_mutav_err(activate(&mut f, kind, &other), MutavError::InvalidParameter);
     }
-    for kind in [0, 4, u8::MAX] {
+    for kind in [0, 5, u8::MAX] {
         let new = fresh(&mut f, DEST_PAYMENTS);
         assert_mutav_err(propose(&mut f, kind, &new), MutavError::InvalidParameter);
         assert_mutav_err(activate(&mut f, kind, &new), MutavError::InvalidParameter);
@@ -396,7 +409,7 @@ fn the_admin_the_pauser_and_each_guardian_may_veto() {
             );
             let log = log_of(&f, kind);
             assert_eq!(updates(&meta), vec![(ids(kind).1, log)]);
-            let ev = if kind == DEST_RENT_COLLECTOR {
+            let ev = if on_protocol(kind) {
                 let e = &events::<ProtocolDestinationCancelled>(&meta)[0];
                 (e.protocol, e.kind, e.key, e.by)
             } else {
@@ -634,32 +647,34 @@ fn treasury_destination_rules() {
     assert_eq!(f.balance(&new_treasury), 200 * BRL);
 }
 
+/// The rent collector and the compliance account (audit #5 R5T-2): any
+/// account but the default key and this program's own.
 #[test]
-fn rent_collector_destination_rules() {
-    let mut f = Fixture::new();
-    let admin = f.admin.insecure_clone();
-    let a = admin.pubkey();
-    // The default key and accounts of this program are refused.
-    for acct in [
-        Pubkey::default(),
-        f.pdas.config,
-        f.pdas.protocol,
-        f.pdas.state,
-    ] {
-        let ix = f.propose_destination_ix(&a, DEST_RENT_COLLECTOR, &acct);
-        assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
+fn protocol_destination_rules() {
+    for kind in [DEST_RENT_COLLECTOR, DEST_COMPLIANCE] {
+        let mut f = Fixture::new();
+        let admin = f.admin.insecure_clone();
+        let a = admin.pubkey();
+        for acct in [
+            Pubkey::default(),
+            f.pdas.config,
+            f.pdas.protocol,
+            f.pdas.state,
+        ] {
+            let ix = f.propose_destination_ix(&a, kind, &acct);
+            assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
+        }
+        // A wallet (system account) or a token account is accepted.
+        let wallet = funded(&mut f);
+        f.install_destination(kind, &wallet.pubkey())
+            .expect("wallet");
+        let token = f.token_account(&Pubkey::new_unique());
+        f.install_destination(kind, &token).expect("token account");
+        assert_eq!(current(&f, kind), token);
+        // Kinds 3 and 4 do not touch the reserve's money accounts.
+        assert_eq!(
+            (f.config().payments_account, f.config().treasury_account),
+            (f.payments, f.treasury)
+        );
     }
-    // A wallet (system account) or a token account is accepted.
-    let wallet = funded(&mut f);
-    f.install_destination(DEST_RENT_COLLECTOR, &wallet.pubkey())
-        .expect("wallet");
-    let token = f.token_account(&Pubkey::new_unique());
-    f.install_destination(DEST_RENT_COLLECTOR, &token)
-        .expect("token account");
-    assert_eq!(f.protocol().rent_collector, token);
-    // Kind 3 does not touch the reserve's money accounts.
-    assert_eq!(
-        (f.config().payments_account, f.config().treasury_account),
-        (f.payments, f.treasury)
-    );
 }

@@ -1114,6 +1114,7 @@ impl Fixture {
         match kind {
             DEST_PAYMENTS => self.config().pending_payments_at,
             DEST_TREASURY => self.config().pending_treasury_at,
+            DEST_COMPLIANCE => self.protocol().pending_compliance_at,
             _ => self.protocol().pending_rent_collector_at,
         }
     }
@@ -1123,6 +1124,7 @@ impl Fixture {
         match kind {
             DEST_PAYMENTS => self.config().pending_payments_expires_at,
             DEST_TREASURY => self.config().pending_treasury_expires_at,
+            DEST_COMPLIANCE => self.protocol().pending_compliance_expires_at,
             _ => self.protocol().pending_rent_collector_expires_at,
         }
     }
@@ -1134,6 +1136,7 @@ impl Fixture {
         let pending = match kind {
             DEST_PAYMENTS => self.config().pending_payments_account,
             DEST_TREASURY => self.config().pending_treasury_account,
+            DEST_COMPLIANCE => self.protocol().pending_compliance_account,
             _ => self.protocol().pending_rent_collector,
         };
         if pending != *new {

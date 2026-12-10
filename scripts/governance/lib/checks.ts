@@ -225,6 +225,10 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   if (p.pendingRentCollectorAt !== 0n) {
     out.push(pending(check, 'rent collector destination', p.pendingRentCollector, { readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt }, nowSecs, VETO_DESTINATION));
   }
+  // Audit #5 R5T-2: where every unsolicited return goes.
+  if (p.pendingComplianceAt !== 0n) {
+    out.push(pending(check, 'compliance account destination', p.pendingComplianceAccount, { readyAt: p.pendingComplianceAt, expiresAt: p.pendingComplianceExpiresAt }, nowSecs, VETO_DESTINATION));
+  }
   if (Boolean(p.paused) !== pe.paused) out.push(high(`paused is ${Boolean(p.paused)}, expected ${pe.paused}`));
   eq('fee_take_bps', p.feeTakeBps, pe.feeTakeBps, high);
   eq('min_coverage_ratio_bps', p.minCoverageRatioBps, pe.minCoverageRatioBps, high);

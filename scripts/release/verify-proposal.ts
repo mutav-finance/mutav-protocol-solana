@@ -7,7 +7,7 @@
  *   bun scripts/release/verify-proposal.ts --cluster <devnet|localnet> --rpc <url> \
  *     --multisig <pubkey> --index <n> --intent governance/intents/<cluster>/<ms>/<n>.json \
  *     [--so target/deploy/mutav.so]   # required for upgrades
- *     [--transfer-sig <sig>]          # required for a return_unsolicited (audit #5 R5T-2)
+ *     [--transfer-sig <sig>]          # required for a return_unsolicited: the record check (audit #5 R5T-2)
  *
  * It reads the Multisig, the VaultTransaction or ConfigTransaction at the
  * index, and the Proposal from the RPC; decodes every instruction or config
@@ -284,15 +284,16 @@ async function checkConfigChanges(decoded: DecodedInstruction[], programId: Addr
 }
 
 /**
- * `return_unsolicited` (audit #5 R5T-2): `ref_hash` must be sha256 of the
- * `--transfer-sig` signature, and that transfer must check out (sent by the
- * destination token account, not its owner; at least the amount, at most 30 days old; a burn only needs
+ * `return_unsolicited` (audit #5 R5T-2, design B): the program pays only the
+ * compliance account, so this is a record check: `ref_hash` must be sha256
+ * of the `--transfer-sig` signature, and that transfer must have brought at
+ * least the amount into the reserve, at most 30 days ago (a burn only needs
  * the shares it brought in).
  */
 async function checkReturns(decoded: DecodedInstruction[], transfer: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number } | undefined, out: string[]): Promise<string[]> {
   const returns = decoded.filter((d) => d.family === 'mutav' && d.name === 'return_unsolicited');
   if (!returns.length) return [];
-  if (!transfer) return ['return_unsolicited: pass --transfer-sig <signature of the original transfer> so the destination, amount and age are checked'];
+  if (!transfer) return ['return_unsolicited: pass --transfer-sig <signature of the original transfer> so its reference, amount and age are checked'];
   const failures: string[] = [];
   let want: string;
   try {
@@ -307,16 +308,17 @@ async function checkReturns(decoded: DecodedInstruction[], transfer: { signature
     if (got !== want) failures.push(`return_unsolicited: ref_hash ${got} is not sha256 of --transfer-sig (${want})`);
     const acct = (n: string) => d.accounts.find((a) => a.name === n)?.address;
     const lamports = Number(d.args.source) === 3;
-    const burn = d.args.destination === '11111111111111111111111111111111';
+    const to = acct('to');
+    const burn = to === undefined || to === d.programId;
     const mint = acct('mint');
     const problems = returnTransferProblems(tx, {
-      destination: burn ? '' : String(d.args.destination),
+      burn,
       amount: BigInt(d.args.amount as string),
       ...(lamports || !mint ? {} : { mint }),
       received: lamports ? [acct('from') ?? ''] : [acct('vaultAuthority') ?? ''],
       nowSecs: transfer.nowSecs,
     });
-    out.push(`  return_unsolicited: transfer ${transfer.signature} ${problems.length ? 'does NOT check out' : 'checks out (sender, amount, 30 days)'}`);
+    out.push(`  return_unsolicited: transfer ${transfer.signature} ${problems.length ? 'does NOT check out' : 'checks out (reference, amount, 30 days)'}`);
     failures.push(...problems.map((x) => `return_unsolicited: ${x}`));
   }
   return failures;

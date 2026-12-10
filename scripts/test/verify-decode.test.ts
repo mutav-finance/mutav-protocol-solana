@@ -186,13 +186,15 @@ describe('MUTAV (Codama client)', () => {
       tokenProgram: TOKEN_PROGRAM,
       source: UnsolicitedSource.Unsolicited,
       amount: 5n,
-      destination: testAddress(26),
       refHash: new Uint8Array(32).fill(9),
     });
     const r = roundTrip(ret);
     expect(r.name).toBe('return_unsolicited');
-    expect(r.risks.map((x) => x.level)).toEqual(['high', 'critical']);
-    expect(r.risks[1]!.note).toContain(`Unsolicited return to ${testAddress(26)}: check it is the sender`);
+    expect(r.risks.map((x) => x.level)).toEqual(['high', 'high']);
+    expect(r.risks[1]!.note).toContain(`Unsolicited return of 5 to ${testAddress(26)}, which the program requires to be the compliance account`);
+    // No `to`: a burn of surplus shares.
+    const burn = roundTrip(getReturnUnsolicitedInstruction({ ...base, vaultAuthority: testAddress(24), from: testAddress(22), mint: testAddress(25), tokenProgram: TOKEN_PROGRAM, source: UnsolicitedSource.PendingRedemptionsSurplus, amount: 5n, refHash: new Uint8Array(32) }));
+    expect(burn.risks[1]!.note).toContain('burns 5 surplus shares');
   });
 
   test('amend_refs (an operator instruction) decodes its args and is flagged: the admin vault never signs it', () => {

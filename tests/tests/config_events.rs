@@ -5,8 +5,8 @@
 use anchor_lang::{prelude::Pubkey, AccountDeserialize, AnchorSerialize, Discriminator};
 use mutav::{
     constants::{
-        field, CONFIG_FIELDS, DEST_PAYMENTS, DEST_RENT_COLLECTOR, DEST_TREASURY, INSTANT_EXIT,
-        MIN_CLOSE_DELAY_SECS, RESERVE_SANDBOX, ROLE_OPERATOR, ROLE_PAUSER,
+        field, CONFIG_FIELDS, DEST_COMPLIANCE, DEST_PAYMENTS, DEST_RENT_COLLECTOR, DEST_TREASURY,
+        INSTANT_EXIT, MIN_CLOSE_DELAY_SECS, RESERVE_SANDBOX, ROLE_OPERATOR, ROLE_PAUSER,
     },
     events::{ConfigUpdated, FieldBytes, ProtocolConfigUpdated},
     state::{ProtocolConfig, ReserveConfig},
@@ -35,6 +35,8 @@ fn is_protocol_field(id: u16) -> bool {
         CONFIG_DELAY_SECS,
         RENT_COLLECTOR,
         PENDING_RENT_COLLECTOR,
+        COMPLIANCE_ACCOUNT,
+        PENDING_COMPLIANCE,
     ]
     .contains(&id)
 }
@@ -81,6 +83,8 @@ fn value_bytes(p: &ProtocolConfig, c: &ReserveConfig, id: u16) -> [u8; 32] {
         MAX_COVER_ADJUST_BPS_CEILING => p.max_cover_adjust_bps_ceiling.field_bytes(),
         RENT_COLLECTOR => p.rent_collector.field_bytes(),
         PENDING_RENT_COLLECTOR => p.pending_rent_collector.field_bytes(),
+        COMPLIANCE_ACCOUNT => p.compliance_account.field_bytes(),
+        PENDING_COMPLIANCE => p.pending_compliance_account.field_bytes(),
         PRODUCT_MASK => c.product_mask.field_bytes(),
         RISK_BAND_MIN => c.risk_band_min.field_bytes(),
         RISK_BAND_MAX => c.risk_band_max.field_bytes(),
@@ -234,25 +238,34 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
         // A destination: the proposal changes the pending key; the
         // activation changes the account and clears the pending key. An
         // earlier row may have left a proposal pending: it is activated.
-        field::PAYMENTS_ACCOUNT | field::TREASURY_ACCOUNT | field::RENT_COLLECTOR => {
+        field::PAYMENTS_ACCOUNT
+        | field::TREASURY_ACCOUNT
+        | field::RENT_COLLECTOR
+        | field::COMPLIANCE_ACCOUNT => {
             let kind = match id {
                 field::PAYMENTS_ACCOUNT => DEST_PAYMENTS,
                 field::TREASURY_ACCOUNT => DEST_TREASURY,
+                field::COMPLIANCE_ACCOUNT => DEST_COMPLIANCE,
                 _ => DEST_RENT_COLLECTOR,
             };
             let new = match (kind, f.destination_at(kind)) {
                 (DEST_PAYMENTS, at) if at != 0 => f.config().pending_payments_account,
                 (DEST_TREASURY, at) if at != 0 => f.config().pending_treasury_account,
                 (DEST_RENT_COLLECTOR, at) if at != 0 => f.protocol().pending_rent_collector,
-                (DEST_RENT_COLLECTOR, _) => Pubkey::new_unique(),
+                (DEST_COMPLIANCE, at) if at != 0 => f.protocol().pending_compliance_account,
+                (DEST_RENT_COLLECTOR | DEST_COMPLIANCE, _) => Pubkey::new_unique(),
                 _ => f.token_account(&Pubkey::new_unique()),
             };
             f.install_destination(kind, &new)
         }
-        field::PENDING_PAYMENTS | field::PENDING_TREASURY | field::PENDING_RENT_COLLECTOR => {
+        field::PENDING_PAYMENTS
+        | field::PENDING_TREASURY
+        | field::PENDING_RENT_COLLECTOR
+        | field::PENDING_COMPLIANCE => {
             let (kind, new) = match id {
                 field::PENDING_PAYMENTS => (DEST_PAYMENTS, f.token_account(&Pubkey::new_unique())),
                 field::PENDING_TREASURY => (DEST_TREASURY, f.token_account(&Pubkey::new_unique())),
+                field::PENDING_COMPLIANCE => (DEST_COMPLIANCE, Pubkey::new_unique()),
                 _ => (DEST_RENT_COLLECTOR, Pubkey::new_unique()),
             };
             let ix = f.propose_destination_ix(&a, kind, &new);

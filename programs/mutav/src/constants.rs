@@ -397,6 +397,9 @@ pub const ADMIN_HANDOVER_DELAY_SECS: i64 = 24 * 3_600;
 pub const DEST_PAYMENTS: u8 = 1;
 pub const DEST_TREASURY: u8 = 2;
 pub const DEST_RENT_COLLECTOR: u8 = 3;
+/// MUTAV's compliance account on `ProtocolConfig`, where unsolicited money
+/// is returned (audit #5 R5T-2, design B).
+pub const DEST_COMPLIANCE: u8 = 4;
 
 /// Domain tags of the record hashes (ADR 0036 decision 9).
 pub const AGENCY_KEY_TAG: &[u8] = b"mutav:agency_key:v1";
@@ -441,7 +444,7 @@ pub const REDEEM_CANCELLED: u8 = 2;
 // ---------------------------------------------------------------------------
 
 // The layout pass (ADR 0033 to 0036; R9 as amended by ADR 0036).
-pub const PROTOCOL_CONFIG_SIZE: usize = 544;
+pub const PROTOCOL_CONFIG_SIZE: usize = 624;
 pub const RESERVE_CONFIG_SIZE: usize = 1_256;
 pub const VAULT_STATE_SIZE: usize = 1_184;
 pub const PRODUCT_SIZE: usize = 353;
@@ -496,6 +499,9 @@ pub mod field {
     pub const PENDING_RENT_COLLECTOR: u16 = 27;
     /// ADR 0038 d7.
     pub const CONFIG_DELAY_SECS: u16 = 28;
+    /// Audit #5 R5T-2 (design B).
+    pub const COMPLIANCE_ACCOUNT: u16 = 29;
+    pub const PENDING_COMPLIANCE: u16 = 30;
 
     pub const CAPS_MAX_TVL: u16 = 100;
     pub const CAPS_MAX_COVER_PER_GUARANTEE: u16 = 101;
@@ -637,6 +643,8 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
         "caps.max_new_cover_per_period",
     ),
     f(field::CAPS_MAX_OPEN_PROVISIONS, "caps.max_open_provisions"),
+    f(field::COMPLIANCE_ACCOUNT, "compliance_account"),
+    f(field::PENDING_COMPLIANCE, "pending_compliance_account"),
 ];
 
 #[cfg(test)]

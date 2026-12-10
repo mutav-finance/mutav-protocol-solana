@@ -128,6 +128,7 @@ export function postDeployChecks(
     ['payments', r.pendingPaymentsAccount, r.pendingPaymentsAt],
     ['treasury', r.pendingTreasuryAccount, r.pendingTreasuryAt],
     ['rent collector', p.pendingRentCollector, p.pendingRentCollectorAt],
+    ['compliance account', p.pendingComplianceAccount, p.pendingComplianceAt],
   ] as const) {
     if (at !== 0n) out.push(`pending ${name} destination ${key}: activate or cancel_pending_destination it first`);
   }

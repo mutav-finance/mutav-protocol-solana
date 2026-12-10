@@ -10,8 +10,6 @@ import {
   combineCodec,
   fixDecoderSize,
   fixEncoderSize,
-  getAddressDecoder,
-  getAddressEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getStructDecoder,
@@ -130,14 +128,12 @@ export type ReturnUnsolicitedInstructionData = {
   discriminator: ReadonlyUint8Array;
   source: UnsolicitedSource;
   amount: bigint;
-  destination: Address;
   refHash: ReadonlyUint8Array;
 };
 
 export type ReturnUnsolicitedInstructionDataArgs = {
   source: UnsolicitedSourceArgs;
   amount: number | bigint;
-  destination: Address;
   refHash: ReadonlyUint8Array;
 };
 
@@ -147,7 +143,6 @@ export function getReturnUnsolicitedInstructionDataEncoder(): FixedSizeEncoder<R
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["source", getUnsolicitedSourceEncoder()],
       ["amount", getU64Encoder()],
-      ["destination", getAddressEncoder()],
       ["refHash", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     (value) => ({ ...value, discriminator: RETURN_UNSOLICITED_DISCRIMINATOR }),
@@ -159,7 +154,6 @@ export function getReturnUnsolicitedInstructionDataDecoder(): FixedSizeDecoder<R
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["source", getUnsolicitedSourceDecoder()],
     ["amount", getU64Decoder()],
-    ["destination", getAddressDecoder()],
     ["refHash", fixDecoderSize(getBytesDecoder(), 32)],
   ]);
 }
@@ -203,8 +197,9 @@ export type ReturnUnsolicitedAsyncInput<
   vaultAuthority?: TAccountVaultAuthority;
   from: TAccountFrom;
   /**
-   * The original sender's account. `None` only to burn surplus shares.
-   * its mint.
+   * The compliance account (lamports) or a token account it owns
+   * (tokens). `None` only to burn surplus shares.
+   * token programs check its mint.
    */
   to?: TAccountTo;
   /**
@@ -220,7 +215,6 @@ export type ReturnUnsolicitedAsyncInput<
   program: TAccountProgram;
   source: ReturnUnsolicitedInstructionDataArgs["source"];
   amount: ReturnUnsolicitedInstructionDataArgs["amount"];
-  destination: ReturnUnsolicitedInstructionDataArgs["destination"];
   refHash: ReturnUnsolicitedInstructionDataArgs["refHash"];
 };
 
@@ -516,8 +510,9 @@ export type ReturnUnsolicitedInput<
   vaultAuthority: TAccountVaultAuthority;
   from: TAccountFrom;
   /**
-   * The original sender's account. `None` only to burn surplus shares.
-   * its mint.
+   * The compliance account (lamports) or a token account it owns
+   * (tokens). `None` only to burn surplus shares.
+   * token programs check its mint.
    */
   to?: TAccountTo;
   /**
@@ -533,7 +528,6 @@ export type ReturnUnsolicitedInput<
   program: TAccountProgram;
   source: ReturnUnsolicitedInstructionDataArgs["source"];
   amount: ReturnUnsolicitedInstructionDataArgs["amount"];
-  destination: ReturnUnsolicitedInstructionDataArgs["destination"];
   refHash: ReturnUnsolicitedInstructionDataArgs["refHash"];
 };
 
@@ -787,8 +781,9 @@ export type ParsedReturnUnsolicitedInstruction<
     vaultAuthority: TAccountMetas[4];
     from: TAccountMetas[5];
     /**
-     * The original sender's account. `None` only to burn surplus shares.
-     * its mint.
+     * The compliance account (lamports) or a token account it owns
+     * (tokens). `None` only to burn surplus shares.
+     * token programs check its mint.
      */
     to?: TAccountMetas[6] | undefined;
     /**

@@ -207,4 +207,6 @@ pub enum MutavError {
     // -- Audit #5 program batch. --
     #[msg("Deposits are stopped on this reserve (disabled_ops bit 0)")]
     DepositsStopped,
+    #[msg("No compliance account is set: propose one with propose_destination(4)")]
+    ComplianceAccountNotSet,
 }

@@ -250,7 +250,7 @@ async function build() {
     discriminator: disc, version: 1, bump: 255, paused: 0, feeTakeBps: 2_000, minCoverageRatioBps: 1_000, maxCoverAdjustBpsCeiling: 0, productCount: 1, reserveCount: 1,
     admin: keys.admin, pauser: keys.pauser, guardians: [ZERO, ZERO, ZERO], pendingAdmin: ZERO, pendingAdminReadyAt: 0n, pendingAdminExpiresAt: 0n,
     pendingPauser: ZERO, pendingPauserExpiresAt: 0n, rentCollector: keys.treasury, pendingRentCollector: ZERO, pendingRentCollectorAt: 0n, configSeq: 3n,
-    pendingRentCollectorExpiresAt: 0n, reserved: zeros(32),
+    pendingRentCollectorExpiresAt: 0n, reserved: zeros(32), complianceAccount: ZERO, pendingComplianceAccount: ZERO, pendingComplianceAt: 0n, pendingComplianceExpiresAt: 0n,
   } as unknown as ProtocolConfig;
   const categoryRules = new Uint8Array(32);
   for (const c of [1, 2, 7]) categoryRules[c] = 1;

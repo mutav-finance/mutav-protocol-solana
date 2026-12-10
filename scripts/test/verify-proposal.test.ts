@@ -630,7 +630,7 @@ describe('audit #5 follow-up checks', () => {
     const [AUTH, FROM, MINT, SENDER, SENDER_TA] = [testAddress(100), testAddress(101), testAddress(102), testAddress(103), testAddress(104)];
     const ret = (refHash: Uint8Array, to: Address = SENDER_TA) =>
       getReturnUnsolicitedInstruction(
-        { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 5n, destination: to, refHash },
+        { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 5n, refHash },
         { programAddress: MUTAV_PROGRAM_ADDRESS },
       );
     const bal = (i: number, owner: Address, amount: string) => ({ accountIndex: i, mint: MINT, owner, uiTokenAmount: { amount } });
@@ -643,13 +643,17 @@ describe('audit #5 follow-up checks', () => {
     let r = await run(intent, { tx: good });
     expect(r.out).toContain('pass --transfer-sig');
     r = await run(intent, { tx: good, txs: { [sig]: tx } }, { 'transfer-sig': sig });
-    expect(r.out).toContain('checks out (sender, amount, 30 days)');
+    expect(r.out).toContain('checks out (reference, amount, 30 days)');
     expect(r.out).not.toContain('return_unsolicited: ref_hash');
     r = await run(intent, { tx: await vaultTx([ret(new Uint8Array(32))]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
     expect(r.out).toContain('is not sha256 of --transfer-sig');
-    // Audit #5 follow-up: the owner wallet as `to` would fail at execution; refused, naming the token account.
-    r = await run(intent, { tx: await vaultTx([ret(await returnRefHash(sig), SENDER)]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
-    expect(r.out).toContain(`${SENDER} is the owner wallet, not a token account: the return goes to the token account that sent the money (${SENDER_TA})`);
+    // More than the transfer brought in.
+    const big = getReturnUnsolicitedInstruction(
+      { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to: SENDER_TA, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 10n, refHash: await returnRefHash(sig) },
+      { programAddress: MUTAV_PROGRAM_ADDRESS },
+    );
+    r = await run(intent, { tx: await vaultTx([big]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain('the return (10) is above what the transfer brought in (9)');
     r = await run(intent, { tx: good, txs: {} }, { 'transfer-sig': sig });
     expect(r.out).toContain('the transfer transaction was not found');
   });

@@ -556,15 +556,15 @@ describe("ADR 0024: unsolicited money and backstops", () => {
     expect(detail(d, "ref hash")!.value).toContain("decision record");
     expect(warns(d)).toEqual(["kind"]);
   });
-  it("return_unsolicited flags the destination; a burn names no destination", () => {
+  it("return_unsolicited names its compliance destination; a burn names no destination", () => {
     const base = { ...common, admin, vaultAuthority: ANY, from: ANY, mint: MINT, tokenProgram: TOKEN, amount: 7n, refHash: new Uint8Array(32) };
-    const d = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Unsolicited, destination: OWNER }, o)), ctx());
-    expect(detail(d, "destination")).toMatchObject({ warn: true, value: expect.stringContaining("verify-proposal --transfer-sig") });
+    const d = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Unsolicited }, o)), ctx());
+    expect(detail(d, "destination")!.value).toContain(`${OWNER}: the program accepts only the compliance account`);
     // R5T-8: BRS in units, shares in units, a foreign mint named.
     expect(detail(d, "amount")!.value).toMatch(/^R\$\s0\.00$/);
-    const foreign = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Foreign, destination: OWNER }, o)), ctx());
+    const foreign = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, to: OWNER, source: UnsolicitedSource.Foreign }, o)), ctx());
     expect(detail(foreign, "amount")!.value).toBe(`7 base units of mint ${MINT}`);
-    const burn = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, source: UnsolicitedSource.PendingRedemptionsSurplus, destination: ANY }, o)), ctx());
+    const burn = decodeInstruction(raw(getReturnUnsolicitedInstruction({ ...base, source: UnsolicitedSource.PendingRedemptionsSurplus }, o)), ctx());
     expect(detail(burn, "burns")).toBeDefined();
     expect(detail(burn, "amount")!.value).toBe("0.000007 shares");
     expect(detail(burn, "destination")).toBeUndefined();

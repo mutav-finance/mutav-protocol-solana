@@ -192,7 +192,7 @@ const CONFIG_AT = new Map<MutavInstruction, Target>([
 ]);
 
 /** `propose_destination` kinds (ADR 0034 §7). */
-const DESTINATION: Record<number, "payments" | "treasury" | "rent collector"> = { 1: "payments", 2: "treasury", 3: "rent collector" };
+const DESTINATION: Record<number, "payments" | "treasury" | "rent collector" | "compliance account"> = { 1: "payments", 2: "treasury", 3: "rent collector", 4: "compliance account" };
 const destinationName = (k: number) => DESTINATION[k] ?? `unknown destination ${k}`;
 
 /** The token account a payments / treasury `propose_destination` points at (`new_account`, accounts[4]), or null. */
@@ -482,7 +482,9 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
     }
     case MutavInstruction.ReturnUnsolicited: {
       const a = getReturnUnsolicitedInstructionDataDecoder().decode(d);
-      const burn = a.destination === "11111111111111111111111111111111";
+      // `to` (account 6) absent is encoded as the program id: a burn.
+      const to = ix.accounts[6];
+      const burn = !to || to === ix.programId;
       const source = UnsolicitedSource[a.source] ?? `unknown source ${a.source}`;
       // R5T-8: amounts in units (BRS and shares both have 6 decimals), the mint of a foreign token shown.
       const amount =
@@ -498,7 +500,7 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
         { label: "amount", value: amount, warn: a.source === UnsolicitedSource.Foreign },
         burn
           ? { label: "burns", value: "surplus shares in pending_redemptions: raises NAV for every holder" }
-          : { label: "destination", value: `${a.destination}: must be the account that sent the transfer ref_hash names (check with verify-proposal --transfer-sig)`, warn: true },
+          : { label: "destination", value: `${to}: the program accepts only the compliance account or its token account (audit #5 R5T-2); MUTAV screens and refunds the sender off-chain` },
         { label: "ref hash", value: `${bytesToHex(Uint8Array.from(a.refHash))} (sha256 of the original transfer's signature)` },
       ];
     }

@@ -8,9 +8,11 @@
 //! - `book_unsolicited` moves BRS from `unsolicited` into `reserve` as a
 //!   verified inflow: no shares, no take, an `IncomeReceipt` of kind
 //!   `UNSOLICITED` or `BACKSTOP`. A backstop is MUTAV's own money (ADR 0022).
-//! - `return_unsolicited` sends money back to the source of the original
-//!   transfer (checked off-chain by `/admin`; `ref_hash` commits to it),
-//!   never from the income inbox or `reserve`.
+//! - `return_unsolicited` sends money to MUTAV's compliance account
+//!   (`ProtocolConfig.compliance_account`, changed only under the 48 h
+//!   destination delay with veto; audit #5 R5T-2, design B), which screens
+//!   and refunds off-chain; `ref_hash` names the original transfer. Never
+//!   from the income inbox or `reserve`.
 
 use anchor_lang::prelude::*;
 use anchor_spl::{
@@ -355,9 +357,10 @@ pub struct ReturnUnsolicited<'info> {
     #[account(mut)]
     pub from: UncheckedAccount<'info>,
 
-    /// The original sender's account. `None` only to burn surplus shares.
-    /// CHECK: must equal the `destination` argument; token programs check
-    /// its mint.
+    /// The compliance account (lamports) or a token account it owns
+    /// (tokens). `None` only to burn surplus shares.
+    /// CHECK: checked against `protocol.compliance_account` in the handler;
+    /// token programs check its mint.
     #[account(mut)]
     pub to: Option<UncheckedAccount<'info>>,
 
@@ -380,30 +383,34 @@ pub fn handle_return_unsolicited(
     ctx: Context<ReturnUnsolicited>,
     source: UnsolicitedSource,
     amount: u64,
-    destination: Pubkey,
     ref_hash: [u8; 32],
 ) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     require!(amount > 0, MutavError::InvalidParameter);
     let a = &ctx.accounts;
     let config = a.reserve_config.key();
-    let burn_shares = destination == Pubkey::default();
+    let burn_shares = a.to.is_none();
     // Only surplus shares may be burned; every other return has a recipient.
     require!(
         !burn_shares || source == UnsolicitedSource::PendingRedemptionsSurplus,
         MutavError::InvalidParameter
     );
-    match (&a.to, burn_shares) {
-        (Some(to), false) => require_keys_eq!(to.key(), destination, MutavError::InvalidParameter),
-        (None, true) => {}
-        _ => return err!(MutavError::InvalidParameter),
+    let compliance = a.protocol.compliance_account;
+    if !burn_shares {
+        require_keys_neq!(
+            compliance,
+            Pubkey::default(),
+            MutavError::ComplianceAccountNotSet
+        );
     }
+    let destination = a.to.as_ref().map_or(Pubkey::default(), |t| t.key());
     let pda = |seed: &[u8]| Pubkey::find_program_address(&[seed, config.as_ref()], &crate::ID).0;
 
     let mut mint_key = Pubkey::default();
     if source == UnsolicitedSource::Lamports {
         let from = a.from.to_account_info();
         let to = a.to.as_ref().unwrap().to_account_info();
+        require_keys_eq!(to.key(), compliance, MutavError::InvalidParameter);
         // This reserve's own accounts only, so the event's `reserve` is the
         // account's owner (audit #5 R5P-6).
         let program_owned = from.key() == config || from.key() == a.state.key();
@@ -512,6 +519,11 @@ pub fn handle_return_unsolicited(
                 amount,
             )?;
         } else {
+            // A token account of the compliance account (audit #5 R5T-2).
+            let to = a.to.as_ref().unwrap();
+            require_keys_eq!(*to.owner, expected_program, MutavError::InvalidParameter);
+            let to_ta = TokenAccount::try_deserialize(&mut &to.try_borrow_data()?[..])?;
+            require_keys_eq!(to_ta.owner, compliance, MutavError::InvalidParameter);
             vault_transfer(
                 token_program.key(),
                 a.from.to_account_info(),

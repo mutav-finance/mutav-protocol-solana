@@ -58,6 +58,10 @@ pub const PROTOCOL_CONFIG: OffsetTable = &[
     ("pending_rent_collector_expires_at", 351, 8),
     ("config_delay_secs", 359, 8),
     ("_reserved", 367, 177),
+    ("compliance_account", 544, 32),
+    ("pending_compliance_account", 576, 32),
+    ("pending_compliance_at", 608, 8),
+    ("pending_compliance_expires_at", 616, 8),
 ];
 
 pub const RESERVE_CONFIG: OffsetTable = &[
@@ -357,7 +361,7 @@ macro_rules! pin {
 
 #[test]
 fn sizes_are_pinned() {
-    pin!(ProtocolConfig, PROTOCOL_CONFIG_SIZE, 544);
+    pin!(ProtocolConfig, PROTOCOL_CONFIG_SIZE, 624);
     pin!(ReserveConfig, RESERVE_CONFIG_SIZE, 1_256);
     pin!(VaultState, VAULT_STATE_SIZE, 1_184);
     pin!(Product, PRODUCT_SIZE, 353);
@@ -435,6 +439,10 @@ fn offsets_match_plan_section_2() {
         "pending_rent_collector_expires_at" => pending_rent_collector_expires_at,
         "config_delay_secs" => config_delay_secs,
         "_reserved" => _reserved,
+        "compliance_account" => compliance_account,
+        "pending_compliance_account" => pending_compliance_account,
+        "pending_compliance_at" => pending_compliance_at,
+        "pending_compliance_expires_at" => pending_compliance_expires_at,
     );
     assert_eq!(account(protocol), PROTOCOL_CONFIG.to_vec());
 

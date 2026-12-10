@@ -149,9 +149,12 @@ fn fixtures_dir() -> PathBuf {
 
 /// Length of the trailing `_reserved` of an offset table.
 pub fn padding_of(t: OffsetTable) -> usize {
-    let (name, _, n) = *t.last().unwrap();
-    assert_eq!(name, "_reserved");
-    n
+    // Fields appended after `_reserved` (e.g. `ProtocolConfig`'s compliance
+    // account, audit #5 R5T-2) leave it as the padding.
+    t.iter()
+        .find(|(name, _, _)| *name == "_reserved")
+        .unwrap()
+        .2
 }
 
 // ---------------------------------------------------------------------------

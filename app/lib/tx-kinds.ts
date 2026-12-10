@@ -120,11 +120,11 @@ export type RoleTx = { kind: "accept_role"; role: 1 | 2 } | { kind: "accept_admi
 
 /**
  * Destinations (ADR 0034 §7): 1 payments, 2 treasury (reserve), 3 rent
- * collector (protocol). Proposed by the admin; anyone activates it after its
+ * collector and 4 compliance account (protocol; audit #5 R5T-2). Proposed by the admin; anyone activates it after its
  * delay and before it expires (72 h after ready); the admin, the pauser or a
  * guardian vetoes it.
  */
-export type DestinationKind = 1 | 2 | 3;
+export type DestinationKind = 1 | 2 | 3 | 4;
 export type DestinationTx =
   | { kind: "activate_destination"; destination: DestinationKind }
   | { kind: "cancel_destination"; destination: DestinationKind }
@@ -244,14 +244,15 @@ export type AdminTx =
    */
   | { kind: "book_unsolicited"; amount: bigint; refHash: string; backstop: boolean }
   /**
-   * Returns unsolicited money to `destination`, the sender of the transfer
-   * `transferSig` names (ADR 0024; checked on the server, `ref_hash` =
-   * sha256 of the signature bytes, audit #5 R5T-2). `from` and `mint` name the account for
-   * `foreign` (a token account of the vault authority) and `lamports` (a
-   * program account or the vault authority). `destination` empty burns
-   * surplus shares (`pending_redemptions_surplus` only).
+   * Sends unsolicited money to MUTAV's compliance account (audit #5 R5T-2,
+   * design B), which screens and refunds the sender off-chain. `transferSig`
+   * names the original transfer (ADR 0024; checked on the server, `ref_hash`
+   * = sha256 of the signature bytes). `from` and `mint` name the account
+   * for `foreign` (a token account of the vault authority) and `lamports` (a
+   * program account or the vault authority). `burn` burns surplus shares
+   * (`pending_redemptions_surplus` only).
    */
-  | { kind: "return_unsolicited"; source: UnsolicitedSourceDraft; amount: bigint; destination: string; transferSig: string; from?: string; mint?: string };
+  | { kind: "return_unsolicited"; source: UnsolicitedSourceDraft; amount: bigint; transferSig: string; burn?: boolean; from?: string; mint?: string };
 
 export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx | CoverVetoTx | DestinationTx;
 export type TxKind = TxRequest["kind"];

@@ -1,7 +1,9 @@
 //! Money destinations under a delay with veto (ADR 0034 decision 7; plan
 //! §3.2): the reserve's payments account (`DEST_PAYMENTS`) and treasury
 //! account (`DEST_TREASURY`), on `ReserveConfig`, and the protocol's
-//! `rent_collector` (`DEST_RENT_COLLECTOR`), on `ProtocolConfig`.
+//! `rent_collector` (`DEST_RENT_COLLECTOR`) and compliance account
+//! (`DEST_COMPLIANCE`, audit #5 R5T-2: where `return_unsolicited` pays), on
+//! `ProtocolConfig`.
 //!
 //! - `propose_destination(kind)`: the admin proposes `new_account`; it takes
 //!   effect no earlier than `DESTINATION_DELAY_SECS` (48 h) later.
@@ -14,9 +16,9 @@
 //!
 //! Until activation every flow keeps the current account. Events and
 //! `ConfigUpdated` go on the log of the account that changes: the reserve's
-//! (`event_seq`) for kinds 1 and 2, the protocol's (`config_seq`) for kind 3.
-//! The three instructions take one account list for every kind; for kind 3
-//! any reserve is passed.
+//! (`event_seq`) for kinds 1 and 2, the protocol's (`config_seq`) for kinds
+//! 3 and 4. The three instructions take one account list for every kind; for
+//! kinds 3 and 4 any reserve is passed.
 
 use anchor_lang::prelude::*;
 
@@ -26,8 +28,8 @@ use crate::instructions::admin::{
 };
 use crate::{
     constants::{
-        field, DESTINATION_DELAY_SECS, DEST_PAYMENTS, DEST_RENT_COLLECTOR, DEST_TREASURY,
-        HANDOVER_WINDOW_SECS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED,
+        field, DESTINATION_DELAY_SECS, DEST_COMPLIANCE, DEST_PAYMENTS, DEST_RENT_COLLECTOR,
+        DEST_TREASURY, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -75,6 +77,14 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
             id: field::RENT_COLLECTOR,
             pending_id: field::PENDING_RENT_COLLECTOR,
         },
+        DEST_COMPLIANCE => Slot {
+            current: &mut p.compliance_account,
+            pending: &mut p.pending_compliance_account,
+            at: &mut p.pending_compliance_at,
+            expires_at: &mut p.pending_compliance_expires_at,
+            id: field::COMPLIANCE_ACCOUNT,
+            pending_id: field::PENDING_COMPLIANCE,
+        },
         _ => return err!(MutavError::InvalidParameter),
     })
 }
@@ -87,7 +97,8 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
 ///   not owned by the vault authority, the capital wallet or the operator,
 ///   and not the other money account (`other`, the current one, read
 ///   leniently). Spec §2.1, ADR 0020.
-/// - Rent collector: not the default key and not an account of this program.
+/// - Rent collector, compliance account: not the default key and not an
+///   account of this program.
 fn check_destination(
     r: &Account<ReserveConfig>,
     kind: u8,
@@ -95,7 +106,7 @@ fn check_destination(
     other: &AccountInfo,
 ) -> Result<()> {
     let (side, err, other_key, other_err) = match kind {
-        DEST_RENT_COLLECTOR => {
+        DEST_RENT_COLLECTOR | DEST_COMPLIANCE => {
             require_keys_neq!(new.key(), Pubkey::default(), MutavError::InvalidParameter);
             require_keys_neq!(*new.owner, crate::ID, MutavError::InvalidParameter);
             return Ok(());
@@ -139,6 +150,11 @@ fn check_destination(
     )
 }
 
+/// Kinds that live on `ProtocolConfig` (its log, its events).
+fn is_protocol(kind: u8) -> bool {
+    matches!(kind, DEST_RENT_COLLECTOR | DEST_COMPLIANCE)
+}
+
 /// Sends the `ConfigUpdated` of `ch` on the log of `kind`'s account.
 fn emit_changes(
     event_authority: &AccountInfo,
@@ -149,7 +165,7 @@ fn emit_changes(
     ts: i64,
     ch: &ConfigChanges,
 ) -> Result<()> {
-    if kind == DEST_RENT_COLLECTOR {
+    if is_protocol(kind) {
         emit_config_changes(event_authority, protocol, keys.0, ts, ch)
     } else {
         emit_config_changes(event_authority, state, keys.1, ts, ch)
@@ -240,7 +256,7 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
         ts,
         &ch,
     )?;
-    if kind == DEST_RENT_COLLECTOR {
+    if is_protocol(kind) {
         emit_protocol_event!(
             ctx,
             ProtocolDestinationProposed {
@@ -342,7 +358,7 @@ pub fn handle_activate_pending_destination(
         ts,
         &ch,
     )?;
-    if kind == DEST_RENT_COLLECTOR {
+    if is_protocol(kind) {
         emit_protocol_event!(
             ctx,
             ProtocolDestinationActivated {
@@ -442,7 +458,7 @@ pub fn handle_cancel_pending_destination(
         ts,
         &ch,
     )?;
-    if kind == DEST_RENT_COLLECTOR {
+    if is_protocol(kind) {
         emit_protocol_event!(
             ctx,
             ProtocolDestinationCancelled {

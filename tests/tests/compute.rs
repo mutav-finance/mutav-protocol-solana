@@ -411,7 +411,10 @@ fn unsolicited_returns() -> BTreeMap<String, u64> {
     )
     .unwrap();
     f.send_as(ix, &inv.key).expect("stray shares");
-    let acc = f.return_shares_accounts(Some(inv.shares));
+    let compliance = f.set_compliance();
+    let share_mint = f.pdas.share_mint;
+    let to = f.create_ata(&compliance, &share_mint, &TOKEN_PROGRAM);
+    let acc = f.return_shares_accounts(Some(to));
     let meta = f.return_unsolicited(acc, PendingRedemptionsSurplus, BRL);
     out.insert(
         "return_unsolicited, surplus shares".into(),
@@ -436,7 +439,7 @@ fn unsolicited_returns() -> BTreeMap<String, u64> {
     litesvm_token::MintTo::new(&mut f.svm, &payer, &other, &held, 50)
         .send()
         .unwrap();
-    let to = f.create_ata(&Pubkey::new_unique(), &other, &TOKEN_PROGRAM);
+    let to = f.create_ata(&compliance, &other, &TOKEN_PROGRAM);
     let acc = ReturnAccounts {
         from: held,
         to: Some(to),
@@ -461,7 +464,7 @@ fn unsolicited_returns() -> BTreeMap<String, u64> {
         f.svm.airdrop(&from, 5_000_000).unwrap();
         let acc = ReturnAccounts {
             from,
-            to: Some(Pubkey::new_unique()),
+            to: Some(compliance),
             mint: None,
             token_program: None,
         };

@@ -163,7 +163,6 @@ impl Fixture {
         a: ReturnAccounts,
         source: UnsolicitedSource,
         amount: u64,
-        destination: Pubkey,
         ref_hash: [u8; 32],
     ) -> Instruction {
         Instruction::new_with_bytes(
@@ -171,7 +170,6 @@ impl Fixture {
             &mutav::instruction::ReturnUnsolicited {
                 source,
                 amount,
-                destination,
                 ref_hash,
             }
             .data(),
@@ -194,8 +192,7 @@ impl Fixture {
         )
     }
 
-    /// `return_unsolicited` by the admin; `destination` is `a.to` (or the
-    /// default key for a burn).
+    /// `return_unsolicited` by the admin with a fresh reference.
     pub fn return_unsolicited(
         &mut self,
         a: ReturnAccounts,
@@ -203,10 +200,18 @@ impl Fixture {
         amount: u64,
     ) -> TransactionResult {
         let admin = self.admin.insecure_clone();
-        let dest = a.to.unwrap_or_default();
-        let ix =
-            self.return_unsolicited_ix(&admin.pubkey(), a, source, amount, dest, unique_hash());
+        let ix = self.return_unsolicited_ix(&admin.pubkey(), a, source, amount, unique_hash());
         self.send(ix, &admin)
+    }
+
+    /// Writes a fresh wallet as `ProtocolConfig.compliance_account` (the
+    /// destination delay itself is tested in `destinations.rs`). Returns it.
+    pub fn set_compliance(&mut self) -> Pubkey {
+        let c = Pubkey::new_unique();
+        let mut p = self.protocol();
+        p.compliance_account = c;
+        self.write_protocol(&p);
+        c
     }
 
     /// The pilot-list entries: a stranger's transfer into `claims` is
@@ -219,7 +224,8 @@ impl Fixture {
         self.pay_income(20 * super::BRL);
         let admin = self.admin.insecure_clone();
         let a = admin.pubkey();
-        let sender = self.token_account(&Pubkey::new_unique());
+        let compliance = self.set_compliance();
+        let sender = self.token_account(&compliance);
         vec![
             (
                 "skim",
@@ -243,7 +249,6 @@ impl Fixture {
                     self.return_brs_accounts(sender),
                     UnsolicitedSource::Unsolicited,
                     10 * super::BRL,
-                    sender,
                     unique_hash(),
                 ),
                 admin,

@@ -118,6 +118,22 @@ export type ProtocolConfig = {
   configDelaySecs: bigint;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
+  /**
+   * MUTAV's compliance account, a wallet: the only place
+   * `return_unsolicited` sends money (audit #5 R5T-2, design B). Default
+   * = unset: returns are refused. Appended after `_reserved` so the R9
+   * floor stays.
+   */
+  complianceAccount: Address;
+  /**
+   * Proposed `compliance_account` under the destination delay (ADR 0034
+   * §7, `DEST_COMPLIANCE`).
+   */
+  pendingComplianceAccount: Address;
+  /** When the proposed `compliance_account` may be activated. `0` = none. */
+  pendingComplianceAt: bigint;
+  /** `pending_compliance_at` + 72 h. */
+  pendingComplianceExpiresAt: bigint;
 };
 
 export type ProtocolConfigArgs = {
@@ -180,6 +196,22 @@ export type ProtocolConfigArgs = {
   configDelaySecs: number | bigint;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
+  /**
+   * MUTAV's compliance account, a wallet: the only place
+   * `return_unsolicited` sends money (audit #5 R5T-2, design B). Default
+   * = unset: returns are refused. Appended after `_reserved` so the R9
+   * floor stays.
+   */
+  complianceAccount: Address;
+  /**
+   * Proposed `compliance_account` under the destination delay (ADR 0034
+   * §7, `DEST_COMPLIANCE`).
+   */
+  pendingComplianceAccount: Address;
+  /** When the proposed `compliance_account` may be activated. `0` = none. */
+  pendingComplianceAt: number | bigint;
+  /** `pending_compliance_at` + 72 h. */
+  pendingComplianceExpiresAt: number | bigint;
 };
 
 /** Gets the encoder for {@link ProtocolConfigArgs} account data. */
@@ -210,6 +242,10 @@ export function getProtocolConfigEncoder(): FixedSizeEncoder<ProtocolConfigArgs>
       ["pendingRentCollectorExpiresAt", getI64Encoder()],
       ["configDelaySecs", getI64Encoder()],
       ["reserved", fixEncoderSize(getBytesEncoder(), 177)],
+      ["complianceAccount", getAddressEncoder()],
+      ["pendingComplianceAccount", getAddressEncoder()],
+      ["pendingComplianceAt", getI64Encoder()],
+      ["pendingComplianceExpiresAt", getI64Encoder()],
     ]),
     (value) => ({ ...value, discriminator: PROTOCOL_CONFIG_DISCRIMINATOR }),
   );
@@ -242,6 +278,10 @@ export function getProtocolConfigDecoder(): FixedSizeDecoder<ProtocolConfig> {
     ["pendingRentCollectorExpiresAt", getI64Decoder()],
     ["configDelaySecs", getI64Decoder()],
     ["reserved", fixDecoderSize(getBytesDecoder(), 177)],
+    ["complianceAccount", getAddressDecoder()],
+    ["pendingComplianceAccount", getAddressDecoder()],
+    ["pendingComplianceAt", getI64Decoder()],
+    ["pendingComplianceExpiresAt", getI64Decoder()],
   ]);
 }
 
@@ -315,5 +355,5 @@ export async function fetchAllMaybeProtocolConfig(
 }
 
 export function getProtocolConfigSize(): number {
-  return 544;
+  return 624;
 }

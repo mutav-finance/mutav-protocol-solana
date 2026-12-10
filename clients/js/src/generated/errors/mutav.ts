@@ -202,6 +202,8 @@ export const MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE = 0x17cb; // 6091
 export const MUTAV_ERROR__FILING_STILL_OPEN = 0x17cc; // 6092
 /** DepositsStopped: Deposits are stopped on this reserve (disabled_ops bit 0) */
 export const MUTAV_ERROR__DEPOSITS_STOPPED = 0x17cd; // 6093
+/** ComplianceAccountNotSet: No compliance account is set: propose one with propose_destination(4) */
+export const MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET = 0x17ce; // 6094
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -223,6 +225,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__CLAIMS_TAIL_NOT_SET
   | typeof MUTAV_ERROR__CLAIMS_TAIL_OPEN
   | typeof MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED
+  | typeof MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET
   | typeof MUTAV_ERROR__CONFIG_CHANGE_NOT_READY
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OFF
@@ -321,6 +324,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__CLAIMS_TAIL_NOT_SET]: `The product has no claims tail, so an ended guarantee could never be released`,
     [MUTAV_ERROR__CLAIMS_TAIL_OPEN]: `The claims tail of this guarantee is still open`,
     [MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED]: `The reserve's close delay has not passed since the guarantee closed`,
+    [MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET]: `No compliance account is set: propose one with propose_destination(4)`,
     [MUTAV_ERROR__CONFIG_CHANGE_NOT_READY]: `The pending config change's delay has not passed`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED]: `The cover adjustment cap is undated or its date has passed`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_OFF]: `Cover adjustments are off`,

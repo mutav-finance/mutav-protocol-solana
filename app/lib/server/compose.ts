@@ -34,7 +34,6 @@ import {
   MAX_PENDING_PARAMS,
   pendingConfigPda,
   returnRefHash,
-  returnDestination,
   returnTransferProblems,
   type TransferTransaction,
   protocolParamLoosens,
@@ -391,13 +390,12 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       ];
     }
     case "return_unsolicited": {
-      // ADR 0024: never from the income inbox or `reserve`. Audit #5 R5T-2: the
-      // original transfer is read here and the destination must be the
-      // account that sent it, the amount at most what it sent, the transfer
-      // at most 30 days old; `ref_hash = sha256(signature)`. The program's
-      // `to` must be a token account of the source's mint, so an owner wallet
-      // is resolved to the token account it sent from (audit #5 follow-up,
-      // shown as the proposal's destination). verify-proposal --transfer-sig
+      // ADR 0024: never from the income inbox or `reserve`. Audit #5 R5T-2
+      // (design B): the money goes only to the protocol's compliance account
+      // (lamports) or its associated token account (tokens); MUTAV screens
+      // and refunds the sender off-chain. The original transfer is read as a
+      // record check: it brought at least the amount in, at most 30 days
+      // ago; `ref_hash = sha256(signature)`. verify-proposal --transfer-sig
       // runs the same check.
       if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
       let refHash: Uint8Array;
@@ -406,9 +404,10 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       } catch {
         throw new ComposeError("transferSig must be the original transfer's transaction signature (base58)");
       }
-      const burn = req.destination === "";
-      if (burn && req.source !== "pending_redemptions_surplus") throw new ComposeError("only surplus shares may be burned; every other return needs the original sender as destination");
-      if (!burn && !isAddress(req.destination)) throw new ComposeError("destination must be an address");
+      const burn = req.burn === true;
+      if (burn && req.source !== "pending_redemptions_surplus") throw new ComposeError("only surplus shares may be burned; every other return goes to the compliance account");
+      const compliance = r.protocol.complianceAccount;
+      if (!burn && compliance === SYSTEM_PROGRAM) throw new ComposeError("no compliance account is set: propose one first (destination 4, 48 h delay)");
       const own = (x: string | undefined, what: string) => {
         if (!x || !isAddress(x)) throw new ComposeError(`${what} must be an address`);
         return address(x);
@@ -424,9 +423,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const tx = (await rpcFor(ctx.env ?? serverEnv())
         .getTransaction(req.transferSig as never, { encoding: "json", maxSupportedTransactionVersion: 0, ...READ } as never)
         .send()) as unknown as TransferTransaction | null;
-      const destination = burn ? SYSTEM_PROGRAM : address(returnDestination(tx, req.destination, src.mint));
+      const to = burn ? undefined : src.mint && src.tokenProgram ? await associatedTokenAddress(compliance, src.mint, src.tokenProgram) : compliance;
       const problems = returnTransferProblems(tx, {
-        destination: burn ? "" : destination,
+        burn,
         amount: req.amount,
         ...(src.mint ? { mint: src.mint } : {}),
         received: src.mint ? [a.vaultAuthority] : [src.from],
@@ -435,7 +434,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (problems.length) throw new ComposeError(`transfer ${req.transferSig}: ${problems.join("; ")}`);
       return [
         getReturnUnsolicitedInstruction(
-          { ...both, admin: signer, vaultAuthority: a.vaultAuthority, from: src.from, to: burn ? undefined : destination, mint: src.mint, tokenProgram: src.tokenProgram, systemProgram: SYSTEM_PROGRAM, source: src.source, amount: req.amount, destination, refHash },
+          { ...both, admin: signer, vaultAuthority: a.vaultAuthority, from: src.from, to, mint: src.mint, tokenProgram: src.tokenProgram, systemProgram: SYSTEM_PROGRAM, source: src.source, amount: req.amount, refHash },
           o,
         ),
       ];
@@ -902,7 +901,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (!isAddress(req.account)) throw new ComposeError("the destination is not an address");
       const d = destinationState(r, req.destination);
       if (req.account === d.current) throw new ComposeError(`${req.account} is already the ${d.name} account`);
-      if (req.destination !== 3 && req.account === d.other) throw new ComposeError("the payments account must differ from the treasury account (spec §2.1)");
+      if (req.destination <= 2 && req.account === d.other) throw new ComposeError("the payments account must differ from the treasury account (spec §2.1)");
       const live = d.readyAt !== 0n && r.now <= d.expiresAt;
       if (live && d.pending === req.account) throw new ComposeError(`${req.account} is already proposed as the ${d.name} account: anyone activates it from ${d.readyAt}`);
       const out: Instruction[] = [];
@@ -1208,16 +1207,17 @@ export function acceptAdminRefusal(p: Pick<ReserveView["protocol"], "pendingAdmi
   return null;
 }
 
-export type Destination = { kind: 1 | 2 | 3; name: "payments" | "treasury" | "rent collector"; current: Address; pending: Address; readyAt: bigint; expiresAt: bigint; other: Address };
+export type Destination = { kind: 1 | 2 | 3 | 4; name: "payments" | "treasury" | "rent collector" | "compliance account"; current: Address; pending: Address; readyAt: bigint; expiresAt: bigint; other: Address };
 
 /** One destination's state (ADR 0034 §7): payments and treasury on the reserve, the rent collector on the protocol. */
-export function destinationState(r: Pick<ReserveView, "config" | "protocol" | "programId">, kind: 1 | 2 | 3): Destination {
+export function destinationState(r: Pick<ReserveView, "config" | "protocol" | "programId">, kind: 1 | 2 | 3 | 4): Destination {
   const c = r.config;
   const p = r.protocol;
   if (kind === 1) return { kind, name: "payments", current: c.paymentsAccount, pending: c.pendingPaymentsAccount, readyAt: c.pendingPaymentsAt, expiresAt: c.pendingPaymentsExpiresAt, other: c.treasuryAccount };
   if (kind === 2) return { kind, name: "treasury", current: c.treasuryAccount, pending: c.pendingTreasuryAccount, readyAt: c.pendingTreasuryAt, expiresAt: c.pendingTreasuryExpiresAt, other: c.paymentsAccount };
   if (kind === 3) return { kind, name: "rent collector", current: p.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: address(r.programId) };
-  throw new ComposeError("destination must be 1 (payments), 2 (treasury) or 3 (rent collector)");
+  if (kind === 4) return { kind, name: "compliance account", current: p.complianceAccount, pending: p.pendingComplianceAccount, readyAt: p.pendingComplianceAt, expiresAt: p.pendingComplianceExpiresAt, other: address(r.programId) };
+  throw new ComposeError("destination must be 1 (payments), 2 (treasury), 3 (rent collector) or 4 (compliance account)");
 }
 
 /** The `set_reserve_config` fields as stored (the shape `configParamsDiff` compares). */

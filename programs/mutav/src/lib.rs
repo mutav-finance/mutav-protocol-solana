@@ -141,7 +141,7 @@ pub mod mutav {
     }
 
     /// Propose a new money destination (`DEST_PAYMENTS`, `DEST_TREASURY`
-    /// or `DEST_RENT_COLLECTOR`); it may be activated 48 hours later
+    /// `DEST_RENT_COLLECTOR` or `DEST_COMPLIANCE`); it may be activated 48 hours later
     /// (ADR 0034 decision 7). Admin.
     pub fn propose_destination(ctx: Context<ProposeDestination>, kind: u8) -> Result<()> {
         instructions::admin::destinations::handle_propose_destination(ctx, kind)
@@ -603,23 +603,16 @@ pub mod mutav {
         instructions::admin::unsolicited::handle_book_unsolicited(ctx, amount, ref_hash, kind)
     }
 
-    /// Return unsolicited money to the source of the original transfer
-    /// (`ref_hash` commits to it), never from the income inbox or `reserve`;
-    /// or burn surplus shares (`destination` = default key). Never paused.
-    /// Protocol admin.
+    /// Send unsolicited money to MUTAV's compliance account (audit #5
+    /// R5T-2, design B; `ref_hash` names the original transfer), never from
+    /// the income inbox or `reserve`; or burn surplus shares (no `to`).
+    /// Never paused. Protocol admin.
     pub fn return_unsolicited(
         ctx: Context<ReturnUnsolicited>,
         source: UnsolicitedSource,
         amount: u64,
-        destination: Pubkey,
         ref_hash: [u8; 32],
     ) -> Result<()> {
-        instructions::admin::unsolicited::handle_return_unsolicited(
-            ctx,
-            source,
-            amount,
-            destination,
-            ref_hash,
-        )
+        instructions::admin::unsolicited::handle_return_unsolicited(ctx, source, amount, ref_hash)
     }
 }

@@ -228,7 +228,6 @@ function Unsolicited({ mode }: { mode: Mode }) {
   const [backstop, setBackstop] = useState("");
   const [backstopRef, setBackstopRef] = useState("");
   const [ret, setRet] = useState("");
-  const [retTo, setRetTo] = useState("");
   const [retSig, setRetSig] = useState("");
   const amt = (x: string) => {
     const v = parseBrs(x);
@@ -271,12 +270,11 @@ function Unsolicited({ mode }: { mode: Mode }) {
           title="Return unsolicited BRS"
           label="return_unsolicited"
           mode={mode}
-          request={r && SIG.test(retSig.trim()) && retTo.trim() ? { kind: "return_unsolicited", source: "unsolicited", amount: r, destination: retTo.trim(), transferSig: retSig.trim() } : null}
-          note="Only to the token account that sent it (enter its owner wallet and the server resolves it to that token account; check the proposal's destination), at most what it sent, within 30 days and after screening: the server reads the transfer and checks all three; ref_hash is sha256 of the signature. Shares, foreign tokens and SOL are returned through the same instruction, composed by hand."
+          request={r && SIG.test(retSig.trim()) ? { kind: "return_unsolicited", source: "unsolicited", amount: r, transferSig: retSig.trim() } : null}
+          note="Sends it to MUTAV's compliance account (General · Destinations; the program accepts no other), which screens the sender and refunds off-chain within 30 days. The server reads the original transfer and checks it brought at least the amount in, at most 30 days ago; ref_hash is sha256 of the signature. Shares, foreign tokens and SOL go through the same instruction, composed by hand."
         >
           <Grid>
             <TextField id="adm-ret-amount" label="Amount (BRS)" value={ret} onChange={setRet} numeric />
-            <TextField id="adm-ret-to" label="Sender's BRS token account (or its owner wallet, resolved)" value={retTo} onChange={setRetTo} />
             <TextField id="adm-ret-sig" label="Signature of the original transfer" value={retSig} onChange={setRetSig} hint={retSig && !SIG.test(retSig.trim()) ? "a base58 transaction signature" : undefined} />
           </Grid>
         </AdminAction>

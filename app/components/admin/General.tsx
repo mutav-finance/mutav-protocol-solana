@@ -411,7 +411,7 @@ function AdminHandoverControl({ mode }: { mode: Mode }) {
   );
 }
 
-type DestinationRow = { kind: 1 | 2 | 3; name: string; current: string; pending: string; readyAt: bigint; expiresAt: bigint; other: string | null; does: string };
+type DestinationRow = { kind: 1 | 2 | 3 | 4; name: string; current: string; pending: string; readyAt: bigint; expiresAt: bigint; other: string | null; does: string };
 
 /**
  * Destinations (ADR 0034 §7): the payments and treasury accounts of this
@@ -427,6 +427,7 @@ function Destinations({ mode }: { mode: Mode }) {
     { kind: 1, name: "Payments account", current: c.paymentsAccount, pending: c.pendingPaymentsAccount, readyAt: c.pendingPaymentsAt, expiresAt: c.pendingPaymentsExpiresAt, other: c.treasuryAccount, does: "Where pay_claim sends BRS. The program checks the mint and the owners on-chain (spec §2.1)." },
     { kind: 2, name: "Treasury account", current: c.treasuryAccount, pending: c.pendingTreasuryAccount, readyAt: c.pendingTreasuryAt, expiresAt: c.pendingTreasuryExpiresAt, other: c.paymentsAccount, does: "Receives MUTAV's take of each guarantee fee. Outside the reserve." },
     { kind: 3, name: "Rent collector", current: p.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: null, does: "Receives the rent of closed records when reclaim is on (ADR 0036 §6). Protocol-wide." },
+    { kind: 4, name: "Compliance account", current: p.complianceAccount, pending: p.pendingComplianceAccount, readyAt: p.pendingComplianceAt, expiresAt: p.pendingComplianceExpiresAt, other: null, does: "MUTAV's wallet for unsolicited money: return_unsolicited pays only here (or its token account); MUTAV screens and refunds off-chain (audit #5 R5T-2). Protocol-wide." },
   ];
   return (
     <>

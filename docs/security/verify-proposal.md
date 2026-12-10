@@ -71,7 +71,7 @@ solana-verify get-executable-hash target/deploy/mutav.so
 
 then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
-For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the destination is the token account that sent the money or its owner (for SOL, the system account that sent it), the amount is at most what it sent, and the transfer is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
+For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The program pays only the compliance account (design B), so this is a record check: the tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the transfer brought at least the amount into the reserve, and it is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
 
 ## What it checks
 

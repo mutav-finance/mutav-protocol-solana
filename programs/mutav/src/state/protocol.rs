@@ -57,6 +57,18 @@ pub struct ProtocolConfig {
     pub config_delay_secs: i64,
     /// Zeroed. Never read or written by logic.
     pub _reserved: [u8; 177],
+    /// MUTAV's compliance account, a wallet: the only place
+    /// `return_unsolicited` sends money (audit #5 R5T-2, design B). Default
+    /// = unset: returns are refused. Appended after `_reserved` so the R9
+    /// floor stays.
+    pub compliance_account: Pubkey,
+    /// Proposed `compliance_account` under the destination delay (ADR 0034
+    /// §7, `DEST_COMPLIANCE`).
+    pub pending_compliance_account: Pubkey,
+    /// When the proposed `compliance_account` may be activated. `0` = none.
+    pub pending_compliance_at: i64,
+    /// `pending_compliance_at` + 72 h.
+    pub pending_compliance_expires_at: i64,
 }
 
 const _: () = assert!(8 + ProtocolConfig::INIT_SPACE == PROTOCOL_CONFIG_SIZE);
