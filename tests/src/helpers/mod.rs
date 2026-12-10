@@ -57,6 +57,20 @@ pub const TOKEN_PROGRAM: Pubkey = anchor_spl::token::ID;
 pub const TOKEN_2022_PROGRAM: Pubkey = anchor_spl::token_2022::ID;
 
 /// Path to a program built by `anchor build` (`target/deploy/<name>.so`).
+/// Share identity (invariants.md §A, audit #5 R5P-4): every share minted is either outstanding, redeemed
+/// by a fill or burned as surplus by `return_unsolicited`.
+pub fn assert_share_identity(s: &VaultState) {
+    assert_eq!(
+        s.minted_shares_total - s.redeemed_shares_total - s.burned_surplus_shares_total,
+        s.shares_outstanding,
+        "minted {} - redeemed {} - burned surplus {} != shares_outstanding {}",
+        s.minted_shares_total,
+        s.redeemed_shares_total,
+        s.burned_surplus_shares_total,
+        s.shares_outstanding,
+    );
+}
+
 pub fn program_so(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../target/deploy")

@@ -194,6 +194,7 @@ fn book_unsolicited_raises_nav_with_no_shares_and_no_take() {
         (ev[0].kind, ev[0].amount, ev[0].ref_hash, ev[0].brs_balance),
         (INCOME_KIND_UNSOLICITED, 1_000 * BRL, r, s.brs_balance)
     );
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -294,6 +295,7 @@ fn a_wound_down_reserve_takes_a_backstop_and_pays_its_last_claim() {
     let s = f.state();
     assert_eq!((s.brs_balance, s.provisions), (0, 0));
     assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES);
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -479,6 +481,7 @@ fn surplus_shares_go_back_and_escrow_stays() {
         f.return_unsolicited(acc, PendingRedemptionsSurplus, 1),
         MutavError::InvalidMint,
     );
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -524,6 +527,7 @@ fn burning_surplus_shares_raises_nav_for_every_holder() {
         "the burn is credited to the guard"
     );
     assert_eq!(f.balance(&f.pdas.pending_redemptions), 2_000 * BRL);
+    assert_share_identity(&f.state());
 }
 
 #[test]

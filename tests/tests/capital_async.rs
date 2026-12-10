@@ -372,6 +372,7 @@ fn first_deposit_mints_one_share_per_base_unit() {
     );
     assert_eq!(f.nav(), NAV_SCALE);
     f.assert_capital_invariants("first deposit");
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -446,6 +447,7 @@ fn fulfil_deposits_prices_at_the_nav_at_fulfil_in_fifo_order() {
     );
     assert_eq!(f.state().shares_outstanding, so + b_shares + c_shares);
     f.assert_capital_invariants("after claim");
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -543,6 +545,7 @@ fn claim_shares_is_owner_only_fulfilled_only_and_never_paused() {
     pause(&mut f);
     f.claim_shares(a, seq).expect("claim while paused");
     assert_eq!(f.balance(&a.shares), 2_000 * BRL);
+    assert_share_identity(&f.state());
 }
 
 // ===========================================================================
@@ -686,6 +689,7 @@ fn cancel_redeem_returns_the_shares_closes_and_keeps_the_head() {
         (a.pubkey(), seq, 3_000 * BRL, a.pubkey())
     );
     f.assert_capital_invariants("after cancel_redeem");
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -885,6 +889,7 @@ fn fulfil_redeems_fills_the_head_at_the_nav_of_the_fill() {
         (a.pubkey(), seq, value)
     );
     f.assert_capital_invariants("after claim_assets");
+    assert_share_identity(&f.state());
 }
 
 #[test]
@@ -1364,6 +1369,7 @@ fn queue_invariants_hold_over_random_sequences() {
             }
         }
     }
+    assert_share_identity(&f.state());
 }
 
 #[test]

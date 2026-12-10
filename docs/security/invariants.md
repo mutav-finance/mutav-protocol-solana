@@ -26,6 +26,7 @@ Each invariant has a stable number on this page. The "Basis" column points to th
 | 4 | Share supply plus `unclaimed_shares` (shares owed on filled, unclaimed deposits) is at most `shares_outstanding`; the gap is shares holders burned themselves (audit #5 F-P2-1). Escrowed redeem shares stay in `shares_outstanding` until a fill burns them. | Spec invariant 5 |
 | 5 | The shares of open redeem requests, pending or parked by the admin, sum to `pending_redeem_shares`. The assets owed on filled, unclaimed redemptions sum to `claimable_assets_total`. | Spec invariants 8, 9 |
 | 6 | A frozen reserve token account counts as 0 BRS in every coverage computation that reads it (`refresh`, `register_guarantee`, `clear_fulfil_halt`). | [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) decision 9 |
+| 6a | Share identity: `minted_shares_total − redeemed_shares_total − burned_surplus_shares_total == shares_outstanding`. Every share minted by a fill is outstanding, burned by a redemption fill, or burned as surplus by `return_unsolicited`; a holder's own burn lowers the supply, not `shares_outstanding` (invariant 4). Tested by `assert_share_identity` at the end of the capital and unsolicited scenarios. | Audit #5 R5P-4 |
 
 ## B. Guarantees and cover
 
