@@ -436,6 +436,39 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
 const RECEIPT_RESERVE_OFFSET = 11;
 /** Newest receipts listed per kind (audit #4 A-4: paginate). */
 export const RECEIPT_PAGE = 100;
+/** `IncomeReceipt.kind` and `.slot` offsets (8 + 1 + 1; then reserve 32, ref 32, period 4, gross, take, net 8 each). */
+const RECEIPT_KIND_OFFSET = 10;
+const RECEIPT_SLOT_OFFSET = 103;
+
+/** The addresses of the `n` highest slots, newest first, from `[address, slot]` pairs (audit #5 I-R3-1). */
+export function newestBySlot(rows: { address: Address; slot: bigint }[], n = RECEIPT_PAGE): Address[] {
+  return [...rows].sort((a, b) => (b.slot > a.slot ? 1 : b.slot < a.slot ? -1 : 0)).slice(0, n).map((x) => x.address);
+}
+
+/**
+ * This reserve's newest RECEIPT_PAGE receipts of one kind (audit #5 I-R3-1): one scan filtered on the
+ * reserve and the kind that returns only each receipt's slot (`dataSlice`), then the top page fetched
+ * whole. The scan still grows with the receipts, but carries 8 bytes each, not the account.
+ */
+async function newestReceipts(env: ServerEnv, config: Address, kind: number): Promise<Row<IncomeReceipt>[]> {
+  const memcmp = (offset: number, bytes: ReadonlyUint8Array) => ({ memcmp: { offset: BigInt(offset), bytes: b58.decode(bytes), encoding: "base58" } });
+  const rows = (await rpcFor(env)
+    .getProgramAccounts(env.programId, {
+      ...READ,
+      encoding: "base64",
+      dataSlice: { offset: RECEIPT_SLOT_OFFSET, length: 8 },
+      filters: [memcmp(0, INCOME_RECEIPT_DISCRIMINATOR), memcmp(RECEIPT_RESERVE_OFFSET, getAddressEncoder().encode(config)), memcmp(RECEIPT_KIND_OFFSET, Uint8Array.of(kind))],
+    } as never)
+    .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
+  const slots = rows.flatMap(({ pubkey, account }) => {
+    const b = b64.encode(account.data[0]) as Uint8Array;
+    return b.length === 8 ? [{ address: pubkey, slot: new DataView(b.buffer, b.byteOffset, 8).getBigUint64(0, true) }] : [];
+  });
+  const top = newestBySlot(slots);
+  if (top.length === 0) return [];
+  const accs = await fetchEncodedAccounts(rpcFor(env), top, READ);
+  return accs.flatMap((a) => (a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: getIncomeReceiptDecoder().decode(a.data as Uint8Array) }] : []));
+}
 
 /**
  * The ledger's history: this reserve's fee and income receipts (one scan
@@ -449,15 +482,8 @@ export async function readLedgerHistory(env = serverEnv(), reserve?: ReserveView
   const rpc = rpcFor(env);
   const config = r.addresses.config as Address;
 
-  const [receiptsAll, ev] = await Promise.all([
-    scan(env, INCOME_RECEIPT_DISCRIMINATOR, (b) => getIncomeReceiptDecoder().decode(b), { offset: RECEIPT_RESERVE_OFFSET, bytes: getAddressEncoder().encode(config) }),
-    readEvents(env, r),
-  ]);
-  const newest = (kind: number) =>
-    receiptsAll
-      .filter((x) => x.data.kind === kind && x.data.reserveConfig === config)
-      .sort((a, b) => Number(b.data.slot - a.data.slot))
-      .slice(0, RECEIPT_PAGE);
+  const [feeRows, incomeRows, ev] = await Promise.all([newestReceipts(env, config, 1), newestReceipts(env, config, 0), readEvents(env, r)]);
+  const newest = (kind: number) => (kind === 1 ? feeRows : incomeRows).filter((x) => x.data.kind === kind && x.data.reserveConfig === config);
   const blockTimeOf = async (slot: bigint): Promise<bigint | null> => {
     const hit = blockTimes.get(slot);
     if (hit !== undefined) return hit;
