@@ -173,7 +173,9 @@ impl Guarantee {
             }
             (CLOSE_RELEASED, GUARANTEE_EXHAUSTED) => Ok(()),
             (CLOSE_RELEASED, GUARANTEE_ENDING | GUARANTEE_ENDED) => {
-                require!(now >= self.tail_until(product)?, MutavError::ClaimsTailOpen);
+                // Strictly after: the tail's last second still takes a
+                // filing (`can_file`), so no instant is in both (L-P1-2).
+                require!(now > self.tail_until(product)?, MutavError::ClaimsTailOpen);
                 Ok(())
             }
             _ => err!(MutavError::InvalidGuaranteeStatus),
@@ -339,10 +341,10 @@ mod tests {
         for s in [GUARANTEE_ENDING, GUARANTEE_ENDED] {
             g.status = s;
             assert_eq!(
-                at(&g, CLOSE_RELEASED, 1_000_099),
+                at(&g, CLOSE_RELEASED, 1_000_100),
                 e(MutavError::ClaimsTailOpen)
             );
-            assert_eq!(at(&g, CLOSE_RELEASED, 1_000_100), None);
+            assert_eq!(at(&g, CLOSE_RELEASED, 1_000_101), None);
             assert_eq!(
                 at(&g, CLOSE_VOID, 1_000_100),
                 e(MutavError::InvalidGuaranteeStatus)
@@ -374,6 +376,10 @@ mod tests {
         assert_eq!(code(g.can_file(&p, start + 100)), None);
         assert_eq!(
             code(g.close_allowed(CLOSE_RELEASED, &p, start + 99)),
+            e(MutavError::ClaimsTailOpen)
+        );
+        assert_eq!(
+            code(g.close_allowed(CLOSE_RELEASED, &p, start + 100)),
             e(MutavError::ClaimsTailOpen)
         );
         // An end after the recording day's end keeps its own tail.

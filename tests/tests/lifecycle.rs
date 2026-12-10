@@ -251,7 +251,7 @@ fn a_backdated_end_cannot_skip_the_claims_tail() {
     );
     let until = (recorded / DAY + 1) * DAY + tail();
     assert_eq!(g.tail_until(&f.product(1, 1)).unwrap(), until);
-    for t in [recorded, until - 1] {
+    for t in [recorded, until - 1, until] {
         set_time(&mut f.svm, t);
         let before = snap(&f, &k, s);
         assert_mutav_err(
@@ -327,7 +327,7 @@ fn ending_closes_only_after_the_claims_tail() {
     let (mut f, k, s) = setup();
     f.record_liability_end(k, s, NOTICE, 0).unwrap();
     let until = T0 + notice_secs() + tail();
-    for t in [T0, T0 + notice_secs(), until - 1] {
+    for t in [T0, T0 + notice_secs(), until - 1, until] {
         set_time(&mut f.svm, t);
         let before = snap(&f, &k, s);
         assert_mutav_err(
@@ -340,7 +340,8 @@ fn ending_closes_only_after_the_claims_tail() {
         f.close_guarantee(k, s, CLOSE_VOID),
         MutavError::InvalidGuaranteeStatus,
     );
-    set_time(&mut f.svm, until);
+    // L-P1-2: the tail's last second takes a filing, so it does not close.
+    set_time(&mut f.svm, until + 1);
     let meta = f.close_guarantee(k, s, CLOSE_RELEASED).expect("tail over");
     let ev = events::<GuaranteeClosed>(&meta);
     assert_eq!(
@@ -354,7 +355,7 @@ fn ending_closes_only_after_the_claims_tail() {
             GUARANTEE_CLOSED,
             GUARANTEE_ENDING,
             CLOSE_RELEASED,
-            until as u32
+            (until + 1) as u32
         )
     );
     f.assert_book_invariant(&[k], 0);
