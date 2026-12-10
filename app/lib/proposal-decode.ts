@@ -18,6 +18,7 @@ import {
   protocolParamLoosens,
   reserveParamLoosens,
   type PendingParam,
+  type PendingConfigChange,
   getActivateProductInstructionDataDecoder,
   getAdvanceQueueHeadInstructionDataDecoder,
   getApproveClaimInstructionDataDecoder,
@@ -39,7 +40,7 @@ import {
   type NavBounds,
 } from "@mutav-finance/mutav-protocol-solana";
 import { configChangeNote, configChangeRisk, configFieldValues, PROTOCOL_FIELD, RESERVE_FIELD, setConfigValues, setConfigWrites, type ConfigSnapshot } from "./config-diff";
-import { BRS_DECIMALS, fmtBrs, fmtDuration, fmtNav, fmtUnits } from "./format";
+import { BRS_DECIMALS, fmtBrs, fmtDuration, fmtNav, fmtTime, fmtUnits } from "./format";
 import { bytesToHex } from "./serde";
 
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
@@ -104,8 +105,14 @@ export type DecodeContext = {
   tokenAccounts?: Record<string, TokenAccountFacts>;
   /** PAYMENTS_OWNER, when set. */
   paymentsOwner?: string | null;
-  /** Each proposed agency's exposure limit now, by hex agency key (audit #5 R5T-4). */
-  exposureLimits?: Record<string, bigint>;
+  /** Each proposed agency's exposure limit now, by hex agency key; null: the reserve has no book for it yet (audit #5 R5T-4). */
+  exposureLimits?: Record<string, bigint | null>;
+  /**
+   * The two pending-config PDAs (protocol, this reserve) by address, so a cancel names its target
+   * without a fetch (audit #5 A-R3-1). `pending`: what the slot holds now (null: empty); read only
+   * for live proposals, undefined otherwise.
+   */
+  pendingSlots?: Record<string, { target: "protocol" | "reserve"; pending?: PendingConfigChange | null }>;
 };
 
 /** The hex agency keys a reserve `propose_config_change` sets an exposure limit for (the server reads their books). */
@@ -128,8 +135,10 @@ export function exposureLimitKeys(ix: RawInstruction, programId: string): string
  * meaningless for a fill that already ran.
  */
 export function contextForProposal(ctx: DecodeContext, live: boolean): DecodeContext {
-  if (live || ctx.nav === undefined) return ctx;
-  return { ...ctx, nav: undefined };
+  if (live) return ctx;
+  // A finished cancel names its target, but what is pending now says nothing about it.
+  const pendingSlots = ctx.pendingSlots && Object.fromEntries(Object.entries(ctx.pendingSlots).map(([k, v]) => [k, { target: v.target }]));
+  return { ...ctx, nav: undefined, pendingSlots };
 }
 
 const MUTAV_NAMES = Object.fromEntries(
@@ -249,6 +258,8 @@ function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string):
     const lim = (v: bigint) => (v === 0n ? "0 (off)" : fmtBrs(v));
     const now = ctx.exposureLimits?.[key];
     // R5T-4: the book is read; a tightening is accepted too and waits the delay (set_agency_exposure_limit applies it at once).
+    if (now === null) return { label: `agency ${key} exposure limit`, value: `→ ${lim(p.limit)}: no book in this reserve yet: activation fails unless the operator opens it first`, warn: true };
+    if (now === p.limit) return { label: `agency ${key} exposure limit`, value: `${lim(now)} → ${lim(p.limit)}: same as on-chain now`, warn: true };
     const loosens = now === undefined ? null : now !== 0n && (p.limit === 0n || p.limit > now);
     const effect = loosens === null ? `(limit now not read): ${delay}` : loosens ? `loosens, ${delay}` : `tightens, accepted and applied after the delay (set_agency_exposure_limit would apply it at once)`;
     return { label: `agency ${key} exposure limit`, value: `${now === undefined ? "" : `${lim(now)} `}→ ${lim(p.limit)}: ${effect}`, warn: true };
@@ -270,9 +281,40 @@ function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string):
   const to = String(param.fields[0]);
   if (!ctx.config) return { label: field, value: `→ ${to} (on-chain value not read): ${delay}`, warn: true };
   const from = configFieldValues(ctx.config)[field] ?? "—";
+  // R5T-4: compared on the raw values, so an unchanged field never reads "tightens".
+  if (from === to) return { label: field, value: `${from} → ${to}: same as on-chain now`, warn: true };
   const loosens = p.__kind === "Reserve" ? reserveParamLoosens(p.fields[0], ctx.config.config) : protocolParamLoosens(p.fields[0], ctx.config.protocol);
   // R5T-4: the program accepts a tightening here too; it waits the delay like a loosening.
   return { label: field, value: `${from} → ${to}: ${loosens ? `loosens, ${delay}` : "tightens against on-chain now: accepted and applied after the delay (set_*_config would apply it at once)"}`, warn: true };
+}
+
+/**
+ * What a `cancel_config_change` vetoes (audit #5 A-R3-1): its target, named by comparing the slot
+ * with the two derived PDAs, and, for a live proposal, what the slot holds now. The cancel acts on
+ * whatever is pending at execution, not on what was pending when it was proposed.
+ */
+function cancelConfigDetails(slot: string | null, ctx: DecodeContext): ProposalDetail[] {
+  if (!slot) return [{ label: "vetoes", value: "the pending config change (not resolvable)", warn: true }];
+  const known = ctx.pendingSlots?.[slot];
+  if (!known) {
+    const read = ctx.pendingSlots !== undefined;
+    return [{ label: "vetoes", value: `the pending config change ${slot}${read ? " (not this protocol's or this reserve's slot)" : ""}`, warn: read }];
+  }
+  const out: ProposalDetail[] = [{ label: "vetoes", value: `the pending change to ${known.target === "protocol" ? "the protocol config" : "this reserve's config"} (${slot})` }];
+  if (known.pending === undefined) return out;
+  if (known.pending === null) return [...out, { label: "pending now", value: "nothing pending: this cancel will fail", warn: true }];
+  const pc = known.pending;
+  const delay = "acts on whatever is pending at execution";
+  return [
+    ...out,
+    ...pc.params.map((p) => {
+      const d = pendingParamDetail(p, ctx, delay);
+      return { ...d, label: `pending: ${d.label}`, warn: false };
+    }),
+    { label: "pending ready at", value: fmtTime(pc.readyAt) },
+    { label: "pending expires at", value: fmtTime(pc.expiresAt) },
+    { label: "note", value: "the cancel acts on whatever is pending at execution, not on what is shown here" },
+  ];
 }
 
 function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeContext): ProposalDetail[] {
@@ -437,10 +479,7 @@ function mutavDetails(kind: MutavInstruction, ix: RawInstruction, ctx: DecodeCon
       ];
     }
     case MutavInstruction.CancelConfigChange:
-      return [
-        { label: "vetoes", value: `the pending config change ${ix.accounts[4] ?? "(not resolvable)"}` },
-        { label: "rent back to", value: ix.accounts[5] ?? "not resolvable" },
-      ];
+      return [...cancelConfigDetails(ix.accounts[4] ?? null, ctx), { label: "rent back to", value: ix.accounts[5] ?? "not resolvable" }];
     case MutavInstruction.ActivateConfigChange:
       return [{ label: "applies", value: `the pending config change ${ix.accounts[6] ?? "(not resolvable)"}`, warn: true }];
     case MutavInstruction.SetAgencyExposureLimit: {

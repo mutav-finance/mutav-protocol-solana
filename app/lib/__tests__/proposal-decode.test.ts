@@ -11,6 +11,7 @@ import {
   getCancelDepositInstruction,
   getCancelRedeemInstruction,
   getCancelPendingInstruction,
+  getCancelConfigChangeInstruction,
   getClearFulfilHaltInstruction,
   getFulfilDepositsInstruction,
   getFulfilRedeemsInstruction,
@@ -541,9 +542,42 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from �
     expect(detail(stale, "pauser")!.value).toMatch(new RegExp(`the pauser is now ${OPERATOR}: activation will refuse it`));
   });
 
+  it("an agency with no book yet, and a value equal to on-chain now, are labelled, not 'tightens' (audit #5 R5T-4)", () => {
+    const k = "01".repeat(16);
+    const lim = (limit: bigint, now: bigint | null) =>
+      detail(decodeInstruction(propose(CONFIG, [{ __kind: "AgencyExposureLimit", agencyKey: new Uint8Array(16).fill(1), limit }]), ctx({ exposureLimits: { [k]: now } })), `agency ${k} exposure limit`)!.value;
+    expect(lim(100n, null)).toMatch(/no book in this reserve yet: activation fails unless the operator opens it first/);
+    expect(lim(100n, 100n)).toMatch(/same as on-chain now$/);
+    const same = decodeInstruction(propose(PROTOCOL, [{ __kind: "Protocol", fields: [{ __kind: "FeeTakeBps", fields: [2_000] }] }]), ctx());
+    expect(detail(same, "fee_take_bps")!.value).toBe("2000 → 2000: same as on-chain now");
+  });
+
   it("flags a target that is neither this reserve's nor this protocol's config", () => {
     const d = decodeInstruction(propose(OTHER_CONFIG, [{ __kind: "Reserve", fields: [{ __kind: "MaxTvl", fields: [1n] }] }]), ctx());
     expect(detail(d, "target")!.warn).toBe(true);
+  });
+});
+
+describe("audit #5 A-R3-1: cancel_config_change names its target and shows the pending slot", () => {
+  const PSLOT = a("Sysvar1nstructions1111111111111111111111111");
+  const RSLOT = a("SysvarS1otHashes111111111111111111111111111");
+  const cancel = (slot: Address) => raw(getCancelConfigChangeInstruction({ ...common, authority: admin, pendingConfig: slot, payer: ANY }, o));
+  const pending = { discriminator: new Uint8Array(8), version: 1, bump: 255, target: PROTOCOL, readyAt: 1_800_000_000n, expiresAt: 1_800_259_200n, payer: ANY, params: [{ __kind: "Protocol" as const, fields: [{ __kind: "FeeTakeBps" as const, fields: [2_500] as [number] }] as const }] };
+  const slots = (p?: typeof pending | null) => ({ [PSLOT]: { target: "protocol" as const, pending: p as never }, [RSLOT]: { target: "reserve" as const, pending: null } });
+
+  it("names the target from the derived PDAs; a live proposal shows what is pending, with ready and expiry times", () => {
+    const d = decodeInstruction(cancel(PSLOT), ctx({ pendingSlots: slots(pending) }));
+    expect(detail(d, "vetoes")!.value).toBe(`the pending change to the protocol config (${PSLOT})`);
+    expect(detail(d, "pending: fee_take_bps")!.value).toMatch(/^2000 → 2500: loosens/);
+    expect(detail(d, "pending ready at")!.value).toMatch(/^2027-01-15 /);
+    expect(detail(d, "note")!.value).toMatch(/whatever is pending at execution/);
+    expect(warns(d)).toEqual([]);
+  });
+  it("an empty slot: the cancel will fail; another slot is flagged; a finished proposal only names the target", () => {
+    expect(detail(decodeInstruction(cancel(RSLOT), ctx({ pendingSlots: slots() })), "pending now")).toEqual({ label: "pending now", value: "nothing pending: this cancel will fail", warn: true });
+    expect(detail(decodeInstruction(cancel(ANY), ctx({ pendingSlots: slots() })), "vetoes")!.warn).toBe(true);
+    const done = decodeInstruction(cancel(PSLOT), contextForProposal(ctx({ pendingSlots: slots(pending) }), false));
+    expect(done.details.map((x) => x.label)).toEqual(["vetoes", "rent back to"]);
   });
 });
 

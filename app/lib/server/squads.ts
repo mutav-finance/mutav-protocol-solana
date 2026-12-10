@@ -21,6 +21,8 @@ import { AccountRole, type Address, type Instruction } from "@solana/kit";
 import {
   bookPda,
   getAgencyBookDecoder,
+  getPendingConfigChangeDecoder,
+  pendingConfigPda,
   buildAllowlist,
   conversionNav,
   identifyMutavInstruction,
@@ -168,9 +170,32 @@ async function decodeProposals<P extends Omit<ProposalView, "decoded" | "foreign
       ctx.exposureLimits = {};
       keys.forEach((k, i) => {
         const info = infos[i];
-        if (info) ctx.exposureLimits![k] = getAgencyBookDecoder().decode(new Uint8Array(info.data)).exposureLimit;
+        // null: no book yet (R5T-4), so activation would fail.
+        ctx.exposureLimits![k] = info ? getAgencyBookDecoder().decode(new Uint8Array(info.data)).exposureLimit : null;
       });
     }
+    // Audit #5 A-R3-1: a cancel names its target; what each slot holds now (kept for live proposals only).
+    const o = { programAddress: env.programId as Address };
+    const slots = [
+      { target: "protocol" as const, at: await pendingConfigPda(reserve.addresses.protocol as Address, o) },
+      { target: "reserve" as const, at: await pendingConfigPda(reserve.addresses.config as Address, o) },
+    ];
+    const cancels = flat.some((ix) => {
+      try {
+        return ix.programId === env.programId && identifyMutavInstruction(ix.data) === MutavInstruction.CancelConfigChange;
+      } catch {
+        return false;
+      }
+    });
+    const infos = cancels ? await c.getMultipleAccountsInfo(slots.map((s) => pk(s.at)), "confirmed") : [];
+    ctx.pendingSlots = Object.fromEntries(
+      slots.map((s, i) => {
+        const info = infos[i];
+        // Owned by the program: a foreign-owned account at the PDA is not a pending change (S-R4-4).
+        const pending = !cancels ? undefined : info && info.owner.toBase58() === env.programId ? getPendingConfigChangeDecoder().decode(new Uint8Array(info.data)) : null;
+        return [s.at, { target: s.target, pending }];
+      }),
+    );
   }
   const isRoot = (ix: RawInstruction) => {
     try {
