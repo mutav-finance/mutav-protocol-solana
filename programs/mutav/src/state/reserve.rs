@@ -81,7 +81,7 @@ pub struct ReserveConfig {
     pub pending_treasury_expires_at: i64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `ExitParams` 275, the backstop amount and commitment 40, ADR 0034 d2
-    /// per-reserve pause 33, ADR 0034 d4 new-cover budget 8.
+    /// per-reserve pause 33. (The d4 new-cover budget lives in `Caps`.)
     pub _reserved: [u8; 496],
 }
 

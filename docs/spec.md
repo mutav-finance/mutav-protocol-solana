@@ -183,7 +183,7 @@ The layout pass (ADRs 0033 to 0036, Proposed) replaced the pilot `VaultConfig` (
 | 664 | `pending_payments_account`, `pending_payments_at` | `Pubkey`, `i64` | Destination kind 1 under the delay |
 | 704 | `pending_treasury_account`, `pending_treasury_at` | `Pubkey`, `i64` | Destination kind 2 under the delay |
 | 744 | `pending_payments_expires_at`, `pending_treasury_expires_at` | `i64` ×2 | `at + 72 h`. A proposal past its expiry cannot be activated, and a new one may replace it |
-| 760 | `_reserved` | `[u8; 496]` | Zeroed. Planned: phase-2 `ExitParams` 275, the backstop amount and commitment 40, the ADR 0034 d2 per-reserve pause 33, the d4 new-cover budget 8 (356), leaving 140 |
+| 760 | `_reserved` | `[u8; 496]` | Zeroed. Planned: phase-2 `ExitParams` 275, the backstop amount and commitment 40, the ADR 0034 d2 per-reserve pause 33 (348), leaving 148. The d4 new-cover budget lives in `Caps` |
 
 **Not built in this binary, carved later from `ReserveConfig._reserved`:** `backstop_amount` (`u64`) and `backstop_commitment_hash` (`[u8; 32]`), MUTAV Brasil's disclosed backstop commitment (PC-34). A separate layer: never counted in `stable_assets`, `coverage_required` or NAV. The ADR 0012 fields that sat on `VaultConfig` (`claims_tail_secs`, `payment_term_secs`, `optional_categories`) are not carved: they live on the product (§3.15).
 
@@ -1732,7 +1732,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 | Account | Size | `_reserved` | Planned carves it holds | Spare after them |
 |---|---|---|---|---|
 | `ProtocolConfig` | 624 (80 appended after `_reserved`, audit #5 R5T-2) | 185 | The program time lock (§12 Q15, 8; carved as `config_delay_secs`) | 177 |
-| `ReserveConfig` | 1,256 | 496 | Phase-2 `ExitParams` 275; backstop amount and commitment 40; ADR 0034 d2 per-reserve pause 33; d4 new-cover budget 8 | 140 |
+| `ReserveConfig` | 1,256 | 496 | Phase-2 `ExitParams` 275; backstop amount and commitment 40; ADR 0034 d2 per-reserve pause 33 | 148 |
 | `Caps` (nested) | 106 | 14 | `max_guarantees` (8) | 6 |
 | `VaultState` | 1,184 | 564, plus a 24-byte tail after `event_seq` / `event_hash` | Phase-2 `InstantExitState` 88 and earmark 8; `pending_notices` 4; ADR 0012 counters 16; ADR 0034 d4 new-cover ring and anchor 256; registry tree and root 64 | 128 |
 | `Product` | 353 | 127 | None (immutable) | 127 (exception) |
