@@ -44,6 +44,7 @@ import {
 } from "@solana/kit/program-client-core";
 import {
   findPendingDepositsPda,
+  findProtocolPda,
   findReservePda,
   findStatePda,
   findVaultAuthorityPda,
@@ -69,7 +70,8 @@ export function getFulfilDepositsDiscriminatorBytes(): ReadonlyUint8Array {
 export type FulfilDepositsInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountAdmin extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountPendingDeposits extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
@@ -77,6 +79,8 @@ export type FulfilDepositsInstruction<
   TAccountReserveMint extends string | AccountMeta<string> = string,
   TAccountTokenProgram extends string | AccountMeta<string> =
     "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -88,9 +92,12 @@ export type FulfilDepositsInstruction<
         ? ReadonlySignerAccount<TAccountAdmin> &
             AccountSignerMeta<TAccountAdmin>
         : TAccountAdmin,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -109,6 +116,9 @@ export type FulfilDepositsInstruction<
       TAccountTokenProgram extends string
         ? ReadonlyAccount<TAccountTokenProgram>
         : TAccountTokenProgram,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -161,7 +171,9 @@ export function getFulfilDepositsInstructionDataCodec(): FixedSizeCodec<
 
 export type FulfilDepositsAsyncInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput =
     InstructionAccountInput,
@@ -171,18 +183,23 @@ export type FulfilDepositsAsyncInput<
   TAccountReserveMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   pendingDeposits?: TAccountPendingDeposits;
   reserve?: TAccountReserve;
   vaultAuthority?: TAccountVaultAuthority;
   reserveMint: TAccountReserveMint;
   tokenProgram?: TAccountTokenProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   count: FulfilDepositsInstructionDataArgs["count"];
@@ -191,26 +208,30 @@ export type FulfilDepositsAsyncInput<
 
 export async function getFulfilDepositsInstructionAsync<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
   TAccountVaultAuthority extends InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput,
   TAccountTokenProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: FulfilDepositsAsyncInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountPendingDeposits,
     TAccountReserve,
     TAccountVaultAuthority,
     TAccountReserveMint,
     TAccountTokenProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -223,8 +244,12 @@ export async function getFulfilDepositsInstructionAsync<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -251,6 +276,10 @@ export async function getFulfilDepositsInstructionAsync<
       InstructionAccountInputAddress<TAccountTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -269,7 +298,16 @@ export async function getFulfilDepositsInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     pendingDeposits: {
       value: input.pendingDeposits ?? null,
@@ -296,6 +334,11 @@ export async function getFulfilDepositsInstructionAsync<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -316,12 +359,15 @@ export async function getFulfilDepositsInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -330,9 +376,9 @@ export async function getFulfilDepositsInstructionAsync<
   if (!accounts.pendingDeposits.value) {
     accounts.pendingDeposits.value = await findPendingDepositsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -341,9 +387,9 @@ export async function getFulfilDepositsInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -352,9 +398,9 @@ export async function getFulfilDepositsInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -364,17 +410,23 @@ export async function getFulfilDepositsInstructionAsync<
     accounts.tokenProgram.value =
       "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("pendingDeposits", accounts.pendingDeposits),
       getAccountMeta("reserve", accounts.reserve),
       getAccountMeta("vaultAuthority", accounts.vaultAuthority),
       getAccountMeta("reserveMint", accounts.reserveMint),
       getAccountMeta("tokenProgram", accounts.tokenProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -389,8 +441,12 @@ export async function getFulfilDepositsInstructionAsync<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -417,6 +473,10 @@ export async function getFulfilDepositsInstructionAsync<
       InstructionAccountInputAddress<TAccountTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -429,7 +489,9 @@ export async function getFulfilDepositsInstructionAsync<
 
 export type FulfilDepositsInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput =
     InstructionAccountInput,
@@ -439,18 +501,23 @@ export type FulfilDepositsInput<
   TAccountReserveMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   pendingDeposits: TAccountPendingDeposits;
   reserve: TAccountReserve;
   vaultAuthority: TAccountVaultAuthority;
   reserveMint: TAccountReserveMint;
   tokenProgram?: TAccountTokenProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   count: FulfilDepositsInstructionDataArgs["count"];
@@ -459,26 +526,30 @@ export type FulfilDepositsInput<
 
 export function getFulfilDepositsInstruction<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
   TAccountVaultAuthority extends InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput,
   TAccountTokenProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: FulfilDepositsInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountPendingDeposits,
     TAccountReserve,
     TAccountVaultAuthority,
     TAccountReserveMint,
     TAccountTokenProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -490,8 +561,12 @@ export function getFulfilDepositsInstruction<
     InstructionAccountInputAddress<TAccountAdmin>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -518,6 +593,10 @@ export function getFulfilDepositsInstruction<
     InstructionAccountInputAddress<TAccountTokenProgram>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
     InstructionAccountInputAddress<TAccountEventAuthority>
   >,
@@ -535,7 +614,16 @@ export function getFulfilDepositsInstruction<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     pendingDeposits: {
       value: input.pendingDeposits ?? null,
@@ -559,6 +647,11 @@ export function getFulfilDepositsInstruction<
     },
     tokenProgram: {
       value: input.tokenProgram ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
       isSigner: false,
       isWritable: false,
     },
@@ -586,17 +679,23 @@ export function getFulfilDepositsInstruction<
     accounts.tokenProgram.value =
       "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("pendingDeposits", accounts.pendingDeposits),
       getAccountMeta("reserve", accounts.reserve),
       getAccountMeta("vaultAuthority", accounts.vaultAuthority),
       getAccountMeta("reserveMint", accounts.reserveMint),
       getAccountMeta("tokenProgram", accounts.tokenProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -611,8 +710,12 @@ export function getFulfilDepositsInstruction<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -639,6 +742,10 @@ export function getFulfilDepositsInstruction<
       InstructionAccountInputAddress<TAccountTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -656,15 +763,18 @@ export type ParsedFulfilDepositsInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     admin: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    pendingDeposits: TAccountMetas[3];
-    reserve: TAccountMetas[4];
-    vaultAuthority: TAccountMetas[5];
-    reserveMint: TAccountMetas[6];
-    tokenProgram: TAccountMetas[7];
-    eventAuthority: TAccountMetas[8];
-    program: TAccountMetas[9];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    state: TAccountMetas[3];
+    pendingDeposits: TAccountMetas[4];
+    reserve: TAccountMetas[5];
+    vaultAuthority: TAccountMetas[6];
+    reserveMint: TAccountMetas[7];
+    tokenProgram: TAccountMetas[8];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[9];
+    eventAuthority: TAccountMetas[10];
+    program: TAccountMetas[11];
   };
   data: FulfilDepositsInstructionData;
 };
@@ -677,12 +787,12 @@ export function parseFulfilDepositsInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedFulfilDepositsInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 10) {
+  if (instruction.accounts.length < 12) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 10,
+        expectedAccountMetas: 12,
       },
     );
   }
@@ -696,13 +806,15 @@ export function parseFulfilDepositsInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       admin: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       pendingDeposits: getNextAccount(),
       reserve: getNextAccount(),
       vaultAuthority: getNextAccount(),
       reserveMint: getNextAccount(),
       tokenProgram: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

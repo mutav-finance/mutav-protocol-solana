@@ -62,9 +62,8 @@ So a fill never lowers the NAV per share of the holders who stay. Any rounding r
 |---|---|---|
 | Net guarantee fees booked | `contribute_fees` (operator) | Up. No shares minted. |
 | Issuer partnership income booked | `sweep_income` (operator) | Up. No shares minted. |
-| MUTAV recapitalization (interim) | `contribute_fees` (operator), from MUTAV's own BRS under a fresh invoice reference recorded as a backstop | Up by the net after the fee take. No shares minted. |
-| Unsolicited money booked (Wave 2) | `book_unsolicited` (admin), kind `UNSOLICITED` | Up. No shares minted. |
-| MUTAV backstop booked (Wave 2) | `book_unsolicited` (admin), kind `BACKSTOP` | Up. No shares minted. |
+| Unsolicited money booked | `book_unsolicited` (admin), kind `UNSOLICITED` | Up. No shares minted. |
+| MUTAV backstop booked | `book_unsolicited` (admin), kind `BACKSTOP`, from MUTAV's own BRS sent to `unsolicited` | Up by the full amount (no fee take). No shares minted. |
 | Claim filed | `file_claim` (operator) | Down by the provision, at once. |
 | Claim amended (Wave 2) | `amend_claim` (operator) | Down if raised, up if lowered. |
 | Claim withdrawn (Wave 2) | `amend_claim` to 0 (operator); status `WITHDRAWN` | Up by the released provision. |
@@ -75,9 +74,9 @@ So a fill never lowers the NAV per share of the holders who stay. Any rounding r
 
 ### Guards on inflows
 
-- **No inflow while no shares exist.** `contribute_fees` and `sweep_income` refuse with `NoSharesOutstanding` while `shares_outstanding == 0` (`book_unsolicited` will too). Fees wait with the operator and income waits in the inbox until the first deposit is filled. This keeps the first depositor's shares priced correctly.
+- **No inflow while no shares exist.** `contribute_fees` and `sweep_income` refuse with `NoSharesOutstanding` while `shares_outstanding == 0`, and so does a `book_unsolicited` of kind `UNSOLICITED`. Only a `BACKSTOP` booking is accepted then. Fees wait with the operator and income waits in the inbox until the first deposit is filled. This keeps the first depositor's shares priced correctly.
 - **Every deposit fill mints more than 0 shares.** A request that would mint 0 stops the batch and stays pending.
-- **No fill in an underwater reserve.** When NAV per share is below the smallest published unit while shares are outstanding (`net_assets × 10^9 < shares_outstanding`), deposit and redemption fills are refused with `ReserveUnderwater`: new money never pays for old losses, and no exit is paid 0. An empty reserve is not underwater. Recovery is MUTAV's recapitalization, which mints no shares and so raises NAV for every holder: through `contribute_fees` until the Wave 2 `BACKSTOP` booking (`book_unsolicited`) ships ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)).
+- **No fill in an underwater reserve.** When NAV per share is below the smallest published unit while shares are outstanding (`net_assets × 10^9 < shares_outstanding`), deposit and redemption fills are refused with `ReserveUnderwater`: new money never pays for old losses, and no exit is paid 0. An empty reserve is not underwater. Recovery is MUTAV's recapitalization, which mints no shares and so raises NAV for every holder: booked with `book_unsolicited` as kind `BACKSTOP` ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)).
 
 ## Income from the BRS issuer partnership
 
@@ -98,16 +97,16 @@ What a holder should know about this income:
 
 The program keeps internal accounting. It tracks the amounts it moved itself (`brs_balance` and the escrow totals), never raw token balances. A direct transfer of BRS into `reserve`, `pending_deposits` or `claims` leaves `brs_balance` unchanged, so NAV does not move.
 
-The extra BRS stays untracked. In Wave 2 ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) it is also moved out of the reserve's accounts:
+The extra BRS stays untracked. It is also moved out of the reserve's tracked accounts ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)):
 
 1. Anyone can call `skim(account)`. It moves the untracked surplus (balance minus the tracked total) into a separate `unsolicited` account. It books nothing and moves no tracked money. A monitor runs it.
 2. The reserve admin decides what to do with it, through the time-locked multisig:
-   - return it to the source of the original transfer, if the sender is identified and asks within 30 days;
+   - return it through MUTAV's compliance account, which refunds the sender off-chain after screening, if the sender is identified and asks within 30 days;
    - otherwise book it into the reserve as an inflow (kind `UNSOLICITED`), which raises NAV for every holder and mints no shares;
    - book dust below R$10 directly.
-3. Foreign tokens sent to the reserve (classic SPL Token mints only, never Token-2022) and SOL above the rent-exempt minimum are returned to their source with `return_unsolicited` (source `Foreign` or `Lamports`). They never count and are never listed in the app.
+3. Foreign tokens sent to the reserve (classic SPL Token mints only, never Token-2022) and SOL above the rent-exempt minimum are returned with `return_unsolicited` (source `Foreign` or `Lamports`), to MUTAV's compliance account. They never count and are never listed in the app.
 
-So unsolicited money can reach NAV only through a public, time-locked admin booking, and then for every holder pro rata. Until Wave 2 ships it cannot reach NAV at all.
+So unsolicited money can reach NAV only through a public, time-locked admin booking, and then for every holder pro rata.
 
 ## The NAV-move guard
 
@@ -154,4 +153,4 @@ The guard works together with `nav_bounds`: the admin's fill proposal fixes a NA
 - [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md) (inflows refused while no shares exist, inline guard, `nav_bounds`)
 - [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md)
 - [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (no income take in v1)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (underwater test, inline guard, baseline, interim recapitalization)
+- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (underwater test, inline guard, baseline; its `contribute_fees` recapitalization is superseded by the `BACKSTOP` booking)

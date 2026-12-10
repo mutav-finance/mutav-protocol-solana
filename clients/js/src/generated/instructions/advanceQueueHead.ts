@@ -53,7 +53,7 @@ export function getAdvanceQueueHeadDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type AdvanceQueueHeadInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
@@ -62,9 +62,9 @@ export type AdvanceQueueHeadInstruction<
   InstructionWithData<ReadonlyUint8Array> &
   InstructionWithAccounts<
     [
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -119,13 +119,14 @@ export function getAdvanceQueueHeadInstructionDataCodec(): FixedSizeCodec<
 }
 
 export type AdvanceQueueHeadAsyncInput<
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
@@ -134,14 +135,14 @@ export type AdvanceQueueHeadAsyncInput<
 };
 
 export async function getAdvanceQueueHeadInstructionAsync<
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: AdvanceQueueHeadAsyncInput<
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountEventAuthority,
     TAccountProgram
@@ -151,8 +152,8 @@ export async function getAdvanceQueueHeadInstructionAsync<
   AdvanceQueueHeadInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -176,7 +177,11 @@ export async function getAdvanceQueueHeadInstructionAsync<
 
   // Original accounts.
   const originalAccounts = {
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
@@ -201,9 +206,9 @@ export async function getAdvanceQueueHeadInstructionAsync<
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -212,7 +217,7 @@ export async function getAdvanceQueueHeadInstructionAsync<
 
   return Object.freeze({
     accounts: [
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -224,8 +229,8 @@ export async function getAdvanceQueueHeadInstructionAsync<
   } as AdvanceQueueHeadInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -243,13 +248,14 @@ export async function getAdvanceQueueHeadInstructionAsync<
 }
 
 export type AdvanceQueueHeadInput<
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
@@ -258,14 +264,14 @@ export type AdvanceQueueHeadInput<
 };
 
 export function getAdvanceQueueHeadInstruction<
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: AdvanceQueueHeadInput<
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountEventAuthority,
     TAccountProgram
@@ -274,8 +280,8 @@ export function getAdvanceQueueHeadInstruction<
 ): AdvanceQueueHeadInstruction<
   TProgramAddress,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -298,7 +304,11 @@ export function getAdvanceQueueHeadInstruction<
 
   // Original accounts.
   const originalAccounts = {
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
@@ -321,7 +331,7 @@ export function getAdvanceQueueHeadInstruction<
 
   return Object.freeze({
     accounts: [
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -333,8 +343,8 @@ export function getAdvanceQueueHeadInstruction<
   } as AdvanceQueueHeadInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -357,7 +367,7 @@ export type ParsedAdvanceQueueHeadInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    config: TAccountMetas[0];
+    reserveConfig: TAccountMetas[0];
     state: TAccountMetas[1];
     eventAuthority: TAccountMetas[2];
     program: TAccountMetas[3];
@@ -391,7 +401,7 @@ export function parseAdvanceQueueHeadInstruction<
   return {
     programAddress: instruction.programAddress,
     accounts: {
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),

@@ -1,6 +1,7 @@
 # 0029 — Claims and capital rules in the program
 
 - **Status:** Accepted (2026-10-11); amended the same day after the PR #43 review: underwater means a NAV below the smallest unit, a head worth 0 is never filled, and sub-minimum redemptions follow the size rule of decision 6. Per the founders, each choice follows the design references (decision 9). Implements ADR 0022 (stress buffer, underwater reserve) and the fill and exit rules of ADR 0023 in the devnet binary, and records the choices made while building them. Confirms that the claim rules of ADR 0021 shipped with ADR 0019 and ADR 0020 (#34, #37). Logic only: no account layout, instruction argument or account list changes; two errors are appended.
+- **Amended 2026-12-10 (backstop, audit #5 R5T-3):** the interim `contribute_fees` recovery (decision 1) and the `book_unsolicited(BACKSTOP)` follow-up are superseded. The backstop is booked with `book_unsolicited(kind = BACKSTOP)` (ADR 0024, built), which also works with no shares outstanding, where `contribute_fees` is refused with `NoSharesOutstanding`.
 
 ## Context
 

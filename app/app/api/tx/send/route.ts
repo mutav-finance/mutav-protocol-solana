@@ -5,6 +5,7 @@ import { errorResponse } from "@/lib/server/respond";
 import { SQUADS_PROGRAM } from "@/lib/server/squads";
 import { decode, jsonResponse } from "@/lib/serde";
 import { MockChainError, mockEnabled } from "@/lib/server/mock";
+import { noteTransaction } from "@/lib/server/read-cache";
 
 /**
  * Relay a wallet-signed transaction: LOCALNET ONLY. On devnet the wallet sends
@@ -22,6 +23,7 @@ export async function POST(req: Request) {
     const signature = await rpcFor(env)
       .sendTransaction(tx as never, { encoding: "base64", preflightCommitment: "confirmed" })
       .send();
+    noteTransaction();
     return jsonResponse({ signature });
   } catch (e) {
     return errorResponse(e);

@@ -12,7 +12,7 @@ use crate::{
     errors::MutavError,
     events::SharesClaimed,
     instructions::capital::{create_owner_ata, owner_ata},
-    state::{DepositRequest, VaultConfig},
+    state::{DepositRequest, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -23,23 +23,33 @@ pub struct ClaimShares<'info> {
     pub owner: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 
     #[account(
         mut,
         close = owner,
-        seeds = [DEPOSIT_SEED, config.key().as_ref(), deposit_request.seq.to_le_bytes().as_ref()],
+        seeds = [DEPOSIT_SEED, reserve_config.key().as_ref(), deposit_request.seq.to_le_bytes().as_ref()],
         bump = deposit_request.bump,
+        has_one = reserve_config,
         has_one = owner @ MutavError::Unauthorized,
         constraint = deposit_request.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub deposit_request: Box<Account<'info, DepositRequest>>,
 
-    #[account(mut, address = config.share_mint @ MutavError::InvalidMint)]
+    #[account(mut, address = reserve_config.share_mint @ MutavError::InvalidMint)]
     pub share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     /// The owner's associated token account for the share mint; created
@@ -47,13 +57,13 @@ pub struct ClaimShares<'info> {
     /// CHECK: address-bound to the owner's associated token account.
     #[account(
         mut,
-        address = owner_ata(&owner.key(), &config.share_mint, &anchor_spl::token::ID)
+        address = owner_ata(&owner.key(), &reserve_config.share_mint, &anchor_spl::token::ID)
             @ MutavError::Unauthorized,
     )]
     pub owner_shares: UncheckedAccount<'info>,
 
     /// CHECK: data-less PDA; the share mint's mint authority.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
     pub share_token_program: Program<'info, Token>,
@@ -81,11 +91,11 @@ pub fn handle_claim_shares(ctx: Context<ClaimShares>) -> Result<()> {
         a.associated_token_program.key(),
     )?;
 
-    let config_key = ctx.accounts.config.key();
+    let config_key = ctx.accounts.reserve_config.key();
     let authority_seeds: &[&[u8]] = &[
         AUTHORITY_SEED,
         config_key.as_ref(),
-        &[ctx.accounts.config.authority_bump],
+        &[ctx.accounts.reserve_config.authority_bump],
     ];
     if shares > 0 {
         mint_to(
@@ -102,13 +112,20 @@ pub fn handle_claim_shares(ctx: Context<ClaimShares>) -> Result<()> {
         )?;
     }
 
+    // Minted now: no longer unclaimed (audit #5 F-P2-1).
+    let state = &mut ctx.accounts.state;
+    state.unclaimed_shares = state
+        .unclaimed_shares
+        .checked_sub(shares)
+        .ok_or(MutavError::MathOverflow)?;
+
     let now = Clock::get()?.unix_timestamp;
 
     // The request closes on exit (`close = owner`), rent to the owner.
     emit_event!(
         ctx,
         SharesClaimed {
-            config: config_key,
+            reserve: config_key,
             ts: now,
             owner,
             seq,

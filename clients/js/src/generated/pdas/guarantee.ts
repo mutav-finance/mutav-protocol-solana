@@ -11,14 +11,16 @@ import {
   getAddressEncoder,
   getBytesEncoder,
   getProgramDerivedAddress,
+  getU32Encoder,
   type Address,
   type ProgramDerivedAddress,
   type ReadonlyUint8Array,
 } from "@solana/kit";
 
 export type GuaranteeSeeds = {
-  config: Address;
-  id: ReadonlyUint8Array;
+  reserveConfig: Address;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
 };
 
 export async function findGuaranteePda(
@@ -34,8 +36,9 @@ export async function findGuaranteePda(
       getBytesEncoder().encode(
         new Uint8Array([103, 117, 97, 114, 97, 110, 116, 101, 101]),
       ),
-      getAddressEncoder().encode(seeds.config),
-      fixEncoderSize(getBytesEncoder(), 32).encode(seeds.id),
+      getAddressEncoder().encode(seeds.reserveConfig),
+      fixEncoderSize(getBytesEncoder(), 16).encode(seeds.agencyKey),
+      getU32Encoder().encode(seeds.agencySeq),
     ],
   });
 }

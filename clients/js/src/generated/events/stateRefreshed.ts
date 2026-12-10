@@ -44,7 +44,8 @@ export function getStateRefreshedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type StateRefreshedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   stableAssets: bigint;
   coverageRequired: bigint;
@@ -66,7 +67,8 @@ export type StateRefreshedEvent = {
 };
 
 export type StateRefreshedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   stableAssets: number | bigint;
   coverageRequired: number | bigint;
@@ -91,7 +93,8 @@ export type StateRefreshedEventArgs = {
 export function getStateRefreshedEventEncoder(): FixedSizeEncoder<StateRefreshedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["stableAssets", getU64Encoder()],
       ["coverageRequired", getU64Encoder()],
@@ -114,7 +117,8 @@ export function getStateRefreshedEventEncoder(): FixedSizeEncoder<StateRefreshed
 export function getStateRefreshedEventDecoder(): FixedSizeDecoder<StateRefreshedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["stableAssets", getU64Decoder()],
       ["coverageRequired", getU64Decoder()],

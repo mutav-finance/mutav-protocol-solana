@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brsToUsd, elapsed, fmtAgeShort, fmtBps, fmtBrs, fmtFxDate, fmtUsd, fmtUsdHint, fxSourceLine, liveLine, toScaledRate, fmtDuration, fmtNav, fmtPct, fmtPctOf, fmtRatio, fmtShares, fmtStamp, fmtTime, fmtUnits, parseBrs, shortAddr } from "../format";
+import { brsToUsd, elapsed, fmtAgeShort, fmtBps, fmtBrs, fmtFxDate, fmtUsd, fmtUsdHint, fxSourceLine, liveLine, toScaledRate, fmtDuration, fmtNav, fmtPct, fmtPctOf, fmtRatio, fmtShares, fmtStamp, fmtTime, fmtUnits, parseBrs, parseDay, shortAddr } from "../format";
 import { capacityLeft } from "../charts";
 
 describe("format", () => {
@@ -153,5 +153,12 @@ describe("US$ hint", () => {
       "US$ at PTAX (Banco Central do Brasil), 2026-10-09. Display only; the reserve holds BRS.",
     );
     expect(fxSourceLine({ source: "mock rate", asOf: "2026-10-12T10:00:00-03:00" })).toBe("US$ at mock rate, 2026-10-12. Display only; the reserve holds BRS.");
+  });
+});
+
+describe("parseDay", () => {
+  it("reads a calendar day at 00:00 UTC and refuses anything else", () => {
+    expect(parseDay("2026-12-08")).toBe(Date.UTC(2026, 11, 8) / 1000);
+    for (const bad of ["", "2026-02-30", "2026-13-01", "08/12/2026", "1970-01-01"]) expect(parseDay(bad)).toBeNull();
   });
 });
