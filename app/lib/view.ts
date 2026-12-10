@@ -426,7 +426,7 @@ export type ClaimRow = {
   paidAt: bigint | null;
   /** Not stored on the layout (the settlement hash is); always null. */
   settledAt: bigint | null;
-  /** `settlement_hash` once settled (`settle_payout` or `record_late_settlement`). */
+  /** The filing's `settlement_hash` once `settle_payout` ran. A `LateSettlementRecorded` (filing reclaimed) is not joined here: it is the mutav-app event indexer's (spec §5.4, audit #5 E-P1-1). */
   pixE2eHash: string | null;
   stage: ClaimStage;
   /** Paid on the protocol admin's approval (`PAYOUT_ADMIN_PATH`). */
