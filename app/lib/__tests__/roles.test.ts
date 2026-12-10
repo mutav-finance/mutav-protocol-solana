@@ -13,11 +13,28 @@ const programInstructions = () =>
 /** The signer constraint in an instruction's accounts struct, as the program states it. */
 /** Where each instruction's accounts struct lives, when the file or struct is shared. */
 const SOURCE: Record<string, { file: string; struct: string }> = {
+  initialize_protocol: { file: "init", struct: "InitializeProtocol" },
+  init_reserve: { file: "init", struct: "InitReserve" },
+  promote_reserve: { file: "init", struct: "PromoteReserve" },
+  create_product: { file: "products", struct: "CreateProduct" },
+  activate_product: { file: "products", struct: "SetProductStatus" },
+  retire_product: { file: "products", struct: "SetProductStatus" },
+  set_protocol_config: { file: "set_config", struct: "SetProtocolConfig" },
+  set_reserve_config: { file: "set_config", struct: "SetReserveConfig" },
+  propose_operator: { file: "roles", struct: "OperatorRoleUpdate" },
+  cancel_pending_operator: { file: "roles", struct: "OperatorRoleUpdate" },
+  accept_operator: { file: "roles", struct: "AcceptOperator" },
+  propose_destination: { file: "destinations", struct: "ProposeDestination" },
+  activate_pending_destination: { file: "destinations", struct: "ActivatePendingDestination" },
+  cancel_pending_destination: { file: "destinations", struct: "CancelPendingDestination" },
+  close_claim_filing: { file: "reclaim", struct: "CloseClaimFiling" },
+  close_guarantee_account: { file: "reclaim", struct: "CloseGuaranteeAccount" },
+  withdraw_excess_rent: { file: "reclaim", struct: "WithdrawExcessRent" },
   pause: { file: "pause", struct: "Pause" },
   unpause: { file: "pause", struct: "Unpause" },
   propose_role: { file: "roles", struct: "AdminRoleUpdate" },
   propose_admin: { file: "roles", struct: "AdminRoleUpdate" },
-  cancel_pending: { file: "roles", struct: "AdminRoleUpdate" },
+  cancel_pending: { file: "roles", struct: "CancelPending" },
   set_guardians: { file: "roles", struct: "AdminRoleUpdate" },
   accept_role: { file: "roles", struct: "AcceptRole" },
   accept_admin: { file: "roles", struct: "AcceptAdmin" },
@@ -26,9 +43,29 @@ const SOURCE: Record<string, { file: string; struct: string }> = {
   adjust_cover: { file: "adjust_cover", struct: "AdjustCover" },
   finalize_cover_adjustment: { file: "adjust_cover", struct: "FinalizeCoverAdjustment" },
   cancel_cover_adjustment: { file: "adjust_cover", struct: "CancelCoverAdjustment" },
+  set_agency_exposure_limit: { file: "config_change", struct: "SetAgencyExposureLimit" },
+  propose_config_change: { file: "config_change", struct: "ProposeConfigChange" },
+  activate_config_change: { file: "config_change", struct: "ActivateConfigChange" },
+  cancel_config_change: { file: "config_change", struct: "CancelConfigChange" },
+  classify_unsolicited: { file: "unsolicited", struct: "ClassifyUnsolicited" },
+  book_unsolicited: { file: "unsolicited", struct: "BookUnsolicited" },
+  return_unsolicited: { file: "unsolicited", struct: "ReturnUnsolicited" },
 };
 
-function signerCheck(ix: string): "admin" | "operator" | "operator-or-veto" | "pauser-or-admin" | "owner" | "upgrade-authority" | "proposed" | "none" {
+/**
+ * Instructions whose signer is checked in the handler, not the accounts
+ * struct: the admin, or a veto by the pauser or a guardian (`can_veto`).
+ */
+const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
+  cancel_pending: "admin-or-veto",
+  cancel_pending_destination: "admin-or-veto",
+  activate_product: "admin-or-veto",
+  retire_product: "admin-or-veto",
+  cancel_config_change: "admin-or-veto",
+};
+
+function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "owner" | "upgrade-authority" | "proposed" | "none" {
+  if (HANDLER_CHECKED[ix]) return HANDLER_CHECKED[ix];
   const { file, struct } = SOURCE[ix] ?? { file: ix, struct: null };
   const dir = ["admin", "operator", "capital", "public"].find((d) => readdirSync(join(PROGRAM, "instructions", d)).includes(`${file}.rs`));
   const whole = readFileSync(join(PROGRAM, "instructions", dir!, `${file}.rs`), "utf8");
@@ -39,14 +76,14 @@ function signerCheck(ix: string): "admin" | "operator" | "operator-or-veto" | "p
     src = whole.slice(at, end);
   }
   if (/is_pauser_or_admin|can_pause/.test(src)) return "pauser-or-admin";
-  if (/is_operator\(/.test(src)) return "operator";
   // Operator, pauser or a guardian (ADR 0032; audit #3 A-R3-11).
-  if (/can_cancel_cover_adjustment/.test(src)) return "operator-or-veto";
+  if (/can_veto/.test(src) && /is_operator\(/.test(src)) return "operator-or-veto";
+  if (/is_operator\(/.test(src)) return "operator";
   if (/upgrade_authority/.test(src)) return "upgrade-authority";
-  if (/pub new_key: Signer|pub new_admin: Signer/.test(src)) return "proposed";
+  if (/pub new_key: Signer|pub new_admin: Signer|pub new_operator: Signer/.test(src)) return "proposed";
   // `cancel_deposit` / `cancel_redeem`: the request's owner, or the admin (ADR 0023).
   if (/pub owner: Signer|signer\.key\(\) == (deposit|redeem)_request\.owner/.test(src)) return "owner";
-  if (/config\.admin == admin\.key\(\)|admin\.key\(\) == config\.admin/.test(src)) return "admin";
+  if (/protocol\.admin == admin\.key\(\)|admin\.key\(\) == protocol\.admin/.test(src)) return "admin";
   return "none";
 }
 
@@ -56,16 +93,16 @@ describe("role map", () => {
   });
 
   it("matches each instruction's signer check in the program", () => {
-    const expected = { admin: "admin", "upgrade-authority": "admin", "pauser-or-admin": "admin", operator: "operator", "operator-or-veto": ["operator", "admin"], owner: "investor", proposed: "admin", none: "anyone" } as const;
+    const expected = { admin: "admin", "admin-or-veto": "admin", "upgrade-authority": "admin", "pauser-or-admin": "admin", operator: "operator", "operator-or-veto": ["operator", "admin"], owner: "investor", proposed: "admin", none: "anyone" } as const;
     for (const ix of programInstructions()) {
       expect([ix, INSTRUCTION_ROLE[ix as keyof typeof INSTRUCTION_ROLE]]).toEqual([ix, expected[signerCheck(ix)]]);
     }
   });
 
   it("agrees with the signer the UI warns about for every composable kind", () => {
-    const kinds: TxKind[] = ["register_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "close_guarantee", "fulfil_deposits", "fulfil_redeems", "set_config", "set_allowlist_root", "set_roles", "set_payments_account", "revoke_operator", "unpause", "clear_fulfil_halt", "pause", "request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets", "refresh", "accept_role", "cancel_pending", "approve_claim", "park_deposit", "park_redeem", "advance_queue_head", "cancel_cover_adjustment"];
+    const kinds: TxKind[] = ["register_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "close_guarantee", "fulfil_deposits", "fulfil_redeems", "set_protocol_config", "set_reserve_config", "set_allowlist_root", "set_roles", "propose_destination", "propose_admin", "accept_admin", "create_product", "activate_product", "retire_product", "record_liability_end", "amend_refs", "revoke_operator", "unpause", "clear_fulfil_halt", "pause", "request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets", "refresh", "accept_role", "cancel_pending", "approve_claim", "approve_claims", "park_deposit", "park_redeem", "advance_queue_head", "cancel_cover_adjustment"];
     // The proposed key counts on the admin side (ADR 0020).
-    const map = { operator: "operator", admin: "admin", "pauser-or-admin": "admin", "operator, pauser or guardian": "operator", investor: "investor", anyone: "anyone", "proposed key": "admin" } as const;
+    const map = { operator: "operator", admin: "admin", "pauser-or-admin": "admin", "operator, pauser or guardian": "operator", "admin, pauser or guardian": "admin", investor: "investor", anyone: "anyone", "proposed key": "admin" } as const;
     for (const k of kinds) expect([k, roleOf(k)]).toEqual([k, map[expectedSigner(k)]]);
   });
 
@@ -77,9 +114,9 @@ describe("role map", () => {
   });
 
   it("lists each role's instructions", () => {
-    expect(instructionsBy("operator")).toEqual(["register_guarantee", "adjust_cover", "cancel_cover_adjustment", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout"]);
+    expect(instructionsBy("operator")).toEqual(["open_agency_book", "register_guarantee", "adjust_cover", "cancel_cover_adjustment", "record_liability_end", "amend_refs", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "record_late_settlement"]);
     expect(instructionsBy("investor")).toEqual(["request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets"]);
-    expect(instructionsBy("anyone")).toEqual(["refresh", "advance_queue_head", "finalize_cover_adjustment"]);
+    expect(instructionsBy("anyone")).toEqual(["activate_pending_destination", "activate_config_change", "refresh", "advance_queue_head", "skim", "finalize_cover_adjustment", "close_claim_filing", "close_guarantee_account", "withdraw_excess_rent"]);
   });
 
   it("maps a wallet to its configured roles; the pauser counts as the admin side", () => {

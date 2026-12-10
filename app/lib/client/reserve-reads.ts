@@ -5,10 +5,10 @@
  *
  * - `reserve` (/api/reserve): config, state, coverage, token and payments
  *   facts. One config fetch and one getMultipleAccounts.
- * - `accounts` (/api/accounts): guarantees, claim filings, queue requests.
- *   Two program-account scans and the queue PDAs.
- * - `history` (/api/history): fee and income receipts with block times, and
- *   the capital queue's fills. Signature lists and transactions: the heavy read.
+ * - `accounts` (/api/accounts): agency books, a bounded page of each book's
+ *   guarantees, their claim filings, queue requests (audit #4 A-1).
+ * - `history` (/api/history): fee and income receipts, and the events of the
+ *   recent transactions (fills, claim payments). The heavy read.
  */
 import type { Ledger, LedgerAccounts, LedgerHistory } from "../view";
 
@@ -54,8 +54,8 @@ export function panelStatus(panel: Panel, reads: Record<ReadPart, ReadStatus>): 
   return { status: "ready", waitingOn: null };
 }
 
-export const EMPTY_ACCOUNTS: LedgerAccounts = { guarantees: [], filings: [], deposits: [], redeems: [] };
-export const EMPTY_HISTORY: LedgerHistory = { fees: [], income: [], capitalEvents: [] };
+export const EMPTY_ACCOUNTS: LedgerAccounts = { books: [], guarantees: [], filings: [], deposits: [], redeems: [], listing: { complete: true, problems: [] } };
+export const EMPTY_HISTORY: LedgerHistory = { fees: [], income: [], capitalEvents: [], claimPayments: [], registrations: [] };
 
 /**
  * The ledger the sections read, from whichever halves are in. A missing half

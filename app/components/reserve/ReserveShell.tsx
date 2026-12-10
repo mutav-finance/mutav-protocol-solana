@@ -60,13 +60,22 @@ const WAITING_LABEL: Record<ReadPart, string> = {
 export function Needs({ panel, children }: { panel: Panel; children: ReactNode }) {
   const { reads, polls } = useReserve();
   const { status, waitingOn } = panelStatus(panel, reads);
-  const partial = needs(panel).includes("history") ? ((polls.history.data as LedgerHistory | null)?.fillsMissing ?? 0) : 0;
-  if ((status === "ready" || !waitingOn) && partial > 0)
+  const history = needs(panel).includes("history") ? (polls.history.data as LedgerHistory | null) : null;
+  const partial = history?.fillsMissing ?? 0;
+  const undecoded = history?.eventsUndecoded ?? 0;
+  if ((status === "ready" || !waitingOn) && (partial > 0 || undecoded > 0))
     return (
       <div className="flex flex-col gap-3">
-        <p role="status" className="font-mono text-(--color-text-3) m-0 text-xs">
-          History loading: {partial} recent {partial === 1 ? "transaction" : "transactions"} not read yet.
-        </p>
+        {partial > 0 && (
+          <p role="status" className="font-mono text-(--color-text-3) m-0 text-xs">
+            History loading: {partial} recent {partial === 1 ? "transaction" : "transactions"} not read yet.
+          </p>
+        )}
+        {undecoded > 0 && (
+          <p role="status" className="font-mono text-(--color-text-3) m-0 text-xs">
+            History partial: {undecoded} recent {undecoded === 1 ? "transaction carries" : "transactions carry"} events this app version cannot read yet.
+          </p>
+        )}
         {children}
       </div>
     );

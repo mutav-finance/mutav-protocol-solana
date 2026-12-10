@@ -6,10 +6,15 @@
  * @see https://github.com/codama-idl/codama
  */
 
+export * from "./agencyBook";
 export * from "./claimFiling";
 export * from "./depositRequest";
 export * from "./guarantee";
 export * from "./incomeReceipt";
+export * from "./pendingAdjustment";
+export * from "./pendingConfigChange";
+export * from "./product";
+export * from "./protocolConfig";
 export * from "./redeemRequest";
-export * from "./vaultConfig";
+export * from "./reserveConfig";
 export * from "./vaultState";

@@ -41,7 +41,7 @@ All commands exit on their own. **No watch mode. One heavy process at a time** (
 - `bun run test` — Vitest unit tests (`vitest run`; pass `--maxWorkers=2` when other work is running).
 - `bun run build` — `next build` (must pass).
 - `bun run lint`, `bun run typecheck`.
-- `bun run e2e` — Playwright smoke: starts a local validator, seeds it, serves the built app, checks every route, then stops everything and asserts with `pgrep` that nothing is left running. Run `anchor build` at the repo root and `bun run build` with `NEXT_PUBLIC_CLUSTER=localnet` first.
+- `bun run e2e` — Playwright smoke: starts a local validator, seeds it, serves the built app, checks every route, then stops everything and asserts with `pgrep` that nothing is left running. Run `anchor build --ignore-keys -p mutav -- --features short-delays` at the repo root and `bun run build` with `NEXT_PUBLIC_CLUSTER=localnet` first.
 - `bun run localnet:up` / `localnet:down` — a seeded local validator for manual demo runs.
 
 ## Git
