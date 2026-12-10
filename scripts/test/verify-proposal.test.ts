@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountRole, address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from '@solana/kit';
 import {
+  getAcceptAdminInstruction,
+  getActivateConfigChangeInstruction,
+  getPendingConfigChangeEncoder,
   getProposeAdminInstruction,
   getProposeConfigChangeInstruction,
   withOperatorKeyMarkers,
@@ -643,6 +646,37 @@ describe('audit #5 follow-up checks', () => {
     r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [testAddress(111)])]) });
     expect(r.out).toContain(`propose_admin: remaining accounts`);
     expect(r.out).toContain(`are not the operator markers of ${K}`);
+  });
+
+  test('accept_admin by a vault and activate_config_change with Guardian params carry the right markers (delta re-review)', async () => {
+    const vault = await squadsVaultAddress(MS, 0);
+    const accept = getAcceptAdminInstruction({ newAdmin: createNoopSigner(vault), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(accept, [vault])]) });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([accept]) });
+    expect(r.out).toContain(`accept_admin: remaining accounts none are not the operator markers of ${vault}`);
+
+    const [K, PENDING] = [testAddress(112), testAddress(113)];
+    const activate = getActivateConfigChangeInstruction(
+      { protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), treasuryAccount: testAddress(98), paymentsAccount: testAddress(99), pendingConfig: PENDING, payer: vault, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS },
+      { programAddress: MUTAV_PROGRAM_ADDRESS },
+    );
+    const pending = (params: never[]): [Address, Account] => [
+      PENDING,
+      { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: PROTO, readyAt: 0n, expiresAt: 0n, payer: vault, params })) },
+    ];
+    const guardian = pending([{ __kind: 'Guardian', slot: 0, key: K, old: G0 }] as never);
+    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(activate, [K])]), extra: [guardian] });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([activate]), extra: [guardian] });
+    expect(r.out).toContain(`activate_config_change: remaining accounts none are not the operator markers of ${K}`);
+    // A removal (default key) needs no marker; a change without Guardian params is not checked.
+    r = await run(intent, { tx: await vaultTx([activate]), extra: [pending([{ __kind: 'Guardian', slot: 0, key: DEFAULT, old: G0 }] as never)] });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([activate]), extra: [pending([{ __kind: 'RevokePauser', old: PAUSER }] as never)] });
+    expect(r.out).not.toContain('operator markers');
+    r = await run(intent, { tx: await vaultTx([activate]) });
+    expect(r.out).toContain(`the pending change ${PENDING} cannot be read`);
   });
 
   test('two propose_config_change in one message fail (R5T-5)', async () => {

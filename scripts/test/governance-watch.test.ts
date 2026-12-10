@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
+import { address, getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
   findReserveAddresses,
@@ -977,6 +977,19 @@ describe('pending config change (ADR 0038 d7)', () => {
     const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
     expect(live.map((x) => x.severity)).toEqual(['CRITICAL', 'CRITICAL']);
     expect(live[1]!.message).toContain('removes the last vetoer besides the admin');
+  });
+  test('a pending guardian that was used as an operator key is HIGH (audit #5 delta re-review)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const K = address('7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs');
+    const [at, acc] = await pendingRole(e, [{ __kind: 'Guardian', slot: 1, key: K, old: DEFAULT_PUBKEY }] as never);
+    f.accounts.set(at, acc);
+    const marked = async () => (await checkProtocol(source(f), e, NOW)).filter((x) => x.message.includes('was used as an operator key'));
+    expect(await marked()).toEqual([]);
+    f.accounts.set(await operatorKeyPda(K, { programAddress: e.program.id }), { owner: e.program.id, data: new Uint8Array(8) });
+    const [x] = await marked();
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'pending config' });
+    expect(x!.message).toContain(`makes ${K} a guardian (slot 1)`);
   });
 
 });

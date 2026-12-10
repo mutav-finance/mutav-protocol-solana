@@ -27,7 +27,7 @@ import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compos
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
 import { decodeInstruction, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
-import { getProtocolConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
+import { getPendingConfigChangeDecoder, getProtocolConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
   decodeConfigTransaction,
@@ -224,7 +224,7 @@ export async function verify(p: {
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
     failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out, warnings)));
     failures.push(...(await checkReturns(decoded, p.transfer, out)));
-    failures.push(...(await checkOperatorMarkers(decoded)));
+    failures.push(...(await checkOperatorMarkers(decoded, p.read)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault));
     // Selected by program id, not decoded family: a loader instruction that did not decode must still fail here.
     if (decoded.some((d) => d.programId === BPF_LOADER_UPGRADEABLE) || intent.upgrade) {
@@ -343,10 +343,13 @@ async function checkReturns(decoded: DecodedInstruction[], transfer: { signature
  * marker of the key it installs, computed here, never trusted from the
  * proposal: `init_reserve` and `propose_operator` (the account they create),
  * `propose_role`, `propose_admin` and `set_guardians` (the remaining
- * accounts, one per set key, in order). A wrong marker only fails at
- * execution; this names it before the vote.
+ * accounts, one per set key, in order), `accept_admin` (the accepting key:
+ * here the vault itself), and `activate_config_change` of a change with
+ * `Guardian` params (one per new non-default key, read from the pending
+ * account). A wrong marker only fails at execution; this names it before
+ * the vote.
  */
-async function checkOperatorMarkers(decoded: DecodedInstruction[]): Promise<string[]> {
+async function checkOperatorMarkers(decoded: DecodedInstruction[], read: (a: Address) => Promise<Account>): Promise<string[]> {
   const out: string[] = [];
   const DEFAULT = '11111111111111111111111111111111';
   for (const d of decoded) {
@@ -359,12 +362,26 @@ async function checkOperatorMarkers(decoded: DecodedInstruction[]): Promise<stri
       const want = await marker(key);
       if (acct('operatorKey') !== want) out.push(`${d.name}: operatorKey is ${acct('operatorKey')}, not the marker of ${key} (${want})`);
     }
-    const keys =
+    let keys: string[] | null =
       d.name === 'propose_role' || d.name === 'propose_admin'
         ? [String(d.args.key)]
-        : d.name === 'set_guardians'
-          ? (d.args.guardians as Json[]).map(String).filter((k) => k !== DEFAULT)
-          : null;
+        : d.name === 'accept_admin'
+          ? [acct('newAdmin') ?? DEFAULT]
+          : d.name === 'set_guardians'
+            ? (d.args.guardians as Json[]).map(String).filter((k) => k !== DEFAULT)
+            : null;
+    if (d.name === 'activate_config_change') {
+      // The params live in the pending account, not the instruction: read them.
+      const at = acct('pendingConfig');
+      const acc = at ? await read(at as Address) : null;
+      if (!acc || acc.owner !== d.programId) {
+        out.push(`activate_config_change: the pending change ${at ?? '(missing)'} cannot be read to check its guardians' operator markers`);
+        continue;
+      }
+      const guardians = getPendingConfigChangeDecoder().decode(acc.data).params.flatMap((x) => (x.__kind === 'Guardian' ? [x.key as string] : []));
+      if (guardians.length === 0) continue;
+      keys = guardians.filter((k) => k !== DEFAULT);
+    }
     if (!keys) continue;
     const want = await Promise.all(keys.map(marker));
     const got = d.remaining.map((a) => a.address);

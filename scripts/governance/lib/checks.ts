@@ -392,6 +392,13 @@ async function pendingConfigChange(
   } else if (left && f.severity === 'CRITICAL' && left.length < MIN_INDEPENDENT_VETOERS) {
     out.push({ severity: 'CRITICAL', check, message: `${label} config change leaves ${left.length} vetoer besides the admin (${left.join(', ')}), under the floor of ${MIN_INDEPENDENT_VETOERS}: veto it (${veto}) unless the replacement is appointed first` });
   }
+  // Audit #5 AV-P2-2 (delta re-review): a pending guardian that was used as an operator key. Activation
+  // refuses it (RolesNotDistinct), so the proposal is a mistake or a probe. At most 3 reads.
+  for (const x of p.params) {
+    if (x.__kind !== 'Guardian' || x.key === DEFAULT_PUBKEY) continue;
+    const marker = await src.account(await operatorKeyPda(x.key, { programAddress: e.program.id }));
+    if (marker?.owner === e.program.id) out.push({ severity: 'HIGH', check, message: `${label} config change makes ${x.key} a guardian (slot ${x.slot}), but that key was used as an operator key (OperatorKey marker): activation will fail with RolesNotDistinct; veto it (${veto}) and find out who proposed it` });
+  }
   return out;
 }
 
