@@ -40,7 +40,8 @@ export function getDepositRequestedEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type DepositRequestedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
@@ -50,7 +51,8 @@ export type DepositRequestedEvent = {
 };
 
 export type DepositRequestedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
@@ -63,7 +65,8 @@ export type DepositRequestedEventArgs = {
 export function getDepositRequestedEventEncoder(): FixedSizeEncoder<DepositRequestedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
@@ -78,7 +81,8 @@ export function getDepositRequestedEventEncoder(): FixedSizeEncoder<DepositReque
 export function getDepositRequestedEventDecoder(): FixedSizeDecoder<DepositRequestedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],

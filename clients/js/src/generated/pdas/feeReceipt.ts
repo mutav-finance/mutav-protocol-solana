@@ -17,7 +17,7 @@ import {
 } from "@solana/kit";
 
 export type FeeReceiptSeeds = {
-  config: Address;
+  reserveConfig: Address;
   invoiceRefHash: ReadonlyUint8Array;
 };
 
@@ -32,7 +32,7 @@ export async function findFeeReceiptPda(
     programAddress,
     seeds: [
       getBytesEncoder().encode(new Uint8Array([102, 101, 101])),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
       fixEncoderSize(getBytesEncoder(), 32).encode(seeds.invoiceRefHash),
     ],
   });

@@ -1,101 +1,133 @@
-//! Role handover and guardians (spec §2, §5.1; ADR 0020).
+//! Role handover and guardians (spec §2, §5.1; ADR 0020, ADR 0033 §6).
 //!
 //! Every role changes in two steps, so a mistyped key never takes a role:
 //! the admin proposes a key, and that key accepts by signing within
 //! `HANDOVER_WINDOW_SECS` (72 h).
 //!
-//! - `propose_role(role, key)` / `accept_role(role)`: operator and pauser,
-//!   each with its own pending key and expiry.
-//! - `propose_admin(key)` / `accept_admin()`: the admin (the Squads vault).
-//! - `cancel_pending(role)`: the admin clears a pending handover.
+//! - `propose_role(ROLE_PAUSER, key)` / `accept_role(ROLE_PAUSER)`: the
+//!   pauser, on `ProtocolConfig`, when none is set; a set pauser is first
+//!   revoked after the config delay (`PendingParam::RevokePauser`).
+//! - `propose_admin(key)` / `accept_admin()`: the admin (the Squads vault),
+//!   on `ProtocolConfig`. The new admin may accept only 24 h after the
+//!   proposal (ADR 0034 decision 7), so a veto has time to land.
+//! - `cancel_pending(role)`: the admin clears a pending pauser or admin;
+//!   the pauser or a guardian may veto a pending admin (ADR 0034 decision 7).
+//! - `propose_operator(key)` / `accept_operator()` /
+//!   `cancel_pending_operator()`: the operator of one reserve, on its
+//!   `ReserveConfig`.
 //! - `set_guardians(keys)`: the admin sets up to three pause-only guardian
-//!   keys in one step; a guardian can only `pause`.
+//!   keys in one step; a guardian can only `pause` and veto.
 //!
 //! None of them is pause-gated (ADR 0020).
 
 use anchor_lang::prelude::*;
 
-use crate::constants::CONFIG_SEED;
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
-    constants::{field, HANDOVER_WINDOW_SECS, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER},
+    constants::{
+        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN,
+        ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
+    },
     errors::MutavError,
     events::{
-        emit_config_changes, ConfigChanges, GuardiansUpdated, HandoverCancelled, RoleAccepted,
+        emit_config_changes, ConfigChanges, GuardiansUpdated, HandoverCancelled,
+        ProtocolHandoverCancelled, ProtocolRoleAccepted, ProtocolRoleProposed, RoleAccepted,
         RoleProposed,
     },
-    instructions::admin::{load_money_account, require_not_operator_owned, validate_role_key},
-    state::VaultConfig,
+    instructions::admin::{
+        check_guardians, load_money_account, mark_operator_key, refuse_operator_keys,
+        require_not_operator_owned, validate_role_key,
+    },
+    state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
-/// The pending slot of `role`: `(pending key, expiry, ConfigUpdated id of
-/// the pending key)`. `InvalidParameter` for an unknown role.
-fn pending_mut(c: &mut VaultConfig, role: u8) -> Result<(&mut Pubkey, &mut i64, u16)> {
+/// A pending handover: the key, when it may accept (the admin only), its
+/// expiry and the key's field id.
+struct Pending<'a> {
+    key: &'a mut Pubkey,
+    ready_at: Option<&'a mut i64>,
+    expires_at: &'a mut i64,
+    id: u16,
+}
+
+fn pending_of(p: &mut ProtocolConfig, role: u8) -> Result<Pending<'_>> {
     match role {
-        ROLE_OPERATOR => Ok((
-            &mut c.pending_operator,
-            &mut c.pending_operator_expires_at,
-            field::PENDING_OPERATOR,
-        )),
-        ROLE_PAUSER => Ok((
-            &mut c.pending_pauser,
-            &mut c.pending_pauser_expires_at,
-            field::PENDING_PAUSER,
-        )),
-        ROLE_ADMIN => Ok((
-            &mut c.pending_admin,
-            &mut c.pending_admin_expires_at,
-            field::PENDING_ADMIN,
-        )),
+        ROLE_PAUSER => Ok(Pending {
+            key: &mut p.pending_pauser,
+            ready_at: None,
+            expires_at: &mut p.pending_pauser_expires_at,
+            id: field::PENDING_PAUSER,
+        }),
+        ROLE_ADMIN => Ok(Pending {
+            key: &mut p.pending_admin,
+            ready_at: Some(&mut p.pending_admin_ready_at),
+            expires_at: &mut p.pending_admin_expires_at,
+            id: field::PENDING_ADMIN,
+        }),
         _ => err!(MutavError::InvalidParameter),
     }
 }
 
-/// Records `key` as pending for `role`, expiring `HANDOVER_WINDOW_SECS` from
-/// now. Refused with `HandoverPending` while an unexpired handover waits for
-/// that role: the admin cancels it first (`cancel_pending`, which may be in
-/// the same proposal). An expired one is replaced.
-fn propose(config: &mut VaultConfig, role: u8, key: Pubkey, ch: &mut ConfigChanges) -> Result<i64> {
-    validate_role_key(config, role, &key)?;
-    let now = Clock::get()?.unix_timestamp;
-    let expires_at = now
-        .checked_add(HANDOVER_WINDOW_SECS)
-        .ok_or(MutavError::MathOverflow)?;
-    let (pending, expiry, id) = pending_mut(config, role)?;
-    require!(
-        *pending == Pubkey::default() || now > *expiry,
-        MutavError::HandoverPending
-    );
-    ch.set(id, pending, key);
-    *expiry = expires_at;
-    Ok(expires_at)
+fn operator_pending(r: &mut ReserveConfig) -> Pending<'_> {
+    Pending {
+        key: &mut r.pending_operator,
+        ready_at: None,
+        expires_at: &mut r.pending_operator_expires_at,
+        id: field::PENDING_OPERATOR,
+    }
 }
 
-/// Checks that `signer` is the unexpired pending key of `role`, re-validates
-/// it against the current roles, and clears the pending slot. Returns the
-/// accepted key.
-fn take_pending(
-    config: &mut VaultConfig,
-    role: u8,
-    signer: &Pubkey,
-    ch: &mut ConfigChanges,
-) -> Result<Pubkey> {
-    let now = Clock::get()?.unix_timestamp;
-    let (pending, expiry, _) = pending_mut(config, role)?;
-    let key = *pending;
-    let expires_at = *expiry;
+/// Records `key` as pending unless a live proposal is pending: it may accept
+/// from `now` (from `now` + 24 h for the admin) for 72 h. Returns
+/// `(ready_at, expires_at)`.
+fn propose(pending: Pending, key: Pubkey, now: i64, ch: &mut ConfigChanges) -> Result<(i64, i64)> {
+    let delay = if pending.ready_at.is_some() {
+        ADMIN_HANDOVER_DELAY_SECS
+    } else {
+        0
+    };
+    let ready_at = now.checked_add(delay).ok_or(MutavError::MathOverflow)?;
+    let expires_at = ready_at
+        .checked_add(HANDOVER_WINDOW_SECS)
+        .ok_or(MutavError::MathOverflow)?;
+    require!(
+        *pending.key == Pubkey::default() || now > *pending.expires_at,
+        MutavError::HandoverPending
+    );
+    ch.set(pending.id, pending.key, key);
+    if let Some(r) = pending.ready_at {
+        *r = ready_at;
+    }
+    *pending.expires_at = expires_at;
+    Ok((ready_at, expires_at))
+}
+
+/// The pending key, if `signer` is it, its delay has passed and it has not
+/// expired.
+fn pending_key(pending: &Pending, signer: &Pubkey, now: i64) -> Result<Pubkey> {
+    let key = *pending.key;
     require_keys_neq!(key, Pubkey::default(), MutavError::NoPendingHandover);
     require_keys_eq!(*signer, key, MutavError::Unauthorized);
-    require!(now <= expires_at, MutavError::HandoverExpired);
-    // The other roles may have changed since the proposal.
-    validate_role_key(config, role, &key)?;
-    let (pending, expiry, id) = pending_mut(config, role)?;
-    ch.set(id, pending, Pubkey::default());
-    *expiry = 0;
+    if let Some(r) = &pending.ready_at {
+        require!(now >= **r, MutavError::HandoverNotReady);
+    }
+    require!(now <= *pending.expires_at, MutavError::HandoverExpired);
     Ok(key)
 }
 
+/// Clears a pending handover; returns the key that was pending.
+fn clear(pending: Pending, ch: &mut ConfigChanges) -> Pubkey {
+    let key = *pending.key;
+    ch.set(pending.id, pending.key, Pubkey::default());
+    if let Some(r) = pending.ready_at {
+        *r = 0;
+    }
+    *pending.expires_at = 0;
+    key
+}
+
 // ---------------------------------------------------------------------------
-// propose_role / propose_admin / cancel_pending / set_guardians (admin)
+// Protocol roles: pauser, admin, guardians.
 // ---------------------------------------------------------------------------
 
 #[event_cpi]
@@ -105,106 +137,172 @@ pub struct AdminRoleUpdate<'info> {
 
     #[account(
         mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.admin == admin.key() @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
-/// Proposes `key` as the next operator (`ROLE_OPERATOR`) or pauser
-/// (`ROLE_PAUSER`). Any other role value fails.
+/// Appoints a pauser when none is set. Replacing a set pauser takes a vetoer
+/// away, so it is `LooseningNeedsDelay`: the admin proposes
+/// `PendingParam::RevokePauser`, then appoints the new key here once it
+/// activates (audit #5 NEW-P2-1).
 pub fn handle_propose_role(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
-    require!(
-        role == ROLE_OPERATOR || role == ROLE_PAUSER,
-        MutavError::InvalidParameter
-    );
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    require!(role == ROLE_PAUSER, MutavError::InvalidParameter);
     emit_proposal(ctx, role, key)
 }
 
-/// Proposes `key` as the next admin.
 pub fn handle_propose_admin(ctx: Context<AdminRoleUpdate>, key: Pubkey) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     emit_proposal(ctx, ROLE_ADMIN, key)
 }
 
 fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
-    let config = &mut ctx.accounts.config;
-    let mut ch = ConfigChanges::default();
-    let expires_at = propose(config, role, key, &mut ch)?;
-
-    let config_key = config.key();
+    let protocol = &mut ctx.accounts.protocol;
+    validate_role_key(protocol, role, &key)?;
+    refuse_operator_keys(ctx.remaining_accounts, &[key])?;
+    if role == ROLE_PAUSER {
+        require_keys_eq!(
+            protocol.pauser,
+            Pubkey::default(),
+            MutavError::LooseningNeedsDelay
+        );
+    }
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
-    emit_event!(
+    let mut ch = ConfigChanges::default();
+    let (ready_at, expires_at) = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;
+    let config = protocol.key();
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        RoleProposed {
-            config: config_key,
+        ProtocolRoleProposed {
+            protocol: config,
             ts,
             role,
             key,
+            ready_at,
             expires_at,
         }
     );
     Ok(())
 }
 
-/// Clears the pending handover of `role` (`ROLE_OPERATOR`, `ROLE_PAUSER` or
-/// `ROLE_ADMIN`). Fails with `NoPendingHandover` when none is recorded.
-pub fn handle_cancel_pending(ctx: Context<AdminRoleUpdate>, role: u8) -> Result<()> {
-    let config = &mut ctx.accounts.config;
-    let mut ch = ConfigChanges::default();
-    let (pending, expiry, id) = pending_mut(config, role)?;
-    let key = *pending;
-    require_keys_neq!(key, Pubkey::default(), MutavError::NoPendingHandover);
-    ch.set(id, pending, Pubkey::default());
-    *expiry = 0;
+#[event_cpi]
+#[derive(Accounts)]
+pub struct CancelPending<'info> {
+    /// The admin; for `ROLE_ADMIN` also the pauser or a guardian (a veto).
+    pub authority: Signer<'info>,
 
-    let config_key = config.key();
+    #[account(
+        mut,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it when the admin signs (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+/// The admin clears a pending pauser or admin. The pauser or a guardian may
+/// veto a pending admin (ADR 0034 decision 7), with no nonce check, so a
+/// veto stays fast; a pauser never cancels its own replacement.
+pub fn handle_cancel_pending(ctx: Context<CancelPending>, role: u8) -> Result<()> {
+    let by = ctx.accounts.authority.key();
+    if by == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    } else {
+        require!(
+            role == ROLE_ADMIN && ctx.accounts.protocol.can_veto(&by),
+            MutavError::Unauthorized
+        );
+    }
+    let protocol = &mut ctx.accounts.protocol;
+    let pending = pending_of(protocol, role)?;
+    require_keys_neq!(
+        *pending.key,
+        Pubkey::default(),
+        MutavError::NoPendingHandover
+    );
+    let mut ch = ConfigChanges::default();
+    let key = clear(pending, &mut ch);
+    let config = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        HandoverCancelled {
-            config: config_key,
+        ProtocolHandoverCancelled {
+            protocol: config,
             ts,
             role,
             key,
+            by,
         }
     );
     Ok(())
 }
 
-/// Sets the three guardian slots in one step. `Pubkey::default()` empties a
-/// slot. A set slot may not repeat another, nor hold the admin, operator or
-/// pauser key (`RolesNotDistinct`).
+/// Up to three distinct guardians, none of them the admin, the pauser or a
+/// key that has ever been an operator (ADR 0020; remaining accounts: the
+/// `OperatorKey` marker address of each set guardian, see
+/// `refuse_operator_keys`). `validate_role_key` refuses
+/// a guardian as a new operator. Only fills empty slots: removing or
+/// replacing a set guardian is `LooseningNeedsDelay`, proposed as
+/// `PendingParam::Guardian` (audit #5 NEW-P2-1).
 pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3]) -> Result<()> {
-    let config = &mut ctx.accounts.config;
-    for (i, g) in guardians.iter().enumerate() {
-        if *g == Pubkey::default() {
-            continue;
-        }
-        require!(
-            *g != config.admin
-                && *g != config.operator
-                && *g != config.pauser
-                && !guardians[..i].contains(g),
-            MutavError::RolesNotDistinct
-        );
-    }
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let protocol = &mut ctx.accounts.protocol;
+    require!(
+        protocol
+            .guardians
+            .iter()
+            .zip(guardians.iter())
+            .all(|(old, new)| *old == Pubkey::default() || old == new),
+        MutavError::LooseningNeedsDelay
+    );
+    check_guardians(protocol, &guardians)?;
+    refuse_operator_keys(ctx.remaining_accounts, &guardians)?;
     let mut ch = ConfigChanges::default();
     let ids = [field::GUARDIAN_0, field::GUARDIAN_1, field::GUARDIAN_2];
     for (i, g) in guardians.iter().enumerate() {
-        ch.set(ids[i], &mut config.guardians[i], *g);
+        ch.set(ids[i], &mut protocol.guardians[i], *g);
     }
-
-    let config_key = config.key();
+    let config = protocol.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
-    emit_event!(
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
         GuardiansUpdated {
-            config: config_key,
+            protocol: config,
             ts,
             guardians,
         }
@@ -212,75 +310,45 @@ pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// accept_role (the proposed operator or pauser)
-// ---------------------------------------------------------------------------
-
 #[event_cpi]
 #[derive(Accounts)]
 pub struct AcceptRole<'info> {
-    /// The proposed key.
     pub new_key: Signer<'info>,
 
     #[account(
         mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
-
-    /// The money accounts, to check a new operator owns neither (ADR 0020).
-    /// Required for `ROLE_OPERATOR`; omitted for `ROLE_PAUSER`, so a pauser
-    /// handover never depends on the money accounts' state. Read leniently
-    /// in the handler (`load_money_account`): a closed account is skipped.
-    /// CHECK: address-bound to `config.treasury_account`; decoded in the handler.
-    #[account(address = config.treasury_account @ MutavError::InvalidTreasuryAccount)]
-    pub treasury_account: Option<UncheckedAccount<'info>>,
-
-    /// CHECK: address-bound to `config.payments_account`; decoded in the handler.
-    #[account(address = config.payments_account @ MutavError::InvalidPaymentsAccount)]
-    pub payments_account: Option<UncheckedAccount<'info>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
 }
 
-/// The pending operator or pauser takes its role.
 pub fn handle_accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
-    require!(
-        role == ROLE_OPERATOR || role == ROLE_PAUSER,
-        MutavError::InvalidParameter
-    );
+    require!(role == ROLE_PAUSER, MutavError::InvalidParameter);
     let signer = ctx.accounts.new_key.key();
-    let config = &mut ctx.accounts.config;
-    let mut ch = ConfigChanges::default();
-    let key = take_pending(config, role, &signer, &mut ch)?;
-    let old = if role == ROLE_OPERATOR {
-        let (Some(treasury), Some(payments)) = (
-            ctx.accounts.treasury_account.as_ref(),
-            ctx.accounts.payments_account.as_ref(),
-        ) else {
-            return err!(MutavError::InvalidParameter);
-        };
-        let token_program = config.reserve_token_program;
-        let treasury =
-            load_money_account(treasury, &token_program, MutavError::InvalidTreasuryAccount)?;
-        let payments =
-            load_money_account(payments, &token_program, MutavError::InvalidPaymentsAccount)?;
-        require_not_operator_owned(treasury.as_ref(), payments.as_ref(), &key)?;
-        let old = config.operator;
-        ch.set(field::OPERATOR, &mut config.operator, key);
-        old
-    } else {
-        let old = config.pauser;
-        ch.set(field::PAUSER, &mut config.pauser, key);
-        old
-    };
-    let config_key = config.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
-    emit_event!(
+    let protocol = &mut ctx.accounts.protocol;
+    let key = pending_key(&pending_of(protocol, role)?, &signer, ts)?;
+    validate_role_key(protocol, role, &key)?;
+    // Again at accept: the key may have been proposed as an operator since.
+    refuse_operator_keys(ctx.remaining_accounts, &[key])?;
+    let mut ch = ConfigChanges::default();
+    clear(pending_of(protocol, role)?, &mut ch);
+    let old = protocol.pauser;
+    ch.set(field::PAUSER, &mut protocol.pauser, key);
+    let config = protocol.key();
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
         ctx,
-        RoleAccepted {
-            config: config_key,
+        ProtocolRoleAccepted {
+            protocol: config,
             ts,
             role,
             old,
@@ -290,56 +358,298 @@ pub fn handle_accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// accept_admin (the proposed admin)
-// ---------------------------------------------------------------------------
-
 #[event_cpi]
 #[derive(Accounts)]
 pub struct AcceptAdmin<'info> {
-    /// The proposed admin.
     pub new_admin: Signer<'info>,
 
     #[account(
         mut,
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
-/// The pending admin takes the admin role. Clears the pending operator
-/// and pauser handovers the old admin proposed.
+/// The new admin takes over; the old admin's pending pauser proposal is
+/// dropped. A reserve's pending operator stays until it expires or the new
+/// admin cancels it (`cancel_pending_operator`).
 pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let signer = ctx.accounts.new_admin.key();
-    let config = &mut ctx.accounts.config;
-    let mut ch = ConfigChanges::default();
-    let key = take_pending(config, ROLE_ADMIN, &signer, &mut ch)?;
-    let old = config.admin;
-    ch.set(field::ADMIN, &mut config.admin, key);
-    // Handovers proposed by the old admin do not survive it (ADR 0020).
-    ch.set(
-        field::PENDING_OPERATOR,
-        &mut config.pending_operator,
-        Pubkey::default(),
-    );
-    config.pending_operator_expires_at = 0;
-    ch.set(
-        field::PENDING_PAUSER,
-        &mut config.pending_pauser,
-        Pubkey::default(),
-    );
-    config.pending_pauser_expires_at = 0;
-    let config_key = config.key();
     let ts = Clock::get()?.unix_timestamp;
-    emit_config_changes(&ctx.accounts.event_authority, config_key, ts, &ch)?;
+    let protocol = &mut ctx.accounts.protocol;
+    let key = pending_key(&pending_of(protocol, ROLE_ADMIN)?, &signer, ts)?;
+    validate_role_key(protocol, ROLE_ADMIN, &key)?;
+    refuse_operator_keys(ctx.remaining_accounts, &[key])?;
+    let mut ch = ConfigChanges::default();
+    clear(pending_of(protocol, ROLE_ADMIN)?, &mut ch);
+    let old = protocol.admin;
+    ch.set(field::ADMIN, &mut protocol.admin, key);
+    clear(pending_of(protocol, ROLE_PAUSER)?, &mut ch);
+    let config = protocol.key();
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.protocol,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_protocol_event!(
+        ctx,
+        ProtocolRoleAccepted {
+            protocol: config,
+            ts,
+            role: ROLE_ADMIN,
+            old,
+            new: key,
+        }
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// The operator of one reserve (ADR 0033 §6).
+// ---------------------------------------------------------------------------
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct OperatorRoleUpdate<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        mut,
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+/// `propose_operator`: `OperatorRoleUpdate` plus the proposed key's
+/// `OperatorKey` marker, created if absent, and its payer (audit #5
+/// AV-P2-2).
+#[event_cpi]
+#[derive(Accounts)]
+pub struct ProposeOperator<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        mut,
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: `["operator_key", key]`; address checked and created in the
+    /// handler.
+    #[account(mut)]
+    pub operator_key: UncheckedAccount<'info>,
+
+    /// Pays the marker's rent when it is created (the admin vault).
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    validate_role_key(&ctx.accounts.protocol, ROLE_OPERATOR, &key)?;
+    mark_operator_key(
+        ctx.accounts.payer.to_account_info(),
+        ctx.accounts.operator_key.to_account_info(),
+        ctx.accounts.system_program.key(),
+        &key,
+        ctx.accounts.reserve_config.reserve_index,
+    )?;
+    let ts = Clock::get()?.unix_timestamp;
+    let r = &mut ctx.accounts.reserve_config;
+    let mut ch = ConfigChanges::default();
+    let (_, expires_at) = propose(operator_pending(r), key, ts, &mut ch)?;
+    let config = r.key();
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_event!(
+        ctx,
+        RoleProposed {
+            reserve: config,
+            ts,
+            role: ROLE_OPERATOR,
+            key,
+            expires_at,
+        }
+    );
+    Ok(())
+}
+
+pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Result<()> {
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let r = &mut ctx.accounts.reserve_config;
+    let pending = operator_pending(r);
+    require_keys_neq!(
+        *pending.key,
+        Pubkey::default(),
+        MutavError::NoPendingHandover
+    );
+    let mut ch = ConfigChanges::default();
+    let key = clear(pending, &mut ch);
+    let config = r.key();
+    let ts = Clock::get()?.unix_timestamp;
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config,
+        ts,
+        &ch,
+    )?;
+    emit_event!(
+        ctx,
+        HandoverCancelled {
+            reserve: config,
+            ts,
+            role: ROLE_OPERATOR,
+            key,
+        }
+    );
+    Ok(())
+}
+
+#[event_cpi]
+#[derive(Accounts)]
+pub struct AcceptOperator<'info> {
+    pub new_operator: Signer<'info>,
+
+    #[account(
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        mut,
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: read leniently by `load_money_account` (a closed account passes).
+    #[account(address = reserve_config.treasury_account @ MutavError::InvalidTreasuryAccount)]
+    pub treasury_account: UncheckedAccount<'info>,
+
+    /// CHECK: read leniently by `load_money_account` (a closed account passes).
+    #[account(address = reserve_config.payments_account @ MutavError::InvalidPaymentsAccount)]
+    pub payments_account: UncheckedAccount<'info>,
+}
+
+/// The new operator owns neither money account (ADR 0020) and is still
+/// distinct from the protocol roles. No delay (ADR 0034 §7).
+pub fn handle_accept_operator(ctx: Context<AcceptOperator>) -> Result<()> {
+    let signer = ctx.accounts.new_operator.key();
+    let ts = Clock::get()?.unix_timestamp;
+    let r = &mut ctx.accounts.reserve_config;
+    let key = pending_key(&operator_pending(r), &signer, ts)?;
+    validate_role_key(&ctx.accounts.protocol, ROLE_OPERATOR, &key)?;
+    let token_program = r.reserve_token_program;
+    let treasury = load_money_account(
+        &ctx.accounts.treasury_account,
+        &token_program,
+        MutavError::InvalidTreasuryAccount,
+    )?;
+    let payments = load_money_account(
+        &ctx.accounts.payments_account,
+        &token_program,
+        MutavError::InvalidPaymentsAccount,
+    )?;
+    require_not_operator_owned(treasury.as_ref(), payments.as_ref(), &key)?;
+    let mut ch = ConfigChanges::default();
+    clear(operator_pending(r), &mut ch);
+    let old = r.operator;
+    ch.set(field::OPERATOR, &mut r.operator, key);
+    let config = r.key();
+    emit_config_changes(
+        &ctx.accounts.event_authority,
+        &mut **ctx.accounts.state,
+        config,
+        ts,
+        &ch,
+    )?;
     emit_event!(
         ctx,
         RoleAccepted {
-            config: config_key,
+            reserve: config,
             ts,
-            role: ROLE_ADMIN,
+            role: ROLE_OPERATOR,
             old,
             new: key,
         }

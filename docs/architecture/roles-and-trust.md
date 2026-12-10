@@ -7,7 +7,7 @@ Who can sign what, who can move money, and what each key can cost if it is lost.
 | | Operator | Reserve admin |
 |---|---|---|
 | Owns | Contracts, agencies and the whole guarantee and claim cycle | The reserve's financial health and security |
-| Acts through | Registry actions: register, close, file, pay, settle; booking guarantee fees and issuer income. Later: reinstate, amend (including withdraw), re-file | Ceilings: caps, coverage ratio, stress buffer, roles, accounts, allowlist, capital fills, parking a pending request for its owner to collect, approval of claim amounts above the per-call cap, unpause. Later: unsolicited money |
+| Acts through | Registry actions: register, close, file, pay, settle; booking guarantee fees and issuer income. Later: reinstate, amend (including withdraw), re-file | Ceilings: caps, coverage ratio, stress buffer, roles, accounts, allowlist, capital fills, parking a pending request for its owner to collect, approval of claim amounts above the per-call cap, unpause, unsolicited money |
 | Judges | Whether a lease is valid and whether a claim is owed. It holds the information | How much may leave the reserve. It does not judge contracts |
 | Key | A hot key | A Squads v4 multisig vault with a time lock |
 
@@ -23,12 +23,12 @@ Two properties follow from the split:
 | Role | Key and custody | Powers | Time lock |
 |---|---|---|---|
 | **Upgrade authority** | Upgrade multisig vault (Squads v4) | Program upgrades, IDL writes, `initialize` | Long: 1 hour on devnet, 7 days on a real-money pilot |
-| **Reserve admin** (`VaultConfig.admin`) | Admin multisig vault (Squads v4), same members as the upgrade multisig | Configuration, roles, guardians, `revoke_pauser`, accounts, allowlist, capital fills, parking a pending request with `cancel_deposit` or `cancel_redeem` (the owner collects it), `approve_claim`, `unpause`, `clear_fulfil_halt`. Later: unsolicited money | Short: 5 minutes on devnet, 24 hours on a real-money pilot |
+| **Reserve admin** (`VaultConfig.admin`) | Admin multisig vault (Squads v4), same members as the upgrade multisig | Configuration, roles, guardians, `revoke_pauser`, accounts, allowlist, capital fills, parking a pending request with `cancel_deposit` or `cancel_redeem` (the owner collects it), `approve_claim`, `unpause`, `clear_fulfil_halt`, unsolicited money (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`) | Short: 5 minutes on devnet, 24 hours on a real-money pilot |
 | **Operator** (`VaultConfig.operator`) | Hot key. On devnet, a keypair generated at deploy and used by hand from `/operator`. Later a KMS-backed key in `mutav-app` | The guarantee and claim cycle, guarantee fees, issuer income | None. Bounded by caps |
 | **Pauser** (`VaultConfig.pauser`) | A separate key generated at deploy. The admin removes it at once with `revoke_pauser` | `pause`, `revoke_operator` | None |
 | **Guardians** | Up to 3 keys set by the admin in one step with `set_guardians`. One on devnet, held by a founder, separate from the pauser | `pause` only. With the first adapter upgrade, also the risk-reducing adapter actions of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) | None |
 | **Investor** | Own wallet. Entry needs an allowlist Merkle proof (KYC off-chain) | Own requests: deposit, redeem, cancel, claim | None |
-| **Anyone** | Any signer | Cranks that need no judgment: `refresh`, `advance_queue_head`. Later: `skim` | None |
+| **Anyone** | Any signer | Cranks that need no judgment: `refresh`, `advance_queue_head`, `skim` | None |
 
 Roles are distinct keys. The operator and pauser can never equal the admin or each other, and none can be the default public key; acceptance re-checks this. `set_guardians` treats the default key as an empty slot and refuses a repeated key or any current role key (admin, operator, pauser) with `RolesNotDistinct`. The share mint's mint and freeze authority, and the owner of every reserve token account, is the vault authority PDA: no person holds it.
 
@@ -60,8 +60,8 @@ On devnet the two multisigs are 2-of-2 with two devnet wallets standing in for t
 | `claim_shares`, `claim_assets` | Investor | Runs | No |
 | `fulfil_deposits` | Admin | **Stopped** | No. Bound by the TVL cap and `nav_bounds`, and refused when the reserve is underwater |
 | `fulfil_redeems` | Admin | **Stopped** | **Yes**, and refused when the reserve is underwater |
-| `skim` (*later*) | Anyone | Runs | No |
-| `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, burn of surplus escrowed shares (*later*) | Admin | Runs | No. `book_unsolicited` is refused while no shares exist |
+| `skim` | Anyone | Runs | No |
+| `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, burn of surplus escrowed shares | Admin | Runs | No. A `book_unsolicited` of kind `UNSOLICITED` is refused while no shares exist; kind `BACKSTOP` is not |
 | `refresh`, `advance_queue_head` | Anyone | Runs | No |
 
 **Pause scope.** Pause stops only capital flows (requests and fills) and new guarantees. It never stops a claim, never stops an owner from cancelling or collecting, and never stops admin configuration. Only the admin unpauses.
@@ -79,13 +79,13 @@ Every path by which BRS or shares leave a program-owned account, and who signs i
 | `pending_deposits` | Owner's own BRS account | `cancel_deposit` | Owner | The escrowed amount, to the owner's associated token account only. The admin's cancel parks the request and moves nothing ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) |
 | `pending_redemptions` | Owner's share account | `cancel_redeem` | Owner | Unfilled shares. The admin's cancel parks the request and moves nothing |
 | Income inbox | `reserve` | `sweep_income` | Operator | The amount on one issuer statement, once per statement. No take on issuer income |
-| Income inbox | `unsolicited` | `classify_unsolicited` (*later*) | Admin | Money not on an issuer statement |
-| `reserve`, `pending_deposits`, `claims` | `unsolicited` | `skim` (*later*) | Anyone | Only the untracked surplus over the tracked total |
-| `unsolicited` | `reserve` | `book_unsolicited(kind)` (*later*), kind `UNSOLICITED` or `BACKSTOP` | Admin | Books an inflow; mints no shares |
-| `unsolicited`, surplus in `pending_redemptions`, foreign tokens, lamports above rent-exempt | The original sender | `return_unsolicited(source, ...)` (*later*) | Admin | Only to the source of the original transfer. Never from the income inbox or `reserve`. Foreign tokens: classic SPL Token mints only, never BRS, the share mint or an adapter mint |
-| Surplus in `pending_redemptions` | Burned | Burn of surplus escrowed shares (*later*) | Admin | Only shares above escrowed requests |
+| Income inbox | `unsolicited` | `classify_unsolicited` | Admin | Money not on an issuer statement, once every statement of the period is swept |
+| `reserve`, `pending_deposits`, `claims` | `unsolicited` | `skim` | Anyone | Only the untracked surplus over the tracked total |
+| `unsolicited` | `reserve` | `book_unsolicited(kind)`, kind `UNSOLICITED` or `BACKSTOP` | Admin | Books an inflow; mints no shares; no fee take |
+| `unsolicited`, surplus in `pending_redemptions`, foreign tokens, lamports above rent-exempt | MUTAV's compliance account | `return_unsolicited(source, ...)` | Admin | Only to `ProtocolConfig.compliance_account` (48 h destination delay, veto); it refunds the sender off-chain after screening. Never from the income inbox or `reserve`. Foreign tokens: classic SPL Token mints only, never BRS, the share mint or an adapter mint |
+| Surplus in `pending_redemptions` | Burned | Burn of surplus escrowed shares | Admin | Only shares above escrowed requests |
 
-The operator cannot send reserve money anywhere except the payments account. The admin cannot send reserve BRS to an arbitrary address: it can only fill queues and park a request for its owner to collect (later also return unsolicited money to its source). With the first adapter upgrade it also moves value between `reserve` and whitelisted adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)). Changing the payments account is an admin action and waits for the time lock.
+The operator cannot send reserve money anywhere except the payments account. The admin cannot send reserve BRS to an arbitrary address: it can only fill queues, park a request for its owner to collect, and return unsolicited money to MUTAV's compliance account. With the first adapter upgrade it also moves value between `reserve` and whitelisted adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)). Changing the payments account is an admin action and waits for the time lock.
 
 ## What each key can cost
 

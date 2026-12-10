@@ -49,7 +49,7 @@ Six rules shape the model and the program ([spec §1](spec.md#1-principles)).
 5. **Start tight.** Hard on-chain caps bound every outflow and every new liability. Only a time-locked multisig raises them.
 6. **Upgrade without migration.** The account layout reserves room for planned features, so the rules can grow without moving state ([ADR 0011](decisions/0011-phase2-instant-exit-and-upgrade-readiness.md)).
 
-**Prior art.** Nexus Mutual, an on-chain mutual, allows redemptions of its token only while its capital ratio (MCR%) is above 100%, where MCR is active cover divided by 4.8, a gearing heuristic ([Nexus docs](https://docs.nexusmutual.io/protocol/capital-pool/mcr/)). MUTAV's gate works per guarantee and requires a governed share `c` of each guarantee's remaining cover. OnRe contributed patterns for a multisig-held admin, two-step role handover, supply caps and per-request partial fills, and its published audits informed our review. The asynchronous request lifecycle follows [solana-foundation/vault](https://github.com/solana-foundation/vault) (MIT). No code from either is copied ([provenance](provenance.md)).
+**Prior art.** Gating new liabilities on capital held on-chain is not new on blockchains. On Ethereum and Polygon, Ensuro refuses new cover when locking its capital requirement would exceed what its capital providers can back (`lockScr` reverts and the cover is never created), and Etherisc GIF locks collateral for each cover against an underwriting bundle ([Ensuro `EToken.sol`](https://github.com/ensuro/ensuro/blob/88a64d3f4bed8db3afe345362ae311c318a4ffb8/contracts/EToken.sol); [Etherisc GIF](https://docs.etherisc.com/contracts/api/modules)). Nexus Mutual, an on-chain mutual, allows redemptions of its token only while its capital ratio (MCR%) is above 100%, where MCR is active cover divided by 4.8, a gearing heuristic ([Nexus docs](https://docs.nexusmutual.io/protocol/capital-pool/mcr/)). On Solana, the closest real-world-risk peer, OnRe, enforces a token supply cap on-chain and attests its reserve monthly off-chain ([OnRe docs](https://docs.onre.finance/technical-resources/security-and-verification/system-integrity-overview)). We found no production Solana program that gates new guarantees on a reserve it holds itself, none for rental guarantees on any chain, and none that holds filed claims in full on top of the coverage ratio while never gating a claim payment. MUTAV's gate works per guarantee and requires a governed share `c` of each guarantee's remaining cover. It runs in the program on devnet; on mainnet, the first phase enforces the same rule in MUTAV's operations app over a Squads vault, with no on-chain stop. Because the pattern has audited prior art, the coverage arithmetic deserves the same audit weight as the claim-payment path: Nexus's and Ensuro's own audit findings landed on exactly these lock-and-release paths ([research](research/coverage-gate-benchmarks.md)). OnRe contributed patterns for a multisig-held admin, two-step role handover, supply caps and per-request partial fills, and its published audits informed our review. The asynchronous request lifecycle follows [solana-foundation/vault](https://github.com/solana-foundation/vault) (MIT). No code from either is copied ([provenance](provenance.md)).
 
 ---
 
@@ -224,7 +224,7 @@ Two kinds of revenue enter the reserve without minting shares, so they raise NAV
 
 The mechanism is a flywheel in capacity, not a promise to anyone: revenue retained in the reserve raises the surplus, and a larger surplus can back more cover. Reserve shares also absorb every claim payment, so their value can fall as well as rise. MUTAV sets no return target and makes no return projection.
 
-Money sent outside these paths moves nothing: tracked accounting ignores it, and it is held apart for the admin to book or return ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); those instructions ship later). Every unit in the reserve traces to a fee or income receipt or a deposit request.
+Money sent outside these paths moves nothing: tracked accounting ignores it, and it is held apart for the admin to book or return ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); built since the devnet release). Every unit in the reserve traces to a fee or income receipt or a deposit request.
 
 ---
 
@@ -437,7 +437,7 @@ The protocol is new, upgradeable software that has had internal reviews but **no
 
 **Before outside capital.** The claim-notice gate and the exit fallback, built together ([ADR 0025](decisions/0025-exit-fallback-cooldown-exit.md)); transfer-restricted shares; and an **independent security audit**, auditor and date not yet chosen.
 
-**Later.** Booking of unsolicited money and the guarantor's disclosed backstop ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md)); adapters and a second reserve asset (ADR 0027, proposed); the full guarantee lifecycle with an end-of-obligation record and claims tail (ADR 0012); and an external completeness attestation. Caps rise only through the time-locked multisig, after an external audit.
+**Later.** The guarantor's disclosed backstop amount ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); the backstop booking and the other unsolicited-money instructions are built since the devnet release); adapters and a second reserve asset (ADR 0027, proposed); the full guarantee lifecycle with an end-of-obligation record and claims tail (ADR 0012); and an external completeness attestation. Caps rise only through the time-locked multisig, after an external audit.
 
 ---
 
@@ -507,7 +507,10 @@ Combined chart, days 0–30. Paired bars stable_assets vs coverage_required on e
 ### D. References
 
 - Nexus Mutual, MCR: <https://docs.nexusmutual.io/protocol/capital-pool/mcr/>
-- OnRe: <https://github.com/onre-finance/onre-sol>
+- Nexus Mutual, cover capacity: <https://github.com/NexusMutual/smart-contracts/blob/master/contracts/modules/staking/StakingPool.sol>; iosiro V2 audit: <https://gist.github.com/iosiro-security/9ab387c0f43fddfc50e3a66802d2f4f7>
+- Ensuro, capital lock on new cover: <https://github.com/ensuro/ensuro/blob/88a64d3f4bed8db3afe345362ae311c318a4ffb8/contracts/EToken.sol>; Quantstamp v3 audit: <https://github.com/ensuro/ensuro/blob/main/audits/Quantstamp-Ensuro-v3-Final-Report-2025-12-17.pdf>
+- Etherisc GIF: <https://docs.etherisc.com/contracts/api/modules>
+- OnRe: <https://github.com/onre-finance/onre-sol>; system integrity: <https://docs.onre.finance/technical-resources/security-and-verification/system-integrity-overview>
 - solana-foundation/vault (MIT): <https://github.com/solana-foundation/vault>
 - Squads v4: <https://github.com/Squads-Protocol/v4>
 - Drift incident, April 2026: BlockSec, <https://blocksec.com/blog/drift-protocol-incident-multisig-governance-compromise-via-durable-nonce-exploitation>; Halborn, <https://www.halborn.com/blog/post/explained-the-drift-hack-april-2026>

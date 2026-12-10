@@ -1,36 +1,119 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { getAddressEncoder, type Address } from '@solana/kit';
-import { getVaultConfigEncoder, type Guarantee } from '../../clients/js/src';
+import { address, getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
+import {
+  AGENCY_BOOK_DISCRIMINATOR,
+  findReserveAddresses,
+  getAgencyBookDecoder,
+  getAgencyBookSize,
+  getPendingConfigChangeEncoder,
+  getVaultStateDecoder,
+  getVaultStateEncoder,
+  getVaultStateSize,
+  pendingConfigPda,
+  operatorKeyPda,
+  guaranteePda,
+  VAULT_STATE_DISCRIMINATOR,
+  type AgencyBook,
+  type VaultState,
+  getGuaranteeDecoder,
+  getGuaranteeEncoder,
+  getGuaranteeSize,
+  getProductDecoder,
+  getProductEncoder,
+  getProductSize,
+  getProtocolConfigDecoder,
+  getProtocolConfigEncoder,
+  getReserveConfigDecoder,
+  getReserveConfigEncoder,
+  GUARANTEE_DISCRIMINATOR,
+  PRODUCT_DISCRIMINATOR,
+  productPda,
+  protocolPda,
+  type Guarantee,
+  type PendingAdjustment,
+  type Product,
+  type ProtocolConfig,
+  type ReserveConfig,
+} from '../../clients/js/src';
+import { blankConfig } from '../../clients/js/test/fakes';
 import { programDataAddress } from '../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, executableHash } from '../devnet/lib/hash';
 import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
-  checkConfig,
+  checkBeneficiaryChanges,
+  checkLimits,
+  checkUnsolicited,
+  checkUnsolicitedMoves,
+  checkImmediateLoosenings,
+  recoverAgencyKey,
   checkMultisig,
   checkNonces,
   checkOutflows,
   checkPendingAdjustments,
+  checkProduct,
   checkProgram,
-  COVER_ADJUST_DELAY_SECS,
+  checkProtocol,
+  checkReserveConfig,
   checkProposals,
+  COMPARED_FIELDS,
+  WATCH_IGNORED,
+  productRulesHash,
   squadsProposalAddress,
   squadsTransactionAddress,
 } from '../governance/lib/checks';
 import { intentPath, parseExpectedState, type ExpectedState } from '../governance/lib/expected';
 import type { SignatureInfo, TxBalances, WatchSource } from '../governance/lib/source';
 import { exitCode, formatReport, runChecks } from '../governance/watch';
-import { A, B, C, multisigBytes } from './fixtures';
+import { A, B, blankProtocol, C, multisigBytes } from './fixtures';
 
 const RAW = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'governance', 'expected-state.devnet.json'), 'utf8'));
 const ELF = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3, 4, 0, 0]);
 const NOW = 1_800_000_000;
 
-/** The committed devnet expected state, with the fixture program bytes' hash. */
+/** A zeroed account of `size` with its discriminator, decoded. */
+function zero<T>(size: number, disc: ReadonlyUint8Array, decode: (b: Uint8Array) => T): T {
+  const b = new Uint8Array(size);
+  b.set(disc, 0);
+  return decode(b);
+}
+
+/** Product 1 v1 as the fixture chain holds it (48 h adjustment delay). */
+const productBytes = (o: Partial<Product> = {}) =>
+  new Uint8Array(
+    getProductEncoder().encode({
+      ...zero(getProductSize(), PRODUCT_DISCRIMINATOR, (b) => getProductDecoder().decode(b)),
+      productId: 1,
+      productVersion: 1,
+      status: 1,
+      adjustDelaySecs: 48n * 3_600n,
+      ...o,
+    }),
+  );
+
+/** The committed file with its layout-pass placeholders filled for the fixture chain. */
+const FILLED = await (async () => {
+  const r = structuredClone(RAW);
+  const programAddress = r.program.id as Address;
+  r.protocol.address = await protocolPda({ programAddress });
+  r.protocol.rentCollector = A;
+  r.protocol.complianceAccount = C;
+  const res = await findReserveAddresses(0, { programAddress });
+  r.reserveConfig.address = res.config;
+  r.reserve.tokenAccount = res.reserve;
+  r.product.rulesSha256 = productRulesHash(productBytes());
+  r.reserveConfig.mutavCapitalWallet = C;
+  r.reserveConfig.investorAllowlistRoot = 'ab'.repeat(32);
+  return r;
+})();
+
+const SHARE_MINT = (await findReserveAddresses(0, { programAddress: RAW.program.id as Address })).shareMint;
+
+/** The devnet expected state, filled, with the fixture program bytes' hash. */
 function expected(): ExpectedState {
-  const e = parseExpectedState(structuredClone(RAW));
+  const e = parseExpectedState(structuredClone(FILLED));
   e.program.executableHash = executableHash(ELF);
   return e;
 }
@@ -58,50 +141,64 @@ function programDataBytes(authority: Address | null, elf = ELF) {
   return b;
 }
 
-type ConfigOverrides = Partial<Record<string, unknown>> & { caps?: Partial<Record<string, unknown>> };
-
-function configBytes(e: ExpectedState, o: ConfigOverrides = {}) {
-  const c = e.config;
-  const { caps, ...rest } = o;
-  const guardians = [...c.guardians, DEFAULT_PUBKEY, DEFAULT_PUBKEY, DEFAULT_PUBKEY].slice(0, 3);
+function protocolBytes(e: ExpectedState, o: Partial<ProtocolConfig> = {}) {
+  const p = e.protocol;
   return new Uint8Array(
-    getVaultConfigEncoder().encode({
-      version: 1,
-      bump: 255,
-      authorityBump: 254,
-      admin: c.admin,
-      operator: c.operator,
-      pauser: c.pauser,
-      reserveMint: c.reserveMint,
-      reserveTokenProgram: 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' as Address,
-      reserveDecimals: 6,
-      shareMint: A,
-      coverageRatioBps: c.coverageRatioBps,
-      feeTakeBps: c.feeTakeBps,
-      paymentsAccount: c.paymentsAccount,
-      treasuryAccount: c.treasuryAccount,
-      investorAllowlistRoot: new Uint8Array(32),
-      caps: { ...c.caps, reserved: new Uint8Array(30), ...(caps ?? {}) } as never,
-      paused: c.paused,
-      featureFlags: 0n,
-      mutavCapitalWallet: B,
-      adapterCount: 0,
-      adapterBitmap: 0,
-      pendingAdmin: DEFAULT_PUBKEY,
-      pendingAdminExpiresAt: 0n,
-      pendingOperator: DEFAULT_PUBKEY,
-      pendingOperatorExpiresAt: 0n,
-      pendingPauser: DEFAULT_PUBKEY,
-      pendingPauserExpiresAt: 0n,
-      guardians,
-      disabledOps: 0,
-      kycAttester: DEFAULT_PUBKEY,
-      attestationProgram: DEFAULT_PUBKEY,
-      requiredAttestationType: new Uint8Array(32),
-      attesterEpoch: 0,
-      maxCoverAdjustUntil: c.maxCoverAdjustUntil,
-      reserved: new Uint8Array(403),
-      ...(rest as object),
+    getProtocolConfigEncoder().encode({
+      ...blankProtocol(),
+      admin: p.admin,
+      pauser: p.pauser,
+      guardians: [...p.guardians, DEFAULT_PUBKEY, DEFAULT_PUBKEY, DEFAULT_PUBKEY].slice(0, 3),
+      paused: p.paused ? 1 : 0,
+      feeTakeBps: p.feeTakeBps,
+      minCoverageRatioBps: p.minCoverageRatioBps,
+      maxCoverAdjustBpsCeiling: p.maxCoverAdjustBpsCeiling,
+      configDelaySecs: p.configDelaySecs,
+      rentCollector: p.rentCollector,
+      complianceAccount: p.complianceAccount,
+      reserveCount: p.reserveCount,
+      productCount: p.productCount,
+      ...o,
+    }),
+  );
+}
+
+type ReserveOverrides = Partial<Omit<ReserveConfig, 'caps'>> & { caps?: Partial<ReserveConfig['caps']> };
+
+function reserveBytes(e: ExpectedState, o: ReserveOverrides = {}) {
+  const r = e.reserveConfig;
+  const b = blankConfig();
+  const { caps, ...rest } = o;
+  return new Uint8Array(
+    getReserveConfigEncoder().encode({
+      ...b,
+      reserveIndex: r.reserveIndex,
+      jurisdiction: new TextEncoder().encode(r.jurisdiction),
+      reserveMint: r.reserveMint,
+      operator: r.operator,
+      paymentsAccount: r.paymentsAccount,
+      treasuryAccount: r.treasuryAccount,
+      statusFlags: r.sandboxed ? 1 : 0,
+      coverageRatioBps: r.coverageRatioBps,
+      maxCoverAdjustUntil: r.maxCoverAdjustUntil,
+      productMask: r.productMask,
+      riskBandMin: r.riskBandMin,
+      riskBandMax: r.riskBandMax,
+      closeDelaySecs: r.closeDelaySecs,
+      settleGraceSecs: r.settleGraceSecs,
+      disabledOps: r.disabledOps,
+      reserveAdmin: r.reserveAdmin,
+      reserveTokenProgram: r.reserveTokenProgram,
+      mutavCapitalWallet: r.mutavCapitalWallet,
+      featureFlags: r.featureFlags,
+      investorAllowlistRoot: Buffer.from(r.investorAllowlistRoot, 'hex'),
+      kycAttester: r.kycAttester,
+      attestationProgram: r.attestationProgram,
+      requiredAttestationType: Buffer.from(r.requiredAttestationType, 'hex'),
+      attesterEpoch: r.attesterEpoch,
+      shareMint: SHARE_MINT,
+      caps: { ...b.caps, ...r.caps, ...(caps ?? {}) },
+      ...rest,
     }),
   );
 }
@@ -112,7 +209,9 @@ type Fake = {
   nonces: Record<string, Address[]>;
   sigs: SignatureInfo[];
   txs: Record<string, TxBalances>;
-  guarantees?: { address: Address; data: Guarantee }[];
+  events?: Record<string, { name: string; event: Record<string, unknown> }[]>;
+  adjustments?: { address: Address; data: PendingAdjustment }[];
+  books?: { address: Address; data: AgencyBook }[];
   failOn?: keyof WatchSource;
 };
 
@@ -142,9 +241,17 @@ function source(f: Fake): WatchSource {
       guard('transaction');
       return f.txs[s] ?? null;
     },
-    async guarantees() {
-      guard('guarantees');
-      return f.guarantees ?? [];
+    async mutavEvents(s) {
+      guard('mutavEvents');
+      return f.events?.[s] ?? [];
+    },
+    async pendingAdjustments() {
+      guard('pendingAdjustments');
+      return f.adjustments ?? [];
+    },
+    async agencyBooks() {
+      guard('agencyBooks');
+      return f.books ?? [];
     },
   };
 }
@@ -156,27 +263,73 @@ async function matching(e: ExpectedState): Promise<Fake> {
   accounts.set(e.multisigs.upgrade.address, { owner: SQUADS_V4_PROGRAM, data: msBytes(e.multisigs.upgrade) });
   accounts.set(e.program.id, { owner: BPF_LOADER_UPGRADEABLE_ID, data: new Uint8Array(36) });
   accounts.set(await programDataAddress(e.program.id), { owner: BPF_LOADER_UPGRADEABLE_ID, data: programDataBytes(e.program.upgradeAuthority) });
-  accounts.set(e.config.address, { owner: e.program.id, data: configBytes(e) });
+  accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e) });
+  accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e) });
+  accounts.set(await productPda(1, 1, { programAddress: e.program.id }), { owner: e.program.id, data: productBytes() });
+  accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes() });
+  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  for (const a of [at.reserve, at.pendingDeposits, at.claims, at.unsolicited]) accounts.set(a, { owner: TOKEN, data: tokenBytes(0n) });
   return { accounts, existing: new Set(), nonces: {}, sigs: [], txs: {} };
+}
+
+const TOKEN = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' as Address;
+/** A classic SPL token account holding `amount` (amount at [64..72)). */
+function tokenBytes(amount: bigint) {
+  const d = new Uint8Array(165);
+  new DataView(d.buffer).setBigUint64(64, amount, true);
+  return d;
 }
 
 const noIntents = () => false;
 
+const stateAddress = async (e: ExpectedState) => (await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id })).state;
+
+/** A zeroed `VaultState` with `o` over it. */
+function stateBytes(o: Partial<VaultState> = {}) {
+  return new Uint8Array(getVaultStateEncoder().encode({ ...zero(getVaultStateSize(), VAULT_STATE_DISCRIMINATOR, (b) => getVaultStateDecoder().decode(b)), ...o }));
+}
+
+const book = (i: number, remainingCoverSum: bigint, exposureLimit: bigint) => ({
+  address: B,
+  data: { ...zero(getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, (b) => getAgencyBookDecoder().decode(b)), agencyKey: new Uint8Array(16).fill(i), remainingCoverSum, exposureLimit },
+});
+
 describe('expected state', () => {
-  test('the committed devnet file parses', () => {
-    const e = parseExpectedState(RAW);
+  test('the committed devnet file names its layout-pass placeholders; filled, it parses', () => {
+    expect(() => parseExpectedState(RAW)).toThrow('unfilled placeholders');
+    expect(() => parseExpectedState(RAW)).toThrow('protocol.address');
+    const e = parseExpectedState(FILLED);
     expect(e.cluster).toBe('devnet');
-    expect(e.config.caps.maxTvl).toBe(1_000_000_000_000n);
+    expect(e.reserveConfig.caps.maxTvl).toBe(1_000_000_000_000n);
+    expect(e.protocol.feeTakeBps).toBe(2_000);
   });
 
   test('refuses mainnet, bad addresses and bad hashes', () => {
-    expect(() => parseExpectedState({ ...RAW, cluster: 'mainnet' })).toThrow('mainnet is refused');
-    const bad = structuredClone(RAW);
-    bad.config.admin = 'not-an-address';
-    expect(() => parseExpectedState(bad)).toThrow('config.admin');
-    const h = structuredClone(RAW);
+    expect(() => parseExpectedState({ ...FILLED, cluster: 'mainnet' })).toThrow('mainnet is refused');
+    const bad = structuredClone(FILLED);
+    bad.protocol.admin = 'not-an-address';
+    expect(() => parseExpectedState(bad)).toThrow('protocol.admin');
+    const h = structuredClone(FILLED);
     h.program.executableHash = 'abc';
     expect(() => parseExpectedState(h)).toThrow('executableHash');
+    const j = structuredClone(FILLED);
+    j.reserveConfig.jurisdiction = 'br';
+    expect(() => parseExpectedState(j)).toThrow('jurisdiction');
+  });
+
+  test('the admin and upgrade authority are the multisig vaults, both multisigs autonomous (audit #5 S-R4-2)', () => {
+    const a = structuredClone(FILLED);
+    a.protocol.admin = A;
+    expect(() => parseExpectedState(a)).toThrow('protocol.admin');
+    const u = structuredClone(FILLED);
+    u.program.upgradeAuthority = A;
+    expect(() => parseExpectedState(u)).toThrow('program.upgradeAuthority');
+    const c = structuredClone(FILLED);
+    c.multisigs.upgrade.configAuthority = A;
+    expect(() => parseExpectedState(c)).toThrow('multisigs.upgrade.configAuthority');
+    const h = structuredClone(FILLED);
+    h.reserveConfig.investorAllowlistRoot = 'ab';
+    expect(() => parseExpectedState(h)).toThrow('investorAllowlistRoot');
   });
 
   test('intent path convention', () => {
@@ -327,32 +480,119 @@ describe('checkProgram', () => {
   });
 });
 
-describe('checkConfig', () => {
-  const run = async (o: ConfigOverrides) => {
+describe('checkProtocol', () => {
+  const run = async (o: Partial<ProtocolConfig>, now = NOW) => {
     const e = expected();
     const f = await matching(e);
-    f.accounts.set(e.config.address, { owner: e.program.id, data: configBytes(e, o) });
-    return checkConfig(source(f), e);
+    f.accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e, o) });
+    return checkProtocol(source(f), e, now);
   };
 
-  test('roles, pending handovers, payments and treasury are CRITICAL', async () => {
+  test('roles, guardians, the rent collector and pending handovers or destinations are CRITICAL', async () => {
     for (const o of [
       { admin: A },
-      { operator: A },
       { pauser: A },
-      { paymentsAccount: A },
-      { treasuryAccount: A },
+      { rentCollector: B },
       { guardians: [A, DEFAULT_PUBKEY, DEFAULT_PUBKEY] },
-      { pendingOperator: A },
-    ]) {
+      { pendingPauser: A, pendingPauserExpiresAt: BigInt(NOW + 10) },
+      { pendingAdmin: A, pendingAdminReadyAt: BigInt(NOW + 5), pendingAdminExpiresAt: BigInt(NOW + 10) },
+      { pendingRentCollector: B, pendingRentCollectorAt: BigInt(NOW + 5), pendingRentCollectorExpiresAt: BigInt(NOW + 10) },
+    ] as Partial<ProtocolConfig>[]) {
       const out = await run(o);
       expect(out).toHaveLength(1);
       expect(out[0]!.severity).toBe('CRITICAL');
     }
   });
 
-  test('caps, coverage ratio, fee take and the pause flag are HIGH', async () => {
-    for (const o of [{ caps: { maxClaimPerCall: 1n } }, { caps: { maxNavMoveBps: 1 } }, { coverageRatioBps: 1000 }, { feeTakeBps: 0 }, { paused: true }]) {
+  test('off localnet, no guardian set is CRITICAL even when expected (audit #5 NEW-P2-1)', async () => {
+    for (const cluster of ['devnet', 'localnet'] as const) {
+      const e = { ...expected(), cluster };
+      e.protocol = { ...e.protocol, guardians: [] };
+      const f = await matching(e);
+      f.accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e) });
+      const out = await checkProtocol(source(f), e, NOW);
+      if (cluster === 'localnet') expect(out).toEqual([]);
+      else expect(out.map((x) => [x.severity, x.message])).toEqual([['CRITICAL', `protocol ${e.protocol.address}: 1 vetoer besides the admin (pauser and guardians): devnet needs at least 2, so a removal always leaves an independent vetoer; appoint a guardian (set_guardians)`]]);
+    }
+  });
+
+  test('a pending admin names ready_at and the expiry; READY NOW once open; HIGH once expired', async () => {
+    const o = { pendingAdmin: A, pendingAdminReadyAt: BigInt(NOW + 5), pendingAdminExpiresAt: BigInt(NOW + 10) };
+    const m = (await run(o))[0]!.message;
+    expect(m).toContain(`ready_at ${new Date((NOW + 5) * 1000).toISOString()}`);
+    expect(m).toContain('cancel_pending(ROLE_ADMIN)');
+    expect((await run(o, NOW + 6))[0]!.message).toContain('READY NOW');
+    expect((await run(o, NOW + 11))[0]!.severity).toBe('HIGH');
+  });
+
+  test('the pause flag, fee take, floor and ceiling are HIGH', async () => {
+    for (const o of [{ paused: 1 }, { feeTakeBps: 0 }, { minCoverageRatioBps: 2_000 }, { maxCoverAdjustBpsCeiling: 1 }, { reserveCount: 2 }, { productCount: 2 }]) {
+      const out = await run(o);
+      expect(out).toHaveLength(1);
+      expect(out[0]!.severity).toBe('HIGH');
+    }
+  });
+
+  test('an address that is not the PDA, or an account of another program, is CRITICAL', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.set(e.protocol.address, { owner: A, data: protocolBytes(e) });
+    expect((await checkProtocol(source(f), e, NOW))[0]!.message).toContain('not the program');
+    const moved = { ...e, protocol: { ...e.protocol, address: A } };
+    expect((await checkProtocol(source(f), moved, NOW))[0]!.message).toContain('not the ProtocolConfig PDA');
+  });
+});
+
+describe('checkReserveConfig', () => {
+  const run = async (o: ReserveOverrides, now = NOW) => {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e, o) });
+    return checkReserveConfig(source(f), e, now);
+  };
+
+  test('operator, mint, money accounts, index, jurisdiction and pending ones are CRITICAL', async () => {
+    for (const o of [
+      { operator: A },
+      { reserveMint: A },
+      { paymentsAccount: A },
+      { treasuryAccount: A },
+      { jurisdiction: new TextEncoder().encode('PT') },
+      { pendingOperator: A, pendingOperatorExpiresAt: BigInt(NOW + 10) },
+      { pendingPaymentsAccount: A, pendingPaymentsAt: BigInt(NOW + 5), pendingPaymentsExpiresAt: BigInt(NOW + 10) },
+      { pendingTreasuryAccount: A, pendingTreasuryAt: BigInt(NOW + 5), pendingTreasuryExpiresAt: BigInt(NOW + 10) },
+      { reserveAdmin: A },
+      { shareMint: A },
+      { reserveTokenProgram: A },
+      { mutavCapitalWallet: A },
+      { kycAttester: A },
+      { attestationProgram: A },
+    ] as ReserveOverrides[]) {
+      const out = await run(o);
+      expect(out).toHaveLength(1);
+      expect(out[0]!.severity).toBe('CRITICAL');
+    }
+    expect((await run({ pendingPaymentsAccount: A, pendingPaymentsAt: BigInt(NOW + 5), pendingPaymentsExpiresAt: BigInt(NOW + 10) }))[0]!.message).toContain(
+      'cancel_pending_destination',
+    );
+  });
+
+  test('caps, coverage ratio, eligibility, reclaim, grace, disabled ops and the sandbox are HIGH', async () => {
+    for (const o of [
+      { caps: { maxClaimPerCall: 1n } },
+      { caps: { maxNavMoveBps: 1 } },
+      { coverageRatioBps: 1000 },
+      { productMask: 3n },
+      { riskBandMax: 9 },
+      { closeDelaySecs: 1n },
+      { settleGraceSecs: 1n },
+      { disabledOps: 1 },
+      { statusFlags: 1 },
+      { featureFlags: 1n },
+      { investorAllowlistRoot: new Uint8Array(32) },
+      { requiredAttestationType: new Uint8Array(32).fill(1) },
+      { attesterEpoch: 1 },
+    ] as ReserveOverrides[]) {
       const out = await run(o);
       expect(out).toHaveLength(1);
       expect(out[0]!.severity).toBe('HIGH');
@@ -360,102 +600,141 @@ describe('checkConfig', () => {
     expect((await run({ caps: { maxClaimPerCall: 1n } }))[0]!.message).toContain('caps.maxClaimPerCall is 1, expected 15000000000');
   });
 
-  test('dating the cover adjustment cap (field 114) is HIGH', async () => {
-    const out = await run({ maxCoverAdjustUntil: 1_900_000_000n });
-    expect(out).toHaveLength(1);
-    expect(out[0]!.severity).toBe('HIGH');
-    expect(out[0]!.message).toContain('max_cover_adjust_until is 1900000000, expected 0');
-  });
-
-  test('posting a cover adjustment cap (field 113, 0 → non-zero) is HIGH', async () => {
-    const out = await run({ caps: { maxCoverAdjustBps: 450 } });
-    expect(out).toHaveLength(1);
-    expect(out[0]!.severity).toBe('HIGH');
-    expect(out[0]!.message).toContain('caps.maxCoverAdjustBps is 450, expected 0');
-  });
-
-  test('a config owned by another program is CRITICAL', async () => {
-    const e = expected();
-    const f = await matching(e);
-    f.accounts.set(e.config.address, { owner: A, data: configBytes(e) });
-    expect((await checkConfig(source(f), e))[0]!.message).toContain('not the program');
+  test('dating (field 114) or posting (field 113) the cover adjustment cap is HIGH', async () => {
+    expect((await run({ maxCoverAdjustUntil: 1_900_000_000n }))[0]!.message).toContain('max_cover_adjust_until is 1900000000, expected 0');
+    expect((await run({ caps: { maxCoverAdjustBps: 450 } }))[0]!.message).toContain('caps.maxCoverAdjustBps is 450, expected 0');
   });
 });
 
-/** An active guarantee; `pending` sets a proposal of these covers at `pendingAt`. */
-function guarantee(n: number, pending?: { d: bigint; x: bigint; at: bigint }, status = 0): { address: Address; data: Guarantee } {
+describe('checkProduct', () => {
+  const run = async (o: Partial<Product>) => {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.set(await productPda(1, 1, { programAddress: e.program.id }), { owner: e.program.id, data: productBytes(o) });
+    return checkProduct(source(f), e);
+  };
+  test('the status alone (and activated_at) do not change the rules hash; a status change is HIGH', async () => {
+    expect(await run({ activatedAt: 123n })).toEqual([]);
+    const out = await run({ status: 2 });
+    expect(out.map((x) => x.severity)).toEqual(['HIGH']);
+  });
+  test('other rules are CRITICAL and print the live hash', async () => {
+    const out = await run({ claimsTailSecs: 1n });
+    expect(out[0]!.severity).toBe('CRITICAL');
+    expect(out[0]!.message).toContain(productRulesHash(productBytes({ claimsTailSecs: 1n })));
+  });
+});
+
+/** A guarantee at `address` with legs 10,000 / 5,000, product 1 v1. */
+function guaranteeBytes(seq: number) {
+  const g = zero(getGuaranteeSize(), GUARANTEE_DISCRIMINATOR, (b) => getGuaranteeDecoder().decode(b));
+  const legs = g.legs.map((l, i) => ({ ...l, cover: [10_000n, 5_000n][i] ?? 0n }));
+  return new Uint8Array(getGuaranteeEncoder().encode({ ...g, productId: 1, productVersion: 1, agencySeq: seq, legs } as Guarantee));
+}
+
+const G = [A, B, C, 'Sysvar1nstructions1111111111111111111111111' as Address, 'SysvarC1ock11111111111111111111111111111111' as Address];
+
+/** A pending adjustment of guarantee `n` to covers `d` / `x`, proposed at `at`. */
+function adjustment(n: number, d: bigint, x: bigint, at: number): { address: Address; data: PendingAdjustment } {
   return {
-    address: [A, B, C][n % 3]!,
-    data: {
-      id: new Uint8Array(32).fill(n),
-      defaultCover: 10_000n,
-      exitCover: 5_000n,
-      status,
-      pendingDefaultCover: pending?.d ?? 0n,
-      pendingExitCover: pending?.x ?? 0n,
-      pendingAt: pending?.at ?? 0n,
-    } as unknown as Guarantee,
+    address: `PendingAdj${n}` as Address,
+    data: { guarantee: G[n]!, covers: [d, x, 0n, 0n], pendingAt: at } as unknown as PendingAdjustment,
   };
 }
 
 describe('checkPendingAdjustments', () => {
-  const run = async (gs: { address: Address; data: Guarantee }[], cap = 1_000, now = NOW) => {
+  const run = async (adj: { address: Address; data: PendingAdjustment }[], cap = 1_000, now = NOW) => {
     const e = expected();
     const f = await matching(e);
-    f.accounts.set(e.config.address, { owner: e.program.id, data: configBytes(e, { caps: { maxCoverAdjustBps: cap } }) });
-    f.guarantees = gs;
+    f.accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e, { caps: { maxCoverAdjustBps: cap } }) });
+    G.forEach((g, i) => f.accounts.set(g, { owner: e.program.id, data: guaranteeBytes(i) }));
+    f.adjustments = adj;
     return checkPendingAdjustments(source(f), e, now);
   };
-  const at = BigInt(NOW - 3600);
+  const at = NOW - 3600;
 
-  test('the delay mirrors the program constant', () => {
-    const rs = readFileSync(join(import.meta.dir, '..', '..', 'programs', 'mutav', 'src', 'constants.rs'), 'utf8');
-    expect(rs).toContain('pub const COVER_ADJUST_DELAY_SECS: i64 = 48 * 3_600;');
-    expect(COVER_ADJUST_DELAY_SECS).toBe(48 * 3_600);
+  test('none pending: no finding, and no guarantee is read', async () => {
+    expect(await run([])).toEqual([]);
   });
 
-  test('none pending, or only on a closed guarantee: no finding', async () => {
-    expect(await run([guarantee(1), guarantee(2, { d: 10_500n, x: 5_000n, at }, 1)])).toEqual([]);
-  });
-
-  test('each pending adjustment is HIGH with its id, step and ready_at', async () => {
-    const out = await run([guarantee(1, { d: 10_500n, x: 5_000n, at })]);
+  test('each pending adjustment is HIGH with its guarantee, step and the product delay', async () => {
+    const out = await run([adjustment(1, 10_500n, 5_000n, at)]);
     expect(out).toHaveLength(1);
     expect(out[0]!.severity).toBe('HIGH');
-    expect(out[0]!.message).toContain(`guarantee id ${'01'.repeat(32)}`);
-    expect(out[0]!.message).toContain('default 10000 → 10500, exit 5000 → 5000, step 500 bps;');
-    expect(out[0]!.message).toContain(`ready_at ${new Date((Number(at) + 48 * 3600) * 1000).toISOString()}`);
+    expect(out[0]!.message).toContain(`guarantee ${B} (agency_seq 1)`);
+    expect(out[0]!.message).toContain('leg 1 10000 → 10500, leg 2 5000 → 5000, step 500 bps;');
+    expect(out[0]!.message).toContain(`ready_at ${new Date((at + 48 * 3600) * 1000).toISOString()}`);
     expect(out[0]!.message).toContain('cancel-cover-adjustment');
     expect(out[0]!.message).not.toContain('READY NOW');
-    expect((await run([guarantee(1, { d: 10_500n, x: 5_000n, at: at - 200_000n })]))[0]!.message).toContain('READY NOW');
+    expect((await run([adjustment(1, 10_500n, 5_000n, at - 200_000)]))[0]!.message).toContain('READY NOW');
   });
 
-  test('more than 3 in 24 h is CRITICAL; old ones do not count', async () => {
-    const four = [1, 2, 3, 4].map((n) => guarantee(n, { d: 10_100n, x: 5_000n, at }));
+  test('the alert prints the agency key recovered from the books (audit #5 S-R4-1)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const o = { programAddress: e.program.id };
+    const key = new Uint8Array(16).fill(7);
+    const at = await guaranteePda(e.reserveConfig.address, key, 1, o);
+    f.accounts.set(at, { owner: e.program.id, data: guaranteeBytes(1) });
+    f.adjustments = [{ address: 'PendingAdjX' as Address, data: { guarantee: at, covers: [10_500n, 5_000n, 0n, 0n], pendingAt: NOW - 60 } as unknown as PendingAdjustment }];
+    const other = { address: 'BookO' as Address, data: { agencyKey: new Uint8Array(16).fill(8), nextAgencySeq: 5 } as unknown as AgencyBook };
+    const mine = { address: 'BookM' as Address, data: { agencyKey: key, nextAgencySeq: 2 } as unknown as AgencyBook };
+    f.books = [other, mine];
+    expect((await checkPendingAdjustments(source(f), e, NOW))[0]!.message).toContain(`--guarantee ${at} --agency-key ${'07'.repeat(16)}`);
+    expect(await recoverAgencyKey(e.reserveConfig.address, at, 1, [other], o)).toBeNull();
+    // A book whose seq has not reached the guarantee's is skipped.
+    expect(await recoverAgencyKey(e.reserveConfig.address, at, 1, [{ data: { agencyKey: key, nextAgencySeq: 1 } }], o)).toBeNull();
+    f.books = [other];
+    expect((await checkPendingAdjustments(source(f), e, NOW))[0]!.message).toContain('no agency book derives this guarantee');
+  });
+
+  test('a pending adjustment of a missing guarantee is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.adjustments = [adjustment(0, 10_500n, 5_000n, at)];
+    const out = await checkPendingAdjustments(source(f), e, NOW);
+    expect(out[0]!.message).toContain('not a live MUTAV account');
+  });
+
+  test('more than 3 in 24 h is CRITICAL; old ones do not count (a rate)', async () => {
+    const four = [1, 2, 3, 4].map((n) => adjustment(n, 10_100n, 5_000n, at));
     const out = await run(four);
     expect(out.filter((x) => x.severity === 'HIGH')).toHaveLength(4);
     expect(out.filter((x) => x.severity === 'CRITICAL').map((x) => x.message)).toEqual([expect.stringContaining('4 cover adjustments proposed in the last 24.0 h, above 3')]);
-    expect(await run([1, 2, 3].map((n) => guarantee(n, { d: 10_100n, x: 5_000n, at })))).toHaveLength(3);
-    const old = [1, 2, 3, 4].map((n) => guarantee(n, { d: 10_100n, x: 5_000n, at: BigInt(NOW - 90_000) }));
+    expect(await run([1, 2, 3].map((n) => adjustment(n, 10_100n, 5_000n, at)))).toHaveLength(3);
+    const old = [1, 2, 3, 4].map((n) => adjustment(n, 10_100n, 5_000n, NOW - 90_000));
     expect((await run(old)).some((x) => x.severity === 'CRITICAL')).toBe(false);
   });
 
-  test('more than 3 at the full cap is CRITICAL, however old', async () => {
-    const atCap = [1, 2, 3, 4].map((n) => guarantee(n, { d: 11_000n, x: 5_500n, at: BigInt(NOW - 90_000) }));
-    const out = await run(atCap);
+  test('more than 3 at the full effective cap within the window is CRITICAL; old ones do not count', async () => {
+    const recent = [0, 1, 2, 3].map((n) => adjustment(n + 1, 11_000n, 5_500n, at));
+    const out = await run(recent);
     expect(out[0]!.message).toContain('step 1000 bps (the full cap, 1000 bps)');
-    expect(out.filter((x) => x.severity === 'CRITICAL').map((x) => x.message)).toEqual([expect.stringContaining('4 pending cover adjustments at the full cap (1000 bps)')]);
+    const crit = out.filter((x) => x.severity === 'CRITICAL').map((x) => x.message);
+    expect(crit.some((m) => m.includes('4 cover adjustments at the full cap (1000 bps) proposed in the last 24.0 h'))).toBe(true);
+    const old = [1, 2, 3, 4].map((n) => adjustment(n, 11_000n, 5_500n, NOW - 90_000));
+    expect((await run(old)).some((x) => x.severity === 'CRITICAL')).toBe(false);
   });
 
-  test('a missing config is a run error', async () => {
+  test('the cap is the lower of the reserve cap and the protocol ceiling', async () => {
     const e = expected();
     const f = await matching(e);
-    f.accounts.delete(e.config.address);
+    f.accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e, { caps: { maxCoverAdjustBps: 2_000 } }) });
+    f.accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e, { maxCoverAdjustBpsCeiling: 1_000 }) });
+    G.forEach((g, i) => f.accounts.set(g, { owner: e.program.id, data: guaranteeBytes(i) }));
+    f.adjustments = [adjustment(1, 11_000n, 5_000n, at)];
+    expect((await checkPendingAdjustments(source(f), e, NOW))[0]!.message).toContain('(the full cap, 1000 bps)');
+  });
+
+  test('a missing reserve config is a run error', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.delete(e.reserveConfig.address);
     await expect(checkPendingAdjustments(source(f), e, NOW)).rejects.toThrow('not found');
   });
 
   test('pendingAdjustments defaults to 3 in 24 h and is parsed strictly', () => {
-    const r = structuredClone(RAW);
+    const r = structuredClone(FILLED);
     delete r.pendingAdjustments;
     expect(parseExpectedState(r).pendingAdjustments).toEqual({ alertCount: 3, windowSecs: 86_400 });
     r.pendingAdjustments = { alertCount: -1, windowSecs: 1 };
@@ -535,5 +814,389 @@ describe('checkOutflows', () => {
     const f = chain([['s1', NOW, tx(1n, 0n)]]);
     f.txs = {};
     await expect(checkOutflows(source(f), e.reserve, NOW)).rejects.toThrow('not found');
+  });
+});
+
+describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
+  const key = (n: number) => new Uint8Array(16).fill(n);
+  const ev = (agency: number, i: number, reason = 3, blockTime: number | null = 1_000_000) => ({
+    agencyKey: key(agency),
+    agencySeq: i,
+    reason,
+    blockTime,
+    signature: `sig${agency}-${i}`,
+  });
+  const cfg = { alertCount: 3, windowSecs: 86_400 };
+  const now = 1_000_000;
+
+  test('more than alertCount beneficiary changes for one agency in the window is CRITICAL', () => {
+    const four = [0, 1, 2, 3].map((i) => ev(1, i));
+    const f = checkBeneficiaryChanges(four, now, cfg);
+    expect(f.map((x) => x.severity)).toEqual(['CRITICAL']);
+    expect(f[0]!.message).toContain(Buffer.from(key(1)).toString('hex'));
+  });
+
+  test('at the threshold, other reasons, other agencies and old events stay quiet', () => {
+    const events = [
+      ...[0, 1, 2].map((i) => ev(1, i)),
+      ...[0, 1, 2, 3].map((i) => ev(2, i, 1)),
+      ...[0, 1].map((i) => ev(3, i)),
+      ...[0, 1, 2, 3].map((i) => ev(4, i, 3, now - cfg.windowSecs - 1)),
+    ];
+    expect(checkBeneficiaryChanges(events, now, cfg)).toEqual([]);
+    // A missing block time counts inside the window.
+    expect(checkBeneficiaryChanges([...events, ev(1, 9, 3, null)], now, cfg)).toHaveLength(1);
+  });
+});
+
+describe('checkLimits (ADR 0038)', () => {
+  const DAY = Math.floor(NOW / 86_400);
+  const BRS = 1_000_000n;
+  /** A chain whose reserve has `caps` and whose state has `st`. */
+  async function chain(caps: ReserveOverrides['caps'], st: Partial<VaultState> = {}, books: ReturnType<typeof book>[] = []) {
+    const e = expected();
+    const f = await matching(e);
+    f.accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e, { caps }) });
+    f.accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes(st) });
+    f.books = books;
+    return { e, src: source(f) };
+  }
+  const ring = (perDay: [number, number][]) => {
+    const b = Array<number>(31).fill(0);
+    for (const [day, units] of perDay) b[day % 31] = units;
+    return { newCoverDayBuckets: b, newCoverDayAnchor: Math.max(...perDay.map(([d]) => d)) };
+  };
+
+  test('new cover in the window: HIGH from 70% of the budget; days out of the window do not count; 0 = off', async () => {
+    const budget = { maxNewCoverPerPeriod: 1_000n * BRS };
+    let { e, src } = await chain(budget, ring([[DAY - 1, 300], [DAY, 399]]));
+    expect(await checkLimits(src, e, NOW)).toEqual([]);
+    ({ e, src } = await chain(budget, ring([[DAY - 1, 300], [DAY, 400]])));
+    const [f] = await checkLimits(src, e, NOW);
+    expect(f).toMatchObject({ severity: 'HIGH', check: 'limits' });
+    expect(f!.message).toContain('70% of max_new_cover_per_period 1000000000');
+    // The same buckets, read 31 days after the newest: all rolled out.
+    expect(await checkLimits(src, e, NOW + 31 * 86_400)).toEqual([]);
+    ({ e, src } = await chain({ maxNewCoverPerPeriod: 0n }, ring([[DAY, 4_000]])));
+    expect(await checkLimits(src, e, NOW)).toEqual([]);
+  });
+
+  test('open provisions: HIGH from 70% of max_open_provisions', async () => {
+    let { e, src } = await chain({ maxOpenProvisions: 100n }, { provisions: 69n });
+    expect(await checkLimits(src, e, NOW)).toEqual([]);
+    ({ e, src } = await chain({ maxOpenProvisions: 100n }, { provisions: 70n }));
+    expect((await checkLimits(src, e, NOW))[0]?.message).toContain('open provisions 70, 70% of max_open_provisions 100');
+  });
+
+  test('agencies near their exposure limit, the closest first; no limit or below 70% is quiet', async () => {
+    const { e, src } = await chain({}, {}, [book(1, 69n, 100n), book(2, 80n, 100n), book(3, 120n, 100n), book(4, 10_000n, 0n)]);
+    const out = await checkLimits(src, e, NOW);
+    expect(out.map((f) => f.message.split(' ')[1])).toEqual(['03'.repeat(16), '02'.repeat(16)]);
+    expect(out[0]!.message).toContain('120% of its exposure_limit 100');
+  });
+
+  test('runChecks runs it', async () => {
+    const e = expected();
+    const r = await runChecks(source(await matching(e)), e, { nowSecs: NOW, intentExists: noIntents });
+    expect(r.ran).toContain('limits');
+  });
+});
+
+describe('pending config change (ADR 0038 d7)', () => {
+  test('CRITICAL while it can activate, with its params and the veto; HIGH once expired', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const at = await pendingConfigPda(e.reserveConfig.address, { programAddress: e.program.id });
+    const data = new Uint8Array(
+      getPendingConfigChangeEncoder().encode({
+        version: 1,
+        bump: 255,
+        target: e.reserveConfig.address,
+        readyAt: BigInt(NOW + 3_600),
+        expiresAt: BigInt(NOW + 3_600 + 72 * 3_600),
+        payer: A,
+        params: [{ __kind: 'Reserve', fields: [{ __kind: 'MaxTvl', fields: [9n] }] }],
+      }),
+    );
+    f.accounts.set(at, { owner: e.program.id, data });
+    const live = (await checkReserveConfig(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live).toHaveLength(1);
+    expect(live[0]!.severity).toBe('CRITICAL');
+    expect(live[0]!.message).toContain('MaxTvl');
+    expect(live[0]!.message).toContain('cancel_config_change');
+    const expired = (await checkReserveConfig(source(f), e, NOW + 3_600 + 72 * 3_600 + 1)).filter((x) => x.check === 'pending config');
+    expect(expired[0]!.severity).toBe('HIGH');
+  });
+  const pendingRole = async (e: ExpectedState, params: never[]) => {
+    const at = await pendingConfigPda(e.protocol.address, { programAddress: e.program.id });
+    const data = new Uint8Array(
+      getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: e.protocol.address, readyAt: BigInt(NOW + 3_600), expiresAt: BigInt(NOW + 3_600 + 72 * 3_600), payer: A, params }),
+    );
+    return [at, { owner: e.program.id, data }] as const;
+  };
+  test('a protocol role key with an operator-key marker is CRITICAL; a marker another program owns is not (audit #5 AV-P2-2)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const marker = await operatorKeyPda(e.protocol.pauser, { programAddress: e.program.id });
+    f.accounts.set(marker, { owner: DEFAULT_PUBKEY, data: new Uint8Array(0) });
+    expect(await checkProtocol(source(f), e, NOW)).toEqual([]);
+    f.accounts.set(marker, { owner: e.program.id, data: new Uint8Array(8) });
+    const out = await checkProtocol(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['CRITICAL']);
+    expect(out[0]!.message).toContain(`${e.protocol.pauser} holds a protocol role`);
+  });
+  test('an account another program owns at the pending-config PDA is HIGH, not a pending change (audit #5 S-R4-4)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const at = await pendingConfigPda(e.protocol.address, { programAddress: e.program.id });
+    f.accounts.set(at, { owner: DEFAULT_PUBKEY, data: new Uint8Array(0) });
+    const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live.map((x) => x.severity)).toEqual(['HIGH']);
+    expect(live[0]!.message).toContain('not a pending change');
+  });
+  test('a pending pauser removal on the protocol is CRITICAL and names who may veto (audit #5 NEW-P2-1, R5T-8)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const [at, acc] = await pendingRole(e, [{ __kind: 'RevokePauser', old: e.protocol.pauser }] as never);
+    f.accounts.set(at, acc);
+    const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    // One guardian left: under the floor of two (NEW-P2-1), its own CRITICAL.
+    expect(live).toHaveLength(2);
+    expect(live[1]!.message).toContain(`leaves 1 vetoer besides the admin (${e.protocol.guardians[0]}), under the floor of 2`);
+    expect(live[0]!.severity).toBe('CRITICAL');
+    expect(live[0]!.message).toContain(`changes the vetoers (pauser ${e.protocol.pauser} revoked; only the others can veto)`);
+    expect(live[0]!.message).toContain(`the admin or a vetoer other than the pauser ${e.protocol.pauser} vetoes it`);
+    expect(live[0]!.message).not.toContain('the pauser, a guardian or the admin');
+  });
+  test('removing the last vetoer besides the admin is its own CRITICAL (audit #5 R5P-1)', async () => {
+    const e = expected();
+    e.protocol = { ...e.protocol, pauser: DEFAULT_PUBKEY, guardians: [e.protocol.guardians[0]!] };
+    const f = await matching(e);
+    const [at, acc] = await pendingRole(e, [{ __kind: 'Guardian', slot: 0, key: DEFAULT_PUBKEY, old: e.protocol.guardians[0]! }] as never);
+    f.accounts.set(at, acc);
+    const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live.map((x) => x.severity)).toEqual(['CRITICAL', 'CRITICAL']);
+    expect(live[1]!.message).toContain('removes the last vetoer besides the admin');
+  });
+  test('a pending guardian that was used as an operator key is HIGH (audit #5 delta re-review)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const K = address('7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs');
+    const [at, acc] = await pendingRole(e, [{ __kind: 'Guardian', slot: 1, key: K, old: DEFAULT_PUBKEY }] as never);
+    f.accounts.set(at, acc);
+    const marked = async () => (await checkProtocol(source(f), e, NOW)).filter((x) => x.message.includes('was used as an operator key'));
+    expect(await marked()).toEqual([]);
+    f.accounts.set(await operatorKeyPda(K, { programAddress: e.program.id }), { owner: e.program.id, data: new Uint8Array(8) });
+    const [x] = await marked();
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'pending config' });
+    expect(x!.message).toContain(`makes ${K} a guardian (slot 1)`);
+  });
+
+});
+
+describe('checkUnsolicited (ADR 0024)', () => {
+  const BRS = 1_000_000n;
+  async function chain(balances: { reserve?: bigint; unsolicited?: bigint }, st: Partial<VaultState> = {}) {
+    const e = expected();
+    const f = await matching(e);
+    const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+    f.accounts.set(await stateAddress(e), { owner: e.program.id, data: stateBytes(st) });
+    f.accounts.set(at.reserve, { owner: TOKEN, data: tokenBytes(balances.reserve ?? 0n) });
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(balances.unsolicited ?? 0n) });
+    return { e, f, at };
+  }
+
+  test('an untracked surplus above R$10 in reserve is HIGH; at R$10 it is not', async () => {
+    let { e, f } = await chain({ reserve: 1_010n * BRS }, { brsBalance: 1_000n * BRS });
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+    ({ e, f } = await chain({ reserve: 1_010n * BRS + 1n }, { brsBalance: 1_000n * BRS }));
+    const [x] = await checkUnsolicited(source(f), e, NOW);
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'unsolicited' });
+    expect(x!.message).toContain('run skim');
+  });
+
+  /** A transaction leaving `acct` at `amount`. */
+  const at_ = (acct: string, amount: bigint): TxBalances => ({ accountKeys: [acct], pre: [], post: [{ accountIndex: 0, amount: String(amount) }] });
+  const day = 86_400;
+
+  test('dated from the last time the balance was at most R$10: past 30 days is HIGH (audit #5 R5T-6)', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    // Newest first: 50 BRS after a transfer 1 day ago, 20 BRS after one 40 days ago, 0 before that.
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - day, err: null },
+      { signature: 'old', blockTime: NOW - 40 * day, err: null },
+      { signature: 'open', blockTime: NOW - 50 * day, err: null },
+    ];
+    f.txs = { new: at_(at.unsolicited, 50n * BRS), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
+    const [x] = await checkUnsolicited(source(f), e, NOW);
+    expect(x?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
+    // Back at R$5 forty days ago: above the line only since yesterday.
+    f.txs.old = at_(at.unsolicited, 5n * BRS);
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+  });
+
+  test('many transfers under R$10 each add up and are dated; a balance at most R$10 is not reported', async () => {
+    const { e, f, at } = await chain({ unsolicited: 25n * BRS });
+    f.sigs = [
+      { signature: 'a', blockTime: NOW - 3_600, err: null },
+      { signature: 'b', blockTime: NOW - 40 * day, err: null },
+      { signature: 'c', blockTime: NOW - 41 * day, err: null },
+    ];
+    f.txs = { a: at_(at.unsolicited, 25n * BRS), b: at_(at.unsolicited, 15n * BRS), c: at_(at.unsolicited, 9n * BRS) };
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('past the 30-day return window');
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(10n * BRS) });
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+  });
+
+  test('a transaction the RPC no longer serves, or with no post-balance, is never a low point', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - day, err: null },
+      { signature: 'gone', blockTime: NOW - 35 * day, err: null },
+      { signature: 'other', blockTime: NOW - 36 * day, err: null },
+      { signature: 'old', blockTime: NOW - 40 * day, err: null },
+      { signature: 'open', blockTime: NOW - 50 * day, err: null },
+    ];
+    f.txs = { new: at_(at.unsolicited, 50n * BRS), other: at_('11111111111111111111111111111111', 0n), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
+  });
+
+  test('the scan pages back 100 at a time; no low point in 500 is HIGH, older than the scan', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    f.sigs = Array.from({ length: 150 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 3_600, err: null }));
+    f.txs = Object.fromEntries(f.sigs.map((x, i) => [x.signature, at_(at.unsolicited, i === 149 ? 0n : 50n * BRS)]));
+    // The low point is on page 2, at 150 h: the balance rose at 149 h, within 30 days.
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+    f.sigs = Array.from({ length: 600 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 60, err: null }));
+    f.txs = Object.fromEntries(f.sigs.map((x) => [x.signature, at_(at.unsolicited, 50n * BRS)]));
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 500 transactions');
+  });
+
+  test('a balance with no readable history is HIGH, older than the scan', async () => {
+    const { e, f } = await chain({ unsolicited: 11n * BRS });
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 500 transactions');
+  });
+});
+
+describe('checkUnsolicitedMoves (audit #5 R5P-2)', () => {
+  test('every classify and return in the window is HIGH; older ones and other events are not', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [
+      { signature: 'c', blockTime: NOW - 60, err: null },
+      { signature: 'r', blockTime: NOW - 120, err: null },
+      { signature: 'b', blockTime: NOW - 180, err: null },
+      { signature: 'x', blockTime: NOW - 180, err: { failed: true } },
+      { signature: 'old', blockTime: NOW - e.reserve.outflowWindowSecs - 1, err: null },
+    ];
+    f.events = {
+      c: [{ name: 'UnsolicitedClassified', event: { amount: 7_000_000n } }],
+      r: [{ name: 'UnsolicitedReturned', event: { amount: 1_234_500_000n, source: 0, mint: A, destination: B } }],
+      b: [{ name: 'UnsolicitedReturned', event: { amount: 3_000_000n, source: 1, mint: A, destination: DEFAULT_PUBKEY } }, { name: 'StateRefreshed', event: {} }],
+      x: [{ name: 'UnsolicitedClassified', event: { amount: 1n } }],
+      old: [{ name: 'UnsolicitedClassified', event: { amount: 9n } }],
+    };
+    const out = await checkUnsolicitedMoves(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH']);
+    // Audit #5 R5T-8: BRS and shares in units.
+    expect(out[0]!.message).toContain('classify_unsolicited moved 7 BRS');
+    expect(out[1]!.message).toContain(`returned 1,234.5 BRS (source 0) to ${B}`);
+    expect(out[2]!.message).toContain('burned 3 surplus shares');
+  });
+
+  test('foreign tokens and lamports stay in base units, with the mint (audit #5 R5T-8)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [{ signature: 'f', blockTime: NOW - 60, err: null }, { signature: 'l', blockTime: NOW - 60, err: null }];
+    f.events = {
+      f: [{ name: 'UnsolicitedReturned', event: { amount: 42n, source: 2, mint: A, destination: B } }],
+      l: [{ name: 'UnsolicitedReturned', event: { amount: 9n, source: 3, mint: DEFAULT_PUBKEY, destination: B } }],
+    };
+    const out = await checkUnsolicitedMoves(source(f), e, NOW);
+    expect(out[0]!.message).toContain(`returned 42 base units of mint ${A} (source 2)`);
+    expect(out[1]!.message).toContain('returned 9 lamports (source 3)');
+  });
+
+  test('a scan stopped at its bound is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkUnsolicitedMoves(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out[0]!.message).toContain('stopped at the bound');
+  });
+});
+
+describe('checkImmediateLoosenings (audit #5 NEW-P2-2)', () => {
+  test('promote, allowlist root, unpause and a product activation in the window are HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // The fixture returns the same signatures for the reserve state and the protocol.
+    f.sigs = [
+      { signature: 'p', blockTime: NOW - 60, err: null },
+      { signature: 'u', blockTime: NOW - 120, err: null },
+      { signature: 'x', blockTime: NOW - 130, err: { failed: true } },
+      { signature: 'old', blockTime: NOW - e.reserve.outflowWindowSecs - 1, err: null },
+    ];
+    f.events = {
+      p: [{ name: 'ReservePromoted', event: {} }, { name: 'AllowlistRootUpdated', event: { root: new Uint8Array(32).fill(0xab) } }],
+      u: [{ name: 'Unpaused', event: { by: A } }, { name: 'ProductCreated', event: { product: B } }, { name: 'ProductStatusChanged', event: { product: B, productId: 2, productVersion: 1, status: 1, by: A } }, { name: 'ProductStatusChanged', event: { status: 2 } }],
+      x: [{ name: 'Unpaused', event: { by: A } }],
+      old: [{ name: 'ReservePromoted', event: {} }],
+    };
+    const out = await checkImmediateLoosenings(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH', 'HIGH', 'HIGH']);
+    expect(out[0]!.message).toContain('promote_reserve (p)');
+    expect(out[1]!.message).toContain(`set_allowlist_root to ${'ab'.repeat(32)}`);
+    expect(out[2]!.message).toContain(`unpause by ${A} (u)`);
+    expect(out[3]!.message).toContain(`create_product ${B} (u)`);
+    expect(out[3]!.message).toContain('retire it');
+    expect(out[4]!.message).toContain(`activate_product 2 v1 (${B})`);
+  });
+
+  test('a scan stopped at its bound is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkImmediateLoosenings(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out.map((x) => x.message.includes('stopped at the bound'))).toEqual([true, true]);
+  });
+});
+
+describe('field coverage is exhaustive (audit #5 S-R4-2)', () => {
+  const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  test('every decoded ProtocolConfig and ReserveConfig field (caps included) is compared or ignored with a reason; matching chain, no finding', async () => {
+    const e = expected();
+    const f = await matching(e);
+    expect(await checkProtocol(source(f), e, NOW)).toEqual([]);
+    expect(await checkReserveConfig(source(f), e, NOW)).toEqual([]);
+    const p = getProtocolConfigDecoder().decode(f.accounts.get(e.protocol.address)!.data);
+    const r = getReserveConfigDecoder().decode(f.accounts.get(e.reserveConfig.address)!.data);
+    const keys = [
+      ...Object.keys(p).map((k) => `protocol.${snake(k)}`),
+      ...Object.keys(r).filter((k) => k !== 'caps').map((k) => `reserve.${snake(k)}`),
+      ...Object.keys(r.caps).map((k) => `reserve.caps.${k}`),
+    ];
+    // The two "sandboxed" and "jurisdiction" style names map onto their raw field.
+    const covered = (k: string) => COMPARED_FIELDS.has(k) || k in WATCH_IGNORED || (k === 'reserve.status_flags' && COMPARED_FIELDS.has('reserve.sandboxed'));
+    expect(keys.filter((k) => !covered(k))).toEqual([]);
+    for (const reason of Object.values(WATCH_IGNORED)) expect(reason.length).toBeGreaterThan(0);
+  });
+
+  test("every mutable CONFIG_FIELDS name of the program is watched", async () => {
+    const e = expected();
+    const f = await matching(e);
+    await checkProtocol(source(f), e, NOW);
+    await checkReserveConfig(source(f), e, NOW);
+    const src = readFileSync(join(import.meta.dir, '../../programs/mutav/src/constants.rs'), 'utf8');
+    const table = src.slice(src.indexOf('pub const CONFIG_FIELDS'));
+    const mutable = [...table.slice(0, table.indexOf('];')).matchAll(/\bf\(\s*field::\w+,\s*"([^"]+)",?\s*\)/g)].map((m) => m[1]!);
+    expect(mutable.length).toBeGreaterThan(40);
+    const camelCap = (n: string) => n.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+    const missing = mutable.filter((n) => {
+      const name = n.replace(/\[\d\]$/, '');
+      if (name.startsWith('caps.')) return !COMPARED_FIELDS.has(`reserve.caps.${camelCap(name.slice(5))}`);
+      return !COMPARED_FIELDS.has(`protocol.${name}`) && !COMPARED_FIELDS.has(`reserve.${name}`) && !(name === 'status_flags' && COMPARED_FIELDS.has('reserve.sandboxed'));
+    });
+    expect(missing).toEqual([]);
   });
 });

@@ -10,10 +10,17 @@ const MINT = "BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4";
 
 describe("operator activity, last 24 h", () => {
   it("counts what happened inside the window only", () => {
-    const g = (registeredAt: bigint, closedAt = 0n) => ({ data: { registeredAt, closedAt, defaultCover: 3n, exitCover: 1n } });
-    const f = (filedAt: bigint, paidAt = 0n, paidAmount = 0n) => ({ data: { filedAt, provision: 5n, paidAt, paidAmount, status: paidAt ? 1 : 0 } });
+    // Layout pass: registration and payment times come from events; the accounts store closed_at and filed_at (u32).
+    const g = (closedAt = 0) => ({ data: { closedAt } });
+    const f = (filedAt: bigint) => ({ data: { filedAt: Number(filedAt), provision: 5n } });
     const day = operatorDay(
-      { guarantees: [g(NOW - 10n), g(NOW - 100_000n, NOW - 5n)], filings: [f(NOW - 1n, NOW, 5n), f(NOW - 90_000n)], fees: [{ data: { net: 8n, take: 2n }, blockTime: NOW - 3n }, { data: { net: 1n, take: 0n }, blockTime: null }] },
+      {
+        registrations: [{ ts: NOW - 10n, cover: 4n }, { ts: NOW - 100_000n, cover: 9n }],
+        guarantees: [g(), g(Number(NOW - 5n))],
+        filings: [f(NOW - 1n), f(NOW - 90_000n)],
+        claimPayments: [{ ts: NOW, amount: 5n }, { ts: NOW - 90_000n, amount: 7n }],
+        fees: [{ data: { net: 8n, take: 2n }, blockTime: NOW - 3n }, { data: { net: 1n, take: 0n }, blockTime: null }],
+      },
       NOW,
     );
     expect(day.registered).toEqual({ count: 1, cover: 4n });

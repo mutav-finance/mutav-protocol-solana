@@ -44,7 +44,8 @@ export function getIncomeSweptEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type IncomeSweptEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   incomeRefHash: ReadonlyUint8Array;
   period: number;
@@ -56,7 +57,8 @@ export type IncomeSweptEvent = {
 };
 
 export type IncomeSweptEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   incomeRefHash: ReadonlyUint8Array;
   period: number;
@@ -71,7 +73,8 @@ export type IncomeSweptEventArgs = {
 export function getIncomeSweptEventEncoder(): FixedSizeEncoder<IncomeSweptEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["incomeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["period", getU32Encoder()],
@@ -88,7 +91,8 @@ export function getIncomeSweptEventEncoder(): FixedSizeEncoder<IncomeSweptEventA
 export function getIncomeSweptEventDecoder(): FixedSizeDecoder<IncomeSweptEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["incomeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
       ["period", getU32Decoder()],

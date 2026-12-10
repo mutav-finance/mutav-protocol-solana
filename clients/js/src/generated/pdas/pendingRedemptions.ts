@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type PendingRedemptionsSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findPendingRedemptionsPda(
@@ -34,7 +34,7 @@ export async function findPendingRedemptionsPda(
           116, 105, 111, 110, 115,
         ]),
       ),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

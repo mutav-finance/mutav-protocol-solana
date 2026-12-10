@@ -1,6 +1,6 @@
 # Assets and income
 
-In this release the reserve holds one asset: BRS, a BRL token on Solana issued by Nora. Money enters the reserve through three booking paths in the devnet binary: guarantee fees, issuer income and capital deposits. A fourth, admin bookings of unsolicited or backstop money, comes in Wave 2. Each has its own instruction and its own record.
+In this release the reserve holds one asset: BRS, a BRL token on Solana issued by Nora. Money enters the reserve through four booking paths: guarantee fees, issuer income, capital deposits and admin bookings of unsolicited or backstop money. Each has its own instruction and its own record.
 
 ## The reserve asset: BRS only
 
@@ -65,7 +65,7 @@ net  = amount − take                           → reserve (NAV rises, no shar
 
 Fees never mint shares and never count as MUTAV capital. MUTAV benefits from them only through the shares it bought with its own capital, like every holder.
 
-`contribute_fees` is also MUTAV's interim way to recapitalize an underwater reserve, until the Wave 2 `BACKSTOP` booking ships: the operator sends MUTAV's own BRS under a fresh `invoice_ref_hash` that mutav-app records as a backstop, grossed up for the take (`needed / (1 − take)`, rounded up) ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md); [Coverage model](coverage-model.md#underwater)).
+`contribute_fees` is not the backstop path. MUTAV recapitalizes an underwater reserve by sending its own BRS to `unsolicited`; the reserve admin books it with `book_unsolicited(kind = BACKSTOP)`, with no take and no gross-up. A `BACKSTOP` booking also works with no shares outstanding, where `contribute_fees` is refused with `NoSharesOutstanding` ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md); [Coverage model](coverage-model.md#underwater)).
 
 ## Issuer income
 
@@ -76,7 +76,7 @@ The issuer shares part of its revenue with partners under a commercial agreement
 `initialize` creates the vault authority's associated token account for BRS: the **income inbox**. MUTAV gives this address to the issuer as its payee address.
 
 - The inbox is not reserve money. Nothing in it counts toward NAV, stable assets or coverage until it is swept.
-- Its only exit in the devnet binary is `reserve`, through `sweep_income`. Wave 2 adds a second: the `unsolicited` account, through the admin's `classify_unsolicited`, once every issuer statement for the period is swept.
+- It has two exits: `reserve`, through `sweep_income`, and the `unsolicited` account, through the admin's `classify_unsolicited`, once every issuer statement for the period is swept.
 - Income is never returned to a sender. Returns leave only from the `unsolicited` account.
 - `reserve` stays a PDA, not the associated token account, so a send to the vault authority's address lands in the inbox and never in the live reserve.
 
@@ -101,7 +101,7 @@ amount                                          → reserve (no take)
 | No shares yet | Refused with `NoSharesOutstanding` while `shares_outstanding == 0`. The income waits in the inbox |
 | Record | `IncomeReceipt` with kind `ISSUER_STATEMENT`; event `IncomeSwept { income_ref_hash, period, amount, inbox_after, income_total, brs_balance }` |
 
-Anything in the inbox that is not on a statement stays there, untracked, until the admin classifies it as unsolicited (Wave 2).
+Anything in the inbox that is not on a statement stays there, untracked, until the admin classifies it as unsolicited (`classify_unsolicited`).
 
 ### No take on issuer income
 
@@ -122,10 +122,10 @@ Allowlisted capital providers, including MUTAV's own capital wallet, deposit BRS
 | Guarantee fee (net) | `contribute_fees` | Operator | No | `IncomeReceipt` kind `FEE` | Yes |
 | Issuer income | `sweep_income` | Operator | No | `IncomeReceipt` kind `ISSUER_STATEMENT` | Yes |
 | Capital deposit | `fulfil_deposits` | Reserve admin | Yes, at NAV | `DepositRequest` | No (priced at NAV) |
-| Unsolicited money (Wave 2) | `book_unsolicited` | Reserve admin | No | `IncomeReceipt` kind `UNSOLICITED` | Yes |
-| MUTAV backstop (Wave 2) | `book_unsolicited` | Reserve admin | No | `IncomeReceipt` kind `BACKSTOP` | Yes |
+| Unsolicited money | `book_unsolicited` | Reserve admin | No | `IncomeReceipt` kind `UNSOLICITED` | Yes |
+| MUTAV backstop | `book_unsolicited` | Reserve admin | No | `IncomeReceipt` kind `BACKSTOP` | Yes |
 
-Receipt kinds are `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2, reserved) and `BACKSTOP` (3, reserved). Every booking path except a capital deposit is refused while `shares_outstanding == 0` (`NoSharesOutstanding`).
+Receipt kinds are `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2) and `BACKSTOP` (3). Every booking path except a capital deposit and a `BACKSTOP` booking is refused while `shares_outstanding == 0` (`NoSharesOutstanding`).
 
 ## Sources
 
@@ -146,4 +146,4 @@ Receipt kinds are `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2, reserved)
 - [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (no income take, `FeeReceipt` folded into `IncomeReceipt`, adapter slots removed)
 - [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed; decided: admin moves assets, emergency path, floor on `fulfil_redeems`)
 - [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md) (fee take, 100% BRS)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`NoSharesOutstanding`, interim recapitalization through `contribute_fees`)
+- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`NoSharesOutstanding`; its recapitalization through `contribute_fees` is superseded by the `BACKSTOP` booking)

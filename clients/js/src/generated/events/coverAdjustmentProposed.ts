@@ -13,6 +13,8 @@ import {
   fixEncoderSize,
   getAddressDecoder,
   getAddressEncoder,
+  getArrayDecoder,
+  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getConstantDecoder,
@@ -23,6 +25,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   type Address,
@@ -42,28 +46,28 @@ export function getCoverAdjustmentProposedEventDiscriminatorBytes(): ReadonlyUin
 }
 
 export type CoverAdjustmentProposedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   /** The proposed new commitment. */
-  refsHash: ReadonlyUint8Array;
-  oldDefaultCover: bigint;
-  oldExitCover: bigint;
-  defaultCover: bigint;
-  exitCover: bigint;
+  refsRoot: ReadonlyUint8Array;
+  oldCovers: Array<bigint>;
+  covers: Array<bigint>;
   readyAt: bigint;
 };
 
 export type CoverAdjustmentProposedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   /** The proposed new commitment. */
-  refsHash: ReadonlyUint8Array;
-  oldDefaultCover: number | bigint;
-  oldExitCover: number | bigint;
-  defaultCover: number | bigint;
-  exitCover: number | bigint;
+  refsRoot: ReadonlyUint8Array;
+  oldCovers: Array<number | bigint>;
+  covers: Array<number | bigint>;
   readyAt: number | bigint;
 };
 
@@ -71,14 +75,14 @@ export type CoverAdjustmentProposedEventArgs = {
 export function getCoverAdjustmentProposedEventEncoder(): FixedSizeEncoder<CoverAdjustmentProposedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["oldDefaultCover", getU64Encoder()],
-      ["oldExitCover", getU64Encoder()],
-      ["defaultCover", getU64Encoder()],
-      ["exitCover", getU64Encoder()],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["oldCovers", getArrayEncoder(getU64Encoder(), { size: 4 })],
+      ["covers", getArrayEncoder(getU64Encoder(), { size: 4 })],
       ["readyAt", getI64Encoder()],
     ]),
     [getConstantEncoder(COVER_ADJUSTMENT_PROPOSED_EVENT_DISCRIMINATOR)],
@@ -89,14 +93,14 @@ export function getCoverAdjustmentProposedEventEncoder(): FixedSizeEncoder<Cover
 export function getCoverAdjustmentProposedEventDecoder(): FixedSizeDecoder<CoverAdjustmentProposedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["id", fixDecoderSize(getBytesDecoder(), 32)],
-      ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
-      ["oldDefaultCover", getU64Decoder()],
-      ["oldExitCover", getU64Decoder()],
-      ["defaultCover", getU64Decoder()],
-      ["exitCover", getU64Decoder()],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
+      ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
+      ["oldCovers", getArrayDecoder(getU64Decoder(), { size: 4 })],
+      ["covers", getArrayDecoder(getU64Decoder(), { size: 4 })],
       ["readyAt", getI64Decoder()],
     ]),
     [getConstantDecoder(COVER_ADJUSTMENT_PROPOSED_EVENT_DISCRIMINATOR)],
