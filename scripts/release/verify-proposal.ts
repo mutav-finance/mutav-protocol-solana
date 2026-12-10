@@ -27,7 +27,7 @@ import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compos
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
 import { decodeInstruction, independentVetoersAfter, isRoleParam, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
-import { getProtocolConfigDecoder, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
+import { getProtocolConfigDecoder, operatorKeyPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
   decodeConfigTransaction,
@@ -224,6 +224,7 @@ export async function verify(p: {
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
     failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out)));
     failures.push(...(await checkReturns(decoded, p.transfer, out)));
+    failures.push(...(await checkOperatorMarkers(decoded)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault));
     // Selected by program id, not decoded family: a loader instruction that did not decode must still fail here.
     if (decoded.some((d) => d.programId === BPF_LOADER_UPGRADEABLE) || intent.upgrade) {
@@ -322,6 +323,41 @@ async function checkReturns(decoded: DecodedInstruction[], transfer: { signature
     failures.push(...problems.map((x) => `return_unsolicited: ${x}`));
   }
   return failures;
+}
+
+/**
+ * Audit #5 AV-P2-2: each role instruction names the `["operator_key", key]`
+ * marker of the key it installs, computed here, never trusted from the
+ * proposal: `init_reserve` and `propose_operator` (the account they create),
+ * `propose_role`, `propose_admin` and `set_guardians` (the remaining
+ * accounts, one per set key, in order). A wrong marker only fails at
+ * execution; this names it before the vote.
+ */
+async function checkOperatorMarkers(decoded: DecodedInstruction[]): Promise<string[]> {
+  const out: string[] = [];
+  const DEFAULT = '11111111111111111111111111111111';
+  for (const d of decoded) {
+    if (d.family !== 'mutav') continue;
+    const o = { programAddress: d.programId };
+    const marker = async (k: string) => operatorKeyPda(k as never, o);
+    const acct = (n: string) => d.accounts.find((a) => a.name === n)?.address;
+    if (d.name === 'init_reserve' || d.name === 'propose_operator') {
+      const key = String(d.name === 'init_reserve' ? (d.args.args as Record<string, Json>).operator : d.args.key);
+      const want = await marker(key);
+      if (acct('operatorKey') !== want) out.push(`${d.name}: operatorKey is ${acct('operatorKey')}, not the marker of ${key} (${want})`);
+    }
+    const keys =
+      d.name === 'propose_role' || d.name === 'propose_admin'
+        ? [String(d.args.key)]
+        : d.name === 'set_guardians'
+          ? (d.args.guardians as Json[]).map(String).filter((k) => k !== DEFAULT)
+          : null;
+    if (!keys) continue;
+    const want = await Promise.all(keys.map(marker));
+    const got = d.remaining.map((a) => a.address);
+    if (JSON.stringify(got) !== JSON.stringify(want)) out.push(`${d.name}: remaining accounts ${got.join(', ') || 'none'} are not the operator markers of ${keys.join(', ')} (${want.join(', ')})`);
+  }
+  return out;
 }
 
 export function parseIndex(v: string): bigint {

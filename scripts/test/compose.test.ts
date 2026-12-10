@@ -19,6 +19,7 @@ import {
   SET_PROTOCOL_CONFIG_DISCRIMINATOR,
   SET_RESERVE_CONFIG_DISCRIMINATOR,
   getProposeRoleInstructionDataDecoder,
+  operatorKeyPda,
   reservePda,
   type ProtocolConfig,
   type ReserveConfig,
@@ -256,31 +257,31 @@ describe('nextAdmin in the config', () => {
 
 describe('composeAcceptRole', () => {
   test('the operator accepts with accept_operator, checked against the money accounts; the pauser with accept_role', async () => {
-    const op = await composeAcceptRole(cfg, chain().reserve, ROLE_OPERATOR, createNoopSigner(cfg.operator), 1);
+    const op = await composeAcceptRole(cfg, chain().reserve, ROLE_OPERATOR, createNoopSigner(cfg.operator));
     expect(is(op, ACCEPT_OPERATOR_DISCRIMINATOR)).toBe(true);
     const names = op.accounts!.map((m) => m.address);
     expect(names).toContain(testAddress(202));
     expect(names).toContain(testAddress(203));
-    const pa = await composeAcceptRole(cfg, chain().reserve, ROLE_PAUSER, createNoopSigner(cfg.pauser), 1);
+    const pa = await composeAcceptRole(cfg, chain().reserve, ROLE_PAUSER, createNoopSigner(cfg.pauser));
     expect(is(pa, ACCEPT_ROLE_DISCRIMINATOR)).toBe(true);
-    await expect(composeAcceptRole(cfg, chain().reserve, ROLE_ADMIN, createNoopSigner(cfg.pauser), 1)).rejects.toThrow('accept_admin');
+    await expect(composeAcceptRole(cfg, chain().reserve, ROLE_ADMIN, createNoopSigner(cfg.pauser))).rejects.toThrow('accept_admin');
   });
 });
 
-describe('protocol-role instructions carry every reserve config (plan 2.11c)', () => {
-  const tail = async (ix: Instruction, n: number) => {
-    const want = await Promise.all(Array.from({ length: n }, (_, i) => reservePda(i, { programAddress: cfg.programId })));
-    expect(ix.accounts!.slice(-n).map((m) => m.address)).toEqual(want);
+describe('protocol-role instructions carry the new keys\' operator markers (audit #5 AV-P2-2)', () => {
+  const tail = async (ix: Instruction, keys: Address[]) => {
+    const want = await Promise.all(keys.map((k) => operatorKeyPda(k, { programAddress: cfg.programId })));
+    expect(ix.accounts!.slice(-keys.length).map((m) => m.address)).toEqual(want);
   };
   test('propose_role(PAUSER), accept_role, set_guardians, propose_admin, accept_admin', async () => {
     const proposed = await composeProposeRoles({ ...cfg, operator: testAddress(200) }, chain({ pauser: DEFAULT }), admin, NOW);
     expect(proposed).toHaveLength(1);
-    await tail(proposed[0]!, 1);
-    await tail(await composeAcceptRole(cfg, chain().reserve, ROLE_PAUSER, createNoopSigner(cfg.pauser), 3), 3);
+    await tail(proposed[0]!, [cfg.pauser]);
+    await tail(await composeAcceptRole(cfg, chain().reserve, ROLE_PAUSER, createNoopSigner(cfg.pauser)), [cfg.pauser]);
     const g = await composeSetGuardians({ ...cfg, guardians: [testAddress(220)] }, chain().protocol, admin);
-    await tail(g[0]!, 1);
-    await tail(await composeProposeAdmin(cfg, testAddress(230), admin, 2), 2);
-    await tail(await composeAcceptAdmin(cfg, createNoopSigner(testAddress(230)), 2), 2);
+    await tail(g[0]!, [testAddress(220)]);
+    await tail(await composeProposeAdmin(cfg, testAddress(230), admin), [testAddress(230)]);
+    await tail(await composeAcceptAdmin(cfg, createNoopSigner(testAddress(230))), [testAddress(230)]);
   });
 });
 

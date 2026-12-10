@@ -35,8 +35,8 @@ use crate::{
         RoleProposed,
     },
     instructions::admin::{
-        check_guardians, load_money_account, refuse_operator_keys, require_not_operator_owned,
-        validate_role_key,
+        check_guardians, load_money_account, mark_operator_key, refuse_operator_keys,
+        require_not_operator_owned, validate_role_key,
     },
     state::{ProtocolConfig, ReserveConfig, VaultState},
 };
@@ -168,7 +168,7 @@ pub fn handle_propose_admin(ctx: Context<AdminRoleUpdate>, key: Pubkey) -> Resul
 fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
     let protocol = &mut ctx.accounts.protocol;
     validate_role_key(protocol, role, &key)?;
-    refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
+    refuse_operator_keys(ctx.remaining_accounts, &[key])?;
     if role == ROLE_PAUSER {
         require_keys_eq!(
             protocol.pauser,
@@ -265,9 +265,10 @@ pub fn handle_cancel_pending(ctx: Context<CancelPending>, role: u8) -> Result<()
     Ok(())
 }
 
-/// Up to three distinct guardians, none of them the admin, the pauser or any
-/// reserve's operator or pending operator (ADR 0020; remaining accounts: every
-/// `ReserveConfig`, see `refuse_operator_keys`). `validate_role_key` refuses
+/// Up to three distinct guardians, none of them the admin, the pauser or a
+/// key that has ever been an operator (ADR 0020; remaining accounts: the
+/// `OperatorKey` marker address of each set guardian, see
+/// `refuse_operator_keys`). `validate_role_key` refuses
 /// a guardian as a new operator. Only fills empty slots: removing or
 /// replacing a set guardian is `LooseningNeedsDelay`, proposed as
 /// `PendingParam::Guardian` (audit #5 NEW-P2-1).
@@ -283,12 +284,7 @@ pub fn handle_set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3
         MutavError::LooseningNeedsDelay
     );
     check_guardians(protocol, &guardians)?;
-    refuse_operator_keys(
-        protocol,
-        &protocol.key(),
-        ctx.remaining_accounts,
-        &guardians,
-    )?;
+    refuse_operator_keys(ctx.remaining_accounts, &guardians)?;
     let mut ch = ConfigChanges::default();
     let ids = [field::GUARDIAN_0, field::GUARDIAN_1, field::GUARDIAN_2];
     for (i, g) in guardians.iter().enumerate() {
@@ -335,8 +331,8 @@ pub fn handle_accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
     let protocol = &mut ctx.accounts.protocol;
     let key = pending_key(&pending_of(protocol, role)?, &signer, ts)?;
     validate_role_key(protocol, role, &key)?;
-    // Again at accept: a reserve may have been created since the proposal.
-    refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
+    // Again at accept: the key may have been proposed as an operator since.
+    refuse_operator_keys(ctx.remaining_accounts, &[key])?;
     let mut ch = ConfigChanges::default();
     clear(pending_of(protocol, role)?, &mut ch);
     let old = protocol.pauser;
@@ -391,7 +387,7 @@ pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
     let protocol = &mut ctx.accounts.protocol;
     let key = pending_key(&pending_of(protocol, ROLE_ADMIN)?, &signer, ts)?;
     validate_role_key(protocol, ROLE_ADMIN, &key)?;
-    refuse_operator_keys(protocol, &protocol.key(), ctx.remaining_accounts, &[key])?;
+    refuse_operator_keys(ctx.remaining_accounts, &[key])?;
     let mut ch = ConfigChanges::default();
     clear(pending_of(protocol, ROLE_ADMIN)?, &mut ch);
     let old = protocol.admin;
@@ -459,9 +455,67 @@ pub struct OperatorRoleUpdate<'info> {
     pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
-pub fn handle_propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) -> Result<()> {
+/// `propose_operator`: `OperatorRoleUpdate` plus the proposed key's
+/// `OperatorKey` marker, created if absent, and its payer (audit #5
+/// AV-P2-2).
+#[event_cpi]
+#[derive(Accounts)]
+pub struct ProposeOperator<'info> {
+    pub admin: Signer<'info>,
+
+    #[account(
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
+    )]
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        mut,
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
+
+    /// CHECK: `["operator_key", key]`; address checked and created in the
+    /// handler.
+    #[account(mut)]
+    pub operator_key: UncheckedAccount<'info>,
+
+    /// Pays the marker's rent when it is created (the admin vault).
+    #[account(mut)]
+    pub payer: Signer<'info>,
+
+    pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
+}
+
+pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     validate_role_key(&ctx.accounts.protocol, ROLE_OPERATOR, &key)?;
+    mark_operator_key(
+        ctx.accounts.payer.to_account_info(),
+        ctx.accounts.operator_key.to_account_info(),
+        ctx.accounts.system_program.key(),
+        &key,
+        ctx.accounts.reserve_config.reserve_index,
+    )?;
     let ts = Clock::get()?.unix_timestamp;
     let r = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();

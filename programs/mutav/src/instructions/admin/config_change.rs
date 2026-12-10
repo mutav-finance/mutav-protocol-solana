@@ -18,8 +18,9 @@
 //!   activation refuses it once that key is no longer in place
 //!   (`StaleRoleTarget`), and that key may not cancel it
 //!   (`CannotVetoOwnRemoval`); the admin and every other vetoer may. With a
-//!   `Guardian` param, activation takes every `ReserveConfig` as remaining
-//!   accounts (`refuse_operator_keys`). A role param stands alone in its
+//!   `Guardian` param, activation takes the new key's `OperatorKey` marker
+//!   address as its one remaining account (`refuse_operator_keys`, audit #5
+//!   AV-P2-2). A role param stands alone in its
 //!   proposal (`VetoerChangeMustStandAlone`, audit #5 R5P-1).
 //!
 //! `set_reserve_config` / `set_protocol_config` apply tightening params at
@@ -107,8 +108,8 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
 /// Applies the role params of a protocol proposal: the pauser revoked, then
 /// each guardian slot set, then the guardians re-checked against the
 /// resulting admin and pauser (ADR 0020). Each param's `old` key must still
-/// be in place (`StaleRoleTarget`). The operator keys (plan 2.11c) are
-/// checked by the caller, which has the reserves.
+/// be in place (`StaleRoleTarget`). The operator-key markers (audit #5
+/// AV-P2-2) are checked by the caller, which has the remaining accounts.
 fn apply_role_params(p: &mut ProtocolConfig, s: &Split, ch: &mut ConfigChanges) -> Result<()> {
     if let Some(old) = s.revoke_pauser {
         require!(
@@ -351,10 +352,11 @@ pub fn handle_activate_config_change(mut ctx: Context<ActivateConfigChange>) -> 
         }
         apply_role_params(&mut a.protocol, &s, &mut ch)?;
         if !s.guardians.is_empty() {
-            // Role distinctness across reserves (plan 2.11c), at activation:
-            // an operator may have been set since the proposal.
-            let guardians = a.protocol.guardians;
-            refuse_operator_keys(&a.protocol, &target, ctx.remaining_accounts, &guardians)?;
+            // Role distinctness (audit #5 AV-P2-2), at activation: a key may
+            // have been proposed as an operator since the proposal. Only the
+            // keys this change installs, one marker each.
+            let new: Vec<Pubkey> = s.guardians.iter().map(|g| g.2).collect();
+            refuse_operator_keys(ctx.remaining_accounts, &new)?;
         }
         emit_config_changes(&a.event_authority, &mut **a.protocol, target, now, &ch)?;
         let admin = a.protocol.admin;

@@ -38,10 +38,11 @@ use crate::{
         MAX_CONFIG_DELAY_SECS, MAX_COVERAGE_RATIO_BPS, MAX_COVER_ADJUST_BPS,
         MAX_COVER_ADJUST_VALIDITY_SECS, MAX_FEE_TAKE_BPS, MAX_SETTLE_GRACE_SECS,
         MIN_CLOSE_DELAY_SECS, MIN_CONFIG_DELAY_SECS, MIN_COVERAGE_RATIO_BPS, MIN_SETTLE_GRACE_SECS,
-        ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, SUPPORTED_FEATURES,
+        OPERATOR_KEY_SEED, OPERATOR_KEY_SIZE, PROGRAM_LAYOUT_VERSION, ROLE_ADMIN, ROLE_OPERATOR,
+        ROLE_PAUSER, SUPPORTED_FEATURES,
     },
     errors::MutavError,
-    state::{ProtocolConfig, ReserveConfig},
+    state::{OperatorKey, ProtocolConfig, ReserveConfig},
 };
 
 /// Refuses a transaction that advances a durable nonce (ADR 0034 §3), so an
@@ -103,46 +104,62 @@ pub(crate) fn check_guardians(p: &ProtocolConfig, guardians: &[Pubkey; 3]) -> Re
     Ok(())
 }
 
-/// No `key` is any reserve's operator or pending operator (ADR 0020, ADR 0033
-/// §6; plan 2.11c). `reserves` are the remaining accounts: exactly
-/// `p.reserve_count` `ReserveConfig`s, the one of index `i` at position `i`,
-/// each program-owned and of this protocol. A missing, extra, duplicate or
-/// wrong account is `InvalidParameter`; a match is `RolesNotDistinct`.
-pub(crate) fn refuse_operator_keys(
-    p: &ProtocolConfig,
-    protocol: &Pubkey,
-    reserves: &[AccountInfo],
-    keys: &[Pubkey],
-) -> Result<()> {
-    require!(
-        reserves.len() == p.reserve_count as usize,
-        MutavError::InvalidParameter
-    );
-    for (i, info) in reserves.iter().enumerate() {
-        require_keys_eq!(*info.owner, crate::ID, MutavError::InvalidParameter);
-        let c = ReserveConfig::try_deserialize(&mut &info.try_borrow_data()?[..])
-            .map_err(|_| error!(MutavError::InvalidParameter))?;
-        require!(c.is_supported(), MutavError::UnsupportedVersion);
-        // Position = index, and the address is that index's PDA: no duplicate
-        // or substitute fits (the bump is trusted, the account is ours).
-        require!(
-            c.reserve_index as usize == i && c.protocol == *protocol,
-            MutavError::InvalidParameter
-        );
-        let pda = Pubkey::create_program_address(
-            &[SEGMENT_SEED, &c.reserve_index.to_le_bytes(), &[c.bump]],
-            &crate::ID,
-        )
-        .map_err(|_| error!(MutavError::InvalidParameter))?;
+/// No `key` has ever been an operator or proposed operator of any reserve
+/// (ADR 0020; audit #5 AV-P2-2, b1). `markers` are the remaining accounts:
+/// the `["operator_key", key]` address of each non-default key, in order,
+/// and nothing else (`InvalidParameter`). A marker owned by this program
+/// exists: `RolesNotDistinct`. O(1) in the number of reserves.
+pub(crate) fn refuse_operator_keys(markers: &[AccountInfo], keys: &[Pubkey]) -> Result<()> {
+    let mut m = markers.iter();
+    for k in keys.iter().filter(|k| **k != Pubkey::default()) {
+        let info = m.next().ok_or(MutavError::InvalidParameter)?;
+        let (pda, _) = operator_key_address(k);
         require_keys_eq!(*info.key, pda, MutavError::InvalidParameter);
-        for k in keys.iter().filter(|k| **k != Pubkey::default()) {
-            require!(
-                *k != c.operator && *k != c.pending_operator,
-                MutavError::RolesNotDistinct
-            );
-        }
+        require_keys_neq!(*info.owner, crate::ID, MutavError::RolesNotDistinct);
     }
+    require!(m.next().is_none(), MutavError::InvalidParameter);
     Ok(())
+}
+
+/// `["operator_key", key]` and its bump.
+pub(crate) fn operator_key_address(key: &Pubkey) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[OPERATOR_KEY_SEED, key.as_ref()], &crate::ID)
+}
+
+/// Creates the `OperatorKey` marker of `key` at `marker` unless it exists
+/// (audit #5 AV-P2-2). Tolerates a pre-funded address, as Anchor `init`
+/// does (`create_pda_account`).
+pub(crate) fn mark_operator_key<'info>(
+    payer: AccountInfo<'info>,
+    marker: AccountInfo<'info>,
+    system_program: Pubkey,
+    key: &Pubkey,
+    reserve_index: u32,
+) -> Result<()> {
+    let (pda, bump) = operator_key_address(key);
+    require_keys_eq!(marker.key(), pda, MutavError::InvalidParameter);
+    if *marker.owner == crate::ID {
+        return Ok(());
+    }
+    let seeds: &[&[u8]] = &[OPERATOR_KEY_SEED, key.as_ref(), &[bump]];
+    init::create_pda_account(
+        payer,
+        marker.clone(),
+        system_program,
+        OPERATOR_KEY_SIZE,
+        &crate::ID,
+        seeds,
+    )?;
+    let m = OperatorKey {
+        version: PROGRAM_LAYOUT_VERSION,
+        bump,
+        key: *key,
+        first_reserve_index: reserve_index,
+        created_at: Clock::get()?.unix_timestamp,
+        _reserved: [0; 16],
+    };
+    let mut data = marker.try_borrow_mut_data()?;
+    m.try_serialize(&mut &mut data[..])
 }
 
 /// Program bounds on `ProtocolConfig`, after `initialize_protocol` writes it

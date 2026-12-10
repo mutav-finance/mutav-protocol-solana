@@ -13,7 +13,7 @@ use mutav::{
     constants::*,
     state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, Leg, PendingAdjustment},
     state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
-    state::{DepositRequest, RedeemRequest},
+    state::{DepositRequest, OperatorKey, RedeemRequest},
 };
 
 use crate::{padding_of, ser, spans, zeroed, OffsetTable};
@@ -326,8 +326,18 @@ pub const INCOME_RECEIPT: OffsetTable = &[
     ("_reserved", 111, 32),
 ];
 
+/// `OperatorKey` (audit #5 AV-P2-2).
+pub const OPERATOR_KEY: OffsetTable = &[
+    ("version", 8, 1),
+    ("bump", 9, 1),
+    ("key", 10, 32),
+    ("first_reserve_index", 42, 4),
+    ("created_at", 46, 8),
+    ("_reserved", 54, 16),
+];
+
 /// Every account table with its pinned size.
-fn accounts() -> [(&'static str, OffsetTable, usize); 11] {
+fn accounts() -> [(&'static str, OffsetTable, usize); 12] {
     [
         ("ProtocolConfig", PROTOCOL_CONFIG, PROTOCOL_CONFIG_SIZE),
         ("ReserveConfig", RESERVE_CONFIG, RESERVE_CONFIG_SIZE),
@@ -344,6 +354,7 @@ fn accounts() -> [(&'static str, OffsetTable, usize); 11] {
         ("DepositRequest", DEPOSIT_REQUEST, DEPOSIT_REQUEST_SIZE),
         ("RedeemRequest", REDEEM_REQUEST, REDEEM_REQUEST_SIZE),
         ("IncomeReceipt", INCOME_RECEIPT, INCOME_RECEIPT_SIZE),
+        ("OperatorKey", OPERATOR_KEY, OPERATOR_KEY_SIZE),
     ]
 }
 
@@ -372,6 +383,7 @@ fn sizes_are_pinned() {
     pin!(DepositRequest, DEPOSIT_REQUEST_SIZE, 187);
     pin!(RedeemRequest, REDEEM_REQUEST_SIZE, 187);
     pin!(IncomeReceipt, INCOME_RECEIPT_SIZE, 143);
+    pin!(OperatorKey, OPERATOR_KEY_SIZE, 70);
     assert_eq!(Caps::INIT_SPACE, 106);
     assert_eq!(LegRules::INIT_SPACE, 16);
     assert_eq!(Leg::INIT_SPACE, 24);
@@ -630,6 +642,13 @@ fn offsets_match_plan_section_2() {
         "slot" => slot, "_reserved" => _reserved,
     );
     assert_eq!(account(income), INCOME_RECEIPT.to_vec());
+
+    let marker = spans!(OperatorKey;
+        "version" => version, "bump" => bump, "key" => key,
+        "first_reserve_index" => first_reserve_index,
+        "created_at" => created_at, "_reserved" => _reserved,
+    );
+    assert_eq!(account(marker), OPERATOR_KEY.to_vec());
 }
 
 #[test]
@@ -654,6 +673,10 @@ fn account_discriminators_are_frozen() {
     assert_eq!(
         PendingAdjustment::DISCRIMINATOR,
         &[202, 24, 104, 105, 4, 106, 50, 43]
+    );
+    assert_eq!(
+        OperatorKey::DISCRIMINATOR,
+        &[7, 185, 90, 106, 174, 184, 107, 143]
     );
     // Names kept from the pilot keep their discriminators.
     assert_eq!(

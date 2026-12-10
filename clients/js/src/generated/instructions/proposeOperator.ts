@@ -32,6 +32,7 @@ import {
   type ReadonlySignerAccount,
   type ReadonlyUint8Array,
   type WritableAccount,
+  type WritableSignerAccount,
 } from "@solana/kit";
 import {
   getAccountMetaFactory,
@@ -60,6 +61,10 @@ export type ProposeOperatorInstruction<
   TAccountProtocol extends string | AccountMeta<string> = string,
   TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountOperatorKey extends string | AccountMeta<string> = string,
+  TAccountPayer extends string | AccountMeta<string> = string,
+  TAccountSystemProgram extends string | AccountMeta<string> =
+    "11111111111111111111111111111111",
   TAccountInstructionsSysvar extends string | AccountMeta<string> =
     "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
@@ -82,6 +87,16 @@ export type ProposeOperatorInstruction<
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountOperatorKey extends string
+        ? WritableAccount<TAccountOperatorKey>
+        : TAccountOperatorKey,
+      TAccountPayer extends string
+        ? WritableSignerAccount<TAccountPayer> &
+            AccountSignerMeta<TAccountPayer>
+        : TAccountPayer,
+      TAccountSystemProgram extends string
+        ? ReadonlyAccount<TAccountSystemProgram>
+        : TAccountSystemProgram,
       TAccountInstructionsSysvar extends string
         ? ReadonlyAccount<TAccountInstructionsSysvar>
         : TAccountInstructionsSysvar,
@@ -135,6 +150,10 @@ export type ProposeOperatorAsyncInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountSystemProgram extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -146,6 +165,11 @@ export type ProposeOperatorAsyncInput<
   reserveConfig: TAccountReserveConfig;
   /** Written for the event sequence only (ADR 0036 decision 14a). */
   state?: TAccountState;
+  /** handler. */
+  operatorKey: TAccountOperatorKey;
+  /** Pays the marker's rent when it is created (the admin vault). */
+  payer: TAccountPayer;
+  systemProgram?: TAccountSystemProgram;
   /** reads it (ADR 0034 §3). */
   instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
@@ -158,6 +182,9 @@ export async function getProposeOperatorInstructionAsync<
   TAccountProtocol extends InstructionAccountInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput,
+  TAccountSystemProgram extends InstructionAccountInput,
   TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
@@ -168,6 +195,9 @@ export async function getProposeOperatorInstructionAsync<
     TAccountProtocol,
     TAccountReserveConfig,
     TAccountState,
+    TAccountOperatorKey,
+    TAccountPayer,
+    TAccountSystemProgram,
     TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
@@ -191,6 +221,18 @@ export async function getProposeOperatorInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountOperatorKey,
+      InstructionAccountInputAddress<TAccountOperatorKey>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountSystemProgram,
+      InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
       TAccountInstructionsSysvar,
@@ -226,6 +268,17 @@ export async function getProposeOperatorInstructionAsync<
       isWritable: true,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    operatorKey: {
+      value: input.operatorKey ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    systemProgram: {
+      value: input.systemProgram ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     instructionsSysvar: {
       value: input.instructionsSysvar ?? null,
       isSigner: false,
@@ -265,6 +318,10 @@ export async function getProposeOperatorInstructionAsync<
       { programAddress },
     );
   }
+  if (!accounts.systemProgram.value) {
+    accounts.systemProgram.value =
+      "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
+  }
   if (!accounts.instructionsSysvar.value) {
     accounts.instructionsSysvar.value =
       "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
@@ -276,6 +333,9 @@ export async function getProposeOperatorInstructionAsync<
       getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("operatorKey", accounts.operatorKey),
+      getAccountMeta("payer", accounts.payer),
+      getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -303,6 +363,18 @@ export async function getProposeOperatorInstructionAsync<
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountOperatorKey,
+      InstructionAccountInputAddress<TAccountOperatorKey>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountSystemProgram,
+      InstructionAccountInputAddress<TAccountSystemProgram>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountInstructionsSysvar,
       InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
@@ -323,6 +395,10 @@ export type ProposeOperatorInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountSystemProgram extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -334,6 +410,11 @@ export type ProposeOperatorInput<
   reserveConfig: TAccountReserveConfig;
   /** Written for the event sequence only (ADR 0036 decision 14a). */
   state: TAccountState;
+  /** handler. */
+  operatorKey: TAccountOperatorKey;
+  /** Pays the marker's rent when it is created (the admin vault). */
+  payer: TAccountPayer;
+  systemProgram?: TAccountSystemProgram;
   /** reads it (ADR 0034 §3). */
   instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
@@ -346,6 +427,9 @@ export function getProposeOperatorInstruction<
   TAccountProtocol extends InstructionAccountInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput,
+  TAccountSystemProgram extends InstructionAccountInput,
   TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
@@ -356,6 +440,9 @@ export function getProposeOperatorInstruction<
     TAccountProtocol,
     TAccountReserveConfig,
     TAccountState,
+    TAccountOperatorKey,
+    TAccountPayer,
+    TAccountSystemProgram,
     TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
@@ -378,6 +465,18 @@ export function getProposeOperatorInstruction<
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountOperatorKey,
+    InstructionAccountInputAddress<TAccountOperatorKey>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountPayer,
+    InstructionAccountInputAddress<TAccountPayer>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountSystemProgram,
+    InstructionAccountInputAddress<TAccountSystemProgram>
   >,
   ResolvedInstructionAccountMeta<
     TAccountInstructionsSysvar,
@@ -412,6 +511,17 @@ export function getProposeOperatorInstruction<
       isWritable: true,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    operatorKey: {
+      value: input.operatorKey ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    systemProgram: {
+      value: input.systemProgram ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     instructionsSysvar: {
       value: input.instructionsSysvar ?? null,
       isSigner: false,
@@ -437,6 +547,10 @@ export function getProposeOperatorInstruction<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.systemProgram.value) {
+    accounts.systemProgram.value =
+      "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
+  }
   if (!accounts.instructionsSysvar.value) {
     accounts.instructionsSysvar.value =
       "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
@@ -448,6 +562,9 @@ export function getProposeOperatorInstruction<
       getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("operatorKey", accounts.operatorKey),
+      getAccountMeta("payer", accounts.payer),
+      getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -475,6 +592,18 @@ export function getProposeOperatorInstruction<
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountOperatorKey,
+      InstructionAccountInputAddress<TAccountOperatorKey>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountSystemProgram,
+      InstructionAccountInputAddress<TAccountSystemProgram>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountInstructionsSysvar,
       InstructionAccountInputAddress<TAccountInstructionsSysvar>
     >,
@@ -500,10 +629,15 @@ export type ParsedProposeOperatorInstruction<
     reserveConfig: TAccountMetas[2];
     /** Written for the event sequence only (ADR 0036 decision 14a). */
     state: TAccountMetas[3];
+    /** handler. */
+    operatorKey: TAccountMetas[4];
+    /** Pays the marker's rent when it is created (the admin vault). */
+    payer: TAccountMetas[5];
+    systemProgram: TAccountMetas[6];
     /** reads it (ADR 0034 §3). */
-    instructionsSysvar: TAccountMetas[4];
-    eventAuthority: TAccountMetas[5];
-    program: TAccountMetas[6];
+    instructionsSysvar: TAccountMetas[7];
+    eventAuthority: TAccountMetas[8];
+    program: TAccountMetas[9];
   };
   data: ProposeOperatorInstructionData;
 };
@@ -516,12 +650,12 @@ export function parseProposeOperatorInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedProposeOperatorInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 7) {
+  if (instruction.accounts.length < 10) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 7,
+        expectedAccountMetas: 10,
       },
     );
   }
@@ -538,6 +672,9 @@ export function parseProposeOperatorInstruction<
       protocol: getNextAccount(),
       reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      operatorKey: getNextAccount(),
+      payer: getNextAccount(),
+      systemProgram: getNextAccount(),
       instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),

@@ -3033,7 +3033,7 @@ export type MutavPluginInstructions = {
   ) => ReturnType<typeof getProposeDestinationInstructionAsync> &
     SelfPlanAndSendFunctions;
   proposeOperator: (
-    input: ProposeOperatorAsyncInput,
+    input: MakeOptional<ProposeOperatorAsyncInput, "payer">,
   ) => ReturnType<typeof getProposeOperatorInstructionAsync> &
     SelfPlanAndSendFunctions;
   proposeRole: (
@@ -3427,7 +3427,10 @@ export function mutavProgram() {
           proposeOperator: (input) =>
             addSelfPlanAndSendFunctions(
               client,
-              getProposeOperatorInstructionAsync(input),
+              getProposeOperatorInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer,
+              }),
             ),
           proposeRole: (input) =>
             addSelfPlanAndSendFunctions(

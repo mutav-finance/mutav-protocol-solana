@@ -38,6 +38,7 @@ import {
   findIncomeInboxAddress,
   findReserveAddresses,
   getProposeOperatorInstruction,
+  operatorKeyPda,
   MUTAV_PROGRAM_ADDRESS,
   TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
@@ -242,7 +243,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     // Two-step handover (ADR 0020, ADR 0033): the admin proposes; the wallet
     // accepts with `accept_operator` within 72 hours (it holds its own key).
     await signAndSend(rpc, s("admin").address, [s("admin")], [
-      getProposeOperatorInstruction({ admin: s("admin"), protocol: a.protocol, reserveConfig: config, state: a.state, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, key: op }),
+      getProposeOperatorInstruction({ admin: s("admin"), payer: s("admin"), operatorKey: await operatorKeyPda(op), protocol: a.protocol, reserveConfig: config, state: a.state, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, key: op }),
     ]);
     log(`propose_operator: operator = ${op} (funded with 10 SOL and R$10,000 BRS); sign accept_operator from that wallet to take the role`);
   }

@@ -118,7 +118,8 @@ import {
   getReturnUnsolicitedInstruction,
   UnsolicitedSource,
   getUnpauseInstruction,
-  withReserveConfigs,
+  operatorKeyPda,
+  withOperatorKeyMarkers,
 } from "@mutav-finance/mutav-protocol-solana";
 import { ALLOWLIST_TEXT, checkAllowlist } from "../allowlist";
 import { allowlistedFillCount } from "../queue";
@@ -867,7 +868,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         const live = c.pendingOperator !== DEFAULT_KEY && r.now <= c.pendingOperatorExpiresAt;
         if (live && c.pendingOperator === req.operator) throw new ComposeError(`the operator key ${req.operator} is already proposed, awaiting accept_operator`);
         if (live) out.push(getCancelPendingOperatorInstruction({ ...both, admin: signer }, o));
-        out.push(getProposeOperatorInstruction({ ...both, admin: signer, key: address(req.operator) }, o));
+        // The admin pays the key's permanent operator marker (audit #5 AV-P2-2).
+        out.push(getProposeOperatorInstruction({ ...both, admin: signer, payer: signer, operatorKey: await operatorKeyPda(address(req.operator), o), systemProgram: SYSTEM_PROGRAM, key: address(req.operator) }, o));
       }
       if (req.pauser !== p.pauser) {
         const live = p.pendingPauser !== DEFAULT_KEY && r.now <= p.pendingPauserExpiresAt;
@@ -876,7 +878,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         // Replacing a set pauser takes a vetoer away (audit #5 NEW-P2-1): its revocation is proposed with the
         // config delay, vetoable by the guardians and the admin but not by it; the new key is proposed once it activates.
         if (p.pauser !== DEFAULT_KEY) out.push(await proposeConfigChange(a.protocol, [{ __kind: "RevokePauser", old: p.pauser }]));
-        else out.push(await withReserveConfigs(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o), p.reserveCount, o));
+        else out.push(await withOperatorKeyMarkers(getProposeRoleInstruction({ ...proto, admin: signer, role: ROLE_PAUSER, key: address(req.pauser) }, o), [address(req.pauser)], o));
       }
       if (out.length === 0) throw new ComposeError("operator and pauser already hold these keys");
       return out;
@@ -889,13 +891,13 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (live && p.pendingAdmin === req.key) throw new ComposeError(`${req.key} is already proposed: it accepts from ${p.pendingAdminReadyAt}`);
       const out: Instruction[] = [];
       if (live) out.push(getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_ADMIN }, o));
-      out.push(await withReserveConfigs(getProposeAdminInstruction({ ...proto, admin: signer, key: address(req.key) }, o), p.reserveCount, o));
+      out.push(await withOperatorKeyMarkers(getProposeAdminInstruction({ ...proto, admin: signer, key: address(req.key) }, o), [address(req.key)], o));
       return out;
     }
     case "accept_admin": {
       const refusal = acceptAdminRefusal(r.protocol, signerAddress, r.now);
       if (refusal) throw new ComposeError(refusal);
-      return [await withReserveConfigs(getAcceptAdminInstruction({ ...proto, newAdmin: signer }, o), r.protocol.reserveCount, o)];
+      return [await withOperatorKeyMarkers(getAcceptAdminInstruction({ ...proto, newAdmin: signer }, o), [signerAddress], o)];
     }
     case "propose_destination": {
       if (!isAddress(req.account)) throw new ComposeError("the destination is not an address");
@@ -980,8 +982,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         o,
       );
       // A reserve change may move the coverage figures: refresh first, as the set_config bundle does.
-      // A protocol change carries every reserve config: a guardian param re-checks the operator keys (audit #5 NEW-P2-1, plan 2.11c).
-      return req.target === "reserve" ? [refreshIx(), ix] : [await withReserveConfigs(ix, r.protocol.reserveCount, o)];
+      // A guardian change carries the new key's operator marker (audit #5 AV-P2-2).
+      const guardians = p.params.flatMap((x) => (x.__kind === "Guardian" ? [x.key] : []));
+      return req.target === "reserve" ? [refreshIx(), ix] : [await withOperatorKeyMarkers(ix, guardians, o)];
     }
     case "cancel_config_change":
     case "veto_config_change": {
@@ -1166,7 +1169,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (p.pendingPauser === DEFAULT_KEY) throw new ComposeError("no pauser handover is pending");
       if (p.pendingPauser !== signerAddress) throw new ComposeError(`the connected wallet is not the proposed pauser key ${p.pendingPauser}`);
       if (r.now > p.pendingPauserExpiresAt) throw new ComposeError("the pauser proposal expired; the admin proposes it again");
-      return [await withReserveConfigs(getAcceptRoleInstruction({ ...proto, newKey: signer, role: ROLE_PAUSER }, o), p.reserveCount, o)];
+      return [await withOperatorKeyMarkers(getAcceptRoleInstruction({ ...proto, newKey: signer, role: ROLE_PAUSER }, o), [signerAddress], o)];
     }
   }
 }

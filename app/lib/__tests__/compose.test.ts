@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AccountRole, address, type Address } from "@solana/kit";
-import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, reservePda, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, reservePda, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { fromHex } from "../serde";
 import { serverEnv } from "../server/env";
 import { acceptAdminRefusal, associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
@@ -195,7 +195,8 @@ describe("compose", () => {
     ] as const) {
       const [ix] = await composeInstructions(req, WALLET, { reserve: r });
       const d = describeInstructions([ix!])[0]!;
-      expect([req.kind, d.accounts.filter((a) => a.signer).map((a) => a.address)]).toEqual([req.kind, [WALLET]]);
+      // propose_operator names the admin as the marker's payer too (audit #5 AV-P2-2).
+      expect([req.kind, [...new Set(d.accounts.filter((a) => a.signer).map((a) => a.address))]]).toEqual([req.kind, [WALLET]]);
     }
     await expect(composeInstructions({ kind: "set_roles", operator: op, pauser: op }, WALLET, { reserve: r })).rejects.toThrow(/distinct/);
     await expect(composeInstructions({ kind: "propose_destination", destination: 1, account: r.config.treasuryAccount }, WALLET, { reserve: r })).rejects.toThrow(/treasury/);
@@ -441,11 +442,11 @@ describe("compose", () => {
     const [a] = await composeInstructions({ kind: "accept_admin" }, PAYMENTS, { reserve: r });
     expect(identifyMutavInstruction(a!.data!)).toBe(MutavInstruction.AcceptAdmin);
     expect(describeInstructions([a!])[0]!.accounts.filter((x) => x.signer).map((x) => x.address)).toEqual([PAYMENTS]);
-    // Every reserve config rides along, read-only and in index order (plan 2.11c).
+    // The accepting key's operator marker rides along, read-only, whatever the reserve count (audit #5 AV-P2-2).
     r.protocol = { ...r.protocol, reserveCount: 2 };
     const [a2] = await composeInstructions({ kind: "accept_admin" }, PAYMENTS, { reserve: r });
     const o = { programAddress: address(r.programId) };
-    expect(a2!.accounts!.slice(-2)).toEqual(await Promise.all([0, 1].map(async (i) => ({ address: await reservePda(i, o), role: AccountRole.READONLY }))));
+    expect(a2!.accounts!.slice(-1)).toEqual([{ address: await operatorKeyPda(PAYMENTS, o), role: AccountRole.READONLY }]);
     await expect(composeInstructions({ kind: "accept_admin" }, TREASURY, { reserve: r })).rejects.toThrow(/not the proposed admin/);
     expect(acceptAdminRefusal(r.protocol, PAYMENTS, 201n)).toMatch(/expired/);
   });
@@ -661,16 +662,13 @@ describe("compose: ADR 0038 admin actions", () => {
     expect(describeInstructions([ix!])[0]!.accounts.map((a) => a.address)).toContain(await bookPda(address(r.addresses.config), fromHex(KEY)));
   });
 
-  it("activate_config_change of a protocol guardian change carries every reserve config (audit #5 NEW-P2-1)", async () => {
+  it("activate_config_change of a protocol guardian change carries the new key's operator marker (audit #5 AV-P2-2)", async () => {
     const r = { ...(await reserve()), now: 1_000n };
     const p = await pending(r.addresses.protocol, 1_000n, [{ __kind: "Guardian", slot: 0, key: PAYER, old: DEFAULT_KEY }]);
     const ixs = await withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "protocol" }, WALLET, { reserve: r, env }));
     expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.ActivateConfigChange]);
     const acc = describeInstructions(ixs)[0]!.accounts.map((a) => a.address);
-    const n = Number(r.protocol.reserveCount);
-    expect(n).toBeGreaterThan(0);
-    const want = await Promise.all(Array.from({ length: n }, (_, i) => reservePda(i)));
-    expect(acc.slice(-n)).toEqual(want);
+    expect(acc.slice(-1)).toEqual([await operatorKeyPda(PAYER)]);
   });
 
   it("cancel_config_change (admin, Squads) and veto_config_change (pauser or guardian, direct): the signer vetoes, the payer gets the rent", async () => {

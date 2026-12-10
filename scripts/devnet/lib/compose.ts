@@ -57,7 +57,8 @@ import {
   getSetProtocolConfigInstruction,
   getSetReserveConfigInstruction,
   productPda,
-  withReserveConfigs,
+  operatorKeyPda,
+  withOperatorKeyMarkers,
   type CapsInput,
   type CreateProductArgs,
   type ProtocolConfig,
@@ -256,6 +257,8 @@ export async function composeInitReserve(cfg: DeployConfig, admin: TransactionSi
         reserveMint: cfg.reserveMint,
         tokenProgram: cfg.reserveTokenProgram,
       }),
+      // Audit #5 AV-P2-2: the operator's permanent marker, created if absent.
+      operatorKey: await operatorKeyPda(cfg.operator, opts(cfg)),
       // ADR 0038 d1: the locked minimum shares, paid at par from the payer's
       // (the admin vault's) reserve-mint associated token account, which
       // must hold LOCKED_MIN_SHARES (10 BRS) before the proposal executes.
@@ -370,7 +373,9 @@ export async function composeRoleChanges(
       pending: r.pendingOperator,
       expiresAt: r.pendingOperatorExpiresAt,
       cancel: () => getCancelPendingOperatorInstruction({ ...onReserve, admin }, opts(cfg)),
-      propose: async () => getProposeOperatorInstruction({ ...onReserve, admin, key: cfg.operator }, opts(cfg)),
+      // The admin vault pays the operator key's marker (audit #5 AV-P2-2).
+      propose: async () =>
+        getProposeOperatorInstruction({ ...onReserve, admin, payer: admin, operatorKey: await operatorKeyPda(cfg.operator, opts(cfg)), key: cfg.operator }, opts(cfg)),
     },
     {
       name: 'pauser' as const,
@@ -379,7 +384,7 @@ export async function composeRoleChanges(
       pending: p.pendingPauser,
       expiresAt: p.pendingPauserExpiresAt,
       cancel: () => getCancelPendingInstruction({ ...base, authority: admin, role: ROLE_PAUSER }, opts(cfg)),
-      // Every reserve config rides along: the program refuses a pauser that is any reserve's operator (plan 2.11c).
+      // The key's operator marker rides along: the program refuses a key that was ever an operator (audit #5 AV-P2-2).
       // A set pauser is first revoked after the config delay (audit #5 NEW-P2-1); the new key is proposed once that activates.
       propose: async () =>
         p.pauser !== DEFAULT_ADDRESS
@@ -387,7 +392,7 @@ export async function composeRoleChanges(
               { admin, payer: admin, ...onReserve, pendingConfig: await pendingConfigPda(a.protocol, opts(cfg)), target: a.protocol, params: [{ __kind: 'RevokePauser', old: p.pauser }] },
               opts(cfg),
             )
-          : withReserveConfigs(getProposeRoleInstruction({ ...base, admin, role: ROLE_PAUSER, key: cfg.pauser }, opts(cfg)), p.reserveCount, opts(cfg)),
+          : withOperatorKeyMarkers(getProposeRoleInstruction({ ...base, admin, role: ROLE_PAUSER, key: cfg.pauser }, opts(cfg)), [cfg.pauser], opts(cfg)),
     },
   ];
   for (const x of roles) {
@@ -464,7 +469,7 @@ export async function composeSetGuardians(cfg: DeployConfig, protocol: ProtocolC
   const out: Instruction[] = [];
   if (now.some((k, i) => k !== have[i])) {
     const ix = getSetGuardiansInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, guardians: now }, opts(cfg));
-    out.push(await withReserveConfigs(ix, protocol.reserveCount, opts(cfg)));
+    out.push(await withOperatorKeyMarkers(ix, now, opts(cfg)));
   }
   if (delayed.length) {
     out.push(
@@ -490,15 +495,14 @@ export async function composeSetGuardians(cfg: DeployConfig, protocol: ProtocolC
 }
 
 /**
- * The accept of a proposed role, signed by the proposed key: `accept_operator` or `accept_role(ROLE_PAUSER)`.
- * `reserveCount` (`ProtocolConfig.reserveCount`) sizes the reserve-config list `accept_role` needs (plan 2.11c).
+ * The accept of a proposed role, signed by the proposed key: `accept_operator` or `accept_role(ROLE_PAUSER)`
+ * (with the key's operator marker, audit #5 AV-P2-2).
  */
 export async function composeAcceptRole(
   cfg: DeployConfig,
   reserve: ReserveConfig,
   role: number,
   newKey: TransactionSigner,
-  reserveCount: number,
 ): Promise<Instruction> {
   const a = await reserveOf(cfg);
   if (role === ROLE_OPERATOR) {
@@ -519,14 +523,14 @@ export async function composeAcceptRole(
   }
   if (role !== ROLE_PAUSER) throw new Error(`accept_role takes ROLE_PAUSER only; the admin accepts with accept_admin`);
   const ix = getAcceptRoleInstruction({ newKey, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, role }, opts(cfg));
-  return withReserveConfigs(ix, reserveCount, opts(cfg));
+  return withOperatorKeyMarkers(ix, [newKey.address], opts(cfg));
 }
 
-/** `propose_admin(key)`: `key` may accept 24 h later, within 72 h after that. Signed by the current admin. Carries every reserve config (plan 2.11c). */
-export async function composeProposeAdmin(cfg: DeployConfig, key: Address, admin: TransactionSigner, reserveCount: number): Promise<Instruction> {
+/** `propose_admin(key)`: `key` may accept 24 h later, within 72 h after that. Signed by the current admin. Carries `key`'s operator marker (audit #5 AV-P2-2). */
+export async function composeProposeAdmin(cfg: DeployConfig, key: Address, admin: TransactionSigner): Promise<Instruction> {
   const a = await reserveOf(cfg);
   const ix = getProposeAdminInstruction({ admin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId, key }, opts(cfg));
-  return withReserveConfigs(ix, reserveCount, opts(cfg));
+  return withOperatorKeyMarkers(ix, [key], opts(cfg));
 }
 
 /** Why `accept_admin` by `key` cannot go through now, or `null` when it can. */
@@ -537,11 +541,11 @@ export function acceptAdminRefusal(p: ProtocolConfig, key: Address, nowSecs: big
   return null;
 }
 
-/** `accept_admin`, signed by the proposed admin. Carries every reserve config (plan 2.11c). */
-export async function composeAcceptAdmin(cfg: DeployConfig, newAdmin: TransactionSigner, reserveCount: number): Promise<Instruction> {
+/** `accept_admin`, signed by the proposed admin. Carries its operator marker (audit #5 AV-P2-2). */
+export async function composeAcceptAdmin(cfg: DeployConfig, newAdmin: TransactionSigner): Promise<Instruction> {
   const a = await reserveOf(cfg);
   const ix = getAcceptAdminInstruction({ newAdmin, protocol: a.protocol, eventAuthority: a.eventAuthority, program: cfg.programId }, opts(cfg));
-  return withReserveConfigs(ix, reserveCount, opts(cfg));
+  return withOperatorKeyMarkers(ix, [newAdmin.address], opts(cfg));
 }
 
 // ---------------------------------------------------------------- destinations (ADR 0034 §7)
@@ -746,9 +750,16 @@ export async function composeConfigLoosenings(cfg: DeployConfig, chain: Chain, a
 
 /**
  * `refresh` + `activate_config_change` of `target`'s pending change. Permissionless; the rent goes back to `payer`.
- * A protocol target carries every reserve config: a `Guardian` param re-checks the operator keys (plan 2.11c).
+ * A `Guardian` change carries the new keys' operator markers (`guardianKeys`, from the pending params; audit #5 AV-P2-2).
  */
-export async function composeActivateConfigChange(cfg: DeployConfig, chain: Chain, target: Address, payer: Address, book?: Address): Promise<Instruction[]> {
+export async function composeActivateConfigChange(
+  cfg: DeployConfig,
+  chain: Chain,
+  target: Address,
+  payer: Address,
+  book?: Address,
+  guardianKeys: readonly Address[] = [],
+): Promise<Instruction[]> {
   const a = await reserveOf(cfg);
   const refresh = getRefreshInstruction(
     { protocol: a.protocol, reserveConfig: a.config, state: a.state, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims, eventAuthority: a.eventAuthority, program: cfg.programId },
@@ -769,7 +780,7 @@ export async function composeActivateConfigChange(cfg: DeployConfig, chain: Chai
     },
     opts(cfg),
   );
-  return [refresh, target === a.protocol ? await withReserveConfigs(activate, chain.protocol.reserveCount, opts(cfg)) : activate];
+  return [refresh, guardianKeys.length ? await withOperatorKeyMarkers(activate, guardianKeys, opts(cfg)) : activate];
 }
 
 /** `cancel_config_change` of `target`: the veto (admin, pauser or a guardian). */

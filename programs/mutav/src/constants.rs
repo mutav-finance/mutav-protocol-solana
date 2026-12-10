@@ -68,6 +68,10 @@ pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
 /// reverse. Not `"unsolicited…"`: seeds stay prefix-free (spec §14.7).
 pub const UNASKED_SEED: &[u8] = b"unasked";
 
+/// `OperatorKey`: `["operator_key", key]` (audit #5 AV-P2-2). Marks a key
+/// that has been some reserve's operator or proposed operator, for good.
+pub const OPERATOR_KEY_SEED: &[u8] = b"operator_key";
+
 /// The locked minimum shares' token account: `["locked_shares",
 /// reserve_config]` (ADR 0038 d1). Its token authority is itself.
 pub const LOCKED_SHARES_SEED: &[u8] = b"locked_shares";
@@ -457,6 +461,8 @@ pub const REDEEM_REQUEST_SIZE: usize = 187;
 pub const INCOME_RECEIPT_SIZE: usize = 143;
 /// Transient (ADR 0038 d7): no `_reserved`.
 pub const PENDING_CONFIG_SIZE: usize = 622;
+/// `OperatorKey` (audit #5 AV-P2-2): 8 + 1 + 1 + 32 + 4 + 8 + 16.
+pub const OPERATOR_KEY_SIZE: usize = 70;
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated.field` ids (spec §9). Append-only. Top-level fields use
@@ -674,7 +680,7 @@ mod tests {
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
     /// deploy. The pilot's `"claim"` is not listed: it prefixes `"claims"`,
     /// which is why `FILING_SEED` replaced it.
-    const LIVE_SEEDS: [&[u8]; 22] = [
+    const LIVE_SEEDS: [&[u8]; 23] = [
         PROTOCOL_SEED,
         SEGMENT_SEED,
         STATE_SEED,
@@ -697,6 +703,7 @@ mod tests {
         LOCKED_SHARES_SEED,
         PENDING_CONFIG_SEED,
         UNASKED_SEED,
+        OPERATOR_KEY_SEED,
     ];
 
     /// Spec §14.7 item 9: across every pair of live, reserved and retired
@@ -710,7 +717,7 @@ mod tests {
             .chain(RETIRED_SEEDS.iter())
             .copied()
             .collect();
-        assert_eq!(all.len(), 22 + 8 + 4);
+        assert_eq!(all.len(), 23 + 8 + 4);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(
@@ -756,6 +763,7 @@ mod tests {
                 "locked_shares",
                 "pending_config",
                 "unasked",
+                "operator_key",
             ]
         );
         assert_eq!(

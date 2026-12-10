@@ -95,6 +95,7 @@ describe('MUTAV (Codama client)', () => {
           ...base,
           admin,
           payer: admin,
+          operatorKey: testAddress(13),
           reserveMint: cfg.reserveMint,
           reserveConfig: B,
           state: C,

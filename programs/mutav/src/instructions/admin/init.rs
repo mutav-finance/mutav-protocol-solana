@@ -28,7 +28,7 @@ use anchor_spl::{
     token_interface::{self, Mint, TokenAccount, TokenInterface},
 };
 
-use crate::instructions::admin::refuse_advance_nonce;
+use crate::instructions::admin::{mark_operator_key, refuse_advance_nonce};
 use crate::{
     constants::*,
     errors::MutavError,
@@ -281,6 +281,12 @@ pub struct InitReserve<'info> {
     )]
     pub locked_source: Box<InterfaceAccount<'info, TokenAccount>>,
 
+    /// The operator's `["operator_key", operator]` marker (audit #5
+    /// AV-P2-2), created if absent.
+    /// CHECK: address checked and created in the handler.
+    #[account(mut)]
+    pub operator_key: UncheckedAccount<'info>,
+
     /// MUTAV treasury token account (BRS); receives the fee take.
     pub treasury_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
@@ -321,6 +327,13 @@ pub fn handle_init_reserve(ctx: Context<InitReserve>, args: InitReserveArgs) -> 
     )?;
     create_income_inbox(&ctx)?;
     lock_min_shares(&ctx)?;
+    mark_operator_key(
+        ctx.accounts.payer.to_account_info(),
+        ctx.accounts.operator_key.to_account_info(),
+        ctx.accounts.system_program.key(),
+        &args.operator,
+        args.reserve_index,
+    )?;
 
     let reserve_key = ctx.accounts.reserve_config.key();
     let protocol_key = ctx.accounts.protocol.key();
@@ -533,7 +546,7 @@ fn create_income_inbox(ctx: &Context<InitReserve>) -> Result<()> {
 /// Anchor's `init` does: `create_account` when it holds no lamports; else
 /// (anyone may pre-fund a predictable address, AV-P2-1, #189) top up rent
 /// exemption from `payer`, then `allocate` and `assign` signed by `seeds`.
-fn create_pda_account<'info>(
+pub(crate) fn create_pda_account<'info>(
     payer: AccountInfo<'info>,
     to: AccountInfo<'info>,
     system_program: Pubkey,

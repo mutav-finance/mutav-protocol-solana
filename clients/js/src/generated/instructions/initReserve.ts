@@ -101,6 +101,7 @@ export type InitReserveInstruction<
   TAccountIncomeInbox extends string | AccountMeta<string> = string,
   TAccountLockedShares extends string | AccountMeta<string> = string,
   TAccountLockedSource extends string | AccountMeta<string> = string,
+  TAccountOperatorKey extends string | AccountMeta<string> = string,
   TAccountTreasuryAccount extends string | AccountMeta<string> = string,
   TAccountPaymentsAccount extends string | AccountMeta<string> = string,
   TAccountReserveTokenProgram extends string | AccountMeta<string> = string,
@@ -169,6 +170,9 @@ export type InitReserveInstruction<
       TAccountLockedSource extends string
         ? WritableAccount<TAccountLockedSource>
         : TAccountLockedSource,
+      TAccountOperatorKey extends string
+        ? WritableAccount<TAccountOperatorKey>
+        : TAccountOperatorKey,
       TAccountTreasuryAccount extends string
         ? ReadonlyAccount<TAccountTreasuryAccount>
         : TAccountTreasuryAccount,
@@ -299,6 +303,7 @@ export type InitReserveAsyncInput<
     InstructionAccountInput,
   TAccountLockedSource extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput = InstructionAccountInput,
   TAccountTreasuryAccount extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountPaymentsAccount extends InstructionAccountInput =
@@ -348,6 +353,11 @@ export type InitReserveAsyncInput<
    * base units into the reserve at par.
    */
   lockedSource: TAccountLockedSource;
+  /**
+   * The operator's `["operator_key", operator]` marker (audit #5
+   * AV-P2-2), created if absent.
+   */
+  operatorKey: TAccountOperatorKey;
   /** MUTAV treasury token account (BRS); receives the fee take. */
   treasuryAccount: TAccountTreasuryAccount;
   /** MUTAV payments token account (BRS); receives claim payments. */
@@ -390,6 +400,7 @@ export async function getInitReserveInstructionAsync<
   TAccountIncomeInbox extends InstructionAccountInput,
   TAccountLockedShares extends InstructionAccountInput,
   TAccountLockedSource extends InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput,
   TAccountTreasuryAccount extends InstructionAccountInput,
   TAccountPaymentsAccount extends InstructionAccountInput,
   TAccountReserveTokenProgram extends InstructionAccountInput,
@@ -418,6 +429,7 @@ export async function getInitReserveInstructionAsync<
     TAccountIncomeInbox,
     TAccountLockedShares,
     TAccountLockedSource,
+    TAccountOperatorKey,
     TAccountTreasuryAccount,
     TAccountPaymentsAccount,
     TAccountReserveTokenProgram,
@@ -495,6 +507,10 @@ export async function getInitReserveInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountLockedSource,
       InstructionAccountInputAddress<TAccountLockedSource>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountOperatorKey,
+      InstructionAccountInputAddress<TAccountOperatorKey>
     >,
     ResolvedInstructionAccountMeta<
       TAccountTreasuryAccount,
@@ -603,6 +619,11 @@ export async function getInitReserveInstructionAsync<
     },
     lockedSource: {
       value: input.lockedSource ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    operatorKey: {
+      value: input.operatorKey ?? null,
       isSigner: false,
       isWritable: true,
     },
@@ -798,6 +819,7 @@ export async function getInitReserveInstructionAsync<
       getAccountMeta("incomeInbox", accounts.incomeInbox),
       getAccountMeta("lockedShares", accounts.lockedShares),
       getAccountMeta("lockedSource", accounts.lockedSource),
+      getAccountMeta("operatorKey", accounts.operatorKey),
       getAccountMeta("treasuryAccount", accounts.treasuryAccount),
       getAccountMeta("paymentsAccount", accounts.paymentsAccount),
       getAccountMeta("reserveTokenProgram", accounts.reserveTokenProgram),
@@ -879,6 +901,10 @@ export async function getInitReserveInstructionAsync<
       InstructionAccountInputAddress<TAccountLockedSource>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountOperatorKey,
+      InstructionAccountInputAddress<TAccountOperatorKey>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountTreasuryAccount,
       InstructionAccountInputAddress<TAccountTreasuryAccount>
     >,
@@ -940,6 +966,7 @@ export type InitReserveInput<
     InstructionAccountInput,
   TAccountLockedSource extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput = InstructionAccountInput,
   TAccountTreasuryAccount extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountPaymentsAccount extends InstructionAccountInput =
@@ -989,6 +1016,11 @@ export type InitReserveInput<
    * base units into the reserve at par.
    */
   lockedSource: TAccountLockedSource;
+  /**
+   * The operator's `["operator_key", operator]` marker (audit #5
+   * AV-P2-2), created if absent.
+   */
+  operatorKey: TAccountOperatorKey;
   /** MUTAV treasury token account (BRS); receives the fee take. */
   treasuryAccount: TAccountTreasuryAccount;
   /** MUTAV payments token account (BRS); receives claim payments. */
@@ -1031,6 +1063,7 @@ export function getInitReserveInstruction<
   TAccountIncomeInbox extends InstructionAccountInput,
   TAccountLockedShares extends InstructionAccountInput,
   TAccountLockedSource extends InstructionAccountInput,
+  TAccountOperatorKey extends InstructionAccountInput,
   TAccountTreasuryAccount extends InstructionAccountInput,
   TAccountPaymentsAccount extends InstructionAccountInput,
   TAccountReserveTokenProgram extends InstructionAccountInput,
@@ -1059,6 +1092,7 @@ export function getInitReserveInstruction<
     TAccountIncomeInbox,
     TAccountLockedShares,
     TAccountLockedSource,
+    TAccountOperatorKey,
     TAccountTreasuryAccount,
     TAccountPaymentsAccount,
     TAccountReserveTokenProgram,
@@ -1135,6 +1169,10 @@ export function getInitReserveInstruction<
   ResolvedInstructionAccountMeta<
     TAccountLockedSource,
     InstructionAccountInputAddress<TAccountLockedSource>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountOperatorKey,
+    InstructionAccountInputAddress<TAccountOperatorKey>
   >,
   ResolvedInstructionAccountMeta<
     TAccountTreasuryAccount,
@@ -1245,6 +1283,11 @@ export function getInitReserveInstruction<
       isSigner: false,
       isWritable: true,
     },
+    operatorKey: {
+      value: input.operatorKey ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
     treasuryAccount: {
       value: input.treasuryAccount ?? null,
       isSigner: false,
@@ -1335,6 +1378,7 @@ export function getInitReserveInstruction<
       getAccountMeta("incomeInbox", accounts.incomeInbox),
       getAccountMeta("lockedShares", accounts.lockedShares),
       getAccountMeta("lockedSource", accounts.lockedSource),
+      getAccountMeta("operatorKey", accounts.operatorKey),
       getAccountMeta("treasuryAccount", accounts.treasuryAccount),
       getAccountMeta("paymentsAccount", accounts.paymentsAccount),
       getAccountMeta("reserveTokenProgram", accounts.reserveTokenProgram),
@@ -1416,6 +1460,10 @@ export function getInitReserveInstruction<
       InstructionAccountInputAddress<TAccountLockedSource>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountOperatorKey,
+      InstructionAccountInputAddress<TAccountOperatorKey>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountTreasuryAccount,
       InstructionAccountInputAddress<TAccountTreasuryAccount>
     >,
@@ -1491,19 +1539,24 @@ export type ParsedInitReserveInstruction<
      * base units into the reserve at par.
      */
     lockedSource: TAccountMetas[15];
+    /**
+     * The operator's `["operator_key", operator]` marker (audit #5
+     * AV-P2-2), created if absent.
+     */
+    operatorKey: TAccountMetas[16];
     /** MUTAV treasury token account (BRS); receives the fee take. */
-    treasuryAccount: TAccountMetas[16];
+    treasuryAccount: TAccountMetas[17];
     /** MUTAV payments token account (BRS); receives claim payments. */
-    paymentsAccount: TAccountMetas[17];
-    reserveTokenProgram: TAccountMetas[18];
+    paymentsAccount: TAccountMetas[18];
+    reserveTokenProgram: TAccountMetas[19];
     /** The share mint is a classic SPL Token mint. */
-    shareTokenProgram: TAccountMetas[19];
-    systemProgram: TAccountMetas[20];
-    associatedTokenProgram: TAccountMetas[21];
+    shareTokenProgram: TAccountMetas[20];
+    systemProgram: TAccountMetas[21];
+    associatedTokenProgram: TAccountMetas[22];
     /** reads it (ADR 0034 §3). */
-    instructionsSysvar: TAccountMetas[22];
-    eventAuthority: TAccountMetas[23];
-    program: TAccountMetas[24];
+    instructionsSysvar: TAccountMetas[23];
+    eventAuthority: TAccountMetas[24];
+    program: TAccountMetas[25];
   };
   data: InitReserveInstructionData;
 };
@@ -1516,12 +1569,12 @@ export function parseInitReserveInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedInitReserveInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 25) {
+  if (instruction.accounts.length < 26) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 25,
+        expectedAccountMetas: 26,
       },
     );
   }
@@ -1550,6 +1603,7 @@ export function parseInitReserveInstruction<
       incomeInbox: getNextAccount(),
       lockedShares: getNextAccount(),
       lockedSource: getNextAccount(),
+      operatorKey: getNextAccount(),
       treasuryAccount: getNextAccount(),
       paymentsAccount: getNextAccount(),
       reserveTokenProgram: getNextAccount(),

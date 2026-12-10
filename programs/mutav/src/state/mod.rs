@@ -6,6 +6,7 @@ pub mod claim;
 pub mod config;
 pub mod guarantee;
 pub mod income;
+pub mod operator_key;
 pub mod pending_config;
 pub mod product;
 pub mod protocol;
@@ -18,6 +19,7 @@ pub use claim::*;
 pub use config::*;
 pub use guarantee::*;
 pub use income::*;
+pub use operator_key::*;
 pub use pending_config::*;
 pub use product::*;
 pub use protocol::*;
@@ -66,5 +68,6 @@ mod tests {
         PendingAdjustment => PENDING_ADJUSTMENT_SIZE,
         DepositRequest => DEPOSIT_REQUEST_SIZE,
         RedeemRequest => REDEEM_REQUEST_SIZE,
+        OperatorKey => OPERATOR_KEY_SIZE,
     );
 }

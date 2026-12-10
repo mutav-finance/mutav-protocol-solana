@@ -460,8 +460,23 @@ pub fn initialize_protocol_ix(
     )
 }
 
+/// `["operator_key", key]` (audit #5 AV-P2-2).
+pub fn operator_key_pda(key: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[OPERATOR_KEY_SEED, key.as_ref()], &mutav::ID).0
+}
+
+/// The marker addresses of the non-default `keys`, read-only: the remaining
+/// accounts of the protocol-role instructions (audit #5 AV-P2-2).
+pub fn operator_key_metas(keys: &[Pubkey]) -> Vec<anchor_lang::prelude::AccountMeta> {
+    keys.iter()
+        .filter(|k| **k != Pubkey::default())
+        .map(|k| anchor_lang::prelude::AccountMeta::new_readonly(operator_key_pda(k), false))
+        .collect()
+}
+
 pub fn init_reserve_ix(a: &InitAccounts, admin: &Pubkey, args: InitReserveArgs) -> Instruction {
     let p = Pdas::new(args.reserve_index);
+    let operator_key = operator_key_pda(&args.operator);
     Instruction::new_with_bytes(
         mutav::ID,
         &mutav::instruction::InitReserve { args }.data(),
@@ -486,6 +501,7 @@ pub fn init_reserve_ix(a: &InitAccounts, admin: &Pubkey, args: InitReserveArgs) 
             ),
             locked_shares: p.locked_shares,
             locked_source: a.locked_source,
+            operator_key,
             treasury_account: a.treasury,
             payments_account: a.payments,
             reserve_token_program: a.reserve_token_program,
@@ -735,6 +751,14 @@ impl Fixture {
         }
     }
 
+    /// The `OperatorKey` marker of `key`, if one exists (audit #5 AV-P2-2).
+    pub fn operator_key(&self, key: &Pubkey) -> Option<mutav::state::OperatorKey> {
+        let a = self.svm.get_account(&operator_key_pda(key))?;
+        (a.owner == mutav::ID).then(|| {
+            mutav::state::OperatorKey::try_deserialize(&mut a.data.as_slice()).expect("marker")
+        })
+    }
+
     /// Reserve 0's `ReserveConfig`.
     pub fn config(&self) -> ReserveConfig {
         let acc = self.svm.get_account(&self.pdas.config).expect("config");
@@ -856,18 +880,11 @@ impl Fixture {
         )
     }
 
-    /// Every reserve's `ReserveConfig`, index order, read-only: the remaining
-    /// accounts of the protocol-role instructions (plan 2.11c).
-    pub fn reserve_config_metas(&self) -> Vec<anchor_lang::prelude::AccountMeta> {
-        let count = self.svm.get_account(&self.pdas.protocol).map_or(0, |a| {
-            ProtocolConfig::try_deserialize(&mut a.data.as_slice()).map_or(0, |p| p.reserve_count)
-        });
-        (0..count)
-            .map(|i| anchor_lang::prelude::AccountMeta::new_readonly(reserve_pda(i), false))
-            .collect()
-    }
-
-    fn admin_role_metas(&self, signer: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
+    fn admin_role_metas(
+        &self,
+        signer: &Pubkey,
+        keys: &[Pubkey],
+    ) -> Vec<anchor_lang::prelude::AccountMeta> {
         let mut m = mutav::accounts::AdminRoleUpdate {
             admin: *signer,
             protocol: self.pdas.protocol,
@@ -876,7 +893,7 @@ impl Fixture {
             program: mutav::ID,
         }
         .to_account_metas(None);
-        m.extend(self.reserve_config_metas());
+        m.extend(operator_key_metas(keys));
         m
     }
 
@@ -887,14 +904,14 @@ impl Fixture {
         }
         self.ix(
             mutav::instruction::ProposeRole { role, key }.data(),
-            self.admin_role_metas(signer),
+            self.admin_role_metas(signer, &[key]),
         )
     }
 
     pub fn propose_admin_ix(&self, signer: &Pubkey, key: Pubkey) -> Instruction {
         self.ix(
             mutav::instruction::ProposeAdmin { key }.data(),
-            self.admin_role_metas(signer),
+            self.admin_role_metas(signer, &[key]),
         )
     }
 
@@ -919,7 +936,7 @@ impl Fixture {
     pub fn set_guardians_ix(&self, signer: &Pubkey, guardians: [Pubkey; 3]) -> Instruction {
         self.ix(
             mutav::instruction::SetGuardians { guardians }.data(),
-            self.admin_role_metas(signer),
+            self.admin_role_metas(signer, &guardians),
         )
     }
 
@@ -940,7 +957,7 @@ impl Fixture {
                     program: mutav::ID,
                 }
                 .to_account_metas(None),
-                self.reserve_config_metas(),
+                operator_key_metas(&[*new_key]),
             ]
             .concat(),
         )
@@ -981,10 +998,23 @@ impl Fixture {
         .to_account_metas(None)
     }
 
+    /// `propose_operator`; the fixture's payer pays the marker's rent.
     pub fn propose_operator_ix(&self, signer: &Pubkey, key: Pubkey) -> Instruction {
         self.ix(
             mutav::instruction::ProposeOperator { key }.data(),
-            self.operator_role_metas(signer),
+            mutav::accounts::ProposeOperator {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                operator_key: operator_key_pda(&key),
+                payer: self.payer.pubkey(),
+                system_program: anchor_lang::solana_program::system_program::ID,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
         )
     }
 
@@ -1007,7 +1037,7 @@ impl Fixture {
                     program: mutav::ID,
                 }
                 .to_account_metas(None),
-                self.reserve_config_metas(),
+                operator_key_metas(&[*new_admin]),
             ]
             .concat(),
         )
@@ -1329,8 +1359,19 @@ impl Fixture {
             program: mutav::ID,
         }
         .to_account_metas(None);
-        if target == self.pdas.protocol {
-            metas.extend(self.reserve_config_metas());
+        // A guardian change passes the new key's marker (audit #5 AV-P2-2).
+        if let Some(a) = self.svm.get_account(&pending_config_pda(&target)) {
+            let p = mutav::state::PendingConfigChange::try_deserialize(&mut a.data.as_slice())
+                .expect("pending config");
+            let keys: Vec<Pubkey> = p
+                .params
+                .iter()
+                .filter_map(|x| match x {
+                    mutav::state::PendingParam::Guardian { key, .. } => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            metas.extend(operator_key_metas(&keys));
         }
         self.ix(mutav::instruction::ActivateConfigChange {}.data(), metas)
     }

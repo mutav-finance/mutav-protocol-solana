@@ -117,7 +117,7 @@ describe("A3 proposal decoding: roles", () => {
     expect(detail(d, "guardian slot 0")!.value).toMatch(new RegExp(`^${OWNER} → ${NEW_KEY}: removes or replaces a vetoer, the program refuses it`));
   });
   it("propose_operator is the reserve's: the new key flagged", () => {
-    const d = decodeInstruction(raw(getProposeOperatorInstruction({ ...common, admin, key: NEW_KEY }, o)), ctx());
+    const d = decodeInstruction(raw(getProposeOperatorInstruction({ ...common, admin, payer: admin, operatorKey: ANY, key: NEW_KEY }, o)), ctx());
     expect(d.name).toBe("ProposeOperator");
     expect(warns(d)).toEqual(["new key"]);
   });

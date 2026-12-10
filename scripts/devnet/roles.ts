@@ -55,7 +55,7 @@ export async function main(args: Args) {
     if (chain.protocol.pendingAdmin === next && now <= chain.protocol.pendingAdminExpiresAt) {
       throw new Error(`${next} is already proposed; accept_admin opens at ${iso(chain.protocol.pendingAdminReadyAt)}`);
     }
-    const ix = await composeProposeAdmin(cfg, next, createNoopSigner(cfg.admin), chain.protocol.reserveCount);
+    const ix = await composeProposeAdmin(cfg, next, createNoopSigner(cfg.admin));
     console.log(`propose_admin(${next}): accept_admin opens 24 h after execution and closes 72 h later`);
     writePayload(req(args, 'out'), toPayload(payload(`MUTAV: propose_admin ${next}`), [ix]));
     return;
@@ -68,7 +68,7 @@ export async function main(args: Args) {
     if (vault !== next) throw new Error(`vault ${vaultIndex} of ${multisig} is ${vault}, not nextAdmin ${next}`);
     const refused = acceptAdminRefusal(chain.protocol, next, now);
     if (refused) throw new Error(`refused: ${refused}`);
-    const ix = await composeAcceptAdmin(cfg, createNoopSigner(next), chain.protocol.reserveCount);
+    const ix = await composeAcceptAdmin(cfg, createNoopSigner(next));
     writePayload(req(args, 'out'), toPayload(payload(`MUTAV: accept_admin by ${next}`, multisig, vaultIndex, vault), [ix]));
     return;
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { AccountRole, address, type Address } from '@solana/kit';
+import { AccountRole, address, getAddressEncoder, getProgramDerivedAddress, type Address } from '@solana/kit';
 import {
   adjustmentPda,
   bookPda,
@@ -16,7 +16,8 @@ import {
   protocolPda,
   reservePda,
   TOKEN_PROGRAM_ADDRESS,
-  withReserveConfigs,
+  operatorKeyPda,
+  withOperatorKeyMarkers,
 } from '../src';
 import { unhex, vectors } from './vectors';
 
@@ -99,17 +100,15 @@ describe('PDA derivation matches the program', () => {
   });
 });
 
-describe('withReserveConfigs (plan 2.11c)', () => {
-  test('appends every reserve config read-only, in index order', async () => {
+describe('withOperatorKeyMarkers (audit #5 AV-P2-2)', () => {
+  test("appends each set key's marker read-only, in order; skips empty slots", async () => {
     const head: { address: Address; role: AccountRole } = { address: address('11111111111111111111111111111112'), role: AccountRole.WRITABLE };
     const ix = { programAddress: MUTAV_PROGRAM_ADDRESS, accounts: [head] as { address: Address; role: AccountRole }[], data: new Uint8Array([1]) };
-    const out = await withReserveConfigs(ix, 3);
-    expect(out.accounts).toEqual([
-      head,
-      ...(await Promise.all([0, 1, 2].map((i) => reservePda(i)))).map((a) => ({ address: a, role: AccountRole.READONLY })),
-    ]);
+    const [k1, k2] = [address('Stake11111111111111111111111111111111111111'), address('Vote111111111111111111111111111111111111111')];
+    const out = await withOperatorKeyMarkers(ix, [k1, address('11111111111111111111111111111111'), k2]);
+    expect(out.accounts).toEqual([head, ...(await Promise.all([k1, k2].map((k) => operatorKeyPda(k)))).map((a) => ({ address: a, role: AccountRole.READONLY }))]);
     expect(out.data).toBe(ix.data);
-    expect((await withReserveConfigs(ix, 0)).accounts).toEqual([head]);
-    expect(withReserveConfigs(ix, -1)).rejects.toThrow(RangeError);
+    const [want] = await getProgramDerivedAddress({ programAddress: MUTAV_PROGRAM_ADDRESS, seeds: [new TextEncoder().encode('operator_key'), getAddressEncoder().encode(k1)] });
+    expect(await operatorKeyPda(k1)).toBe(want);
   });
 });

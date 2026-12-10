@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountRole, address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from '@solana/kit';
 import {
+  getProposeAdminInstruction,
   getProposeConfigChangeInstruction,
+  withOperatorKeyMarkers,
   getProtocolConfigEncoder,
   getReturnUnsolicitedInstruction,
   getSetReserveConfigInstruction,
@@ -614,6 +616,16 @@ describe('audit #5 follow-up checks', () => {
     r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, G1, DEFAULT], PAUSER)] });
     expect(r.out).not.toContain('removes the last vetoer');
     expect(r.out).toContain(`vetoers left besides the admin after it activates: ${PAUSER}, ${G1}`);
+  });
+
+  test("a role key's operator marker is computed, never trusted (AV-P2-2)", async () => {
+    const K = testAddress(110);
+    const bare = getProposeAdminInstruction({ admin: createNoopSigner(await squadsVaultAddress(MS, 0)), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, key: K }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [K])]) });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [testAddress(111)])]) });
+    expect(r.out).toContain(`propose_admin: remaining accounts`);
+    expect(r.out).toContain(`are not the operator markers of ${K}`);
   });
 
   test('two propose_config_change in one message fail (R5T-5)', async () => {

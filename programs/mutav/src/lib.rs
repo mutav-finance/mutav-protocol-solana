@@ -88,7 +88,7 @@ pub mod mutav {
         instructions::admin::set_config::handle_set_reserve_config(ctx, params)
     }
 
-    pub fn propose_operator(ctx: Context<OperatorRoleUpdate>, key: Pubkey) -> Result<()> {
+    pub fn propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Result<()> {
         instructions::admin::roles::handle_propose_operator(ctx, key)
     }
 
