@@ -387,8 +387,8 @@ fn return_sends_brs_to_the_compliance_account_from_unsolicited_only() {
         );
     }
     // Never to the reserve's own accounts: a compliance account set to the
-    // vault authority (by a direct write; `propose_destination` refuses
-    // it) is refused, for a token and for lamports.
+    // vault authority (a System-owned PDA, so `propose_destination` takes
+    // it; written directly here) is refused, for a token and for lamports.
     let mut p = f.protocol();
     p.compliance_account = f.pdas.authority;
     f.write_protocol(&p);

@@ -37,6 +37,20 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 
 A Compute Budget instruction must be top-level: it does nothing inside a vault transaction. So the Squads limit goes on the transaction that sends `vault_transaction_execute`, not into the proposal. The deploy scripts write proposals as payloads for members to create in the admin console or the Squads app. Each payload names `executeComputeUnitLimit`, and whoever executes it puts `SetComputeUnitLimit(executeComputeUnitLimit)` first in the execute transaction. The pilot app's relay already accepts Compute Budget instructions.
 
+## After the audit #5 delta re-review fixes (2026-12-10)
+
+`compute_unit_table`, one run before and one after `a55a89b` (the compliance account must be a System-owned wallet with no `OperatorKey` marker; `return_unsolicited` refuses the vault authority as the compliance account). Kind 4 now derives the marker address (`find_program_address`), so its cost moves with the bump search of the new key; the table now measures it.
+
+| Call | Before | After |
+|---|---:|---:|
+| `propose_destination` (compliance) | 50,860 | 52,611–55,611 |
+| `activate_pending_destination` (compliance) | 53,390 | 55,141–58,141 |
+| `propose_destination` (rent collector) | 50,858 | 50,861 |
+| `return_unsolicited` (pilot list) | 52,362 | 52,395 |
+| `return_unsolicited`, each source | | +33 |
+
+The `/admin` token return now prepends an Associated Token Account `CreateIdempotent` for the compliance account's ATA (`81374df`), an estimated 20,000–35,000 CU more in the same Squads execute (not measured in LiteSVM), well inside `SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT` (320,000).
+
 ## After the audit #5 program batch (2026-12-10)
 
 `compute_unit_table` at `opt-level = "z"` on `feat/layout-pass` after `8d7ecaf..9bdc985` (L-P1-1, L-P1-2, AV-P2-3, NEW-P2-2, R5P-7, R5T-2 B, AV-P2-2, F-P2-1), one run. These figures supersede the "Every instruction" and "Worst cases" tables below where they differ; the composer limits above still hold: `init_reserve` 285,000 (1.40 times 203,427), the fills 225,000 and 250,000 (1.48 and 1.47), the config bundle 345,000 (1.68), `pay_claim` 170,000 (1.82 times 93,450).

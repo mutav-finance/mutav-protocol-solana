@@ -461,3 +461,14 @@ A targeted review of the fixes for this audit and the layout-pass step 2.13 (ADR
 Added test (da02f0e): a wound-down reserve (only `LOCKED_MIN_SHARES`) with an open provision it cannot pay takes a `BACKSTOP` booking and pays the claim; the same amount as `UNSOLICITED`, and `contribute_fees`, are refused.
 
 Not changed: guarantees registered before `registered_day` existed read 0 (no lower bound); devnet is redeployed fresh, so none exist.
+
+## Delta re-review (..79de31a)
+
+A re-review of the program batch and the off-chain adjustments (2026-12-10). All four fixes approved by Julia on 2026-12-10.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| DR-1 | Low | `propose_destination(4)` (the compliance account) checked only not-default and not-program-owned: a token account, another program's account or a key used as an operator was accepted; so was a reserve's vault authority (a System-owned PDA), and a return could then land in that reserve's own token accounts. | Fixed (a55a89b): kind 4 must be owned by the System program (a wallet or a Squads vault; a never-funded address reads as System-owned and is accepted, as for the rent collector) and its `["operator_key", key]` marker, passed as `other_account`, must not exist (`RolesNotDistinct`; wrong address `InvalidParameter`), at proposal and at activation. `return_unsolicited` refuses `compliance == vault_authority` (kind 4 is protocol-wide, so this per-reserve check sits in the return). Composers pass the marker. |
+| DR-2 | Info | On devnet promote needs `compliance_account` to match the file, which only `propose_destination(4)` sets, under the fixed 48 h delay (short-delays does not shorten it); the runbook did not say so. | Documented (7add0a9): destinations.ts (compliance) → 48 h → activate before promote, in the README, the step table and the deploy diagram. The dry run proposes it and asserts that activation and promote wait; the 48 h itself cannot pass on a local validator. |
+| DR-3 | Info | verify-proposal's operator-marker check skipped `accept_admin` by a vault and `activate_config_change` with `Guardian` params; the watch did not flag a pending guardian that was used as an operator key. | Fixed (4858951): both checked (the params read from the pending account); the watch raises HIGH on such a pending guardian. |
+| DR-4 | Info | The `/admin` token return to the compliance account's ATA failed when the ATA did not exist. | Fixed (81374df): an idempotent ATA create first, the signing vault paying; the decoder names it. |
