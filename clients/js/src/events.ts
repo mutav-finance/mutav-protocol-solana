@@ -59,11 +59,15 @@ function startsWith(data: Uint8Array, prefix: ReadonlyUint8Array): boolean {
  * instruction (a Squads execute, say). Keys resolve through
  * `meta.loadedAddresses`, so a program id or authority loaded from a lookup
  * table counts. An event this client cannot identify throws: skipping it
- * would leave a gap in `event_seq`.
+ * would leave a gap in `event_seq`. Strict by default (indexers,
+ * governance). A display reader passes `onUndecoded` instead: that event is
+ * reported and skipped, and the others of the transaction still decode
+ * (audit #5 A-R3-4). A known event whose body grew in a newer program decodes
+ * without its new trailing fields (the codecs ignore trailing bytes).
  */
 export async function decodeMutavEvents(
   tx: JsonTransactionResult,
-  o: { programAddress?: Address } = {},
+  o: { programAddress?: Address; onUndecoded?: (u: { signature: string; outerIndex: number; innerIndex: number; data: Uint8Array; error: unknown }) => void } = {},
 ): Promise<DecodedMutavEvent[]> {
   const meta = tx.meta;
   if (!meta || meta.err != null) return [];
@@ -84,12 +88,20 @@ export async function decodeMutavEvents(
       const data = b58.encode(ix.data) as Uint8Array;
       if (!startsWith(data, EVENT_IX_TAG)) return;
       const body = data.subarray(EVENT_IX_TAG.length);
-      const kind = identifyMutavEvent(body);
-      const name = MutavEvent[kind];
-      const decoder = (generatedEvents as Record<string, unknown>)[`get${name}EventDecoder`] as () => {
-        decode(b: Uint8Array): Record<string, unknown>;
-      };
-      out.push({ signature, outerIndex: group.index, innerIndex, kind, name, data, event: decoder().decode(body) });
+      let decoded: DecodedMutavEvent;
+      try {
+        const kind = identifyMutavEvent(body);
+        const name = MutavEvent[kind];
+        const decoder = (generatedEvents as Record<string, unknown>)[`get${name}EventDecoder`] as () => {
+          decode(b: Uint8Array): Record<string, unknown>;
+        };
+        decoded = { signature, outerIndex: group.index, innerIndex, kind, name, data, event: decoder().decode(body) };
+      } catch (error) {
+        if (!o.onUndecoded) throw error;
+        o.onUndecoded({ signature, outerIndex: group.index, innerIndex, data, error });
+        return;
+      }
+      out.push(decoded);
     });
   }
   return out;

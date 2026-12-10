@@ -542,6 +542,8 @@ type TxEvents = { capital: CapitalEvent[]; claims: ClaimPayment[]; registrations
 
 /** Confirmed transactions never change: decode each signature once per server process (LRU, A-4). */
 const eventCache = new Lru<string, TxEvents>(2048);
+/** One warning per process for undecodable events (audit #5 A-R3-4). */
+let warnedUndecoded = false;
 
 async function eventsOf(env: ServerEnv, signature: string, config: string): Promise<TxEvents> {
   const hit = eventCache.get(signature);
@@ -551,15 +553,16 @@ async function eventsOf(env: ServerEnv, signature: string, config: string): Prom
     .send()) as unknown as JsonTransactionResult | null;
   const out: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [], undecoded: 0 };
   if (!tx) return out;
-  let decoded: Awaited<ReturnType<typeof decodeMutavEvents>>;
-  try {
-    decoded = await decodeMutavEvents(tx, { programAddress: env.programId });
-  } catch {
-    // An event this client does not know (a newer program): skip the transaction and count it (audit #5 A-R3-4).
-    out.undecoded = 1;
-    eventCache.set(signature, out);
-    return out;
-  }
+  // An event this client does not know (a newer program) is skipped and counted, per event: the
+  // known events beside it still decode (audit #5 A-R3-4). Other errors still throw.
+  const decoded = await decodeMutavEvents(tx, {
+    programAddress: env.programId,
+    onUndecoded: () => {
+      out.undecoded++;
+      if (!warnedUndecoded) console.warn(`events this app cannot decode (first in ${signature}): update the client`);
+      warnedUndecoded = true;
+    },
+  });
   for (const d of decoded) {
     const e = d.event as { reserve?: string };
     if (e.reserve !== config) continue;

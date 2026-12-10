@@ -69,7 +69,7 @@ describe("readEvents: one signature page on the reserve account, a time budget i
 });
 
 describe("readEvents: an event the client does not know (audit #5 A-R3-4)", () => {
-  it("skips the transaction and counts it as undecoded instead of failing the read", async () => {
+  it("skips the unknown event, counts it as undecoded and does not fail the read", async () => {
     const program = env().programId as string;
     const authority = await eventAuthorityPda({ programAddress: program as never });
     const data = getBase58Decoder().decode(Uint8Array.from([...EVENT_IX_TAG, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));

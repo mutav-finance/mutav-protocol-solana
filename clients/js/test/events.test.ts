@@ -145,4 +145,15 @@ describe('decodeMutavEvents', () => {
     ]);
     expect(decodeMutavEvents(t)).rejects.toThrow();
   });
+
+  test('with onUndecoded, an unknown event is reported and skipped; its neighbours still decode (audit #5 A-R3-4)', async () => {
+    const { authority, paused, unpaused } = await fixtures();
+    const keys = [PAYER, MUTAV_PROGRAM_ADDRESS, authority];
+    const unknown = eventData(new Uint8Array(16));
+    const t = tx(keys, [{ index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: paused }, { programIdIndex: 1, accounts: [2], data: unknown }, { programIdIndex: 1, accounts: [2], data: unpaused }] }]);
+    const seen: [number, number][] = [];
+    const evs = await decodeMutavEvents(t, { onUndecoded: (u) => seen.push([u.outerIndex, u.innerIndex]) });
+    expect(evs.map((e) => e.name)).toEqual(['Paused', 'Unpaused']);
+    expect(seen).toEqual([[0, 1]]);
+  });
 });
