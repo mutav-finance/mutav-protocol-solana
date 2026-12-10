@@ -6,8 +6,8 @@ import { REPO_ROOT } from '../devnet/lib/cli';
 
 const script = join(REPO_ROOT, 'scripts', 'check-no-keys.sh');
 const ALLOWLIST = join(REPO_ROOT, 'scripts', 'no-keys-allowlist.txt');
-const run = (args: string[]) => {
-  const p = Bun.spawnSync(['bash', script, ...args], { stdout: 'pipe', stderr: 'pipe', cwd: REPO_ROOT });
+const run = (args: string[], env: Record<string, string> = {}) => {
+  const p = Bun.spawnSync(['bash', script, ...args], { stdout: 'pipe', stderr: 'pipe', cwd: REPO_ROOT, env: { ...process.env, ...env } });
   return { code: p.exitCode, out: p.stdout.toString() + p.stderr.toString() };
 };
 
@@ -65,6 +65,20 @@ describe('check-no-keys.sh: one hit per pattern fails', () => {
 
   test.each(['bad.tsx', 'bad.mts', 'bad.cts', 'bad.jsx', 'bad.js', 'bad.mjs', 'bad.cjs'])('scans %s', (file) => {
     expect(run([fixture('export const x = Bun.env.X;', file)]).code).toBe(1);
+  });
+
+  test('a file holding a NUL byte is still scanned (#149)', () => {
+    const r = run([fixture('// marker \0\nexport const x = createKeyPairSignerFromBytes(b);')]);
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('createKeyPairSignerFromBytes');
+  });
+
+  test('a line holding an invalid UTF-8 byte is still flagged (#149)', () => {
+    const dir = fixture('export const y = 1;');
+    writeFileSync(join(dir, 'bad.ts'), Buffer.concat([Buffer.from('const s = "'), Buffer.from([0xff]), Buffer.from('"; Keypair.fromSecretKey(x);\n')]));
+    const r = run([dir], { LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain('fromSecretKey');
   });
 
   test('a clean file passes; node_modules is not scanned', () => {
