@@ -84,7 +84,7 @@ For a `return_unsolicited`, add `--transfer-sig <signature of the original trans
 
 Every instruction is printed with every argument and account and a risk flag (`CRITICAL`: authority or code change; `HIGH`: moves money or changes reserve rules; `CAUTION`: worth a second look).
 
-- Config changes (audit #5 R5P-1, R5T-5): a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other is fatal (the program refuses it); one that leaves no vetoer besides the admin fails (the tool reads the protocol config and prints the vetoers left); two `propose_config_change` in one transaction fail.
+- Config changes (audit #5 R5P-1, R5T-5): a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other is fatal (the program refuses it); one that leaves no vetoer besides the admin fails (the tool reads the protocol config and prints the vetoers left); two `propose_config_change` in one transaction fail. A change already pending on the target is a **warning**, not a failure (audit #5 R5T-5): activation is permissionless, so the slot may clear before execution; no warning when the same message cancels or activates that slot first.
 - The `/admin` decoder shows more than this tool for a `cancel_config_change` (audit #5 A-R3-1): it names the target (the protocol config or this reserve's) and, for a live proposal, what the slot holds now with `ready_at` and `expires_at`. A cancel acts on whatever is pending at execution; this tool checks only that the instruction matches the intent.
 
 ## What MATCH means

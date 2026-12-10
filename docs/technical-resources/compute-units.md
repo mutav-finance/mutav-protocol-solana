@@ -41,7 +41,7 @@ A Compute Budget instruction must be top-level: it does nothing inside a vault t
 
 `compute_unit_table` at `opt-level = "z"` on `feat/layout-pass` after `8d7ecaf..9bdc985` (L-P1-1, L-P1-2, AV-P2-3, NEW-P2-2, R5P-7, R5T-2 B, AV-P2-2, F-P2-1), one run. These figures supersede the "Every instruction" and "Worst cases" tables below where they differ; the composer limits above still hold: `init_reserve` 285,000 (1.40 times 203,427), the fills 225,000 and 250,000 (1.48 and 1.47), the config bundle 345,000 (1.68), `pay_claim` 170,000 (1.82 times 93,450).
 
-**`claim_shares` (+9k between `82b9037` and `ee7f18c`).** Not a code cost: F-P2-1 adds one `checked_sub` on an account already loaded writable. `claim_shares` creates the owner's share token account idempotently through the Associated Token program, which searches the bump of an address derived from the fixture's random investor key, about 1,500 CU per extra iteration. Two runs of the same build gave 63,800 and 68,300, so the single-fixture "Every instruction" row moves by several thousand CU from run to run; the 58,339 below was one such draw.
+**`claim_shares` (+9k between `82b9037` and `ee7f18c`).** Not a code cost: F-P2-1 adds one `checked_sub` on an account already loaded writable. `claim_shares` creates the owner's share token account idempotently through the Associated Token program, which searches the bump of an address derived from the fixture's random investor key, about 1,500 CU per extra iteration. Four runs of the same build gave 54,800, 59,300, 63,800 and 68,300 (steps of 4,500, three bump iterations), so the single-fixture "Every instruction" row moves by several thousand CU from run to run; the 58,339 below was one such draw.
 
 ### Every instruction (pilot list, one fixture)
 
