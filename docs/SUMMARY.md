@@ -55,6 +55,7 @@
 * [Incident response](security/incident-response.md)
 * [Reviews and audits](security/reviews-and-audits.md)
 * [Known limitations](security/known-limitations.md)
+* [Prior-audit checklist](security/prior-audit-checklist.md)
 
 ## Technical resources
 
