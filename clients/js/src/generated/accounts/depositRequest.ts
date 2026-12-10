@@ -55,6 +55,8 @@ export type DepositRequest = {
   discriminator: ReadonlyUint8Array;
   version: number;
   bump: number;
+  /** The reserve this request queues in (ADR 0033); equals the seed. */
+  reserveConfig: Address;
   owner: Address;
   /** FIFO position. */
   seq: bigint;
@@ -85,6 +87,8 @@ export type DepositRequest = {
 export type DepositRequestArgs = {
   version: number;
   bump: number;
+  /** The reserve this request queues in (ADR 0033); equals the seed. */
+  reserveConfig: Address;
   owner: Address;
   /** FIFO position. */
   seq: number | bigint;
@@ -119,6 +123,7 @@ export function getDepositRequestEncoder(): FixedSizeEncoder<DepositRequestArgs>
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
+      ["reserveConfig", getAddressEncoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["assets", getU64Encoder()],
@@ -140,6 +145,7 @@ export function getDepositRequestDecoder(): FixedSizeDecoder<DepositRequest> {
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
+    ["reserveConfig", getAddressDecoder()],
     ["owner", getAddressDecoder()],
     ["seq", getU64Decoder()],
     ["assets", getU64Decoder()],
@@ -223,5 +229,5 @@ export async function fetchAllMaybeDepositRequest(
 }
 
 export function getDepositRequestSize(): number {
-  return 155;
+  return 187;
 }

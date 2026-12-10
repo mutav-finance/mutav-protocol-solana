@@ -8,9 +8,20 @@
  * ~/.config/solana/mutav/mutav-keypair.json). It is only handed to the
  * Solana CLI, which deploys to the local validator.
  *
- * deploy (deploy.ts) → initialize → propose_role / accept_role → set_config (caps) →
- * set_allowlist_root → post-deploy checks, plus one allowlisted
- * `request_deposit` to prove the root and proofs match the program.
+ * deploy (deploy.ts) → initialize_protocol → create_product(1, 1) (its
+ * activation waits the config delay, audit #5 NEW-P2-2) → init_reserve(0) (sandbox) →
+ * init.ts's real promote step, refused while the roles and the root are not set
+ * (audit #5 S-R4-5) → propose_operator and its accept (a set pauser is replaced
+ * only after the config delay, audit #5 NEW-P2-1, so the pauser stays) →
+ * set_guardians (one guardian) → set_allowlist_root → destinations.ts
+ * (compliance): propose_destination(4), after which activation is not yet
+ * composable and promote is still refused on compliance_account (the 48 h
+ * destination delay, which short-delays does not shorten, cannot pass on a
+ * local validator) → the promote step again, run as a devnet config with one
+ * guardian and the compliance account left unset, which now passes → promote_reserve →
+ * set_reserve_config (caps out of the sandbox) → post-deploy checks, plus one
+ * allowlisted `request_deposit` to prove the root and proofs match the program
+ * (plan §7.2).
  *
  * The Squads vault is stood in for by a throwaway in-memory key (no Squads
  * program locally): the same composers that write the devnet proposals build
@@ -31,8 +42,6 @@ import {
 import {
   MUTAV_PROGRAM_ADDRESS,
   buildAllowlist,
-  fetchReserve,
-  fetchVaultConfig,
   findDepositRequestPda,
   findReserveAddresses,
   getRequestDepositInstruction,
@@ -43,22 +52,28 @@ import { opt, parseArgs } from './lib/cli';
 import { parseConfig, type DeployConfig } from './lib/config';
 import {
   associatedTokenAddress,
-  composeInitialize,
+  composeAcceptRole,
+  composeActivateDestinations,
+  composeCreateProduct,
+  composeDestinationChanges,
+  composeInitializeProtocol,
+  composeInitReserve,
+  composeProposeRoles,
+  composeSetNewCoverBudget,
   composeSetAllowlistRoot,
   composeSetCaps,
-  composeAcceptRole,
-  composeProposeRoles,
+  composeSetGuardians,
   ROLE_OPERATOR,
-  ROLE_PAUSER,
   programDataAddress,
   TOKEN_PROGRAM,
 } from './lib/compose';
 import { postDeployChecks } from './lib/checks';
-import { INITIALIZE_COMPUTE_UNIT_LIMIT, setComputeUnitLimitInstruction } from './lib/compute';
+import { CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, INIT_RESERVE_COMPUTE_UNIT_LIMIT, setComputeUnitLimitInstruction } from './lib/compute';
 import { run } from './lib/exec';
 import { airdrop, assertNoProcess, LocalCluster, send, tempDir } from './lib/local';
-import { accountData } from './lib/rpc';
+import { accountData, fetchChain } from './lib/rpc';
 import { deploy } from './deploy';
+import { composeStep } from './init';
 
 const RPC_PORT = 28899;
 const URL = `http://127.0.0.1:${RPC_PORT}`;
@@ -111,7 +126,7 @@ export async function dryRun(programKeypair?: string) {
     console.log(`validator pid ${validator.pid} at ${URL}`);
 
     // Stand-ins: the Squads vault, roles, money-account owners, investor.
-    const [vault, op1, pause1, op2, pause2, capital, treasuryOwner, paymentsOwner, investor] = await newSigners(9);
+    const [vault, op1, pause1, op2, capital, treasuryOwner, paymentsOwner, investor, guardian, compliance] = await newSigners(10);
     for (const s of [vault!, investor!]) await airdrop(rpc, s.address, 10);
 
     step('test BRS mint (classic SPL, 6 dp) and money accounts');
@@ -142,8 +157,16 @@ export async function dryRun(programKeypair?: string) {
       mutavCapitalWallet: capital!.address,
       treasuryAccount: treasury,
       paymentsAccount: payments,
+      reserveIndex: 0,
+      jurisdiction: 'BR',
       coverageRatioBps: 10_000,
       feeTakeBps: 2_000,
+      minCoverageRatioBps: 1_000,
+      maxCoverAdjustBpsCeiling: 5_000,
+      rentCollector: capital!.address,
+      // The default build (`anchor build`): initialize_protocol writes 48 h.
+      configDelaySecs: 172_800,
+      settleGraceSecs: 30 * 86_400,
       caps: {
         maxTvl: '50000000000',
         maxCoverPerGuarantee: '30000000000',
@@ -152,6 +175,8 @@ export async function dryRun(programKeypair?: string) {
         minRequest: '1000000000',
         maxRequest: '30000000000',
         maxNavMoveBps: 10_000,
+        // ADR 0038 d2, founder decision 2026-12-08: R$1.35M per 31 days.
+        maxNewCoverPerPeriod: '1350000000000',
       },
       allowlist: [capital!.address, investor!.address],
     });
@@ -168,54 +193,100 @@ export async function dryRun(programKeypair?: string) {
 
     const sendAs = (signer: TransactionSigner, ixs: Instruction[]) => send(rpc, signer, ixs);
 
-    step('initialize (signed by the upgrade authority = vault stand-in)');
-    await sendAs(vault!, [
-      setComputeUnitLimitInstruction(INITIALIZE_COMPUTE_UNIT_LIMIT),
-      await composeInitialize(cfg, { upgradeAuthority: vault!, payer: vault! }),
-    ]);
+    step('initialize_protocol (signed by the upgrade authority = vault stand-in)');
+    await sendAs(vault!, [await composeInitializeProtocol(cfg, { upgradeAuthority: vault!, payer: vault! })]);
 
-    step('propose_role + accept_role (rotate operator and pauser, ADR 0020)');
-    const a = await findReserveAddresses(mint, { programAddress: programId });
-    const rotated = { ...cfg, operator: op2!.address, pauser: pause2!.address };
-    const before = (await fetchVaultConfig(rpc, a.config)).data;
+    step('create_product(1, 1) (activation waits the config delay: not run here)');
+    await sendAs(vault!, await composeCreateProduct(cfg, vault!));
+
+    step('init_reserve(0), in its sandbox');
+    await sendAs(vault!, [setComputeUnitLimitInstruction(INIT_RESERVE_COMPUTE_UNIT_LIMIT), await composeInitReserve(cfg, vault!)]);
+    await sendAs(vault!, await composeSetNewCoverBudget(cfg, vault!));
+    const a = await findReserveAddresses(0, { programAddress: programId });
+
+    // Audit #5 S-R4-5: init.ts's real promote step, as a devnet config with one guardian (the vetoer floor and
+    // the guardian check apply off localnet). Before the roles, the guardian and the root it must refuse.
+    // A devnet file names a compliance account (config.ts requires it); here a wallet never funded.
+    const devnet: DeployConfig = { ...cfg, operator: op2!.address, cluster: 'devnet', guardians: [guardian!.address], complianceAccount: compliance!.address };
+    // What promote checks once the compliance account is installed: no local validator can wait the 48 h
+    // destination delay, so past that point the dry run carries the file without one (unset on chain too).
+    const { complianceAccount: _unset, ...rotated } = devnet;
+    step('promote step before the roles and the root: refused');
+    const refused = await composeStep(rpc, rotated, 'promote').then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    if (!refused?.includes('refusing to promote')) throw new Error(`the promote step did not refuse: ${refused ?? 'it composed promote_reserve'}`);
+    console.log(refused.split('\n').slice(0, 4).join('\n'));
+
+    // The pauser is not rotated: replacing a set pauser waits the config delay (audit #5 NEW-P2-1).
+    step('propose_operator + accept (rotate the operator, ADR 0020)');
+    const before = await fetchChain(rpc, cfg);
     await sendAs(vault!, await composeProposeRoles(rotated, before, vault!));
-    for (const s of [op2!, pause2!]) await airdrop(rpc, s.address, 1);
-    await sendAs(op2!, [await composeAcceptRole(rotated, before, ROLE_OPERATOR, op2!)]);
-    await sendAs(pause2!, [await composeAcceptRole(rotated, before, ROLE_PAUSER, pause2!)]);
+    await airdrop(rpc, op2!.address, 1);
+    await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!)]);
 
-    step('set_config (sparse: only the caps that differ from the chain)');
-    const current = (await fetchVaultConfig(rpc, a.config)).data;
-    const raised = { ...cfg, caps: { ...cfg.caps, maxTvl: 100_000n * BRL } };
-    await sendAs(vault!, await composeSetCaps(raised, current, vault!));
+    step('set_guardians (one guardian: with the pauser, two vetoers besides the admin)');
+    await sendAs(vault!, await composeSetGuardians(rotated, (await fetchChain(rpc, cfg)).protocol, vault!));
 
     step('set_allowlist_root');
     const tree = await buildAllowlist(cfg.allowlist);
     await sendAs(vault!, [await composeSetAllowlistRoot(cfg, tree.root, vault!)]);
 
+    // Runbook (audit #5 delta re-review): destinations.ts (compliance) → wait 48 h → activate → promote.
+    step('destinations.ts (compliance): propose_destination(4), then promote refused until it is activated');
+    const props = await composeDestinationChanges(devnet, await fetchChain(rpc, cfg), vault!);
+    if (props.instructions.length !== 1) throw new Error(`expected one propose_destination(compliance), got ${props.instructions.length} instruction(s)`);
+    await sendAs(vault!, props.instructions);
+    const proposed = (await fetchChain(rpc, cfg)).protocol;
+    if (proposed.pendingComplianceAccount !== compliance!.address) throw new Error(`pending compliance account is ${proposed.pendingComplianceAccount}`);
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    // DESTINATION_DELAY_SECS = 48 h (program constant), less clock slack.
+    if (proposed.pendingComplianceAt < now + 48n * 3_600n - 120n) throw new Error(`the compliance account is ready at ${proposed.pendingComplianceAt}, before the 48 h delay`);
+    const early = await composeActivateDestinations(devnet, await fetchChain(rpc, cfg), now);
+    if (early.length !== 0) throw new Error('activate_pending_destination(compliance) composed before the 48 h delay');
+    const waiting = await composeStep(rpc, devnet, 'promote').then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    if (!waiting?.includes('compliance_account')) throw new Error(`promote did not refuse the unset compliance account: ${waiting ?? 'it composed promote_reserve'}`);
+    console.log(`pending compliance account ${compliance!.address}, ready at ${proposed.pendingComplianceAt} (48 h): activation and promote wait; not run here`);
+
+    step('promote step (init.ts): passes, then promote_reserve');
+    const promote = await composeStep(rpc, rotated, 'promote');
+    await sendAs(vault!, promote.ixs);
+
+    step('set_reserve_config (sparse: the sandbox caps to the file, max_tvl raised)');
+    const raised = { ...cfg, caps: { ...cfg.caps, maxTvl: 100_000n * BRL } };
+    await sendAs(vault!, [setComputeUnitLimitInstruction(CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT), ...(await composeSetCaps(raised, await fetchChain(rpc, cfg), vault!))]);
+
     step('post-deploy checks');
     const pd = await accountData(rpc, await programDataAddress(programId));
-    const r = await fetchReserve(rpc, mint, { programAddress: programId });
-    const failures = postDeployChecks(pd!, r.config.data, r.state.data, {
+    const chain = await fetchChain(rpc, cfg);
+    const failures = postDeployChecks(pd!, chain, {
       upgradeAuthority: vault!.address,
       admin: vault!.address,
       operator: op2!.address,
-      pauser: pause2!.address,
+      pauser: pause1!.address,
       allowlistRoot: tree.root,
+      sandboxed: false,
     });
-    if (r.config.data.caps.maxTvl !== 100_000n * BRL) failures.push('caps.maxTvl not updated');
-    if (r.config.data.caps.maxNavMoveBps !== 10_000) failures.push('caps.maxNavMoveBps not written');
+    if (chain.reserve.caps.maxTvl !== 100_000n * BRL) failures.push('caps.maxTvl not updated');
+    if (chain.reserve.caps.maxNavMoveBps !== 10_000) failures.push('caps.maxNavMoveBps not written');
+    if (chain.reserve.caps.maxNewCoverPerPeriod !== cfg.caps.maxNewCoverPerPeriod) failures.push('caps.maxNewCoverPerPeriod not written');
     if (failures.length) throw new Error(`post-deploy checks failed:\n  ${failures.join('\n  ')}`);
-    console.log('upgrade authority == vault; feature_flags == 0; roles, caps, root as configured');
+    console.log('upgrade authority == vault; feature_flags == 0; promoted; roles, caps, root as configured');
 
     step('allowlisted request_deposit (root and proof accepted by the program)');
     const investorBrs = await ata(investor!.address);
     splToken(cliConfig, deployer, ['mint', mint, '1000', investorBrs]);
-    const seq = r.state.data.nextDepositSeq;
+    const seq = chain.state.nextDepositSeq;
     await sendAs(investor!, [
       getRequestDepositInstruction(
         {
           owner: investor!,
-          config: a.config,
+          protocol: a.protocol,
+          reserveConfig: a.config,
           state: a.state,
           depositRequest: (await findDepositRequestPda({ config: a.config, seq }, { programAddress: programId }))[0],
           source: investorBrs,
@@ -231,8 +302,8 @@ export async function dryRun(programKeypair?: string) {
         { programAddress: programId },
       ),
     ]);
-    const after = await fetchReserve(rpc, mint, { programAddress: programId });
-    if (after.state.data.pendingDepositsTotal !== 1_000n * BRL) throw new Error('deposit not escrowed');
+    const after = await fetchChain(rpc, cfg);
+    if (after.state.pendingDepositsTotal !== 1_000n * BRL) throw new Error('deposit not escrowed');
     console.log('pending_deposits_total = 1,000 BRS');
     console.log('\nDRY RUN PASSED');
   } finally {

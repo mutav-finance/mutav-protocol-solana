@@ -46,10 +46,13 @@ export function getGuaranteeClosedEventDiscriminatorBytes(): ReadonlyUint8Array 
 }
 
 export type GuaranteeClosedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   reason: number;
+  fromStatus: number;
   releasedCover: bigint;
   /** Running totals after the close. */
   remainingCoverTotal: bigint;
@@ -58,10 +61,13 @@ export type GuaranteeClosedEvent = {
 };
 
 export type GuaranteeClosedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   reason: number;
+  fromStatus: number;
   releasedCover: number | bigint;
   /** Running totals after the close. */
   remainingCoverTotal: number | bigint;
@@ -73,10 +79,13 @@ export type GuaranteeClosedEventArgs = {
 export function getGuaranteeClosedEventEncoder(): FixedSizeEncoder<GuaranteeClosedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["reason", getU8Encoder()],
+      ["fromStatus", getU8Encoder()],
       ["releasedCover", getU64Encoder()],
       ["remainingCoverTotal", getU64Encoder()],
       ["coverageRequired", getU64Encoder()],
@@ -90,10 +99,13 @@ export function getGuaranteeClosedEventEncoder(): FixedSizeEncoder<GuaranteeClos
 export function getGuaranteeClosedEventDecoder(): FixedSizeDecoder<GuaranteeClosedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["id", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
       ["reason", getU8Decoder()],
+      ["fromStatus", getU8Decoder()],
       ["releasedCover", getU64Decoder()],
       ["remainingCoverTotal", getU64Decoder()],
       ["coverageRequired", getU64Decoder()],

@@ -48,8 +48,8 @@ export function rolesOf(address: string | null, r: ReserveView): Role[] {
   return (
     [
       [c.operator, "operator"],
-      [c.admin, "admin"],
-      [c.pauser, "pauser"],
+      [r.protocol.admin, "admin"],
+      [r.protocol.pauser, "pauser"],
       [c.mutavCapitalWallet, "capital"],
     ] as const
   )

@@ -21,6 +21,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -37,10 +39,16 @@ export function getPauserRevokedEventDiscriminatorBytes(): ReadonlyUint8Array {
   );
 }
 
-export type PauserRevokedEvent = { config: Address; ts: bigint; by: Address };
+export type PauserRevokedEvent = {
+  protocol: Address;
+  configSeq: bigint;
+  ts: bigint;
+  by: Address;
+};
 
 export type PauserRevokedEventArgs = {
-  config: Address;
+  protocol: Address;
+  configSeq: number | bigint;
   ts: number | bigint;
   by: Address;
 };
@@ -49,7 +57,8 @@ export type PauserRevokedEventArgs = {
 export function getPauserRevokedEventEncoder(): FixedSizeEncoder<PauserRevokedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["protocol", getAddressEncoder()],
+      ["configSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["by", getAddressEncoder()],
     ]),
@@ -61,7 +70,8 @@ export function getPauserRevokedEventEncoder(): FixedSizeEncoder<PauserRevokedEv
 export function getPauserRevokedEventDecoder(): FixedSizeDecoder<PauserRevokedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["protocol", getAddressDecoder()],
+      ["configSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["by", getAddressDecoder()],
     ]),

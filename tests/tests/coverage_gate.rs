@@ -6,11 +6,11 @@ use mutav::{
     constants::MIN_COVERAGE_RATIO_BPS,
     coverage::{Coverage, CoverageInputs},
     errors::MutavError,
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -31,15 +31,17 @@ fn free_capital(f: &Fixture) -> u64 {
 #[test]
 fn demo_registration_over_capacity_is_refused() {
     let mut f = Fixture::new();
-    f.fund_reserve(50_000 * BRL);
+    f.fund_reserve_to(50_000 * BRL);
     f.register(guarantee_args(unique_hash(), 20_000 * BRL, 10_000 * BRL))
         .expect("R$30k");
     f.register(guarantee_args(unique_hash(), 20_000 * BRL, 0))
         .expect("R$20k, exactly the free capital");
     assert_eq!(free_capital(&f), 0);
 
-    let before = (f.raw(&f.pdas.state), f.state().active_guarantees);
     let refused = guarantee_args(unique_hash(), 1_000 * BRL, 0);
+    // The agency's book first: the snapshot covers the registration only.
+    f.ready_to_register(mutav::hashing::agency_key(&refused.agency_id));
+    let before = (f.raw(&f.pdas.state), f.state().active_guarantees);
     assert_mutav_err(
         f.register(refused.clone()),
         MutavError::InsufficientFreeCapital,
@@ -47,14 +49,14 @@ fn demo_registration_over_capacity_is_refused() {
     assert_eq!((f.raw(&f.pdas.state), f.state().active_guarantees), before);
     assert!(f
         .svm
-        .get_account(&guarantee_pda(&f.pdas.config, &refused.id))
+        .get_account(&record_pda(&f.pdas.config, &refused.k, 0))
         .is_none());
 }
 
 #[test]
 fn registration_fits_exactly_up_to_free_capital() {
     let mut f = Fixture::new();
-    f.fund_reserve(12_345 * BRL + 678);
+    f.fund_reserve_to(12_345 * BRL + 678);
     let free = free_capital(&f);
     assert_mutav_err(
         f.register(guarantee_args(unique_hash(), free + 1, 0)),
@@ -79,7 +81,7 @@ fn coverage_after_rounds_up_with_c_above_one() {
     let mut c = f.config();
     c.coverage_ratio_bps = 15_000;
     f.write_config(&c);
-    f.fund_reserve(30_000 * BRL);
+    f.fund_reserve_to(30_000 * BRL);
     assert_mutav_err(
         f.register(guarantee_args(unique_hash(), 20_000 * BRL + 1, 0)),
         MutavError::InsufficientFreeCapital,
@@ -96,7 +98,7 @@ fn provisions_do_not_shrink_registration_capacity() {
     // Invariant 6: a provision lowers NAV, never `stable_assets`, so it is
     // not counted twice against coverage.
     let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
+    f.fund_reserve_to(10_000 * BRL);
     let mut s = f.state();
     s.provisions = 4_000 * BRL;
     f.write_state(&s);
@@ -109,11 +111,11 @@ fn provisions_do_not_shrink_registration_capacity() {
 #[test]
 fn registration_at_the_coverage_floor() {
     let mut f = Fixture::new();
-    f.set_config(vec![mutav::ConfigParam::CoverageRatioBps(
+    f.set_config(vec![mutav::ReserveParam::CoverageRatioBps(
         MIN_COVERAGE_RATIO_BPS,
     )])
     .unwrap();
-    f.fund_reserve(10_000 * BRL);
+    f.fund_reserve_to(10_000 * BRL);
     for _ in 0..3 {
         f.register(guarantee_args(unique_hash(), 30_000 * BRL, 0))
             .expect("R$30k at c = 0.10");
@@ -139,15 +141,15 @@ fn registration_at_the_coverage_floor() {
 #[test]
 fn provisions_bind_coverage_below_one_and_block_registration() {
     let mut f = Fixture::new();
-    f.set_config(vec![mutav::ConfigParam::CoverageRatioBps(
+    f.set_config(vec![mutav::ReserveParam::CoverageRatioBps(
         MIN_COVERAGE_RATIO_BPS,
     )])
     .unwrap();
-    f.fund_reserve(10_000 * BRL);
+    f.fund_reserve_to(10_000 * BRL);
     let g1 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
     let g2 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g1.clone()).unwrap();
-    f.register(g2.clone()).unwrap();
+    let g1 = f.registered(g1);
+    let g2 = f.registered(g2);
     assert_eq!(f.state().coverage_required, 6_000 * BRL);
 
     // R$9k filed: the provisions term binds (9k > 0.10 × 60k).
@@ -171,10 +173,9 @@ fn provisions_bind_coverage_below_one_and_block_registration() {
     let sol = coverage(&f.config(), &f.state());
     assert_eq!(sol.coverage_required, 11_000 * BRL);
     assert!(sol.under_covered());
+    let refused = guarantee_args(unique_hash(), 1_000 * BRL, 0);
+    f.ready_to_register(mutav::hashing::agency_key(&refused.agency_id));
     let before = f.raw(&f.pdas.state);
-    assert_mutav_err(
-        f.register(guarantee_args(unique_hash(), 1_000 * BRL, 0)),
-        MutavError::UnderCovered,
-    );
+    assert_mutav_err(f.register(refused), MutavError::UnderCovered);
     assert_eq!(f.raw(&f.pdas.state), before);
 }

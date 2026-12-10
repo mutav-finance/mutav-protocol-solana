@@ -2,8 +2,24 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountRole, address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from '@solana/kit';
-import { getSetConfigInstruction } from '../../clients/js/src';
-import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM } from '../devnet/lib/compose';
+import {
+  getAcceptAdminInstruction,
+  getActivateConfigChangeInstruction,
+  getPendingConfigChangeEncoder,
+  getProposeAdminInstruction,
+  getProposeConfigChangeInstruction,
+  withOperatorKeyMarkers,
+  getProtocolConfigEncoder,
+  getReturnUnsolicitedInstruction,
+  getSetReserveConfigInstruction,
+  MUTAV_PROGRAM_ADDRESS,
+  pendingConfigPda,
+  returnRefHash,
+  UnsolicitedSource,
+  type TransferTransaction,
+} from '../../clients/js/src';
+import { blankProtocol } from './fixtures';
+import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM, TOKEN_PROGRAM } from '../devnet/lib/compose';
 import { DEVNET_GENESIS, MAINNET_GENESIS } from '../devnet/lib/cluster';
 import { BUFFER_HEADER, executableHash } from '../devnet/lib/hash';
 import { squadsVaultAddress, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
@@ -26,6 +42,10 @@ const MEMBER = testAddress(0); // fixtures A, a member of multisigBytes()
 function expectedState(over: { programId?: Address; admin?: Address; timeLockSecs?: number } = {}) {
   const e = JSON.parse(readFileSync(join(import.meta.dir, '..', '..', 'governance', 'expected-state.devnet.json'), 'utf8'));
   e.cluster = 'localnet';
+  // The layout-pass placeholders (filled at the devnet redeploy): verify-proposal reads only program and multisigs.
+  const fill = (v: any): any =>
+    typeof v === 'string' && v.startsWith('<FILL') ? (/sha256|root/i.test(v) ? 'ab'.repeat(32) : MS) : Array.isArray(v) ? v.map(fill) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fill(x)])) : v;
+  Object.assign(e, fill(e));
   e.program.id = over.programId ?? '8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9';
   e.multisigs.admin.address = over.admin ?? MS;
   e.multisigs.admin.timeLockSecs = over.timeLockSecs ?? 300;
@@ -33,12 +53,13 @@ function expectedState(over: { programId?: Address; admin?: Address; timeLockSec
 }
 const le = (v: bigint | number, n: number) => Array.from({ length: n }, (_, i) => Number((BigInt(v) >> BigInt(8 * i)) & 0xffn));
 
-/** The example's set_config, built with the Codama client from the example's own accounts. */
+/** The example's set_reserve_config, built with the Codama client from the example's own accounts. */
 async function exampleSetConfig(over: { config?: Address; maxTvl?: bigint } = {}): Promise<Instruction> {
-  const a = example('set-config-max-tvl.json').transaction.instructions[0].accounts;
-  return getSetConfigInstruction({
+  const a = example('set-reserve-config-max-tvl.json').transaction.instructions[0].accounts;
+  return getSetReserveConfigInstruction({
     admin: createNoopSigner(await squadsVaultAddress(MS, 0)),
-    config: over.config ?? a.config,
+    protocol: a.protocol,
+    reserveConfig: over.config ?? a.reserveConfig,
     state: a.state,
     treasuryAccount: a.treasuryAccount,
     paymentsAccount: a.paymentsAccount,
@@ -60,6 +81,7 @@ async function transfer(lamports = 1n): Promise<Instruction> {
 }
 
 type Chain = {
+  txs?: Record<string, TransferTransaction>;
   index?: bigint;
   multisig?: Uint8Array;
   tx?: Uint8Array | null;
@@ -88,6 +110,7 @@ async function run(intent: unknown, chain: Chain, args: Record<string, string> =
   const deps: VerifyDeps = {
     genesis: { genesisHash: async () => chain.genesis ?? 'LocalGenesis11111111111111111111111111111111' },
     account: async (_url, a) => reads.get(a) ?? null,
+    transaction: async (_url, s) => chain.txs?.[s] ?? null,
     readLocal: (p) => {
       const f = files[p];
       if (!f) throw new Error(`ENOENT ${p}`);
@@ -103,37 +126,62 @@ const vaultTx = async (ixs: Instruction[], o: { index?: bigint; message?: VaultT
   vaultTransactionBytes({ multisig: MS, creator: MEMBER, index: o.index ?? 5n, ephemeralSignerBumps: o.ephemeral, message: o.message ?? compileMessage(await squadsVaultAddress(MS, 0), ixs) });
 
 describe('vault transactions', () => {
+  test('an approve_claim batch lists every approval and its total', async () => {
+    const { composeApproveClaims } = await import('../devnet/approve-claims');
+    const { parseConfig } = await import('../devnet/lib/config');
+    const { filled } = await import('./fixtures');
+    const { filingPda, findReserveAddresses, guaranteePda } = await import('../../clients/js/src');
+    const vault = await squadsVaultAddress(MS, 0);
+    const cfg = { ...parseConfig(filled()), admin: vault };
+    const o = { programAddress: cfg.programId };
+    const { config } = await findReserveAddresses(cfg.reserveIndex, o);
+    const key = new Uint8Array(16).fill(0xab);
+    const claims = await Promise.all(
+      [0, 1, 2, 3].map(async (i) => {
+        const noticeRefHash = new Uint8Array(32).fill(i + 1);
+        const filing = await filingPda({ reserveConfig: config, agencyKey: key, agencySeq: i, noticeRefHash }, o);
+        const data = { status: 0, revision: 1, provision: 20_000_000_000n + BigInt(i), approvedAmount: 0n, filedAt: 0, guarantee: await guaranteePda(config, key, i, o), noticeRefHash };
+        return { agencyKey: 'ab'.repeat(16), agencySeq: i, filing, data, coverAdjustedAt: 0 } as never;
+      }),
+    );
+    const ixs = await composeApproveClaims(cfg, createNoopSigner(vault), 10_000_000_000n, claims);
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx: await vaultTx(ixs) });
+    expect(r.out).toContain('approve_claim batch: 4 approval(s), 80000000006 base units in all');
+    for (const c of claims as unknown as { filing: string }[]) expect(r.out).toContain(`filing ${c.filing} amount`);
+    expect(r.out.match(/#\d mutav\.approve_claim /g)).toHaveLength(4);
+  });
+
   test('the example intent MATCHes its transaction: exit 0, digest printed', async () => {
     const tx = await vaultTx([await exampleSetConfig()]);
-    const r = await run(example('set-config-max-tvl.json'), { tx });
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx });
     expect(r.out).toContain('MATCH: the on-chain transaction is exactly the intent');
     expect(r.out).toContain(`hex ${sha256Hex(tx)}`);
-    expect(r.out).toContain('mutav.set_config');
+    expect(r.out).toContain('mutav.set_reserve_config');
     expect(r.out).toContain('arg params = [{"__kind":"MaxTvl","fields":["5000000000"]}]');
     expect(r.out).toContain('Never sign a member transaction');
     expect(r.code).toBe(0);
   });
 
   test('an extra instruction is a MISMATCH', async () => {
-    const r = await run(example('set-config-max-tvl.json'), { tx: await vaultTx([await exampleSetConfig(), await transfer()]) });
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx: await vaultTx([await exampleSetConfig(), await transfer()]) });
     expect(r.code).toBe(1);
     expect(r.out).toContain('instruction #1: unexpected extra system.Transfer');
   });
 
   test('a changed arg is a MISMATCH naming the field', async () => {
-    const r = await run(example('set-config-max-tvl.json'), { tx: await vaultTx([await exampleSetConfig({ maxTvl: 6_000_000_000n })]) });
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx: await vaultTx([await exampleSetConfig({ maxTvl: 6_000_000_000n })]) });
     expect(r.code).toBe(1);
     expect(r.out).toContain('instruction #0 arg params[0].fields[0]: expected "5000000000", got "6000000000"');
   });
 
   test('a changed account is a MISMATCH', async () => {
-    const r = await run(example('set-config-max-tvl.json'), { tx: await vaultTx([await exampleSetConfig({ config: testAddress(90) })]) });
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx: await vaultTx([await exampleSetConfig({ config: testAddress(90) })]) });
     expect(r.code).toBe(1);
-    expect(r.out).toContain(`instruction #0 account config: expected 5ByKsfsdfVR3ecWU3XDy3GrJ8r3UkwZqeJKgcZn9Kezq, got ${testAddress(90)}`);
+    expect(r.out).toContain(`instruction #0 account reserveConfig: expected 5ByKsfsdfVR3ecWU3XDy3GrJ8r3UkwZqeJKgcZn9Kezq, got ${testAddress(90)}`);
   });
 
   test('reordered instructions are a MISMATCH, and say so', async () => {
-    const intent = example('set-config-max-tvl.json');
+    const intent = example('set-reserve-config-max-tvl.json');
     intent.transaction.instructions.push({ program: 'system', name: 'Transfer', args: { lamports: 1 }, accounts: { from: '$vault', to: testAddress(70) } });
     expect((await run(intent, { tx: await vaultTx([await exampleSetConfig(), await transfer()]) })).code).toBe(0);
     const r = await run(intent, { tx: await vaultTx([await transfer(), await exampleSetConfig()]) });
@@ -142,7 +190,7 @@ describe('vault transactions', () => {
   });
 
   test('a missing instruction is a MISMATCH', async () => {
-    const intent = example('set-config-max-tvl.json');
+    const intent = example('set-reserve-config-max-tvl.json');
     intent.transaction.instructions.push({ program: 'system', name: 'Transfer', args: { lamports: 1 }, accounts: { from: '$vault', to: testAddress(70) } });
     const r = await run(intent, { tx: await vaultTx([await exampleSetConfig()]) });
     expect(r.out).toContain('instruction #1: missing system.Transfer');
@@ -159,7 +207,7 @@ describe('vault transactions', () => {
       ],
       data: new Uint8Array(le(4, 4)),
     };
-    const intent = example('set-config-max-tvl.json');
+    const intent = example('set-reserve-config-max-tvl.json');
     intent.transaction.instructions.unshift({
       program: 'system',
       name: 'AdvanceNonceAccount',
@@ -177,11 +225,11 @@ describe('vault transactions', () => {
     const vault = await squadsVaultAddress(MS, 0);
     const raw: Instruction = { programAddress: metadata, accounts: [{ address: vault, role: AccountRole.READONLY_SIGNER }, { address: testAddress(72), role: AccountRole.WRITABLE }], data };
     const tx = await vaultTx([await exampleSetConfig(), raw]);
-    const bare = await run(example('set-config-max-tvl.json'), { tx });
+    const bare = await run(example('set-reserve-config-max-tvl.json'), { tx });
     expect(bare.code).toBe(1);
     expect(bare.out).toContain('RAW ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S');
     expect(bare.out).toContain('Program Metadata');
-    const intent = example('set-config-max-tvl.json');
+    const intent = example('set-reserve-config-max-tvl.json');
     const entry = {
       program: 'raw',
       programId: metadata,
@@ -235,12 +283,12 @@ describe('vault transactions', () => {
     expect(r.failures.join('\n')).toContain('BPF Loader Upgradeable instruction does not decode cleanly');
     expect(r.lines.join('\n')).toContain('MALFORMED INSTRUCTION FOR A KNOWN PROGRAM');
     // Through the CLI the raw loader entry is refused when the intent is read.
-    const cli = await run({ ...example('set-config-max-tvl.json'), transaction: { kind: 'vault', vaultIndex: 0, instructions: [entry] } }, { tx });
+    const cli = await run({ ...example('set-reserve-config-max-tvl.json'), transaction: { kind: 'vault', vaultIndex: 0, instructions: [entry] } }, { tx });
     expect(cli.code).toBe(2);
     expect(cli.out).toContain('must be named, never listed raw');
   });
 
-  test('a MUTAV set_config with one trailing byte fails even when a raw entry pins it', async () => {
+  test('a MUTAV set_reserve_config with one trailing byte fails even when a raw entry pins it', async () => {
     const { tx, entry, d } = await paddedRaw(await exampleSetConfig());
     expect(d.fatal).toContain('trailing');
     const r = await verify({ intent: intentObj([entry]), multisig: MS, index: 5n, expected: parseExpectedState(expectedState()), read: await reader(tx) });
@@ -253,7 +301,7 @@ describe('vault transactions', () => {
     const data = new Uint8Array([...le(3, 4), 1, 2, 3]); // CreateAccountWithSeed: not decoded
     const ix: Instruction = { programAddress: SYSTEM_PROGRAM, accounts: [{ address: vault, role: AccountRole.WRITABLE_SIGNER }, { address: testAddress(70), role: AccountRole.WRITABLE }], data };
     const tx = await vaultTx([ix]);
-    const intent = example('set-config-max-tvl.json');
+    const intent = example('set-reserve-config-max-tvl.json');
     intent.transaction.instructions = [
       { program: 'raw', programId: SYSTEM_PROGRAM, dataSha256: sha256Hex(data), reason: 'CreateAccountWithSeed', accounts: [{ address: '$vault', signer: true, writable: true }, { address: testAddress(70), signer: false, writable: true }] },
     ];
@@ -271,7 +319,7 @@ describe('vault transactions', () => {
   test('a signer other than the vault is a MISMATCH', async () => {
     const ix = await transfer();
     const other: Instruction = { ...ix, accounts: [{ address: testAddress(73), role: AccountRole.WRITABLE_SIGNER }, ix.accounts![1]!] };
-    const intent = example('set-config-max-tvl.json');
+    const intent = example('set-reserve-config-max-tvl.json');
     intent.transaction.instructions = [{ program: 'system', name: 'Transfer', args: { lamports: 1 }, accounts: { from: testAddress(73), to: testAddress(70) } }];
     const r = await run(intent, { tx: await vaultTx([other]) });
     expect(r.code).toBe(1);
@@ -282,7 +330,7 @@ describe('vault transactions', () => {
     const vault = await squadsVaultAddress(MS, 0);
     const m = compileMessage(vault, [await exampleSetConfig()]);
     m.addressTableLookups = [{ accountKey: testAddress(74), writableIndexes: [0], readonlyIndexes: [] }];
-    const r = await run(example('set-config-max-tvl.json'), { tx: await vaultTx([], { message: m, ephemeral: [250] }) });
+    const r = await run(example('set-reserve-config-max-tvl.json'), { tx: await vaultTx([], { message: m, ephemeral: [250] }) });
     expect(r.code).toBe(1);
     expect(r.out).toContain('address lookup table');
     expect(r.out).toContain('1 ephemeral signer(s); the intent expects 0');
@@ -290,10 +338,10 @@ describe('vault transactions', () => {
 
   test('the transaction must be the one the intent names', async () => {
     const tx = await vaultTx([await exampleSetConfig()]);
-    const r = await run({ ...example('set-config-max-tvl.json'), index: 4 }, { tx });
+    const r = await run({ ...example('set-reserve-config-max-tvl.json'), index: 4 }, { tx });
     expect(r.code).toBe(1);
     expect(r.out).toContain('the intent is for index 4, not --index 5');
-    const none = await run(example('set-config-max-tvl.json'), { tx: null });
+    const none = await run(example('set-reserve-config-max-tvl.json'), { tx: null });
     expect(none.code).toBe(1);
     expect(none.out).toContain('no transaction account at index 5');
   });
@@ -302,39 +350,39 @@ describe('vault transactions', () => {
 describe('multisig and proposal', () => {
   test('a controlled multisig or a time lock below the floor is a MISMATCH', async () => {
     const tx = await vaultTx([await exampleSetConfig()]);
-    const controlled = await run(example('set-config-max-tvl.json'), { tx, multisig: multisigBytes({ configAuthority: testAddress(75), timeLock: 600 }) });
+    const controlled = await run(example('set-reserve-config-max-tvl.json'), { tx, multisig: multisigBytes({ configAuthority: testAddress(75), timeLock: 600 }) });
     expect(controlled.code).toBe(1);
     expect(controlled.out).toContain('config_authority');
-    const short = await run(example('set-config-max-tvl.json'), { tx, multisig: multisigBytes({ timeLock: 60 }) });
+    const short = await run(example('set-reserve-config-max-tvl.json'), { tx, multisig: multisigBytes({ timeLock: 60 }) });
     expect(short.code).toBe(1);
     expect(short.out).toContain('time lock 60s is below the floor 300s');
   });
 
   test('the time-lock floor is required in the intent', () => {
-    const { minTimeLockSecs: _m, ...i } = example('set-config-max-tvl.json');
+    const { minTimeLockSecs: _m, ...i } = example('set-reserve-config-max-tvl.json');
     expect(() => parseIntent(i)).toThrow('missing "minTimeLockSecs"');
-    expect(() => parseIntent({ ...example('set-config-max-tvl.json'), minTimeLockSecs: -1 })).toThrow('intent.minTimeLockSecs');
+    expect(() => parseIntent({ ...example('set-reserve-config-max-tvl.json'), minTimeLockSecs: -1 })).toThrow('intent.minTimeLockSecs');
   });
 
   test('the program ID and the time-lock floor come from expected-state, not the intent (#145)', async () => {
     const tx = await vaultTx([await exampleSetConfig()]);
     // An intent naming another program than expected-state is refused when read.
-    const other = await run({ ...example('set-config-max-tvl.json'), mutavProgramId: testAddress(30) }, { tx });
+    const other = await run({ ...example('set-reserve-config-max-tvl.json'), mutavProgramId: testAddress(30) }, { tx });
     expect(other.code).toBe(2);
     expect(other.out).toContain(`intent.mutavProgramId: ${testAddress(30)} is not the program in expected-state`);
     // An intent that lowers its own floor does not lower expected-state's.
-    const low = await run({ ...example('set-config-max-tvl.json'), minTimeLockSecs: 0 }, { tx, multisig: multisigBytes({ timeLock: 60 }) });
+    const low = await run({ ...example('set-reserve-config-max-tvl.json'), minTimeLockSecs: 0 }, { tx, multisig: multisigBytes({ timeLock: 60 }) });
     expect(low.code).toBe(1);
     expect(low.out).toContain('time lock 60s is below the floor 300s');
     const lowSet = await run({ ...example('set-time-lock.json'), minTimeLockSecs: 0 }, { index: 6n, tx: configTransactionBytes({ multisig: MS, creator: MEMBER, index: 6n, actions: [{ name: "SetTimeLock", args: { newTimeLock: 60 } }] as ConfigAction[] }) });
     expect(lowSet.out).toContain('SetTimeLock sets the time lock to 60s, below the floor 300s');
     // A multisig expected-state does not list is refused.
-    const unknown = await run(example('set-config-max-tvl.json'), { tx, expected: expectedState({ admin: testAddress(31) }) });
+    const unknown = await run(example('set-reserve-config-max-tvl.json'), { tx, expected: expectedState({ admin: testAddress(31) }) });
     expect(unknown.code).toBe(1);
     expect(unknown.out).toContain('is neither the admin nor the upgrade multisig in expected-state');
     // A devnet-style program ID from expected-state may never be pinned raw, in the intent or in the comparison.
     const id = testAddress(30);
-    const raw = { ...example('set-config-max-tvl.json'), transaction: { kind: 'vault', vaultIndex: 0, instructions: [{ program: 'raw', programId: id, dataSha256: 'a'.repeat(64), reason: 'r', accounts: [] }] } };
+    const raw = { ...example('set-reserve-config-max-tvl.json'), transaction: { kind: 'vault', vaultIndex: 0, instructions: [{ program: 'raw', programId: id, dataSha256: 'a'.repeat(64), reason: 'r', accounts: [] }] } };
     expect(() => parseIntent(raw, id)).toThrow('must be named, never listed raw');
     const want = { program: 'raw' as const, programId: id, dataSha256: 'a'.repeat(64), accounts: [], reason: 'r' };
     const got: DecodedInstruction = { family: 'raw', programId: id, name: 'raw', args: {}, accounts: [], remaining: [], dataHex: '', dataSha256: 'a'.repeat(64), risks: [] };
@@ -344,16 +392,16 @@ describe('multisig and proposal', () => {
 
   test('proposal status and approvals are reported; stale and absent proposals warn', async () => {
     const tx = await vaultTx([await exampleSetConfig()]);
-    const approved = await run(example('set-config-max-tvl.json'), { tx, proposal: proposalBytes({ multisig: MS, index: 5n, status: 'Approved', timestamp: 1_700_000_000n, approved: [MEMBER, testAddress(76)] }) });
+    const approved = await run(example('set-reserve-config-max-tvl.json'), { tx, proposal: proposalBytes({ multisig: MS, index: 5n, status: 'Approved', timestamp: 1_700_000_000n, approved: [MEMBER, testAddress(76)] }) });
     expect(approved.out).toContain('proposal: Approved since 2023-11-14T22:13:20.000Z, approvals 2 of 2');
     expect(approved.out).toContain(`approved by ${testAddress(76)} (NOT a member)`);
     expect(approved.out).toContain('executable from 2023-11-14T22:23:20.000Z');
     expect(approved.code).toBe(0);
     // multisigBytes(): stale_transaction_index 3.
-    const stale = await run({ ...example('set-config-max-tvl.json'), index: 3 }, { index: 3n, tx: await vaultTx([await exampleSetConfig()], { index: 3n }) });
+    const stale = await run({ ...example('set-reserve-config-max-tvl.json'), index: 3 }, { index: 3n, tx: await vaultTx([await exampleSetConfig()], { index: 3n }) });
     expect(stale.out).toContain('warning: index 3 is stale (at or below 3)');
     expect(stale.code).toBe(0); // the content matches; the warning says it can no longer be approved
-    const absent = await run(example('set-config-max-tvl.json'), { tx, proposal: null });
+    const absent = await run(example('set-reserve-config-max-tvl.json'), { tx, proposal: null });
     expect(absent.out).toContain('no Proposal account exists');
   });
 });
@@ -392,12 +440,12 @@ describe('config transactions', () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("action #0 SetTimeLock sets the time lock to 60s, below the floor 300s");
     // A vault intent checked against a config SetTimeLock still gets the floor check.
-    const v = await run({ ...example('set-config-max-tvl.json'), index: 6 }, { index: 6n, tx: ct([{ name: 'SetTimeLock', args: { newTimeLock: 0 } }]) });
+    const v = await run({ ...example('set-reserve-config-max-tvl.json'), index: 6 }, { index: 6n, tx: ct([{ name: 'SetTimeLock', args: { newTimeLock: 0 } }]) });
     expect(v.out).toContain("sets the time lock to 0s, below the floor 300s");
   });
 
   test('a config transaction checked against a vault intent is a MISMATCH', async () => {
-    const r = await run({ ...example('set-config-max-tvl.json'), index: 6 }, { index: 6n, tx: ct([{ name: 'ChangeThreshold', args: { newThreshold: 1 } }]) });
+    const r = await run({ ...example('set-reserve-config-max-tvl.json'), index: 6 }, { index: 6n, tx: ct([{ name: 'ChangeThreshold', args: { newThreshold: 1 } }]) });
     expect(r.code).toBe(1);
     expect(r.out).toContain('the transaction is a config transaction; the intent expects vault');
   });
@@ -546,14 +594,14 @@ describe('upgrades (S9, S14)', () => {
 
 describe('cluster and arguments', () => {
   test('mainnet is refused, by flag and by genesis hash', async () => {
-    expect((await run(example('set-config-max-tvl.json'), {}, { cluster: 'mainnet' })).out).toContain('mainnet is refused');
-    const g = await run(example('set-config-max-tvl.json'), { genesis: MAINNET_GENESIS });
+    expect((await run(example('set-reserve-config-max-tvl.json'), {}, { cluster: 'mainnet' })).out).toContain('mainnet is refused');
+    const g = await run(example('set-reserve-config-max-tvl.json'), { genesis: MAINNET_GENESIS });
     expect(g.code).toBe(2);
     expect(g.out).toContain('serves mainnet');
   });
   test('the intent cluster must be --cluster; devnet needs devnet genesis', async () => {
-    expect((await run(example('set-config-max-tvl.json'), {}, { cluster: 'devnet' })).out).toContain('the intent is for localnet, not --cluster devnet');
-    const devIntent = { ...example('set-config-max-tvl.json'), cluster: 'devnet' };
+    expect((await run(example('set-reserve-config-max-tvl.json'), {}, { cluster: 'devnet' })).out).toContain('the intent is for localnet, not --cluster devnet');
+    const devIntent = { ...example('set-reserve-config-max-tvl.json'), cluster: 'devnet' };
     const r = await run(devIntent, { genesis: DEVNET_GENESIS }, { cluster: 'devnet', rpc: 'https://api.devnet.solana.com' });
     expect(r.out).not.toContain('could not run');
   });
@@ -561,32 +609,32 @@ describe('cluster and arguments', () => {
     expect(() => parseIndex('0')).toThrow('--index');
     expect(() => parseIndex('1.5')).toThrow('--index');
     expect(parseIndex('18446744073709551615')).toBe(18446744073709551615n);
-    expect((await run(example('set-config-max-tvl.json'), {}, { intent: 'intent.txt' })).out).toContain('.json');
-    expect((await run(example('set-config-max-tvl.json'), {}, { so: 'mutav.json' })).out).toContain('--so must be');
+    expect((await run(example('set-reserve-config-max-tvl.json'), {}, { intent: 'intent.txt' })).out).toContain('.json');
+    expect((await run(example('set-reserve-config-max-tvl.json'), {}, { so: 'mutav.json' })).out).toContain('--so must be');
   });
 });
 
 describe('intent validation', () => {
   test('the committed examples are valid', () => {
-    for (const f of ['set-config-max-tvl.json', 'set-time-lock.json']) expect(() => parseIntent(example(f))).not.toThrow();
+    for (const f of ['set-reserve-config-max-tvl.json', 'set-time-lock.json']) expect(() => parseIntent(example(f))).not.toThrow();
   });
   test('unknown keys, bad addresses and a zero index are listed together', () => {
-    const e = () => parseIntent({ ...example('set-config-max-tvl.json'), index: 0, multisig: 'nope', extra: 1 });
+    const e = () => parseIntent({ ...example('set-reserve-config-max-tvl.json'), index: 0, multisig: 'nope', extra: 1 });
     expect(e).toThrow('unknown key "extra"');
     expect(e).toThrow('intent.multisig: not a base58 address');
     expect(e).toThrow('intent.index');
   });
   test('$any is allowed only for payer accounts', () => {
-    const i = example('set-config-max-tvl.json');
-    i.transaction.instructions[0].accounts.config = '$any';
+    const i = example('set-reserve-config-max-tvl.json');
+    i.transaction.instructions[0].accounts.reserveConfig = '$any';
     expect(() => parseIntent(i)).toThrow('"$any" is allowed only for');
-    const ata = example('set-config-max-tvl.json');
+    const ata = example('set-reserve-config-max-tvl.json');
     ata.transaction.instructions = [{ program: 'ata', name: 'CreateIdempotent', accounts: { payer: '$any' } }];
     expect(() => parseIntent(ata)).not.toThrow();
   });
   test('a raw entry for the loader or the MUTAV program is refused', () => {
     for (const programId of [BPF_LOADER_UPGRADEABLE, '8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9', testAddress(30)]) {
-      const i = { ...example('set-config-max-tvl.json'), mutavProgramId: testAddress(30) };
+      const i = { ...example('set-reserve-config-max-tvl.json'), mutavProgramId: testAddress(30) };
       i.transaction = { kind: 'vault', vaultIndex: 0, instructions: [{ program: 'raw', programId, dataSha256: 'a'.repeat(64), reason: 'r', accounts: [] }] };
       expect(() => parseIntent(i)).toThrow('must be named, never listed raw');
     }
@@ -599,7 +647,7 @@ describe('intent validation', () => {
     expect(compareVault(t.instructions, [{ ...got, args: { newAuthority: 'null' } }], MS).length).toBe(1);
   });
   test('raw entries need a data hash and a reason; mainnet and non-object input are refused', () => {
-    const i = example('set-config-max-tvl.json');
+    const i = example('set-reserve-config-max-tvl.json');
     i.transaction.instructions = [{ program: 'raw', programId: SYSTEM_PROGRAM, dataSha256: 'xyz', accounts: [] }];
     expect(() => parseIntent(i)).toThrow('dataSha256');
     expect(() => parseIntent(i)).toThrow('missing "reason"');
@@ -607,10 +655,10 @@ describe('intent validation', () => {
     expect(() => parseIntent([1, 2, 3])).toThrow('must be a JSON object');
   });
   test('an Upgrade needs the upgrade block, and the block needs an Upgrade', () => {
-    const i = example('set-config-max-tvl.json');
+    const i = example('set-reserve-config-max-tvl.json');
     i.transaction.instructions = [{ program: 'loader', name: 'Upgrade', accounts: {} }];
     expect(() => parseIntent(i)).toThrow('needs the "upgrade" block');
-    const j = example('set-config-max-tvl.json');
+    const j = example('set-reserve-config-max-tvl.json');
     j.upgrade = { programId: SYSTEM_PROGRAM, buffer: SYSTEM_PROGRAM, spill: SYSTEM_PROGRAM, expectedHash: 'a'.repeat(64) };
     expect(() => parseIntent(j)).toThrow('no loader Upgrade instruction');
   });
@@ -623,5 +671,131 @@ describe('intent validation', () => {
     const got: DecodedInstruction = { family: 'compute-budget', programId: address('ComputeBudget111111111111111111111111111111'), name: 'SetComputeUnitLimit', args: { units: 1000 }, accounts: [], remaining: [], dataHex: '', dataSha256: '', risks: [] };
     expect(compareVault(t.instructions, [{ ...got, args: { units: 1000 } }], MS)).toEqual([]);
     expect(compareVault(t.instructions, [{ ...got, args: { units: true } as never }], MS).length).toBe(1);
+  });
+});
+
+describe('audit #5 follow-up checks', () => {
+  const intent = example('set-reserve-config-max-tvl.json');
+  const PROTO = testAddress(90);
+  const [G0, G1, PAUSER] = [testAddress(91), testAddress(92), testAddress(93)];
+  const DEFAULT = address('11111111111111111111111111111111');
+  const protocolAccount = async (guardians: Address[], pauser: Address): Promise<[Address, Account]> => [
+    PROTO,
+    { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getProtocolConfigEncoder().encode({ ...blankProtocol(), admin: await squadsVaultAddress(MS, 0), pauser, guardians })) },
+  ];
+  const propose = async (params: never[]) => {
+    const admin = createNoopSigner(await squadsVaultAddress(MS, 0));
+    return getProposeConfigChangeInstruction(
+      { admin, payer: admin, protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), pendingConfig: testAddress(96), eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, target: PROTO, params },
+      { programAddress: MUTAV_PROGRAM_ADDRESS },
+    );
+  };
+
+  test('removing the last vetoer besides the admin fails; with another left it is reported (R5P-1)', async () => {
+    const remove = await propose([{ __kind: 'Guardian', slot: 0, key: DEFAULT, old: G0 }] as never);
+    let r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], DEFAULT)] });
+    expect(r.out).toContain('removes the last vetoer besides the admin');
+    r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, G1, DEFAULT], PAUSER)] });
+    expect(r.out).not.toContain('removes the last vetoer');
+    expect(r.out).toContain(`vetoers left besides the admin after it activates: ${PAUSER}, ${G1}`);
+    expect(r.out).not.toContain('under the floor');
+    // NEW-P2-1: one left is under the floor of two: appoint the replacement first.
+    r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], PAUSER)] });
+    expect(r.out).toContain('leaves 1 vetoer besides the admin, under the floor of 2: appoint the replacement first');
+  });
+
+  test('a change already pending on the target is a warning, unless the message clears it first (R5T-5)', async () => {
+    const change = await propose([{ __kind: 'Protocol', fields: [{ __kind: 'FeeTakeBps', fields: [2_500] }] }] as never);
+    const slot = await pendingConfigPda(PROTO, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const held: [Address, Account] = [slot, { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(8) }];
+    let r = await run(intent, { tx: await vaultTx([change]), extra: [held] });
+    expect(r.out).toContain(`warning: a config change is already pending on ${PROTO} (${slot})`);
+    r = await run(intent, { tx: await vaultTx([change]) });
+    expect(r.out).not.toContain('already pending');
+    r = await run(intent, { tx: await vaultTx([change]), extra: [[slot, { owner: DEFAULT, data: new Uint8Array(0) }]] });
+    expect(r.out).not.toContain('already pending');
+  });
+
+  test("a role key's operator marker is computed, never trusted (AV-P2-2)", async () => {
+    const K = testAddress(110);
+    const bare = getProposeAdminInstruction({ admin: createNoopSigner(await squadsVaultAddress(MS, 0)), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, key: K }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [K])]) });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [testAddress(111)])]) });
+    expect(r.out).toContain(`propose_admin: remaining accounts`);
+    expect(r.out).toContain(`are not the operator markers of ${K}`);
+  });
+
+  test('accept_admin by a vault and activate_config_change with Guardian params carry the right markers (delta re-review)', async () => {
+    const vault = await squadsVaultAddress(MS, 0);
+    const accept = getAcceptAdminInstruction({ newAdmin: createNoopSigner(vault), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(accept, [vault])]) });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([accept]) });
+    expect(r.out).toContain(`accept_admin: remaining accounts none are not the operator markers of ${vault}`);
+
+    const [K, PENDING] = [testAddress(112), testAddress(113)];
+    const activate = getActivateConfigChangeInstruction(
+      { protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), treasuryAccount: testAddress(98), paymentsAccount: testAddress(99), pendingConfig: PENDING, payer: vault, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS },
+      { programAddress: MUTAV_PROGRAM_ADDRESS },
+    );
+    const pending = (params: never[]): [Address, Account] => [
+      PENDING,
+      { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: PROTO, readyAt: 0n, expiresAt: 0n, payer: vault, params })) },
+    ];
+    const guardian = pending([{ __kind: 'Guardian', slot: 0, key: K, old: G0 }] as never);
+    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(activate, [K])]), extra: [guardian] });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([activate]), extra: [guardian] });
+    expect(r.out).toContain(`activate_config_change: remaining accounts none are not the operator markers of ${K}`);
+    // A removal (default key) needs no marker; a change without Guardian params is not checked.
+    r = await run(intent, { tx: await vaultTx([activate]), extra: [pending([{ __kind: 'Guardian', slot: 0, key: DEFAULT, old: G0 }] as never)] });
+    expect(r.out).not.toContain('are not the operator markers');
+    r = await run(intent, { tx: await vaultTx([activate]), extra: [pending([{ __kind: 'RevokePauser', old: PAUSER }] as never)] });
+    expect(r.out).not.toContain('operator markers');
+    r = await run(intent, { tx: await vaultTx([activate]) });
+    expect(r.out).toContain(`the pending change ${PENDING} cannot be read`);
+  });
+
+  test('two propose_config_change in one message fail (R5T-5)', async () => {
+    const one = await propose([{ __kind: 'RevokePauser', old: PAUSER }] as never);
+    const r = await run(intent, { tx: await vaultTx([one, one]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], PAUSER)] });
+    expect(r.out).toContain('2 propose_config_change in one transaction');
+  });
+
+  test('a return needs --transfer-sig; its ref_hash and transfer are checked (R5T-2)', async () => {
+    const { getBase58Decoder } = await import('@solana/kit');
+    const sig = getBase58Decoder().decode(new Uint8Array(64).fill(9));
+    const vault = await squadsVaultAddress(MS, 0);
+    // SENDER owns SENDER_TA, the token account that sent the 9 BRS.
+    const [AUTH, FROM, MINT, SENDER, SENDER_TA] = [testAddress(100), testAddress(101), testAddress(102), testAddress(103), testAddress(104)];
+    const ret = (refHash: Uint8Array, to: Address = SENDER_TA) =>
+      getReturnUnsolicitedInstruction(
+        { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 5n, refHash },
+        { programAddress: MUTAV_PROGRAM_ADDRESS },
+      );
+    const bal = (i: number, owner: Address, amount: string) => ({ accountIndex: i, mint: MINT, owner, uiTokenAmount: { amount } });
+    const tx: TransferTransaction = {
+      blockTime: Math.floor(Date.now() / 1000) - 3_600,
+      meta: { err: null, preBalances: [0, 0], postBalances: [0, 0], preTokenBalances: [bal(0, SENDER, '9'), bal(1, AUTH, '0')], postTokenBalances: [bal(0, SENDER, '0'), bal(1, AUTH, '9')] },
+      transaction: { message: { accountKeys: [SENDER_TA, testAddress(105)] } },
+    };
+    const good = await vaultTx([ret(await returnRefHash(sig))]);
+    let r = await run(intent, { tx: good });
+    expect(r.out).toContain('pass --transfer-sig');
+    r = await run(intent, { tx: good, txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain('checks out (reference, amount, 30 days)');
+    expect(r.out).not.toContain('return_unsolicited: ref_hash');
+    r = await run(intent, { tx: await vaultTx([ret(new Uint8Array(32))]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain('is not sha256 of --transfer-sig');
+    // More than the transfer brought in.
+    const big = getReturnUnsolicitedInstruction(
+      { admin: createNoopSigner(vault), protocol: PROTO, reserveConfig: testAddress(94), state: testAddress(95), vaultAuthority: AUTH, from: FROM, to: SENDER_TA, mint: MINT, tokenProgram: TOKEN_PROGRAM, systemProgram: SYSTEM_PROGRAM, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, source: UnsolicitedSource.Unsolicited, amount: 10n, refHash: await returnRefHash(sig) },
+      { programAddress: MUTAV_PROGRAM_ADDRESS },
+    );
+    r = await run(intent, { tx: await vaultTx([big]), txs: { [sig]: tx } }, { 'transfer-sig': sig });
+    expect(r.out).toContain('the return (10) is above what the transfer brought in (9)');
+    r = await run(intent, { tx: good, txs: {} }, { 'transfer-sig': sig });
+    expect(r.out).toContain('the transfer transaction was not found');
   });
 });

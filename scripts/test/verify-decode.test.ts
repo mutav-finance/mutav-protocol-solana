@@ -1,6 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 import { AccountRole, createNoopSigner, getAddressEncoder, type Instruction } from '@solana/kit';
-import { getProposeAdminInstruction, getSetConfigInstruction, MUTAV_PROGRAM_ADDRESS } from '../../clients/js/src';
+import {
+  getAmendRefsInstruction,
+  getBookUnsolicitedInstruction,
+  getReturnUnsolicitedInstruction,
+  UnsolicitedSource,
+  getCreateProductInstruction,
+  getInitReserveInstruction,
+  getProposeAdminInstruction,
+  getProposeConfigChangeInstruction,
+  getProposeDestinationInstruction,
+  getSetProtocolConfigInstruction,
+  getSetReserveConfigInstruction,
+  MUTAV_PROGRAM_ADDRESS,
+} from '../../clients/js/src';
+import { productV1, sandboxCaps } from '../devnet/lib/compose';
+import { parseConfig } from '../devnet/lib/config';
+import { INSTRUCTIONS_SYSVAR } from '../release/lib/decode';
+import { filled } from './fixtures';
 import { ASSOCIATED_TOKEN_PROGRAM, BPF_LOADER_UPGRADEABLE, SYSTEM_PROGRAM, TOKEN_PROGRAM } from '../devnet/lib/compose';
 import { composeUpgrade } from '../release/upgrade-proposal';
 import { COMPUTE_BUDGET_PROGRAM, decodeInstruction, resolveMessage, TOKEN_2022_PROGRAM, type ResolvedInstruction } from '../release/lib/decode';
@@ -17,13 +34,15 @@ const w = (address: typeof A) => ({ address, role: AccountRole.WRITABLE });
 const ws = (address: typeof A) => ({ address, role: AccountRole.WRITABLE_SIGNER });
 
 /** Compiles one instruction into a message and decodes it back, as the CLI does. */
+const DEFAULT_KEY = '11111111111111111111111111111111' as typeof A;
 const roundTrip = (ix: Instruction, mutavProgramIds?: (typeof A)[]) => decodeInstruction(resolveMessage(compileMessage(VAULT, [ix]))[0]!, mutavProgramIds ? { mutavProgramIds } : {});
 
 describe('MUTAV (Codama client)', () => {
-  test('set_config: named args and accounts, high risk', () => {
-    const ix = getSetConfigInstruction({
+  test('set_reserve_config: named args and accounts, the instructions sysvar, high risk', () => {
+    const ix = getSetReserveConfigInstruction({
       admin: createNoopSigner(VAULT),
-      config: A,
+      protocol: testAddress(9),
+      reserveConfig: A,
       state: B,
       treasuryAccount: C,
       paymentsAccount: testAddress(7),
@@ -33,24 +52,177 @@ describe('MUTAV (Codama client)', () => {
     });
     const d = roundTrip(ix);
     expect(d.family).toBe('mutav');
-    expect(d.name).toBe('set_config');
+    expect(d.name).toBe('set_reserve_config');
     expect(d.args).toEqual({ params: [{ __kind: 'MaxTvl', fields: ['5000000000'] }] });
     expect(d.accounts.map((a) => [a.name, a.address])).toEqual([
       ['admin', VAULT],
-      ['config', A],
+      ['protocol', testAddress(9)],
+      ['reserveConfig', A],
       ['state', B],
       ['treasuryAccount', C],
       ['paymentsAccount', testAddress(7)],
+      ['instructionsSysvar', INSTRUCTIONS_SYSVAR],
       ['eventAuthority', testAddress(8)],
       ['program', MUTAV_PROGRAM_ADDRESS],
     ]);
     expect(d.accounts[0]).toMatchObject({ signer: true });
     expect(d.risks[0]!.level).toBe('high');
+    expect(d.fatal).toBeUndefined();
+  });
+
+  test('a wrong instructions sysvar is fatal', () => {
+    const ix = getSetProtocolConfigInstruction({
+      admin: createNoopSigner(VAULT),
+      protocol: A,
+      instructionsSysvar: B,
+      eventAuthority: testAddress(8),
+      program: MUTAV_PROGRAM_ADDRESS,
+      params: [{ __kind: 'FeeTakeBps', fields: [1_500] }],
+    });
+    expect(roundTrip(ix).fatal).toContain('instructionsSysvar');
+  });
+
+  test('every new admin instruction decodes with its risk', () => {
+    const cfg = parseConfig(filled());
+    const admin = createNoopSigner(VAULT);
+    const base = { protocol: A, eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS };
+    const cases: [Instruction, string, string][] = [
+      [getSetProtocolConfigInstruction({ ...base, admin, params: [{ __kind: 'FeeTakeBps', fields: [1_500] }] }), 'set_protocol_config', 'high'],
+      [getCreateProductInstruction({ ...base, admin, payer: admin, product: B, args: productV1() }), 'create_product', 'high'],
+      [getProposeDestinationInstruction({ ...base, admin, reserveConfig: B, state: C, newAccount: testAddress(11), otherAccount: testAddress(12), kind: 1 }), 'propose_destination', 'high'],
+      [
+        getInitReserveInstruction({
+          ...base,
+          admin,
+          payer: admin,
+          operatorKey: testAddress(13),
+          reserveMint: cfg.reserveMint,
+          reserveConfig: B,
+          state: C,
+          vaultAuthority: testAddress(13),
+          shareMint: testAddress(14),
+          reserve: testAddress(15),
+          pendingDeposits: testAddress(16),
+          pendingRedemptions: testAddress(17),
+          lockedShares: testAddress(31),
+          lockedSource: testAddress(32),
+          claims: testAddress(18),
+          unsolicited: testAddress(19),
+          incomeInbox: testAddress(20),
+          treasuryAccount: cfg.treasuryAccount,
+          paymentsAccount: cfg.paymentsAccount,
+          reserveTokenProgram: TOKEN_PROGRAM,
+          reserveIndex: 0,
+          jurisdiction: new TextEncoder().encode('BR'),
+          operator: cfg.operator,
+          mutavCapitalWallet: cfg.mutavCapitalWallet,
+          coverageRatioBps: 2_500,
+          caps: sandboxCaps(cfg),
+          productMask: 1n,
+          riskBandMin: 0,
+          riskBandMax: 255,
+          settleGraceSecs: cfg.settleGraceSecs,
+        }),
+        'init_reserve',
+        'high',
+      ],
+    ];
+    for (const [ix, name, level] of cases) {
+      const d = roundTrip(ix);
+      expect(d.name).toBe(name);
+      expect(d.risks[0]!.level).toBe(level as never);
+      expect(d.fatal).toBeUndefined();
+    }
+  });
+
+  test('a propose_config_change that removes a guardian or revokes the pauser carries a critical vetoer risk (audit #5 NEW-P2-1)', () => {
+    const admin = createNoopSigner(VAULT);
+    const ix = getProposeConfigChangeInstruction({
+      admin,
+      payer: admin,
+      protocol: A,
+      reserveConfig: B,
+      state: C,
+      pendingConfig: testAddress(21),
+      eventAuthority: testAddress(8),
+      program: MUTAV_PROGRAM_ADDRESS,
+      target: A,
+      params: [{ __kind: 'Guardian', slot: 2, key: DEFAULT_KEY, old: B }, { __kind: 'RevokePauser', old: C }],
+    });
+    const d = roundTrip(ix);
+    expect(d.name).toBe('propose_config_change');
+    expect(d.risks.map((r) => r.level)).toEqual(['critical', 'critical']);
+    expect(d.risks[1]!.note).toBe(`changes the vetoers of every pending change: guardian slot 2 ${B} → ${DEFAULT_KEY}, pauser ${C} revoked; the removed key cannot veto it`);
+    // Two role params in one proposal: the program refuses it, so it is fatal (audit #5 R5P-1).
+    expect(d.fatal).toContain('VetoerChangeMustStandAlone');
+    const lone = roundTrip(getProposeConfigChangeInstruction({ admin, payer: admin, protocol: A, reserveConfig: B, state: C, pendingConfig: testAddress(21), eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS, target: A, params: [{ __kind: 'RevokePauser', old: C }] }));
+    expect(lone.fatal).toBeUndefined();
+  });
+
+  test('book_unsolicited BACKSTOP and return_unsolicited carry their ADR 0024 notes', () => {
+    const admin = createNoopSigner(VAULT);
+    const base = { admin, protocol: A, reserveConfig: B, state: C, eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS };
+    const book = getBookUnsolicitedInstruction({
+      ...base,
+      payer: admin,
+      shareMint: testAddress(27),
+      receipt: testAddress(21),
+      unsolicited: testAddress(22),
+      reserve: testAddress(23),
+      vaultAuthority: testAddress(24),
+      reserveMint: testAddress(25),
+      tokenProgram: TOKEN_PROGRAM,
+      amount: 5n,
+      refHash: new Uint8Array(32).fill(9),
+      kind: 3,
+    });
+    const b = roundTrip(book);
+    expect(b.name).toBe('book_unsolicited');
+    expect(b.risks[1]!.note).toContain('BACKSTOP: MUTAV money, no shares');
+    const ret = getReturnUnsolicitedInstruction({
+      ...base,
+      vaultAuthority: testAddress(24),
+      from: testAddress(22),
+      to: testAddress(26),
+      mint: testAddress(25),
+      tokenProgram: TOKEN_PROGRAM,
+      source: UnsolicitedSource.Unsolicited,
+      amount: 5n,
+      refHash: new Uint8Array(32).fill(9),
+    });
+    const r = roundTrip(ret);
+    expect(r.name).toBe('return_unsolicited');
+    expect(r.risks.map((x) => x.level)).toEqual(['high', 'high']);
+    expect(r.risks[1]!.note).toContain(`Unsolicited return of 5 to ${testAddress(26)}, which the program requires to be the compliance account`);
+    // No `to`: a burn of surplus shares.
+    const burn = roundTrip(getReturnUnsolicitedInstruction({ ...base, vaultAuthority: testAddress(24), from: testAddress(22), mint: testAddress(25), tokenProgram: TOKEN_PROGRAM, source: UnsolicitedSource.PendingRedemptionsSurplus, amount: 5n, refHash: new Uint8Array(32) }));
+    expect(burn.risks[1]!.note).toContain('burns 5 surplus shares');
+  });
+
+  test('amend_refs (an operator instruction) decodes its args and is flagged: the admin vault never signs it', () => {
+    const ix = getAmendRefsInstruction({
+      operator: createNoopSigner(VAULT),
+      reserveConfig: A,
+      state: B,
+      book: C,
+      guarantee: testAddress(11),
+      eventAuthority: testAddress(12),
+      program: MUTAV_PROGRAM_ADDRESS,
+      agencyKey: new Uint8Array(16).fill(7),
+      agencySeq: 3,
+      expectedRefsRoot: new Uint8Array(32).fill(1),
+      newRefsRoot: new Uint8Array(32).fill(2),
+      reason: 3,
+    });
+    const d = roundTrip(ix);
+    expect(d.name).toBe('amend_refs');
+    expect(d.args).toMatchObject({ agencySeq: 3, reason: 3 });
+    expect(d.risks[0]!.note).toContain('not an admin instruction');
   });
 
   test('propose_admin is critical; a deployed program id decodes when named', () => {
     const deployed = testAddress(30);
-    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), config: A, eventAuthority: B, program: deployed, key: C }, { programAddress: deployed });
+    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), protocol: A, eventAuthority: B, program: deployed, key: C }, { programAddress: deployed });
     expect(roundTrip(ix).family).toBe('raw'); // not the declared ID: unknown program
     const d = roundTrip(ix, [deployed]);
     expect(d.name).toBe('propose_admin');
@@ -59,7 +231,7 @@ describe('MUTAV (Codama client)', () => {
   });
 
   test('trailing data or an unknown discriminator is raw and fatal (never pinnable)', () => {
-    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), config: A, eventAuthority: B, program: MUTAV_PROGRAM_ADDRESS, key: C });
+    const ix = getProposeAdminInstruction({ admin: createNoopSigner(VAULT), protocol: A, eventAuthority: B, program: MUTAV_PROGRAM_ADDRESS, key: C });
     const extra = roundTrip({ ...ix, data: new Uint8Array([...ix.data, 0]) });
     expect(extra.family).toBe('raw');
     expect(extra.error).toContain('trailing');
