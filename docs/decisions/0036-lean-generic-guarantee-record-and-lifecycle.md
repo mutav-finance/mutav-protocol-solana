@@ -37,7 +37,8 @@ No field of `Guarantee` or `ClaimFiling` names a rental concept. What a leg cove
 - `liability_end_ts: u32`: when the guarantor's liability for new debts ends. `0` = not set.
 - `end_reason: u8`: the product-defined code of the event that set it. `0` = none.
 - `flags: u8` bit 0 `RETURNED`: the guaranteed asset is back with the beneficiary. Set by any end reason the product marks as a return; never cleared. Read by `RULE_REQUIRES_RETURN` (ADR 0035), which today reads `keys_returned_ts != 0`.
-- **The claims tail** is derived, not stored: `claims_tail_until = liability_end_ts + product.claims_tail_secs`. Product versions are immutable (ADR 0035), so the tail of a running guarantee can never be shortened by a product change.
+- **The claims tail** is derived, not stored: `claims_tail_until = max(liability_end_ts, (end_recorded_day + 1) × 86_400) + product.claims_tail_secs`. Product versions are immutable (ADR 0035), so the tail of a running guarantee can never be shortened by a product change.
+- **The tail starts no earlier than the day after the end is recorded** (audit #5 L-P1-1, #191): `record_liability_end` sets `end_recorded_day: u16 = now / 86_400` whenever the end moves (carved from `_reserved`, 17 left, 16 after `payer_slot`, R9 holds), so a backdated end cannot start the tail in the past. The stated end and its accrual bound stay operator trust.
 
 `notify_exoneration` and `record_keys_returned` become one operator instruction, **`record_liability_end(reason, ts)`**. The product carries `end_reason_rules: [u8; 8]` (indexed by reason 1 to 7, carved from `Product._reserved` in the same pass): bit 0 `END_RETURNS_ASSET` sets `RETURNED`; bit 1 `END_BY_GUARANTOR_NOTICE` makes the effective end `now + product.guarantor_notice_secs` (the argument `ts` is ignored) and moves the guarantee to `ENDING`; any other used reason takes `ts ≤ now` and moves it to `ENDED`. A reason with no bits and not marked used is refused (`InvalidParameter`). The ADR 0012 rules carry over generically: a later end moves `liability_end_ts` only earlier, a running tail is never shortened by a product or config change, and filed claims always stay payable.
 
@@ -126,12 +127,13 @@ Offsets include the 8-byte discriminator.
 | 161 | `closed_at` | `u32` | 4 | reinstate window; account close after `close_delay_secs` |
 | 165 | `cover_anniversary_at` | `u32` | 4 | adjustment window |
 | 169 | `cover_adjusted_at` | `u32` | 4 | adjustment window |
-| 173 | `_reserved` | `[u8; 19]` | 19 | the last byte is earmarked `payer_slot` (decision 6) |
+| 173 | `end_recorded_day` | `u16` | 2 | UTC day the end was recorded; the tail starts the next day (audit #5 L-P1-1) |
+| 175 | `_reserved` | `[u8; 17]` | 17 | the last byte is earmarked `payer_slot` (decision 6) |
 | | **Total** | | **192** | |
 
 The agency key lives only in the seeds; storing it as well (224 bytes) would buy a `memcmp` filter the book makes unnecessary. `u32` times are safe through 2106; every write is a checked `u32::try_from(now)`.
 
-**`ClaimFiling`: 160 bytes, closable.** Seeds `["claim", reserve_config, agency_key, agency_seq_le, notice_ref_hash]`.
+**`ClaimFiling`: 160 bytes, closable.** Seeds `["filing", reserve_config, agency_key, agency_seq_le, notice_ref_hash]`. (`"filing"`, not `"claim"`, because `"claim"` is a prefix of the live `"claims"` token-account seed; the layout pass checks every pair of seeds, D23.)
 
 | Offset | Field | Type | Bytes |
 |---|---|---|---|
@@ -150,7 +152,7 @@ The agency key lives only in the seeds; storing it as well (224 bytes) would buy
 
 `approved_amount` stays a `u64` because ADR 0021's approval check is audited. `settlement_hash` is a candidate for event-only (−32 bytes); left to the layout pass.
 
-**`PendingAdjustment`: 110 bytes, transient** (≤ 30 days). Seeds `["pending", guarantee]`.
+**`PendingAdjustment`: 110 bytes, transient** (≤ 30 days). Seeds `["adjustment", guarantee]`. (`"adjustment"`, not `"pending"`, because `"pending"` is a prefix of `"pending_deposits"` and `"pending_redemptions"`, D23.)
 
 | Offset | Field | Type | Bytes |
 |---|---|---|---|
@@ -393,8 +395,8 @@ A failure is a finding with its minimal sequence; no property is weakened to pas
 
 1. **The ids.** The opaque `guarantee_id` derivation (ADR 0019 names it; on mutav-app `main` it is only a type comment), and the index `(agency_key, agency_seq)`.
 2. **The 16-byte static `agency_key`** per agency, `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]` over the full 32-byte agency id (decision 2), with golden vectors: the same key in the bridge leaf, the book seed and the guarantee seed, unique-indexed in the platform's agency table. Leaf order is shuffled per post for unlinkability; no per-post salt (it would break cutover reconciliation).
-3. **Leaf schema v1:** `state_hash = sha256("mutav:guarantee:v1" ‖ reserve ‖ agency_key ‖ agency_seq ‖ canonical_record_bytes)`, mirroring the 192-byte record, with `guarantees_created` bound in the preimage; one Rust and one TS implementation with golden vectors. The same function is `final_state_hash`, so a closed guarantee hashes the same whether it lived in an account, a leaf or a slot.
-4. **Child seeds on `(agency_key, agency_seq)`**, not on the guarantee's address: `["claim", reserve_config, agency_key, agency_seq_le, notice_ref_hash]` and `["extension", reserve_config, agency_key, agency_seq_le, k]`. A compressed leaf or a slab slot has no PDA, so this keeps options C and E open.
+3. **Leaf schema v1:** `state_hash = sha256("mutav:guarantee:v1" ‖ reserve ‖ agency_key ‖ agency_seq ‖ canonical_record_bytes)`, mirroring the 192-byte record; one Rust and one TS implementation with golden vectors. The per-reserve creation index (`guarantees_created` at registration) is **not** in the preimage: the record does not store it, so the account close could not recompute it. It is carried by `GuaranteeRegistered.creation_index` and bound in a future compressed leaf (layout pass D24). The same function is `final_state_hash`, so a closed guarantee hashes the same whether it lived in an account, a leaf or a slot.
+4. **Child seeds on `(agency_key, agency_seq)`**, not on the guarantee's address: `["filing", reserve_config, agency_key, agency_seq_le, notice_ref_hash]` and `["extension", reserve_config, agency_key, agency_seq_le, k]`. A compressed leaf or a slab slot has no PDA, so this keeps options C and E open.
 5. **Reserved names:** the seed prefixes `registry_tree` and `hot`, and spare `VaultState` padding for a future `tree_registry` and `registry_root`.
 
 ### 12. No compression for active guarantees in v1

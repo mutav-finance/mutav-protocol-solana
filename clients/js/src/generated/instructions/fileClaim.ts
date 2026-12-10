@@ -14,6 +14,8 @@ import {
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -39,14 +41,13 @@ import {
 import {
   getAccountMetaFactory,
   getAddressFromResolvedInstructionAccount,
-  getNonNullResolvedInstructionInput,
   type InstructionAccountInput,
   type InstructionAccountInputAddress,
   type InstructionSignerInput,
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findClaimFilingPda, findStatePda } from "../pdas";
+import { findProtocolPda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const FILE_CLAIM_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -60,11 +61,14 @@ export function getFileClaimDiscriminatorBytes(): ReadonlyUint8Array {
 export type FileClaimInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
-  TAccountState extends string | AccountMeta<string> = string,
-  TAccountGuarantee extends string | AccountMeta<string> = string,
-  TAccountClaimFiling extends string | AccountMeta<string> = string,
   TAccountPayer extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
+  TAccountState extends string | AccountMeta<string> = string,
+  TAccountBook extends string | AccountMeta<string> = string,
+  TAccountGuarantee extends string | AccountMeta<string> = string,
+  TAccountProduct extends string | AccountMeta<string> = string,
+  TAccountClaimFiling extends string | AccountMeta<string> = string,
   TAccountSystemProgram extends string | AccountMeta<string> =
     "11111111111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
@@ -78,22 +82,31 @@ export type FileClaimInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
-      TAccountState extends string
-        ? WritableAccount<TAccountState>
-        : TAccountState,
-      TAccountGuarantee extends string
-        ? WritableAccount<TAccountGuarantee>
-        : TAccountGuarantee,
-      TAccountClaimFiling extends string
-        ? WritableAccount<TAccountClaimFiling>
-        : TAccountClaimFiling,
       TAccountPayer extends string
         ? WritableSignerAccount<TAccountPayer> &
             AccountSignerMeta<TAccountPayer>
         : TAccountPayer,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
+      TAccountState extends string
+        ? WritableAccount<TAccountState>
+        : TAccountState,
+      TAccountBook extends string
+        ? WritableAccount<TAccountBook>
+        : TAccountBook,
+      TAccountGuarantee extends string
+        ? WritableAccount<TAccountGuarantee>
+        : TAccountGuarantee,
+      TAccountProduct extends string
+        ? ReadonlyAccount<TAccountProduct>
+        : TAccountProduct,
+      TAccountClaimFiling extends string
+        ? WritableAccount<TAccountClaimFiling>
+        : TAccountClaimFiling,
       TAccountSystemProgram extends string
         ? ReadonlyAccount<TAccountSystemProgram>
         : TAccountSystemProgram,
@@ -109,24 +122,52 @@ export type FileClaimInstruction<
 
 export type FileClaimInstructionData = {
   discriminator: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  /** Leg id, `1..=MAX_LEGS`. */
   leg: number;
+  /** A category bit of the leg's `category_mask`. */
+  category: number;
   amount: bigint;
   noticeRefHash: ReadonlyUint8Array;
+  /** The last day the claimed debt accrues to. */
+  accruedUntilTs: number;
+  /** Event only. */
+  requestCompleteTs: number;
+  /** Event only; non-zero. */
+  debtCalcHash: ReadonlyUint8Array;
 };
 
 export type FileClaimInstructionDataArgs = {
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  /** Leg id, `1..=MAX_LEGS`. */
   leg: number;
+  /** A category bit of the leg's `category_mask`. */
+  category: number;
   amount: number | bigint;
   noticeRefHash: ReadonlyUint8Array;
+  /** The last day the claimed debt accrues to. */
+  accruedUntilTs: number;
+  /** Event only. */
+  requestCompleteTs: number;
+  /** Event only; non-zero. */
+  debtCalcHash: ReadonlyUint8Array;
 };
 
 export function getFileClaimInstructionDataEncoder(): FixedSizeEncoder<FileClaimInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["leg", getU8Encoder()],
+      ["category", getU8Encoder()],
       ["amount", getU64Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["accruedUntilTs", getU32Encoder()],
+      ["requestCompleteTs", getU32Encoder()],
+      ["debtCalcHash", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     (value) => ({ ...value, discriminator: FILE_CLAIM_DISCRIMINATOR }),
   );
@@ -135,9 +176,15 @@ export function getFileClaimInstructionDataEncoder(): FixedSizeEncoder<FileClaim
 export function getFileClaimInstructionDataDecoder(): FixedSizeDecoder<FileClaimInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
     ["leg", getU8Decoder()],
+    ["category", getU8Decoder()],
     ["amount", getU64Decoder()],
     ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["accruedUntilTs", getU32Decoder()],
+    ["requestCompleteTs", getU32Decoder()],
+    ["debtCalcHash", fixDecoderSize(getBytesDecoder(), 32)],
   ]);
 }
 
@@ -153,11 +200,15 @@ export function getFileClaimInstructionDataCodec(): FixedSizeCodec<
 
 export type FileClaimAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountState extends InstructionAccountInput = InstructionAccountInput,
-  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
-  TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
+  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -165,26 +216,39 @@ export type FileClaimAsyncInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
-  state?: TAccountState;
-  guarantee: TAccountGuarantee;
-  claimFiling?: TAccountClaimFiling;
+  /** Pays the filing's rent; never the operator key (plan D28). */
   payer: TAccountPayer;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  state?: TAccountState;
+  book: TAccountBook;
+  guarantee: TAccountGuarantee;
+  product: TAccountProduct;
+  claimFiling: TAccountClaimFiling;
   systemProgram?: TAccountSystemProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: FileClaimInstructionDataArgs["agencyKey"];
+  agencySeq: FileClaimInstructionDataArgs["agencySeq"];
   leg: FileClaimInstructionDataArgs["leg"];
+  category: FileClaimInstructionDataArgs["category"];
   amount: FileClaimInstructionDataArgs["amount"];
   noticeRefHash: FileClaimInstructionDataArgs["noticeRefHash"];
+  accruedUntilTs: FileClaimInstructionDataArgs["accruedUntilTs"];
+  requestCompleteTs: FileClaimInstructionDataArgs["requestCompleteTs"];
+  debtCalcHash: FileClaimInstructionDataArgs["debtCalcHash"];
 };
 
 export async function getFileClaimInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
-  TAccountState extends InstructionAccountInput,
-  TAccountGuarantee extends InstructionAccountInput,
-  TAccountClaimFiling extends InstructionAccountInput,
   TAccountPayer extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
+  TAccountGuarantee extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
@@ -192,11 +256,14 @@ export async function getFileClaimInstructionAsync<
 >(
   input: FileClaimAsyncInput<
     TAccountOperator,
-    TAccountConfig,
-    TAccountState,
-    TAccountGuarantee,
-    TAccountClaimFiling,
     TAccountPayer,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
+    TAccountBook,
+    TAccountGuarantee,
+    TAccountProduct,
+    TAccountClaimFiling,
     TAccountSystemProgram,
     TAccountEventAuthority,
     TAccountProgram
@@ -210,24 +277,36 @@ export async function getFileClaimInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountClaimFiling,
-      InstructionAccountInputAddress<TAccountClaimFiling>
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountPayer,
-      InstructionAccountInputAddress<TAccountPayer>
+      TAccountClaimFiling,
+      InstructionAccountInputAddress<TAccountClaimFiling>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSystemProgram,
@@ -256,19 +335,34 @@ export async function getFileClaimInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
+    },
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
     },
     claimFiling: {
       value: input.claimFiling ?? null,
       isSigner: false,
       isWritable: true,
     },
-    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
     systemProgram: {
       value: input.systemProgram ?? null,
       isSigner: false,
@@ -294,27 +388,15 @@ export async function getFileClaimInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
-        ),
-      },
-      { programAddress },
-    );
-  }
-  if (!accounts.claimFiling.value) {
-    accounts.claimFiling.value = await findClaimFilingPda(
-      {
-        guarantee: getAddressFromResolvedInstructionAccount(
-          "guarantee",
-          accounts.guarantee.value,
-        ),
-        noticeRefHash: getNonNullResolvedInstructionInput(
-          "noticeRefHash",
-          args.noticeRefHash,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -328,11 +410,14 @@ export async function getFileClaimInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
-      getAccountMeta("state", accounts.state),
-      getAccountMeta("guarantee", accounts.guarantee),
-      getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("payer", accounts.payer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
+      getAccountMeta("guarantee", accounts.guarantee),
+      getAccountMeta("product", accounts.product),
+      getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -348,24 +433,36 @@ export async function getFileClaimInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountClaimFiling,
-      InstructionAccountInputAddress<TAccountClaimFiling>
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountPayer,
-      InstructionAccountInputAddress<TAccountPayer>
+      TAccountClaimFiling,
+      InstructionAccountInputAddress<TAccountClaimFiling>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSystemProgram,
@@ -384,11 +481,15 @@ export async function getFileClaimInstructionAsync<
 
 export type FileClaimInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountState extends InstructionAccountInput = InstructionAccountInput,
-  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
-  TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
+  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -396,26 +497,39 @@ export type FileClaimInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
-  state: TAccountState;
-  guarantee: TAccountGuarantee;
-  claimFiling: TAccountClaimFiling;
+  /** Pays the filing's rent; never the operator key (plan D28). */
   payer: TAccountPayer;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  state: TAccountState;
+  book: TAccountBook;
+  guarantee: TAccountGuarantee;
+  product: TAccountProduct;
+  claimFiling: TAccountClaimFiling;
   systemProgram?: TAccountSystemProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: FileClaimInstructionDataArgs["agencyKey"];
+  agencySeq: FileClaimInstructionDataArgs["agencySeq"];
   leg: FileClaimInstructionDataArgs["leg"];
+  category: FileClaimInstructionDataArgs["category"];
   amount: FileClaimInstructionDataArgs["amount"];
   noticeRefHash: FileClaimInstructionDataArgs["noticeRefHash"];
+  accruedUntilTs: FileClaimInstructionDataArgs["accruedUntilTs"];
+  requestCompleteTs: FileClaimInstructionDataArgs["requestCompleteTs"];
+  debtCalcHash: FileClaimInstructionDataArgs["debtCalcHash"];
 };
 
 export function getFileClaimInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
-  TAccountState extends InstructionAccountInput,
-  TAccountGuarantee extends InstructionAccountInput,
-  TAccountClaimFiling extends InstructionAccountInput,
   TAccountPayer extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
+  TAccountGuarantee extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
+  TAccountClaimFiling extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
@@ -423,11 +537,14 @@ export function getFileClaimInstruction<
 >(
   input: FileClaimInput<
     TAccountOperator,
-    TAccountConfig,
-    TAccountState,
-    TAccountGuarantee,
-    TAccountClaimFiling,
     TAccountPayer,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
+    TAccountBook,
+    TAccountGuarantee,
+    TAccountProduct,
+    TAccountClaimFiling,
     TAccountSystemProgram,
     TAccountEventAuthority,
     TAccountProgram
@@ -440,24 +557,36 @@ export function getFileClaimInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountPayer,
+    InstructionAccountInputAddress<TAccountPayer>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountBook,
+    InstructionAccountInputAddress<TAccountBook>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountGuarantee,
     InstructionAccountInputAddress<TAccountGuarantee>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountClaimFiling,
-    InstructionAccountInputAddress<TAccountClaimFiling>
+    TAccountProduct,
+    InstructionAccountInputAddress<TAccountProduct>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountPayer,
-    InstructionAccountInputAddress<TAccountPayer>
+    TAccountClaimFiling,
+    InstructionAccountInputAddress<TAccountClaimFiling>
   >,
   ResolvedInstructionAccountMeta<
     TAccountSystemProgram,
@@ -485,19 +614,34 @@ export function getFileClaimInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
+    },
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
     },
     claimFiling: {
       value: input.claimFiling ?? null,
       isSigner: false,
       isWritable: true,
     },
-    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
     systemProgram: {
       value: input.systemProgram ?? null,
       isSigner: false,
@@ -531,11 +675,14 @@ export function getFileClaimInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
-      getAccountMeta("state", accounts.state),
-      getAccountMeta("guarantee", accounts.guarantee),
-      getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("payer", accounts.payer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
+      getAccountMeta("guarantee", accounts.guarantee),
+      getAccountMeta("product", accounts.product),
+      getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -551,24 +698,36 @@ export function getFileClaimInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountClaimFiling,
-      InstructionAccountInputAddress<TAccountClaimFiling>
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountPayer,
-      InstructionAccountInputAddress<TAccountPayer>
+      TAccountClaimFiling,
+      InstructionAccountInputAddress<TAccountClaimFiling>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSystemProgram,
@@ -592,14 +751,18 @@ export type ParsedFileClaimInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    guarantee: TAccountMetas[3];
-    claimFiling: TAccountMetas[4];
-    payer: TAccountMetas[5];
-    systemProgram: TAccountMetas[6];
-    eventAuthority: TAccountMetas[7];
-    program: TAccountMetas[8];
+    /** Pays the filing's rent; never the operator key (plan D28). */
+    payer: TAccountMetas[1];
+    protocol: TAccountMetas[2];
+    reserveConfig: TAccountMetas[3];
+    state: TAccountMetas[4];
+    book: TAccountMetas[5];
+    guarantee: TAccountMetas[6];
+    product: TAccountMetas[7];
+    claimFiling: TAccountMetas[8];
+    systemProgram: TAccountMetas[9];
+    eventAuthority: TAccountMetas[10];
+    program: TAccountMetas[11];
   };
   data: FileClaimInstructionData;
 };
@@ -612,12 +775,12 @@ export function parseFileClaimInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedFileClaimInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 9) {
+  if (instruction.accounts.length < 12) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 9,
+        expectedAccountMetas: 12,
       },
     );
   }
@@ -631,11 +794,14 @@ export function parseFileClaimInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
-      state: getNextAccount(),
-      guarantee: getNextAccount(),
-      claimFiling: getNextAccount(),
       payer: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
+      state: getNextAccount(),
+      book: getNextAccount(),
+      guarantee: getNextAccount(),
+      product: getNextAccount(),
+      claimFiling: getNextAccount(),
       systemProgram: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),

@@ -118,7 +118,7 @@ The reserve is underwater when NAV per share is below the smallest published uni
 - `fulfil_deposits` and `fulfil_redeems` both refuse with `ReserveUnderwater`. New money never pays for old losses, and no head is paid 0.
 - `cancel_deposit` and `cancel_redeem` stay open, so no request is held by the refusal.
 - Claims keep being paid while liquid BRS is there. A filed claim already sits inside the provisions.
-- **Recovery is MUTAV's recapitalization.** Until the backstop booking ships (Wave 2), MUTAV recapitalizes through `contribute_fees`: the operator signs from its own BRS account, under a fresh `invoice_ref_hash` that mutav-app records as a backstop. No shares are minted, and it counts as a verified inflow for the NAV-move guard. `fee_take_bps` of it goes to the treasury, so the operator sends `needed / (1 − take)`, rounded up. Later the reserve admin books MUTAV's BRS with `book_unsolicited`, receipt kind `BACKSTOP` (see [Unsolicited money](unsolicited-money.md#backstop-contributions)).
+- **Recovery is MUTAV's recapitalization.** MUTAV sends its own BRS to the `unsolicited` account, and the reserve admin books it with `book_unsolicited`, receipt kind `BACKSTOP` (see [Unsolicited money](unsolicited-money.md#backstop-contributions)). No shares are minted, and it counts as a verified inflow for the NAV-move guard. There is no fee take, so MUTAV sends exactly the amount needed. It works even with no shares outstanding, where `contribute_fees` is refused.
 
 ### Frozen reserve
 
@@ -126,9 +126,9 @@ The issuer of BRS can freeze any BRS account. A frozen `reserve` counts as 0 BRS
 
 ## Inflows and the share value
 
-Inflows that raise NAV without minting shares are guarantee fees (`contribute_fees`) and issuer income (`sweep_income`); admin bookings of unsolicited or backstop money (`book_unsolicited`) join them in Wave 2. These rules keep them safe:
+Inflows that raise NAV without minting shares are guarantee fees (`contribute_fees`) and issuer income (`sweep_income`), and admin bookings of unsolicited or backstop money (`book_unsolicited`). These rules keep them safe:
 
-- **No inflow while no shares exist.** `contribute_fees` and `sweep_income` refuse with `NoSharesOutstanding` while `shares_outstanding == 0`: fees wait with the operator and income waits in the inbox, so the first deposit always mints at a meaningful price. `book_unsolicited` will follow the same rule. A deposit that would mint 0 shares is never filled.
+- **No inflow while no shares exist.** `contribute_fees` and `sweep_income` refuse with `NoSharesOutstanding` while `shares_outstanding == 0`: fees wait with the operator and income waits in the inbox, so the first deposit always mints at a meaningful price. A `book_unsolicited` of kind `UNSOLICITED` follows the same rule; a `BACKSTOP` booking does not, so MUTAV can recapitalize a wound-down reserve. A deposit that would mint 0 shares is never filled.
 - **NAV-move guard, net of verified inflows.** Each inflow adds `ceil(net × 10^9 / shares_outstanding)` to `inflow_nav`. The guard compares the published NAV net of `inflow_nav` with its baseline `nav_per_share`. It runs in `refresh`, which latches `fulfil_halted` on a trip, and inline at the start of both fill instructions. An inline trip refuses the fill with `FulfilHalted` but does not latch the halt (a failed instruction writes nothing); the next `refresh`, which anyone can send, records it. A latched halt stops fills until the admin runs `clear_fulfil_halt(nav_bounds)`. The baseline is seeded by the `fulfil_deposits` batch that mints the first shares and cleared to 0 by the `fulfil_redeems` batch that burns the last ones. On devnet the bound is 100% (`max_nav_move_bps = 10_000`); see [Parameters](parameters.md).
 - **Price bounds on fills.** `fulfil_deposits` and `fulfil_redeems` take `nav_bounds: NavBounds { min, max }` composed when the admin proposal is built (`min > max` is `InvalidParameter`), and refuse with `NavOutOfBounds` if the live NAV is outside them.
 
@@ -136,7 +136,7 @@ Inflows that raise NAV without minting shares are guarantee fees (`contribute_fe
 
 - An on-chain tail floor per lease (bad years paid from capital alone) is a planning signal in the simulator, not a program rule.
 - A cumulative baseline for the NAV-move guard is planned for the first upgrade after the hackathon, with a tighter bound for the real pilot.
-- The `BACKSTOP` booking (`book_unsolicited`) and the claim instructions `amend_claim` and `refile_claim` are Wave 2.
+- The claim instructions `amend_claim` and `refile_claim` are Wave 2.
 
 ## Sources
 
@@ -159,4 +159,4 @@ Inflows that raise NAV without minting shares are guarantee fees (`contribute_fe
 - [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md)
 - [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed; floor on `fulfil_redeems` decided)
 - [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md) (`c = 0.25`, stress buffer R$19,000)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (stress buffer in the binary, underwater test, inline guard, baseline, interim recovery)
+- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (stress buffer in the binary, underwater test, inline guard, baseline; its `contribute_fees` recovery is superseded by the `BACKSTOP` booking)

@@ -31,7 +31,7 @@ import {
  *
  * **Append-only.** Borsh encodes the variant index, so a variant is never
  * removed or reordered; an attestation variant (`kyc_attester`, carved in
- * `VaultConfig`) is added at the end when it is built.
+ * `ReserveConfig`) is added at the end when it is built.
  */
 export type Eligibility = {
   __kind: "Merkle";

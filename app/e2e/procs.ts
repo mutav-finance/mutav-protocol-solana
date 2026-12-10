@@ -16,7 +16,8 @@ export function pgrep(pattern: string): string[] {
 }
 
 export function localnet(cmd: "up" | "down", extra: string[] = []) {
-  execFileSync("bun", ["scripts/localnet.ts", cmd, ...extra], {
+  // --no-env-file: the seed writes its own env; never read the developer's .env files.
+  execFileSync("bun", ["--no-env-file", "scripts/localnet.ts", cmd, ...extra], {
     cwd: ROOT,
     stdio: "inherit",
     env: { ...process.env, LOCALNET_STATE_DIR: STATE_DIR },

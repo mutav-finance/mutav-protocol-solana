@@ -25,6 +25,8 @@ import {
   getStructEncoder,
   getU16Decoder,
   getU16Encoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -42,7 +44,8 @@ export function getConfigUpdatedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type ConfigUpdatedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   field: number;
   old: ReadonlyUint8Array;
@@ -50,7 +53,8 @@ export type ConfigUpdatedEvent = {
 };
 
 export type ConfigUpdatedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   field: number;
   old: ReadonlyUint8Array;
@@ -61,7 +65,8 @@ export type ConfigUpdatedEventArgs = {
 export function getConfigUpdatedEventEncoder(): FixedSizeEncoder<ConfigUpdatedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["field", getU16Encoder()],
       ["old", fixEncoderSize(getBytesEncoder(), 32)],
@@ -75,7 +80,8 @@ export function getConfigUpdatedEventEncoder(): FixedSizeEncoder<ConfigUpdatedEv
 export function getConfigUpdatedEventDecoder(): FixedSizeDecoder<ConfigUpdatedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["field", getU16Decoder()],
       ["old", fixDecoderSize(getBytesDecoder(), 32)],

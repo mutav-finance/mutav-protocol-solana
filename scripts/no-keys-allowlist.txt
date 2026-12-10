@@ -43,6 +43,8 @@ scripts/test/* readFileSync|Bun\.file\(|-keypair\.json
 # Config, IDL and vector files (JSON), never keys.
 scripts/devnet/lib/config.ts readFileSync
 scripts/devnet/allowlist.ts readFileSync
+# Reads the claims list (agency keys, seqs, filing addresses), no key.
+scripts/devnet/approve-claims.ts import \{ readFileSync \} from 'node:fs'|readFileSync\(req\(args, 'claims'\), 'utf8'\)
 scripts/generate-client.ts readFileSync
 scripts/idl-compat.ts Bun\.file\(
 # The governance watcher reads governance/expected-state.<cluster>.json (addresses

@@ -49,6 +49,12 @@ describe("split reads: the history being throttled never blocks the cheap reads"
     expect(readHistoryCached).not.toHaveBeenCalled();
   });
 
+  it("an agency page must start on a page boundary, so a book has one cache key per page (audit #5 A-R3-3)", async () => {
+    const k = "ab".repeat(16);
+    expect((await get(accountsRoute, `/api/accounts?agency=${k}&from=5`)).status).toBe(400);
+    expect((await get(accountsRoute, `/api/accounts?agency=${k}&from=-100`)).status).toBe(400);
+  });
+
   it("/api/ledger (the consoles' whole read) still reports busy, keeping #69's 503 + Retry-After", async () => {
     const res = await get(ledgerRoute, "/api/ledger");
     expect(res.status).toBe(503);

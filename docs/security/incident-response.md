@@ -12,11 +12,15 @@ This page describes the tools the program gives MUTAV in an incident and the run
 | `fulfil_deposits`, `fulfil_redeems` | `close_guarantee` (and, *later*, `reinstate_guarantee`) |
 | `register_guarantee` | `contribute_fees`, `sweep_income` |
 | | `cancel_deposit` and `cancel_redeem` (the owner collects; the admin parks, [ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)), `claim_shares`, `claim_assets` |
-| | *Later:* `skim`, `classify_unsolicited`, `book_unsolicited` (both kinds, backstop included), `return_unsolicited` (every source) |
+| | `skim`, `classify_unsolicited`, `book_unsolicited` (both kinds, backstop included), `return_unsolicited` (every source) |
 | | `refresh`, `advance_queue_head` |
 | | Admin configuration, `propose_role` / `accept_role`, `propose_admin` / `accept_admin`, `cancel_pending`, `set_guardians`, `revoke_operator`, `revoke_pauser`, `clear_fulfil_halt` |
 
 Pause never traps holders' money and never blocks a claim. After the first adapter upgrade, the same keys that can pause also have the risk-reducing adapter actions described in [Adapter emergency](#adapter-emergency).
+
+### Deposit stop for one reserve
+
+`disabled_ops` bit 0 (`DISABLED_OP_DEPOSITS`, audit #5 AV-P2-3) stops deposits on one reserve without pausing the protocol: `request_deposit` and `fulfil_deposits` refuse (`DepositsStopped`); cancels, claims of filled requests, redemptions and every claim instruction keep running. The protocol admin sets it with `set_reserve_config` (a tightening, so immediate); clearing it is a loosening and waits the config delay with veto. Bit 1 (a redemption stop) is refused until one is designed.
 
 ### NAV halt
 
@@ -65,8 +69,12 @@ flowchart LR
 
 The pauser can revoke the operator, which pauses operator actions, claim payments included, until the admin's time lock lets a new `propose_role` through and the new operator accepts. If the pauser key is ever lost to someone else, recovery follows the same path.
 
-- The admin removes the pauser at once with `revoke_pauser`, and proposes a new one with `propose_role(PAUSER, key)` in the same Squads proposal that proposes the new operator. `revoke_operator` leaves the pending pauser alone, so a doubtful pauser cannot cancel its own replacement.
+- The admin removes the pauser through `propose_config_change` with a lone `RevokePauser` param, after the config delay (audit #5 NEW-P2-1; `revoke_pauser` only clears a pending pauser), and proposes a new one with `propose_role(PAUSER, key)` once the seat is empty. A doubtful pauser cannot veto its own removal. Appoint another guardian first if the removal would leave fewer than two vetoers besides the admin ([Rotating a vetoer](#rotating-a-vetoer)).
 - Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+
+### Rotating a vetoer
+
+Appoint the replacement before proposing any removal (audit #5 NEW-P2-1). Filling an empty guardian slot (`set_guardians`) is instant; removing or replacing a vetoer waits the config delay, and the removed key may not veto it. Keep at least two vetoers besides the admin (pauser and guardians) at every step: with one left, a compromised admin could fill the vacated seat with its own key and remove the last honest vetoer after one delay. `verify-proposal` fails a removal that leaves fewer than two, and the governance watch rates it CRITICAL.
 
 ## Admin key compromise
 
@@ -82,18 +90,18 @@ The BRS issuer can freeze any BRS account, the reserve's included.
 | `register_guarantee` | Counts it as 0 BRS; refuses with `ReserveFrozen`. |
 | `fulfil_deposits`, `fulfil_redeems` | Refuse with `ReserveFrozen`. |
 | `clear_fulfil_halt` | Refuses with `ReserveFrozen`. |
-| `skim` (*later*) | Refuses when the source or `unsolicited` is frozen. |
+| `skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited` | Refuse with `ReserveFrozen` when the source or the destination account of the reserve is frozen. |
 | `pay_claim` | Cannot transfer. MUTAV pays the agency by Pix from its own bank and the reserve reimburses the payments account after the freeze lifts. |
 
 The reserve's money is split across separate token accounts, so one freeze does not trap every balance. Owners can still cancel requests and claim from accounts that are not frozen.
 
 ## Underwater reserve
 
-The reserve is underwater when NAV per share is below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both `fulfil_deposits` and `fulfil_redeems` then refuse with `ReserveUnderwater`, so new money never pays for old losses. An empty reserve (no shares) is not underwater. `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop. Until `book_unsolicited` ships, the operator recapitalizes with `contribute_fees` under a fresh `invoice_ref_hash` recorded as a backstop; the fee take applies, so MUTAV sends `needed / (1 − take)`. Later the admin books backstop money with `book_unsolicited` and receipt kind `BACKSTOP`. No shares are minted, so the money raises NAV for every holder. Claim payments continue within the caps throughout. Public copy says "reserve below target; MUTAV backstop active".
+The reserve is underwater when NAV per share is below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both `fulfil_deposits` and `fulfil_redeems` then refuse with `ReserveUnderwater`, so new money never pays for old losses. An empty reserve (no shares) is not underwater. `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop ([booking a backstop](#booking-a-backstop)): the protocol admin books MUTAV's money with `book_unsolicited` and receipt kind `BACKSTOP`. No shares are minted and there is no fee take, so the money raises NAV for every holder. Claim payments continue within the caps throughout. Public copy says "reserve below target; MUTAV backstop active".
 
-## Unsolicited money
+## Unsolicited money and backstops
 
-Money that arrives outside a booking path does not move NAV. The instructions below are decided ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) and arrive in a later upgrade; in the devnet binary only the `unsolicited` account exists, and such money simply sits outside NAV. Once built, it is held apart and then returned or booked. Unsolicited money is the reserve admin's responsibility.
+Money that arrives outside a booking path does not move NAV. It is held apart in `unsolicited` and then returned or booked ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), spec §5.3b; built in the layout pass, 2026-12). Unsolicited money is the reserve admin's responsibility.
 
 | Source | First step | Who |
 |---|---|---|
@@ -106,11 +114,38 @@ Money that arrives outside a booking path does not move NAV. The instructions be
 Runbook for BRS in `unsolicited`:
 
 1. Screen the source before any return or booking.
-2. If the sender is identified and asks within 30 days, `return_unsolicited` (source `Unsolicited`) sends it back to the source of the original transfer. The transaction signature is committed in `ref_hash` and checked when the proposal is composed.
-3. Otherwise `book_unsolicited` books it into the reserve with receipt kind `UNSOLICITED`. It raises NAV, counts in the NAV guard's inflows and mints no shares. Bookings are refused while no shares exist.
-4. Dust below R$10 is booked directly. The threshold is a runbook and app value; there is no on-chain field.
+2. If the sender is identified and asks within 30 days, `return_unsolicited` (source `Unsolicited`) sends it to MUTAV's compliance account (`ProtocolConfig.compliance_account`, destination kind 4: the program accepts no other, and changing it waits 48 h with veto; audit #5 R5T-2, design B). `/admin` takes the original transfer's signature, reads the transaction and checks that it brought at least the amount in, at most 30 days ago; it sets `ref_hash = sha256(signature bytes)` (the 64 bytes the base58 signature decodes to). Every signer runs the same check with `verify-proposal --transfer-sig <signature>`, which also recomputes `ref_hash`.
+   **Off-chain, from the compliance account:** identify the claimant (who proves the transfer was theirs; an exchange's hot wallet is not the customer), screen them (sanctions, AML), refund to the account they prove, within the 30-day window, and record the refund in mutav-app against the transfer reference (`ref_hash`). The money is held for a third party, not MUTAV revenue: book it so (ask the accountant).
+3. Otherwise, after the 30 days, `book_unsolicited` books it into the reserve with receipt kind `UNSOLICITED`, `ref_hash = sha256("mutav:unsolicited:" ‖ base58 signature)` ([reference hashes](#reference-hashes)). It raises NAV, counts in the NAV guard's inflows and mints no shares. It is refused while only the locked minimum shares exist; the money waits in `unsolicited`.
+4. Dust below R$10 is booked directly, without waiting. The threshold is a runbook and app value; there is no on-chain field.
+5. Surplus shares in `pending_redemptions`: send them to the compliance account's share account (refunded as above) within the 30 days, or burn them (no `to`), which raises NAV for every holder.
 
-A return never leaves from the income inbox or from `reserve`, so issuer income can never be "returned".
+A return never leaves from the income inbox or from `reserve`, so issuer income can never be "returned". The program cannot prove where a transfer came from, so it never pays a sender directly: every return goes to the compliance account, and `/admin` and `verify-proposal --transfer-sig` check the transfer that `ref_hash` names as a record. A `Lamports` return takes SOL only from this reserve's config, state or vault authority. A burn of surplus shares needs a `refresh` in the same transaction. The governance watch alerts on an untracked surplus above R$10 in a reserve token account, on any `unsolicited` balance older than 30 days (inflows below R$10 never date it; more than 100 transfers into `unsolicited` push older money out of its scan and are reported as older than the scan), and on every `classify_unsolicited` and `return_unsolicited` since its last run (HIGH): both act at once, outside the config delay, so each one is checked against this runbook.
+
+### Reference hashes
+
+Each receipt kind forms its `ref_hash` from a domain-separated UTF-8 input (a `mutav:<kind>:` prefix, as every app reference in `app/lib/refs.ts`), so one kind's reference can never take another's receipt (`UNSOLICITED` and `BACKSTOP` bookings have their own `"unasked"` seed since audit #5 R5P-7; the prefixes stay as a second guard):
+
+| Use | `ref_hash` |
+|---|---|
+| `sweep_income` (`ISSUER_STATEMENT`) | `sha256("mutav:income:" ‖ the statement reference)` (the app's `REF.income`) |
+| `book_unsolicited` (`UNSOLICITED`) | `sha256("mutav:unsolicited:" ‖ the original transfer's base58 signature)` (`REF.unsolicited`) |
+| `book_unsolicited` (`BACKSTOP`) | `sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record file)` (`REF.backstop`) |
+| `return_unsolicited` (no receipt) | `sha256(the original transfer's signature bytes)` |
+
+The program checks only that a receipt's reference is new; the forms are a runbook rule, checked by `/admin` for returns and by every signer. A reference formed otherwise can pre-empt a later statement's or transfer's receipt: refuse it.
+
+### Booking a backstop
+
+A backstop is MUTAV's own money booked into the reserve with no shares issued. The business rules (when it may and may not be used, who decides, disclosure) are in the mutav repo, `docs/operation/45-reserve-backstop.md`. The protocol steps:
+
+1. **Written decision.** Both founders, the multisig signers, sign a decision record stating the cause, the amount, the evidence (the claims or losses it repairs, by reference) and the paying entity. No record, no booking.
+2. **Reference hash.** `ref_hash = sha256("mutav:backstop:" ‖ hex sha256 of the decision record file)` ([reference hashes](#reference-hashes)). The receipt at `["unasked", reserve, ref_hash]` (audit #5 R5P-7) makes the record book once; anyone holding the record can check it.
+3. **Screening.** The paying account is screened like any inflow before money moves.
+4. **Transfer.** MUTAV sends the BRS to `unsolicited` (or to `reserve`, then anyone runs `skim`).
+5. **Proposal.** `/admin` composes `book_unsolicited(amount, ref_hash, BACKSTOP)`; `verify-proposal` shows "MUTAV money, no shares". Squads approves and executes. No fee take; the booking counts as a verified inflow, so the NAV-move guard does not halt fills.
+6. **Wind-down.** A backstop is accepted even when only the locked minimum shares remain, so the last claims of a wound-down reserve can be paid; the money accrues to the locked shares. Unsolicited bookings, fees and issuer income stay refused there.
+7. **Disclosure.** The booking is public on-chain (`UnsolicitedBooked`, kind `BACKSTOP`, `backstop_total`); the transparency page and agency reports show its amount, date and cause category.
 
 ## Adapter emergency
 
@@ -131,17 +166,17 @@ Undoing any of these (re-enabling, lowering a haircut, raising a limit) goes thr
 
 `adjust_cover` only proposes a raise; anyone can finalize it from `ready_at`, 48 hours after the proposal ([ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md) decision 9). Until then the pauser or any guardian (and the operator) can drop it with `cancel_cover_adjustment`, which is never paused. A correct proposal matches the lease's own readjustment index, reported by the agency. Anything else is vetoed. Several at the full cap at once means the operator key may be compromised.
 
-1. **Detect.** The [governance watch](governance-watch.md) reports each pending adjustment as HIGH with the guarantee id, the covers before and after, the step and `ready_at`. It is CRITICAL when more than three were proposed within 24 hours or more than three sit at the full cap. The `CoverAdjustmentProposed` event carries the same data.
-2. **Decode.** Check the step against the lease index on the operator platform (mutav-app) for that id. If it does not match, or nobody can confirm it before `ready_at`, veto it. If many arrive at once, first run `revoke_operator` (see [Operator compromise](#operator-compromise)): a revoked operator cannot propose more, and its pending proposals stay finalizable until cancelled.
+1. **Detect.** The [governance watch](governance-watch.md) reports each pending adjustment (a `PendingAdjustment` account) as HIGH with the guarantee address, `agency_seq` and agency key, the covers before and after, the step and `ready_at`. It is CRITICAL when more than three were proposed within 24 hours, or more than three at the full cap within 24 hours. The `CoverAdjustmentProposed` event carries the same data.
+2. **Decode.** Check the step against the lease index on the operator platform (mutav-app) for that guarantee. If it does not match, or nobody can confirm it before `ready_at`, veto it. If many arrive at once, first run `revoke_operator` (see [Operator compromise](#operator-compromise)): a revoked operator cannot propose more, and its pending proposals stay finalizable until cancelled.
 3. **Cancel.** From the pauser's or a guardian's machine, with its Ledger:
 
    ```sh
-   bun run cancel-cover-adjustment -- --id <guarantee id, 64 hex> --signer <pauser or guardian> \
+   bun run cancel-cover-adjustment -- --guarantee <address> [--agency-key <32 hex>] --signer <pauser or guardian> \
      --url <rpc> --confirm-cluster devnet [--out cancel.b64]
    ```
 
-   It reads the config and the guarantee, refuses when nothing is pending or the signer may not cancel, prints the covers and `ready_at`, and prints an unsigned transaction (base64, fee payer the signer). Sign and send it at once: it carries a recent blockhash, valid for about a minute. In the app, the same transaction is built by the Veto card in `/admin` General, Emergency, for the connected wallet. A guardian that is a Squads vault passes `--multisig <address> [--vault-index 0] --out proposal.json` instead of `--signer`, and its members create and approve the proposal as usual; the multisig's time lock must end before `ready_at`.
-4. **Verify.** The guarantee's `pending_at` reads 0 and the next watch run no longer lists it. The `CoverAdjustmentCancelled` event names the signer in `by`. Repeat for each pending id.
+   The command recovers the agency key from the program's agency books (the book whose key derives the guarantee address) and prints it; the watch alert prints it too. `--agency-key` is an optional cross-check against the guarantee address (audit #5 S-R4-1). It reads the protocol, the reserve, the guarantee and its `PendingAdjustment`, refuses when nothing is pending or the signer may not cancel, prints the covers and `ready_at`, and prints an unsigned transaction (base64, fee payer the signer). Sign and send it at once: it carries a recent blockhash, valid for about a minute. In the app, the same transaction is built by the Veto card in `/admin` General, Emergency, for the connected wallet. A guardian that is a Squads vault passes `--multisig <address> [--vault-index 0] --out proposal.json` instead of `--signer`, and its members create and approve the proposal as usual; the multisig's time lock must end before `ready_at`.
+4. **Verify.** The guarantee's `PendingAdjustment` account is closed (its rent back to the payer) and the next watch run no longer lists it. The `CoverAdjustmentCancelled` event names the signer in `by`. Repeat for each pending guarantee.
 
 ## Upgrade rollback
 

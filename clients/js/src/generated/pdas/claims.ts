@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type ClaimsSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findClaimsPda(
@@ -29,7 +29,7 @@ export async function findClaimsPda(
     programAddress,
     seeds: [
       getBytesEncoder().encode(new Uint8Array([99, 108, 97, 105, 109, 115])),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

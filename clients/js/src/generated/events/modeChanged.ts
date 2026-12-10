@@ -42,7 +42,8 @@ export function getModeChangedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type ModeChangedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   from: number;
   to: number;
@@ -50,7 +51,8 @@ export type ModeChangedEvent = {
 };
 
 export type ModeChangedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   from: number;
   to: number;
@@ -61,7 +63,8 @@ export type ModeChangedEventArgs = {
 export function getModeChangedEventEncoder(): FixedSizeEncoder<ModeChangedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["from", getU8Encoder()],
       ["to", getU8Encoder()],
@@ -75,7 +78,8 @@ export function getModeChangedEventEncoder(): FixedSizeEncoder<ModeChangedEventA
 export function getModeChangedEventDecoder(): FixedSizeDecoder<ModeChangedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["from", getU8Decoder()],
       ["to", getU8Decoder()],

@@ -1,6 +1,7 @@
 /**
  * Gate preview for `register_guarantee` (protocol spec §5.2), computed with the
- * client's math mirror from the last read of `VaultConfig` / `VaultState`.
+ * client's math mirror from the last read of `ReserveConfig` / `VaultState`
+ * (and the protocol's pause flag).
  *
  * It replays the program's checks in the program's order
  * (`instructions/operator/register_guarantee.rs`), so the first reason shown
@@ -12,7 +13,7 @@ import {
   coverageRequired,
   coverageFromAccounts,
   MODE_NORMAL,
-  type VaultConfig,
+  type ReserveConfig,
   type VaultState,
 } from "@mutav-finance/mutav-protocol-solana";
 
@@ -47,7 +48,7 @@ export type GatePreview = {
   headroomAfter: bigint;
 };
 
-type ConfigView = Pick<VaultConfig, "paused" | "coverageRatioBps" | "caps">;
+type ConfigView = Pick<ReserveConfig, "coverageRatioBps" | "caps"> & { paused: boolean };
 type StateView = Pick<VaultState, "mode" | "brsBalance" | "remainingCoverTotal" | "provisions">;
 
 export function previewRegisterGuarantee(config: ConfigView, state: StateView, g: GateInput): GatePreview {
