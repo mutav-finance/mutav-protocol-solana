@@ -560,7 +560,7 @@ export type DestinationState = {
   /** `0` = nothing pending. */
   readyAt: bigint;
   expiresAt: bigint;
-  /** The other money account `propose_destination` reads (payments ↔ treasury); unused for the rent collector. */
+  /** The other money account `propose_destination` reads (payments ↔ treasury); unused for the rent collector; for the compliance account the composers pass the new key's `OperatorKey` marker instead (`destinationOther`). */
   other: Address;
 };
 
@@ -606,7 +606,7 @@ export async function composeDestinationChanges(
       continue;
     }
     if (live) out.push(getCancelPendingDestinationInstruction({ ...base, authority: admin, kind: d.kind }, opts(cfg)));
-    out.push(getProposeDestinationInstruction({ ...base, admin, newAccount: d.want, otherAccount: d.other, kind: d.kind }, opts(cfg)));
+    out.push(getProposeDestinationInstruction({ ...base, admin, newAccount: d.want, otherAccount: await destinationOther(cfg, d, d.want), kind: d.kind }, opts(cfg)));
   }
   return { instructions: out, waiting };
 }
@@ -615,9 +615,13 @@ export async function composeDestinationChanges(
 export async function composeActivateDestinations(cfg: DeployConfig, chain: Chain, nowSecs: bigint): Promise<Instruction[]> {
   const a = await reserveOf(cfg);
   const base = { protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId };
-  return destinations(cfg, chain)
-    .filter((d) => d.readyAt !== 0n && d.pending === d.want && nowSecs >= d.readyAt && nowSecs <= d.expiresAt)
-    .map((d) => getActivatePendingDestinationInstruction({ ...base, newAccount: d.pending, otherAccount: d.other, kind: d.kind }, opts(cfg)));
+  const ready = destinations(cfg, chain).filter((d) => d.readyAt !== 0n && d.pending === d.want && nowSecs >= d.readyAt && nowSecs <= d.expiresAt);
+  return Promise.all(ready.map(async (d) => getActivatePendingDestinationInstruction({ ...base, newAccount: d.pending, otherAccount: await destinationOther(cfg, d, d.pending), kind: d.kind }, opts(cfg))));
+}
+
+/** `other_account` for `key`: `d.other`, or for the compliance account the key's `OperatorKey` marker (the program refuses a key whose marker exists). */
+async function destinationOther(cfg: DeployConfig, d: DestinationState, key: Address): Promise<Address> {
+  return d.kind === DEST_COMPLIANCE ? operatorKeyPda(key, opts(cfg)) : d.other;
 }
 
 // ---------------------------------------------------------------- parameters

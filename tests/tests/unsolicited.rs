@@ -386,6 +386,26 @@ fn return_sends_brs_to_the_compliance_account_from_unsolicited_only() {
             MutavError::InvalidParameter,
         );
     }
+    // Never to the reserve's own accounts: a compliance account set to the
+    // vault authority (by a direct write; `propose_destination` refuses
+    // it) is refused, for a token and for lamports.
+    let mut p = f.protocol();
+    p.compliance_account = f.pdas.authority;
+    f.write_protocol(&p);
+    assert_mutav_err(
+        f.return_unsolicited(f.return_brs_accounts(f.pdas.reserve), Unsolicited, BRL),
+        MutavError::InvalidParameter,
+    );
+    let mut acc = f.return_brs_accounts(f.pdas.authority);
+    acc.from = f.pdas.state;
+    acc.mint = None;
+    acc.token_program = None;
+    assert_mutav_err(
+        f.return_unsolicited(acc, Lamports, 1),
+        MutavError::InvalidParameter,
+    );
+    p.compliance_account = compliance;
+    f.write_protocol(&p);
     // Never from `reserve` or the income inbox, under any source.
     f.pay_income(5 * BRL);
     for from in [f.pdas.reserve, f.income_inbox(), f.pdas.claims] {

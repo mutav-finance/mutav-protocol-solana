@@ -475,6 +475,13 @@ describe("compose", () => {
       MutavInstruction.ProposeDestination,
     ]);
     await expect(composeInstructions({ kind: "propose_destination", destination: 1, account: NEW }, WALLET, { reserve: r })).rejects.toThrow(/already proposed/);
+    // The compliance account: other_account is the new key's OperatorKey marker, at propose and activate.
+    const o = { programAddress: address(r.programId) };
+    const [prop] = await composeInstructions({ kind: "propose_destination", destination: 4, account: NEW }, WALLET, { reserve: r });
+    expect(prop!.accounts!.slice(4, 6).map((m) => m.address)).toEqual([NEW, await operatorKeyPda(NEW, o)]);
+    r.protocol = { ...r.protocol, pendingComplianceAccount: NEW, pendingComplianceAt: 100n, pendingComplianceExpiresAt: 100n + 72n * 3_600n } as never;
+    const [act4] = await composeInstructions({ kind: "activate_destination", destination: 4 }, WALLET, { reserve: r });
+    expect(act4!.accounts!.slice(3, 5).map((m) => m.address)).toEqual([NEW, await operatorKeyPda(NEW, o)]);
   });
 
   it("pay_claim and settle_payout name the guarantee by agency key and seq (no chain read)", async () => {

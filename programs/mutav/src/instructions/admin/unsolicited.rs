@@ -408,6 +408,14 @@ pub fn handle_return_unsolicited(
             Pubkey::default(),
             MutavError::ComplianceAccountNotSet
         );
+        // Never back to this reserve: its token accounts are the vault
+        // authority's; its other accounts are this program's, which
+        // `propose_destination` refuses as a compliance account.
+        require_keys_neq!(
+            compliance,
+            a.vault_authority.key(),
+            MutavError::InvalidParameter
+        );
     }
     let destination = a.to.as_ref().map_or(Pubkey::default(), |t| t.key());
     let pda = |seed: &[u8]| Pubkey::find_program_address(&[seed, config.as_ref()], &crate::ID).0;

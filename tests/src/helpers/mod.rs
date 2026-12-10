@@ -1093,9 +1093,13 @@ impl Fixture {
     /// The current money account `other_account` names for `kind`: the
     /// treasury for a payments destination, the payments account otherwise
     /// (not read for the rent collector).
-    fn other_money_account(&self, kind: u8) -> Pubkey {
+    /// `other_account` of the destination instructions: the other money
+    /// account for kinds 1-2, the `OperatorKey` marker of `new` for kind 4.
+    pub fn destination_other(&self, kind: u8, new: &Pubkey) -> Pubkey {
         let c = self.config();
-        if kind == DEST_PAYMENTS {
+        if kind == DEST_COMPLIANCE {
+            operator_key_pda(new)
+        } else if kind == DEST_PAYMENTS {
             c.treasury_account
         } else {
             c.payments_account
@@ -1111,7 +1115,7 @@ impl Fixture {
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
                 new_account: *new,
-                other_account: self.other_money_account(kind),
+                other_account: self.destination_other(kind, new),
                 instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
@@ -1129,7 +1133,7 @@ impl Fixture {
                 reserve_config: self.pdas.config,
                 state: self.pdas.state,
                 new_account: *new,
-                other_account: self.other_money_account(kind),
+                other_account: self.destination_other(kind, new),
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }

@@ -23,8 +23,8 @@
 use anchor_lang::prelude::*;
 
 use crate::instructions::admin::{
-    load_money_account, refuse_advance_nonce, validate_money_accounts, vault_authority_key,
-    Installing, Money,
+    load_money_account, refuse_advance_nonce, refuse_operator_keys, validate_money_accounts,
+    vault_authority_key, Installing, Money,
 };
 use crate::{
     constants::{
@@ -99,6 +99,11 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
 ///   leniently). Spec §2.1, ADR 0020.
 /// - Rent collector, compliance account: not the default key and not an
 ///   account of this program.
+/// - Compliance account, also: owned by the system program (a wallet; an
+///   address never funded reads as one, as for the rent collector), so
+///   never a token account or another program's account; and never an
+///   operator key: `other` is its `["operator_key", key]` marker, which must
+///   not exist (`refuse_operator_keys`; audit #5 delta re-review).
 fn check_destination(
     r: &Account<ReserveConfig>,
     kind: u8,
@@ -109,6 +114,14 @@ fn check_destination(
         DEST_RENT_COLLECTOR | DEST_COMPLIANCE => {
             require_keys_neq!(new.key(), Pubkey::default(), MutavError::InvalidParameter);
             require_keys_neq!(*new.owner, crate::ID, MutavError::InvalidParameter);
+            if kind == DEST_COMPLIANCE {
+                require_keys_eq!(
+                    *new.owner,
+                    anchor_lang::system_program::ID,
+                    MutavError::InvalidParameter
+                );
+                refuse_operator_keys(std::slice::from_ref(other), &[new.key()])?;
+            }
             return Ok(());
         }
         DEST_PAYMENTS => (
@@ -214,7 +227,8 @@ pub struct ProposeDestination<'info> {
 
     /// CHECK: kind 1: the current treasury account; kind 2: the current
     /// payments account (address-checked and read leniently in the
-    /// handler); kind 3: not read.
+    /// handler); kind 3: not read; kind 4: the new key's
+    /// `["operator_key", key]` marker (address-checked; must not exist).
     pub other_account: UncheckedAccount<'info>,
 
     /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`

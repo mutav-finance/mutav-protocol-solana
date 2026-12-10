@@ -437,6 +437,16 @@ describe('destinations (ADR 0034 §7)', () => {
     expect(await composeActivateDestinations(cfg, c, NOW - 1n)).toEqual([]);
     expect(await composeActivateDestinations(cfg, c, NOW + 6n)).toEqual([]);
   });
+  test('the compliance account passes the new key\'s OperatorKey marker as other_account, at propose and activate', async () => {
+    const c = at();
+    c.protocol = { ...c.protocol, complianceAccount: testAddress(244) };
+    const marker = await operatorKeyPda(cfg.complianceAccount!, { programAddress: cfg.programId });
+    const [p] = (await composeDestinationChanges(cfg, c, admin, NOW)).instructions;
+    expect(p!.accounts!.slice(4, 6).map((m) => m.address)).toEqual([cfg.complianceAccount, marker]);
+    c.protocol = { ...c.protocol, pendingComplianceAccount: cfg.complianceAccount!, pendingComplianceAt: NOW, pendingComplianceExpiresAt: NOW + 5n };
+    const [a] = await composeActivateDestinations(cfg, c, NOW);
+    expect(a!.accounts!.slice(3, 5).map((m) => m.address)).toEqual([cfg.complianceAccount, marker]);
+  });
 });
 
 describe('acceptAdminRefusal (24 h delay)', () => {

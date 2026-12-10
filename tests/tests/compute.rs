@@ -29,7 +29,9 @@ use anchor_lang::{
 };
 use litesvm::types::TransactionMetadata;
 use mutav::{
-    constants::{MAX_FULFIL_BATCH, MIN_CLOSE_DELAY_SECS, ROLE_OPERATOR, ROLE_PAUSER},
+    constants::{
+        DEST_COMPLIANCE, MAX_FULFIL_BATCH, MIN_CLOSE_DELAY_SECS, ROLE_OPERATOR, ROLE_PAUSER,
+    },
     ReserveParam,
 };
 use mutav_tests::helpers::*;
@@ -352,6 +354,22 @@ fn other_admin_calls() -> BTreeMap<String, u64> {
     let mut f = Fixture::uninitialized();
     f.initialize(f.init_args()).expect("initialize");
     out.insert("promote_reserve".into(), cu(&f.promote().expect("promote")));
+    // The compliance account (kind 4 also reads the new key's operator marker).
+    let c = Pubkey::new_unique();
+    let ix = f.propose_destination_ix(&f.admin.pubkey(), DEST_COMPLIANCE, &c);
+    let admin_kp = f.admin.insecure_clone();
+    out.insert(
+        "propose_destination (compliance)".into(),
+        cu(&f.send(ix, &admin_kp).expect("propose compliance")),
+    );
+    let at = f.destination_at(DEST_COMPLIANCE);
+    set_time(&mut f.svm, at);
+    let ix = f.activate_destination_ix(DEST_COMPLIANCE, &c);
+    let payer = f.payer.insecure_clone();
+    out.insert(
+        "activate_pending_destination (compliance)".into(),
+        cu(&f.send(ix, &payer).expect("activate compliance")),
+    );
 
     let admin = f.admin.insecure_clone();
     let a = admin.pubkey();

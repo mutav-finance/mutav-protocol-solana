@@ -460,7 +460,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (d.readyAt === 0n) throw new ComposeError(`no ${d.name} change is pending`);
       if (r.now < d.readyAt) throw new ComposeError(`the ${d.name} change is ready at ${d.readyAt} (now ${r.now})`);
       if (r.now > d.expiresAt) throw new ComposeError(`the ${d.name} change expired at ${d.expiresAt}; the admin proposes it again`);
-      return [getActivatePendingDestinationInstruction({ ...both, newAccount: d.pending, otherAccount: d.other, kind: req.destination }, o)];
+      return [getActivatePendingDestinationInstruction({ ...both, newAccount: d.pending, otherAccount: await destinationOther(d, d.pending, o), kind: req.destination }, o)];
     }
 
     // ── operator ────────────────────────────────────────────────────────────
@@ -911,7 +911,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (live && d.pending === req.account) throw new ComposeError(`${req.account} is already proposed as the ${d.name} account: anyone activates it from ${d.readyAt}`);
       const out: Instruction[] = [];
       if (live) out.push(getCancelPendingDestinationInstruction({ ...both, authority: signer, kind: req.destination }, o));
-      out.push(getProposeDestinationInstruction({ ...both, admin: signer, newAccount: address(req.account), otherAccount: d.other, kind: req.destination }, o));
+      out.push(getProposeDestinationInstruction({ ...both, admin: signer, newAccount: address(req.account), otherAccount: await destinationOther(d, address(req.account), o), kind: req.destination }, o));
       return out;
     }
     case "cancel_destination": {
@@ -1224,6 +1224,11 @@ export function destinationState(r: Pick<ReserveView, "config" | "protocol" | "p
   if (kind === 3) return { kind, name: "rent collector", current: p.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: address(r.programId) };
   if (kind === 4) return { kind, name: "compliance account", current: p.complianceAccount, pending: p.pendingComplianceAccount, readyAt: p.pendingComplianceAt, expiresAt: p.pendingComplianceExpiresAt, other: address(r.programId) };
   throw new ComposeError("destination must be 1 (payments), 2 (treasury), 3 (rent collector) or 4 (compliance account)");
+}
+
+/** `other_account` of propose/activate for `key`: the other money account (kinds 1–2), unused (3), the key's `OperatorKey` marker (4, must not exist). */
+async function destinationOther(d: Destination, key: Address, o: { programAddress: Address }): Promise<Address> {
+  return d.kind === 4 ? operatorKeyPda(key, o) : d.other;
 }
 
 /** The `set_reserve_config` fields as stored (the shape `configParamsDiff` compares). */

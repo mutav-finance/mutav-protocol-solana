@@ -161,7 +161,8 @@ export type ProposeDestinationAsyncInput<
   newAccount: TAccountNewAccount;
   /**
    * payments account (address-checked and read leniently in the
-   * handler); kind 3: not read.
+   * handler); kind 3: not read; kind 4: the new key's
+   * `["operator_key", key]` marker (address-checked; must not exist).
    */
   otherAccount: TAccountOtherAccount;
   /** reads it (ADR 0034 §3). */
@@ -391,7 +392,8 @@ export type ProposeDestinationInput<
   newAccount: TAccountNewAccount;
   /**
    * payments account (address-checked and read leniently in the
-   * handler); kind 3: not read.
+   * handler); kind 3: not read; kind 4: the new key's
+   * `["operator_key", key]` marker (address-checked; must not exist).
    */
   otherAccount: TAccountOtherAccount;
   /** reads it (ADR 0034 §3). */
@@ -596,7 +598,8 @@ export type ParsedProposeDestinationInstruction<
     newAccount: TAccountMetas[4];
     /**
      * payments account (address-checked and read leniently in the
-     * handler); kind 3: not read.
+     * handler); kind 3: not read; kind 4: the new key's
+     * `["operator_key", key]` marker (address-checked; must not exist).
      */
     otherAccount: TAccountMetas[5];
     /** reads it (ADR 0034 §3). */

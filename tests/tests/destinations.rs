@@ -664,17 +664,70 @@ fn protocol_destination_rules() {
             let ix = f.propose_destination_ix(&a, kind, &acct);
             assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
         }
-        // A wallet (system account) or a token account is accepted.
+        // A wallet (system account) is accepted; a token account only as
+        // the rent collector.
         let wallet = funded(&mut f);
         f.install_destination(kind, &wallet.pubkey())
             .expect("wallet");
-        let token = f.token_account(&Pubkey::new_unique());
-        f.install_destination(kind, &token).expect("token account");
-        assert_eq!(current(&f, kind), token);
+        assert_eq!(current(&f, kind), wallet.pubkey());
+        if kind == DEST_RENT_COLLECTOR {
+            let token = f.token_account(&Pubkey::new_unique());
+            f.install_destination(kind, &token).expect("token account");
+            assert_eq!(current(&f, kind), token);
+        }
         // Kinds 3 and 4 do not touch the reserve's money accounts.
         assert_eq!(
             (f.config().payments_account, f.config().treasury_account),
             (f.payments, f.treasury)
         );
     }
+}
+
+/// The compliance account (audit #5 delta re-review): a wallet owned by the
+/// system program, never funded included, that has never been an operator
+/// key; `other_account` is its `["operator_key", key]` marker. Checked at
+/// proposal and again at activation.
+#[test]
+fn compliance_destination_rules() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let a = admin.pubkey();
+    // A token account, or a mint (other program-owned accounts): refused.
+    let token = f.token_account(&Pubkey::new_unique());
+    for acct in [token, f.reserve_mint] {
+        let ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &acct);
+        assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
+    }
+    // A key marked as an operator (the current one): refused.
+    let op = f.operator.pubkey();
+    let ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &op);
+    assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
+    // The wrong marker address: refused.
+    let wallet = funded(&mut f).pubkey();
+    let mut ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &wallet);
+    let marker = operator_key_pda(&wallet);
+    for m in ix.accounts.iter_mut().filter(|m| m.pubkey == marker) {
+        m.pubkey = operator_key_pda(&op);
+    }
+    assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
+    // A wallet, funded or never funded: accepted.
+    f.install_destination(DEST_COMPLIANCE, &wallet)
+        .expect("funded wallet");
+    let absent = Pubkey::new_unique();
+    f.install_destination(DEST_COMPLIANCE, &absent)
+        .expect("never-funded wallet");
+    assert_eq!(f.protocol().compliance_account, absent);
+
+    // A wallet that becomes an operator during the delay is refused at
+    // activation.
+    let k = funded(&mut f);
+    let ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &k.pubkey());
+    f.send(ix, &admin).expect("propose");
+    f.handover(ROLE_OPERATOR, &k).expect("operator handover");
+    let t = f.destination_at(DEST_COMPLIANCE);
+    set_time(&mut f.svm, t);
+    assert_mutav_err(
+        activate(&mut f, DEST_COMPLIANCE, &k.pubkey()),
+        MutavError::RolesNotDistinct,
+    );
 }
