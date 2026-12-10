@@ -57,6 +57,8 @@ export type ExpectedState = {
     configDelaySecs: bigint;
     /** The default key = unset (reclaim off). */
     rentCollector: Address;
+    /** Where every unsolicited return goes (audit #5 R5T-2, `DEST_COMPLIANCE`). */
+    complianceAccount: Address;
     /** Reserves and products created so far (audit #5 S-R4-2). */
     reserveCount: number;
     productCount: number;
@@ -244,6 +246,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
       maxCoverAdjustBpsCeiling: int(pc.maxCoverAdjustBpsCeiling, 'protocol.maxCoverAdjustBpsCeiling', 0xffff),
       configDelaySecs: u64(pc.configDelaySecs, 'protocol.configDelaySecs'),
       rentCollector: addr(pc.rentCollector, 'protocol.rentCollector'),
+      complianceAccount: addr(pc.complianceAccount, 'protocol.complianceAccount'),
       reserveCount: int(pc.reserveCount, 'protocol.reserveCount', 0xffff_ffff),
       productCount: int(pc.productCount, 'protocol.productCount', 0xffff),
     },

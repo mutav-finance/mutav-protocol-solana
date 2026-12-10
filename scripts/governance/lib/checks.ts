@@ -206,11 +206,16 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   if (acc.owner !== e.program.id) return [...out, crit(`owned by ${acc.owner}, not the program ${e.program.id}`)];
   const p = getProtocolConfigDecoder().decode(acc.data);
   const eq = (field: string, got: unknown, want: unknown, f: (m: string) => Finding) => {
+    COMPARED_FIELDS.add(`protocol.${field}`);
     if (String(got) !== String(want)) out.push(f(`${field} is ${got}, expected ${want}`));
   };
+  // Compared below outside eq (audit #5 S-R4-2 exhaustiveness test).
+  for (const f of ['guardians', 'paused', 'pending_admin', 'pending_admin_ready_at', 'pending_admin_expires_at', 'pending_pauser', 'pending_pauser_expires_at', 'pending_rent_collector', 'pending_rent_collector_at', 'pending_rent_collector_expires_at', 'pending_compliance_account', 'pending_compliance_at', 'pending_compliance_expires_at']) COMPARED_FIELDS.add(`protocol.${f}`);
   eq('admin', p.admin, pe.admin, crit);
   eq('pauser', p.pauser, pe.pauser, crit);
   eq('rent_collector', p.rentCollector, pe.rentCollector, crit);
+  // Audit #5 R5T-2: every unsolicited return goes there.
+  eq('compliance_account', p.complianceAccount, pe.complianceAccount, crit);
   const g = nonDefault(p.guardians);
   const gw = nonDefault(pe.guardians);
   if (JSON.stringify(g) !== JSON.stringify(gw)) out.push(crit(`guardians are [${g.join(', ')}], expected [${gw.join(', ')}]`));
@@ -244,6 +249,33 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
   return out;
 }
 
+/**
+ * Every config field the watch has compared in this process, as `protocol.<snake>` or `reserve.<snake>`
+ * (`caps.<camel>` for caps). The exhaustiveness test (audit #5 S-R4-2) checks every decoded field is here
+ * or in WATCH_IGNORED, so a field carved from `_reserved` cannot go unwatched.
+ */
+export const COMPARED_FIELDS = new Set<string>();
+
+/** Decoded fields the watch does not compare, each with its reason. */
+export const WATCH_IGNORED: Record<string, string> = {
+  'protocol.discriminator': 'checked by the decoder',
+  'protocol.version': 'layout version, checked by the program',
+  'protocol.bump': 'PDA bump, derived',
+  'protocol.config_seq': 'a counter that moves with every config event',
+  'protocol.reserved': 'zeroed padding',
+  'reserve.discriminator': 'checked by the decoder',
+  'reserve.version': 'layout version, checked by the program',
+  'reserve.bump': 'PDA bump, derived',
+  'reserve.authority_bump': 'PDA bump, derived',
+  'reserve.protocol': 'the ProtocolConfig PDA, fixed at init and derived',
+  'reserve.reserve_decimals': 'fixed at init from the mint (verify.ts checks 6)',
+  'reserve.adapter_count': 'no adapter instruction in the binary (ADR 0027, later)',
+  'reserve.adapter_bitmap': 'no adapter instruction in the binary (ADR 0027, later)',
+  'reserve.agency_root': 'unused until the agency registry (ADR 0036, later)',
+  'reserve.reserved': 'zeroed padding',
+  'reserve.caps.reserved': 'zeroed padding',
+};
+
 /** `ReserveConfig.status_flags` bit of the sandbox (ADR 0033 §7). */
 const RESERVE_SANDBOX = 1;
 
@@ -269,8 +301,10 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
   if (acc.owner !== e.program.id) return [...out, crit(`owned by ${acc.owner}, not the program ${e.program.id}`)];
   const r = getReserveConfigDecoder().decode(acc.data);
   const eq = (field: string, got: unknown, want: unknown, f: (m: string) => Finding) => {
+    COMPARED_FIELDS.add(`reserve.${field}`);
     if (String(got) !== String(want)) out.push(f(`${field} is ${got}, expected ${want}`));
   };
+  for (const f of ['status_flags', 'pending_operator', 'pending_operator_expires_at', 'pending_payments_account', 'pending_payments_at', 'pending_payments_expires_at', 'pending_treasury_account', 'pending_treasury_at', 'pending_treasury_expires_at']) COMPARED_FIELDS.add(`reserve.${f}`);
   eq('reserve_index', r.reserveIndex, re.reserveIndex, crit);
   eq('jurisdiction', new TextDecoder().decode(r.jurisdiction as Uint8Array), re.jurisdiction, crit);
   eq('reserve_mint', r.reserveMint, re.reserveMint, crit);
@@ -307,7 +341,8 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
   eq('close_delay_secs', r.closeDelaySecs, re.closeDelaySecs, high);
   eq('settle_grace_secs', r.settleGraceSecs, re.settleGraceSecs, high);
   eq('disabled_ops', r.disabledOps, re.disabledOps, high);
-  for (const k of Object.keys(re.caps) as (keyof typeof re.caps)[]) eq(`caps.${k}`, r.caps[k], re.caps[k], high);
+  // Every decoded cap, so one missing from the expected state is a finding, not a skipped field.
+  for (const k of Object.keys(r.caps) as (keyof typeof r.caps)[]) if (k !== 'reserved') eq(`caps.${k}`, r.caps[k], re.caps[k as keyof typeof re.caps], high);
   out.push(...(await pendingConfigChange(src, e, re.address, `reserve ${re.reserveIndex}`, nowSecs)));
   return out;
 }

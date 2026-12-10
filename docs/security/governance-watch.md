@@ -8,13 +8,18 @@ It is one alert channel. A second, independent one (Solana Microscope or Range, 
 
 ## What it checks
 
+Coverage is exhaustive by test (audit #5 S-R4-2): every decoded `ProtocolConfig` and `ReserveConfig` field, caps included, is compared or listed in `WATCH_IGNORED` with a reason, and every mutable name in the program's `CONFIG_FIELDS` is compared. Only reserve 0 and product 1 v1 are watched; a second reserve or product needs its own entry.
+
 | Check | What is compared | Severity |
 |---|---|---|
 | Multisigs (admin, upgrade) | Owner is Squads v4; the vault PDA derives from the multisig; exact members and permissions, threshold, time lock and `config_authority` (expected `Pubkey::default()`, an autonomous multisig). | CRITICAL |
 | Proposals | Every transaction index above `lastKnownTransactionIndex`. Each is reported with the intent path `governance/intents/<cluster>/<first 8 chars of the multisig>/<index>.json` and whether that file is committed. No intent file: "unexpected proposal: run `bun run verify-proposal` before anyone approves". | HIGH |
 | Program | Owner is BPF Loader Upgradeable; ProgramData upgrade authority equals the upgrade vault; the executable hash (sha256 of the program bytes, trailing zeros trimmed, as `solana-verify get-program-hash`) equals `program.executableHash`. | CRITICAL |
-| MUTAV config PDA | `admin`, `operator`, `pauser`, guardians, no pending admin, operator or pauser handover, `reserve_mint`, `payments_account`, `treasury_account`. | CRITICAL |
-| MUTAV config PDA | Every cap, `coverage_ratio_bps`, `fee_take_bps`, the pause flag. | HIGH |
+| `ProtocolConfig` | `admin`, `pauser`, guardians and the two-vetoer floor, `rent_collector`, `compliance_account`, `config_delay_secs`; every pending admin, pauser, rent collector or compliance handover (with ready and expiry times). | CRITICAL |
+| `ProtocolConfig` | `fee_take_bps`, `min_coverage_ratio_bps`, `max_cover_adjust_bps_ceiling`, `reserve_count`, `product_count`, the pause flag. | HIGH |
+| `ReserveConfig` (reserve 0 only) | Index, jurisdiction, `reserve_mint`, `operator`, `reserve_admin`, `share_mint` (its PDA), `reserve_token_program`, `payments_account`, `treasury_account`, `mutav_capital_wallet`, KYC attester and program; every pending operator handover or money destination. | CRITICAL |
+| `ReserveConfig` (reserve 0 only) | Every decoded cap (one missing from the expected state is a finding), `coverage_ratio_bps`, `max_cover_adjust_until`, `product_mask`, risk band, `close_delay_secs`, `settle_grace_secs`, `disabled_ops`, the sandbox flag, allowlist root, attestation type and epoch, `feature_flags`. | HIGH |
+| `Product` (product 1 v1 only) | The sha256 of its immutable bytes (CRITICAL) and its status (HIGH). | CRITICAL, HIGH |
 | Pending cover adjustments | Every active `Guarantee` with `pending_at != 0` (ADR 0032): its id, covers before and after, step in bps and `ready_at` (`pending_at` + 48 h). More than `pendingAdjustments.alertCount` (default 3) proposed in the last `pendingAdjustments.windowSecs` (default 24 h), or more than that many at the full cap: CRITICAL. Audit #3 NEW-R3-6; the veto is [Veto a cover adjustment](incident-response.md#veto-a-cover-adjustment). | HIGH, or CRITICAL |
 | Pending config changes | The transient `["pending_config", target]` of the protocol and of the reserve (ADR 0038 d7): its params, `ready_at` and expiry, and the veto (`cancel_config_change` by the pauser, a guardian or the admin). | CRITICAL while it can activate; HIGH once expired |
 | ADR 0038 limits | From 70% of each cap: new cover in the last 31 days against `max_new_cover_per_period` (d2), `VaultState.provisions` against `max_open_provisions` (d5), and each agency's `remaining_cover_sum` against its `exposure_limit` (d3), closest first, at most 20 listed. A cap at 0 is off. | HIGH |

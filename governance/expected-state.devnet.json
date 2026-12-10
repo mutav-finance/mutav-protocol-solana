@@ -60,6 +60,7 @@
     "maxCoverAdjustBpsCeiling": 5000,
     "configDelaySecs": "172800",
     "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 while reclaim is off>",
+    "complianceAccount": "<FILL: MUTAV compliance account (audit #5 R5T-2), the deploy config's complianceAccount>",
     "reserveCount": 1,
     "productCount": 1
   },

@@ -22,7 +22,9 @@ import {
   getProductDecoder,
   getProductEncoder,
   getProductSize,
+  getProtocolConfigDecoder,
   getProtocolConfigEncoder,
+  getReserveConfigDecoder,
   getReserveConfigEncoder,
   GUARANTEE_DISCRIMINATOR,
   PRODUCT_DISCRIMINATOR,
@@ -55,6 +57,8 @@ import {
   checkProtocol,
   checkReserveConfig,
   checkProposals,
+  COMPARED_FIELDS,
+  WATCH_IGNORED,
   productRulesHash,
   squadsProposalAddress,
   squadsTransactionAddress,
@@ -94,6 +98,7 @@ const FILLED = await (async () => {
   const programAddress = r.program.id as Address;
   r.protocol.address = await protocolPda({ programAddress });
   r.protocol.rentCollector = A;
+  r.protocol.complianceAccount = C;
   const res = await findReserveAddresses(0, { programAddress });
   r.reserveConfig.address = res.config;
   r.reserve.tokenAccount = res.reserve;
@@ -149,6 +154,7 @@ function protocolBytes(e: ExpectedState, o: Partial<ProtocolConfig> = {}) {
       maxCoverAdjustBpsCeiling: p.maxCoverAdjustBpsCeiling,
       configDelaySecs: p.configDelaySecs,
       rentCollector: p.rentCollector,
+      complianceAccount: p.complianceAccount,
       reserveCount: p.reserveCount,
       productCount: p.productCount,
       ...o,
@@ -1082,5 +1088,44 @@ describe('checkImmediateLoosenings (audit #5 NEW-P2-2)', () => {
     f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
     const out = await checkImmediateLoosenings(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
     expect(out.map((x) => x.message.includes('stopped at the bound'))).toEqual([true, true]);
+  });
+});
+
+describe('field coverage is exhaustive (audit #5 S-R4-2)', () => {
+  const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  test('every decoded ProtocolConfig and ReserveConfig field (caps included) is compared or ignored with a reason; matching chain, no finding', async () => {
+    const e = expected();
+    const f = await matching(e);
+    expect(await checkProtocol(source(f), e, NOW)).toEqual([]);
+    expect(await checkReserveConfig(source(f), e, NOW)).toEqual([]);
+    const p = getProtocolConfigDecoder().decode(f.accounts.get(e.protocol.address)!.data);
+    const r = getReserveConfigDecoder().decode(f.accounts.get(e.reserveConfig.address)!.data);
+    const keys = [
+      ...Object.keys(p).map((k) => `protocol.${snake(k)}`),
+      ...Object.keys(r).filter((k) => k !== 'caps').map((k) => `reserve.${snake(k)}`),
+      ...Object.keys(r.caps).map((k) => `reserve.caps.${k}`),
+    ];
+    // The two "sandboxed" and "jurisdiction" style names map onto their raw field.
+    const covered = (k: string) => COMPARED_FIELDS.has(k) || k in WATCH_IGNORED || (k === 'reserve.status_flags' && COMPARED_FIELDS.has('reserve.sandboxed'));
+    expect(keys.filter((k) => !covered(k))).toEqual([]);
+    for (const reason of Object.values(WATCH_IGNORED)) expect(reason.length).toBeGreaterThan(0);
+  });
+
+  test("every mutable CONFIG_FIELDS name of the program is watched", async () => {
+    const e = expected();
+    const f = await matching(e);
+    await checkProtocol(source(f), e, NOW);
+    await checkReserveConfig(source(f), e, NOW);
+    const src = readFileSync(join(import.meta.dir, '../../programs/mutav/src/constants.rs'), 'utf8');
+    const table = src.slice(src.indexOf('pub const CONFIG_FIELDS'));
+    const mutable = [...table.slice(0, table.indexOf('];')).matchAll(/\bf\(\s*field::\w+,\s*"([^"]+)",?\s*\)/g)].map((m) => m[1]!);
+    expect(mutable.length).toBeGreaterThan(40);
+    const camelCap = (n: string) => n.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
+    const missing = mutable.filter((n) => {
+      const name = n.replace(/\[\d\]$/, '');
+      if (name.startsWith('caps.')) return !COMPARED_FIELDS.has(`reserve.caps.${camelCap(name.slice(5))}`);
+      return !COMPARED_FIELDS.has(`protocol.${name}`) && !COMPARED_FIELDS.has(`reserve.${name}`) && !(name === 'status_flags' && COMPARED_FIELDS.has('reserve.sandboxed'));
+    });
+    expect(missing).toEqual([]);
   });
 });
