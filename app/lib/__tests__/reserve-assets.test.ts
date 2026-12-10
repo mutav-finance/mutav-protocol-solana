@@ -83,8 +83,8 @@ function specRole(role: string): string[] {
 const binary = () => [...readFileSync(join(REPO, "programs/mutav/src/lib.rs"), "utf8").matchAll(/pub fn (\w+)\s*\(\s*ctx: Context</g)].map((x) => x[1]!);
 
 describe("planned reserve-allocation instructions", () => {
-  it("are the spec's admin instructions that lib.rs does not have", () => {
-    const missing = specRole("Admin").filter((ix) => !binary().includes(ix));
+  it("are the spec's protocol-admin instructions that lib.rs does not have", () => {
+    const missing = specRole("Protocol admin").filter((ix) => !binary().includes(ix));
     expect(missing.sort()).toEqual(PLANNED_RESERVE_INSTRUCTIONS.map((p) => p.ix).sort());
   });
 

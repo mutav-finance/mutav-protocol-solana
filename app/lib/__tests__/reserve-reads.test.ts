@@ -52,7 +52,7 @@ describe("composeLedger", () => {
     expect(l.guarantees).toBe(g);
     expect(l.capitalEvents).toEqual([]);
     expect(l.fees).toEqual([]);
-    expect(composeLedger(null, null)).toEqual({ guarantees: [], filings: [], deposits: [], redeems: [], fees: [], income: [], capitalEvents: [] });
+    expect(composeLedger(null, null)).toEqual({ books: [], guarantees: [], filings: [], deposits: [], redeems: [], listing: { complete: true, problems: [] }, fees: [], income: [], capitalEvents: [], claimPayments: [], registrations: [] });
   });
 });
 

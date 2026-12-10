@@ -62,7 +62,17 @@ export type Caps = {
    * `0` = adjustments off. Carved from the front of `_reserved`.
    */
   maxCoverAdjustBps: number;
-  /** Zeroed. Later caps (PC-43) are carved here. */
+  /**
+   * New cover per `CLAIM_WINDOW_DAYS` (ADR 0038 d2, PC-43): `register_guarantee`
+   * and `finalize_cover_adjustment` refuse beyond it. `0` = off.
+   */
+  maxNewCoverPerPeriod: bigint;
+  /**
+   * Open claim provisions (ADR 0038 d5): `file_claim` refuses beyond it;
+   * never gates `pay_claim`. `0` = off.
+   */
+  maxOpenProvisions: bigint;
+  /** Zeroed. Later caps are carved here. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -101,7 +111,17 @@ export type CapsArgs = {
    * `0` = adjustments off. Carved from the front of `_reserved`.
    */
   maxCoverAdjustBps: number;
-  /** Zeroed. Later caps (PC-43) are carved here. */
+  /**
+   * New cover per `CLAIM_WINDOW_DAYS` (ADR 0038 d2, PC-43): `register_guarantee`
+   * and `finalize_cover_adjustment` refuse beyond it. `0` = off.
+   */
+  maxNewCoverPerPeriod: number | bigint;
+  /**
+   * Open claim provisions (ADR 0038 d5): `file_claim` refuses beyond it;
+   * never gates `pay_claim`. `0` = off.
+   */
+  maxOpenProvisions: number | bigint;
+  /** Zeroed. Later caps are carved here. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -118,7 +138,9 @@ export function getCapsEncoder(): FixedSizeEncoder<CapsArgs> {
     ["maxQueueWaitSecs", getI64Encoder()],
     ["maxReinstateAge", getI64Encoder()],
     ["maxCoverAdjustBps", getU16Encoder()],
-    ["reserved", fixEncoderSize(getBytesEncoder(), 30)],
+    ["maxNewCoverPerPeriod", getU64Encoder()],
+    ["maxOpenProvisions", getU64Encoder()],
+    ["reserved", fixEncoderSize(getBytesEncoder(), 14)],
   ]);
 }
 
@@ -135,7 +157,9 @@ export function getCapsDecoder(): FixedSizeDecoder<Caps> {
     ["maxQueueWaitSecs", getI64Decoder()],
     ["maxReinstateAge", getI64Decoder()],
     ["maxCoverAdjustBps", getU16Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 30)],
+    ["maxNewCoverPerPeriod", getU64Decoder()],
+    ["maxOpenProvisions", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 14)],
   ]);
 }
 

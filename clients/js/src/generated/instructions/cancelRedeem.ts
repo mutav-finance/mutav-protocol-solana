@@ -42,6 +42,7 @@ import {
 } from "@solana/kit/program-client-core";
 import {
   findPendingRedemptionsPda,
+  findProtocolPda,
   findStatePda,
   findVaultAuthorityPda,
 } from "../pdas";
@@ -61,7 +62,8 @@ export type CancelRedeemInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountSigner extends string | AccountMeta<string> = string,
   TAccountOwner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountRedeemRequest extends string | AccountMeta<string> = string,
   TAccountOwnerShares extends string | AccountMeta<string> = string,
@@ -74,6 +76,8 @@ export type CancelRedeemInstruction<
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
   TAccountSystemProgram extends string | AccountMeta<string> =
     "11111111111111111111111111111111",
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -88,9 +92,12 @@ export type CancelRedeemInstruction<
       TAccountOwner extends string
         ? WritableAccount<TAccountOwner>
         : TAccountOwner,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -118,6 +125,9 @@ export type CancelRedeemInstruction<
       TAccountSystemProgram extends string
         ? ReadonlyAccount<TAccountSystemProgram>
         : TAccountSystemProgram,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -158,7 +168,9 @@ export function getCancelRedeemInstructionDataCodec(): FixedSizeCodec<
 export type CancelRedeemAsyncInput<
   TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput = InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -173,6 +185,8 @@ export type CancelRedeemAsyncInput<
   TAccountAssociatedTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
@@ -189,7 +203,8 @@ export type CancelRedeemAsyncInput<
    * only.
    */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   redeemRequest: TAccountRedeemRequest;
   /**
@@ -204,6 +219,8 @@ export type CancelRedeemAsyncInput<
   shareTokenProgram?: TAccountShareTokenProgram;
   associatedTokenProgram?: TAccountAssociatedTokenProgram;
   systemProgram?: TAccountSystemProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
 };
@@ -211,7 +228,8 @@ export type CancelRedeemAsyncInput<
 export async function getCancelRedeemInstructionAsync<
   TAccountSigner extends InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput,
   TAccountOwnerShares extends InstructionAccountInput,
@@ -221,6 +239,7 @@ export async function getCancelRedeemInstructionAsync<
   TAccountShareTokenProgram extends InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
@@ -228,7 +247,8 @@ export async function getCancelRedeemInstructionAsync<
   input: CancelRedeemAsyncInput<
     TAccountSigner,
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountRedeemRequest,
     TAccountOwnerShares,
@@ -238,6 +258,7 @@ export async function getCancelRedeemInstructionAsync<
     TAccountShareTokenProgram,
     TAccountAssociatedTokenProgram,
     TAccountSystemProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -254,8 +275,12 @@ export async function getCancelRedeemInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -294,6 +319,10 @@ export async function getCancelRedeemInstructionAsync<
       InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -313,7 +342,16 @@ export async function getCancelRedeemInstructionAsync<
   const originalAccounts = {
     signer: { value: input.signer ?? null, isSigner: true, isWritable: true },
     owner: { value: input.owner ?? null, isSigner: false, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     redeemRequest: {
       value: input.redeemRequest ?? null,
@@ -355,6 +393,11 @@ export async function getCancelRedeemInstructionAsync<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -372,12 +415,15 @@ export async function getCancelRedeemInstructionAsync<
   >;
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -386,9 +432,9 @@ export async function getCancelRedeemInstructionAsync<
   if (!accounts.pendingRedemptions.value) {
     accounts.pendingRedemptions.value = await findPendingRedemptionsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -397,9 +443,9 @@ export async function getCancelRedeemInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -417,12 +463,17 @@ export async function getCancelRedeemInstructionAsync<
     accounts.systemProgram.value =
       "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("signer", accounts.signer),
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("redeemRequest", accounts.redeemRequest),
       getAccountMeta("ownerShares", accounts.ownerShares),
@@ -432,6 +483,7 @@ export async function getCancelRedeemInstructionAsync<
       getAccountMeta("shareTokenProgram", accounts.shareTokenProgram),
       getAccountMeta("associatedTokenProgram", accounts.associatedTokenProgram),
       getAccountMeta("systemProgram", accounts.systemProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -448,8 +500,12 @@ export async function getCancelRedeemInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -488,6 +544,10 @@ export async function getCancelRedeemInstructionAsync<
       InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -501,7 +561,9 @@ export async function getCancelRedeemInstructionAsync<
 export type CancelRedeemInput<
   TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput = InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -516,6 +578,8 @@ export type CancelRedeemInput<
   TAccountAssociatedTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
@@ -532,7 +596,8 @@ export type CancelRedeemInput<
    * only.
    */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   redeemRequest: TAccountRedeemRequest;
   /**
@@ -547,6 +612,8 @@ export type CancelRedeemInput<
   shareTokenProgram?: TAccountShareTokenProgram;
   associatedTokenProgram?: TAccountAssociatedTokenProgram;
   systemProgram?: TAccountSystemProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
 };
@@ -554,7 +621,8 @@ export type CancelRedeemInput<
 export function getCancelRedeemInstruction<
   TAccountSigner extends InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput,
   TAccountOwnerShares extends InstructionAccountInput,
@@ -564,6 +632,7 @@ export function getCancelRedeemInstruction<
   TAccountShareTokenProgram extends InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
@@ -571,7 +640,8 @@ export function getCancelRedeemInstruction<
   input: CancelRedeemInput<
     TAccountSigner,
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountRedeemRequest,
     TAccountOwnerShares,
@@ -581,6 +651,7 @@ export function getCancelRedeemInstruction<
     TAccountShareTokenProgram,
     TAccountAssociatedTokenProgram,
     TAccountSystemProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -596,8 +667,12 @@ export function getCancelRedeemInstruction<
     InstructionAccountInputAddress<TAccountOwner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -636,6 +711,10 @@ export function getCancelRedeemInstruction<
     InstructionAccountInputAddress<TAccountSystemProgram>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
     InstructionAccountInputAddress<TAccountEventAuthority>
   >,
@@ -654,7 +733,16 @@ export function getCancelRedeemInstruction<
   const originalAccounts = {
     signer: { value: input.signer ?? null, isSigner: true, isWritable: true },
     owner: { value: input.owner ?? null, isSigner: false, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     redeemRequest: {
       value: input.redeemRequest ?? null,
@@ -696,6 +784,11 @@ export function getCancelRedeemInstruction<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -725,12 +818,17 @@ export function getCancelRedeemInstruction<
     accounts.systemProgram.value =
       "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("signer", accounts.signer),
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("redeemRequest", accounts.redeemRequest),
       getAccountMeta("ownerShares", accounts.ownerShares),
@@ -740,6 +838,7 @@ export function getCancelRedeemInstruction<
       getAccountMeta("shareTokenProgram", accounts.shareTokenProgram),
       getAccountMeta("associatedTokenProgram", accounts.associatedTokenProgram),
       getAccountMeta("systemProgram", accounts.systemProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -756,8 +855,12 @@ export function getCancelRedeemInstruction<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -796,6 +899,10 @@ export function getCancelRedeemInstruction<
       InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -823,23 +930,26 @@ export type ParsedCancelRedeemInstruction<
      * only.
      */
     owner: TAccountMetas[1];
-    config: TAccountMetas[2];
-    state: TAccountMetas[3];
-    redeemRequest: TAccountMetas[4];
+    protocol: TAccountMetas[2];
+    reserveConfig: TAccountMetas[3];
+    state: TAccountMetas[4];
+    redeemRequest: TAccountMetas[5];
     /**
      * The owner's associated token account for the share mint; created
      * idempotently in the handler on the owner's path (ADR 0023). Not
      * touched by the admin's.
      */
-    ownerShares: TAccountMetas[5];
-    pendingRedemptions: TAccountMetas[6];
-    vaultAuthority: TAccountMetas[7];
-    shareMint: TAccountMetas[8];
-    shareTokenProgram: TAccountMetas[9];
-    associatedTokenProgram: TAccountMetas[10];
-    systemProgram: TAccountMetas[11];
-    eventAuthority: TAccountMetas[12];
-    program: TAccountMetas[13];
+    ownerShares: TAccountMetas[6];
+    pendingRedemptions: TAccountMetas[7];
+    vaultAuthority: TAccountMetas[8];
+    shareMint: TAccountMetas[9];
+    shareTokenProgram: TAccountMetas[10];
+    associatedTokenProgram: TAccountMetas[11];
+    systemProgram: TAccountMetas[12];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[13];
+    eventAuthority: TAccountMetas[14];
+    program: TAccountMetas[15];
   };
   data: CancelRedeemInstructionData;
 };
@@ -852,12 +962,12 @@ export function parseCancelRedeemInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedCancelRedeemInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 14) {
+  if (instruction.accounts.length < 16) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 14,
+        expectedAccountMetas: 16,
       },
     );
   }
@@ -872,7 +982,8 @@ export function parseCancelRedeemInstruction<
     accounts: {
       signer: getNextAccount(),
       owner: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       redeemRequest: getNextAccount(),
       ownerShares: getNextAccount(),
@@ -882,6 +993,7 @@ export function parseCancelRedeemInstruction<
       shareTokenProgram: getNextAccount(),
       associatedTokenProgram: getNextAccount(),
       systemProgram: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

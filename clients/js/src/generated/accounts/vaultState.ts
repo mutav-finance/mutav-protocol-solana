@@ -15,6 +15,8 @@ import {
   fetchEncodedAccounts,
   fixDecoderSize,
   fixEncoderSize,
+  getAddressDecoder,
+  getAddressEncoder,
   getArrayDecoder,
   getArrayEncoder,
   getBooleanDecoder,
@@ -59,20 +61,18 @@ export type VaultState = {
   bump: number;
   /** `MODE_NORMAL` / `MODE_UNDER_COVERED`. */
   mode: number;
-  /**
-   * Tracked BRS in `reserve` (internal accounting). The reserve's stable
-   * assets: the pilot holds BRS only (ADR 0018).
-   */
+  /** The `ReserveConfig` this state belongs to. */
+  reserveConfig: Address;
   brsBalance: bigint;
   remainingCoverTotal: bigint;
   coverageRequired: bigint;
   provisions: bigint;
   sharesOutstanding: bigint;
-  /** Last published NAV per share (`NAV_SCALE`). */
   navPerShare: bigint;
   pendingDepositsTotal: bigint;
   pendingRedeemShares: bigint;
   claimableAssetsTotal: bigint;
+  /** Guarantees not `CLOSED`. */
   activeGuarantees: number;
   nextDepositSeq: bigint;
   depositHead: bigint;
@@ -84,39 +84,78 @@ export type VaultState = {
   fulfilHalted: boolean;
   lastRefreshTs: bigint;
   lastRefreshSlot: bigint;
-  /** Lifetime issuer income swept into `reserve` (`sweep_income`). */
   incomeTotal: bigint;
-  /**
-   * NAV per share (`NAV_SCALE`) added by verified inflows
-   * (`contribute_fees`, `sweep_income`) since the last `refresh`: the sum
-   * of `ceil(net × NAV_SCALE / shares_outstanding)` at each inflow
-   * (`pricing::inflow_nav`; `0` while no shares are outstanding),
-   * saturating. Per share, so fills in the window leave it exact. The
-   * NAV-move guard measures net of it; `refresh` and `clear_fulfil_halt`
-   * reset it to 0.
-   */
   inflowNav: bigint;
-  /**
-   * Claim payments per UTC day over the last `CLAIM_WINDOW_DAYS`, a ring
-   * indexed by `day % CLAIM_WINDOW_DAYS` (ADR 0019).
-   */
   claimDayBuckets: Array<bigint>;
-  /** The day (`unix_ts / 86_400`) the ring was last rolled to. `0` = never. */
   claimDayAnchor: bigint;
-  /** BRS moved into `reserve` by deposit fills. */
   depositedAssetsTotal: bigint;
-  /** Shares created by deposit fills. */
   mintedSharesTotal: bigint;
-  /** Shares burned by redemption fills. */
   redeemedSharesTotal: bigint;
-  /** BRS moved to `claims` by redemption fills. */
   redeemedAssetsTotal: bigint;
+  /** `AgencyBook`s opened (ADR 0036): the number of books. */
+  booksOpened: number;
+  /** Guarantees ever registered: `Σ book.next_agency_seq`. */
+  guaranteesCreated: bigint;
+  /** Fold of every reclaimed record's final hash (ADR 0036 §6). */
+  closedHistoryRoot: ReadonlyUint8Array;
+  closedHistoryCount: bigint;
+  /** `+= 1` on every guarantee mutation; carried by `GuaranteeState`. */
+  mutationSeq: bigint;
   /**
-   * Zeroed. Holds the planned carves (phase-2 `InstantExitState` 88 bytes
-   * and the buffer earmark, the claim-notice counter, the ADR 0012
-   * counters) without a migration (spec §14.2, ADR 0019).
+   * The NAV-move guard's baseline (ADR 0038 d4, #140): `NAV_SCALE` at
+   * `init_reserve`; re-anchored only by a protocol-admin fill inside its
+   * `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads it, never
+   * writes it.
+   */
+  navGuardBaseline: bigint;
+  /**
+   * New cover per UTC day over the last 31 days (ADR 0038 d2), in whole
+   * reserve-mint units, each addition rounded up. Recorded always; checked
+   * against `caps.max_new_cover_per_period` when that is non-zero.
+   */
+  newCoverDayBuckets: Array<number>;
+  /** Unix day of the newest bucket. */
+  newCoverDayAnchor: number;
+  /**
+   * Unsolicited money booked into `reserve` by `book_unsolicited`
+   * (ADR 0024), lifetime. Carved from `_reserved` (layout pass 2.13).
+   */
+  unsolicitedTotal: bigint;
+  /** MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime. */
+  backstopTotal: bigint;
+  /**
+   * Surplus shares burned by `return_unsolicited` (ADR 0024 §3),
+   * lifetime, so `minted − redeemed − burned` reconciles with
+   * `shares_outstanding` (audit #5 R5P-4). Carved from `_reserved`.
+   */
+  burnedSurplusSharesTotal: bigint;
+  /**
+   * Shares of fulfilled deposits not yet claimed (minted): `fulfil_deposits`
+   * adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share
+   * mint's supply it bounds what holders still hold:
+   * `supply + unclaimed_shares ≤ shares_outstanding` (invariant 5), the
+   * difference being shares holders burned. Carved from `_reserved`.
+   */
+  unclaimedShares: bigint;
+  /**
+   * Zeroed. Never read or written by logic. Planned: phase-2
+   * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
+   * the ADR 0012 counters 16, the registry tree and root 64.
    */
   reserved: ReadonlyUint8Array;
+  /**
+   * Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
+   * of this reserve, in emission order; each reserve event carries it.
+   * Appended after `_reserved` so its earmarks and the R9 floor stay.
+   */
+  eventSeq: bigint;
+  /**
+   * Running event hash (decision 14b): `sha256("mutav:events:v1" ‖
+   * event_hash ‖ event_seq LE ‖ sha256(event ix data))`.
+   */
+  eventHash: ReadonlyUint8Array;
+  /** Zeroed. Never read or written by logic. */
+  reservedTail: ReadonlyUint8Array;
 };
 
 export type VaultStateArgs = {
@@ -124,20 +163,18 @@ export type VaultStateArgs = {
   bump: number;
   /** `MODE_NORMAL` / `MODE_UNDER_COVERED`. */
   mode: number;
-  /**
-   * Tracked BRS in `reserve` (internal accounting). The reserve's stable
-   * assets: the pilot holds BRS only (ADR 0018).
-   */
+  /** The `ReserveConfig` this state belongs to. */
+  reserveConfig: Address;
   brsBalance: number | bigint;
   remainingCoverTotal: number | bigint;
   coverageRequired: number | bigint;
   provisions: number | bigint;
   sharesOutstanding: number | bigint;
-  /** Last published NAV per share (`NAV_SCALE`). */
   navPerShare: number | bigint;
   pendingDepositsTotal: number | bigint;
   pendingRedeemShares: number | bigint;
   claimableAssetsTotal: number | bigint;
+  /** Guarantees not `CLOSED`. */
   activeGuarantees: number;
   nextDepositSeq: number | bigint;
   depositHead: number | bigint;
@@ -149,39 +186,78 @@ export type VaultStateArgs = {
   fulfilHalted: boolean;
   lastRefreshTs: number | bigint;
   lastRefreshSlot: number | bigint;
-  /** Lifetime issuer income swept into `reserve` (`sweep_income`). */
   incomeTotal: number | bigint;
-  /**
-   * NAV per share (`NAV_SCALE`) added by verified inflows
-   * (`contribute_fees`, `sweep_income`) since the last `refresh`: the sum
-   * of `ceil(net × NAV_SCALE / shares_outstanding)` at each inflow
-   * (`pricing::inflow_nav`; `0` while no shares are outstanding),
-   * saturating. Per share, so fills in the window leave it exact. The
-   * NAV-move guard measures net of it; `refresh` and `clear_fulfil_halt`
-   * reset it to 0.
-   */
   inflowNav: number | bigint;
-  /**
-   * Claim payments per UTC day over the last `CLAIM_WINDOW_DAYS`, a ring
-   * indexed by `day % CLAIM_WINDOW_DAYS` (ADR 0019).
-   */
   claimDayBuckets: Array<number | bigint>;
-  /** The day (`unix_ts / 86_400`) the ring was last rolled to. `0` = never. */
   claimDayAnchor: number | bigint;
-  /** BRS moved into `reserve` by deposit fills. */
   depositedAssetsTotal: number | bigint;
-  /** Shares created by deposit fills. */
   mintedSharesTotal: number | bigint;
-  /** Shares burned by redemption fills. */
   redeemedSharesTotal: number | bigint;
-  /** BRS moved to `claims` by redemption fills. */
   redeemedAssetsTotal: number | bigint;
+  /** `AgencyBook`s opened (ADR 0036): the number of books. */
+  booksOpened: number;
+  /** Guarantees ever registered: `Σ book.next_agency_seq`. */
+  guaranteesCreated: number | bigint;
+  /** Fold of every reclaimed record's final hash (ADR 0036 §6). */
+  closedHistoryRoot: ReadonlyUint8Array;
+  closedHistoryCount: number | bigint;
+  /** `+= 1` on every guarantee mutation; carried by `GuaranteeState`. */
+  mutationSeq: number | bigint;
   /**
-   * Zeroed. Holds the planned carves (phase-2 `InstantExitState` 88 bytes
-   * and the buffer earmark, the claim-notice counter, the ADR 0012
-   * counters) without a migration (spec §14.2, ADR 0019).
+   * The NAV-move guard's baseline (ADR 0038 d4, #140): `NAV_SCALE` at
+   * `init_reserve`; re-anchored only by a protocol-admin fill inside its
+   * `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads it, never
+   * writes it.
+   */
+  navGuardBaseline: number | bigint;
+  /**
+   * New cover per UTC day over the last 31 days (ADR 0038 d2), in whole
+   * reserve-mint units, each addition rounded up. Recorded always; checked
+   * against `caps.max_new_cover_per_period` when that is non-zero.
+   */
+  newCoverDayBuckets: Array<number>;
+  /** Unix day of the newest bucket. */
+  newCoverDayAnchor: number;
+  /**
+   * Unsolicited money booked into `reserve` by `book_unsolicited`
+   * (ADR 0024), lifetime. Carved from `_reserved` (layout pass 2.13).
+   */
+  unsolicitedTotal: number | bigint;
+  /** MUTAV backstops booked into `reserve` (ADR 0022, ADR 0024), lifetime. */
+  backstopTotal: number | bigint;
+  /**
+   * Surplus shares burned by `return_unsolicited` (ADR 0024 §3),
+   * lifetime, so `minted − redeemed − burned` reconciles with
+   * `shares_outstanding` (audit #5 R5P-4). Carved from `_reserved`.
+   */
+  burnedSurplusSharesTotal: number | bigint;
+  /**
+   * Shares of fulfilled deposits not yet claimed (minted): `fulfil_deposits`
+   * adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share
+   * mint's supply it bounds what holders still hold:
+   * `supply + unclaimed_shares ≤ shares_outstanding` (invariant 5), the
+   * difference being shares holders burned. Carved from `_reserved`.
+   */
+  unclaimedShares: number | bigint;
+  /**
+   * Zeroed. Never read or written by logic. Planned: phase-2
+   * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
+   * the ADR 0012 counters 16, the registry tree and root 64.
    */
   reserved: ReadonlyUint8Array;
+  /**
+   * Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
+   * of this reserve, in emission order; each reserve event carries it.
+   * Appended after `_reserved` so its earmarks and the R9 floor stay.
+   */
+  eventSeq: number | bigint;
+  /**
+   * Running event hash (decision 14b): `sha256("mutav:events:v1" ‖
+   * event_hash ‖ event_seq LE ‖ sha256(event ix data))`.
+   */
+  eventHash: ReadonlyUint8Array;
+  /** Zeroed. Never read or written by logic. */
+  reservedTail: ReadonlyUint8Array;
 };
 
 /** Gets the encoder for {@link VaultStateArgs} account data. */
@@ -192,6 +268,7 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
       ["mode", getU8Encoder()],
+      ["reserveConfig", getAddressEncoder()],
       ["brsBalance", getU64Encoder()],
       ["remainingCoverTotal", getU64Encoder()],
       ["coverageRequired", getU64Encoder()],
@@ -220,7 +297,22 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["mintedSharesTotal", getU64Encoder()],
       ["redeemedSharesTotal", getU64Encoder()],
       ["redeemedAssetsTotal", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 224)],
+      ["booksOpened", getU32Encoder()],
+      ["guaranteesCreated", getU64Encoder()],
+      ["closedHistoryRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["closedHistoryCount", getU64Encoder()],
+      ["mutationSeq", getU64Encoder()],
+      ["navGuardBaseline", getU64Encoder()],
+      ["newCoverDayBuckets", getArrayEncoder(getU32Encoder(), { size: 31 })],
+      ["newCoverDayAnchor", getU32Encoder()],
+      ["unsolicitedTotal", getU64Encoder()],
+      ["backstopTotal", getU64Encoder()],
+      ["burnedSurplusSharesTotal", getU64Encoder()],
+      ["unclaimedShares", getU64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 396)],
+      ["eventSeq", getU64Encoder()],
+      ["eventHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["reservedTail", fixEncoderSize(getBytesEncoder(), 24)],
     ]),
     (value) => ({ ...value, discriminator: VAULT_STATE_DISCRIMINATOR }),
   );
@@ -233,6 +325,7 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
     ["mode", getU8Decoder()],
+    ["reserveConfig", getAddressDecoder()],
     ["brsBalance", getU64Decoder()],
     ["remainingCoverTotal", getU64Decoder()],
     ["coverageRequired", getU64Decoder()],
@@ -261,7 +354,22 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["mintedSharesTotal", getU64Decoder()],
     ["redeemedSharesTotal", getU64Decoder()],
     ["redeemedAssetsTotal", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 224)],
+    ["booksOpened", getU32Decoder()],
+    ["guaranteesCreated", getU64Decoder()],
+    ["closedHistoryRoot", fixDecoderSize(getBytesDecoder(), 32)],
+    ["closedHistoryCount", getU64Decoder()],
+    ["mutationSeq", getU64Decoder()],
+    ["navGuardBaseline", getU64Decoder()],
+    ["newCoverDayBuckets", getArrayDecoder(getU32Decoder(), { size: 31 })],
+    ["newCoverDayAnchor", getU32Decoder()],
+    ["unsolicitedTotal", getU64Decoder()],
+    ["backstopTotal", getU64Decoder()],
+    ["burnedSurplusSharesTotal", getU64Decoder()],
+    ["unclaimedShares", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 396)],
+    ["eventSeq", getU64Decoder()],
+    ["eventHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["reservedTail", fixDecoderSize(getBytesDecoder(), 24)],
   ]);
 }
 
@@ -327,5 +435,5 @@ export async function fetchAllMaybeVaultState(
 }
 
 export function getVaultStateSize(): number {
-  return 688;
+  return 1184;
 }

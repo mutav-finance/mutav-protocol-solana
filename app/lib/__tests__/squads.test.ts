@@ -4,7 +4,7 @@ import { PublicKey } from "@solana/web3.js";
 import { baselineCovers, baselineMemo, isLiveProposal, MAX_BASELINE_MEMO, parseBaselineMemo, staleCarry, staleCarryText } from "../config-diff";
 import { decodeAccount, decodeTransactionAccount, scanIndices, SQUADS_PROGRAM } from "../server/squads";
 import { EMPTY_VAULT_TRANSACTION, SQUADS_CONFIG_CHANGE, UNKNOWN_TRANSACTION_ACCOUNT } from "../proposal-decode";
-import { config, BRL } from "./fixtures";
+import { config, protocol, BRL } from "./fixtures";
 
 describe("A3 proposal scan", () => {
   it("scans every index back to the first, bounded", () => {
@@ -25,7 +25,7 @@ describe("A3 proposal scan", () => {
 });
 
 describe("A3 stale-carry check", () => {
-  const c = config();
+  const c = { protocol: protocol(), config: config() };
   it("records the baseline of each written field and reads it back", () => {
     const memo = baselineMemo(["caps.max_tvl", "fee_take_bps"], c)!;
     expect(memo).toBe(`mutav set_config|caps.max_tvl=${100_000n * BRL};fee_take_bps=2000`);
@@ -48,7 +48,7 @@ describe("A3 stale-carry check", () => {
   it("flags a field that moved since the proposal was made", () => {
     const baseline = parseBaselineMemo(baselineMemo(["caps.max_tvl", "fee_take_bps"], c))!;
     expect(staleCarry(baseline, c)).toEqual([]);
-    const moved = staleCarry(baseline, config({ feeTakeBps: 1_500 } as never));
+    const moved = staleCarry(baseline, { protocol: protocol({ feeTakeBps: 1_500 }), config: config() });
     expect(moved).toEqual([{ field: "fee_take_bps", from: "2000", to: "1500" }]);
     expect(staleCarryText(7n, moved)).toMatch(/#7 .*fee_take_bps was 2000, is 1500 now.*reject or cancel #7/);
   });

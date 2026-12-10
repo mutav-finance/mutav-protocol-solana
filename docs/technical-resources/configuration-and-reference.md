@@ -40,7 +40,7 @@ Every PDA except `VaultConfig` includes the config address in its seeds. Seed st
 | `pending_deposits` | `["pending_deposits", config]` | `FBtvP6z1mMPNjyHREDLzZGfEBD4bCcjGE3iW6BjRrFC9` | BRS escrowed by deposit requests. |
 | `pending_redemptions` | `["pending_redemptions", config]` | `7a5bjKC2rpQgqrPYD1vsrFaHc7JGz78EBfMknMtNT8i5` | Shares escrowed by redeem requests. |
 | `claims` | `["claims", config]` | `5Nch4AFcZs9k8TeVK4WfFjyWMHQiLnFx8YLoQsALNwBs` | BRS owed to holders on filled redemptions, waiting for `claim_assets`. |
-| `unsolicited` | `["unsolicited", config]` | `GWkRvroQsyDjyhN6DsUDid5LqR1omHKvATtanPz4r1JD` | Created at `initialize`. Holds untracked BRS, never counted in stable assets, NAV or coverage. The instructions that move money in and out of it (`skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`) come with a later upgrade. |
+| `unsolicited` | `["unsolicited", config]` | `GWkRvroQsyDjyhN6DsUDid5LqR1omHKvATtanPz4r1JD` | Created at `initialize`. Holds untracked BRS, never counted in stable assets, NAV or coverage. `skim` and `classify_unsolicited` move money in; `book_unsolicited` and `return_unsolicited` move it out (ADR 0024). |
 | Income inbox | ATA of (vault authority, token program, reserve mint) | `E9asDwtKTdqbrnrgKgXQuKX6WqFUpWF56SY9WM6vDWWH` | Where the issuer pays its monthly revenue share. Untracked until `sweep_income` books a statement. |
 
 The reserve's money is split across separate token accounts, so a freeze of one account does not trap every balance.
@@ -52,7 +52,7 @@ The reserve's money is split across separate token accounts, so a freeze of one 
 | `Guarantee` | `["guarantee", config, id]` | `register_guarantee` | One per lease. A second registration of the same `id` fails at account creation. Never closed. |
 | `ClaimFiling` | `["claim", guarantee, notice_ref_hash]` | `file_claim` | One per notice: provision, status, `approved_amount` (written by the admin's `approve_claim`; 0 until then), `revision`, and the payment and settlement record (`payments_account`, `paid_at`, `paid_amount`, `pix_e2e_hash`, `settled_at`). A second payment of the same notice is refused by its status. Never closed. |
 | `IncomeReceipt` (fee) | `["fee", config, invoice_ref_hash]` | `contribute_fees` | `kind = FEE`. Each invoice's guarantee fee counts once. The separate seed prefix keeps invoice and statement references from colliding. Never closed. |
-| `IncomeReceipt` | `["income", config, ref_hash]` | `sweep_income` | `kind = ISSUER_STATEMENT`. Each swept statement counts once. The later `book_unsolicited` adds the `UNSOLICITED` and `BACKSTOP` kinds. Never closed. |
+| `IncomeReceipt` | `["income", config, ref_hash]` | `sweep_income` | `kind = ISSUER_STATEMENT`, or `UNSOLICITED` / `BACKSTOP` from `book_unsolicited`. Each reference counts once. Never closed. |
 | `DepositRequest` | `["deposit", config, seq]` (`seq` as u64 little-endian) | `request_deposit` | One FIFO deposit request. Closed on claim or cancel. |
 | `RedeemRequest` | `["redeem", config, seq]` (`seq` as u64 little-endian) | `request_redeem` | One FIFO redeem request. Closed on claim or cancel. |
 
@@ -71,7 +71,7 @@ There is no per-holder account: the open-exit rule reads the owner's share balan
 | Authority | Holder | Devnet address | Can do |
 |---|---|---|---|
 | Program upgrade authority | Upgrade multisig vault (Squads v4) | Set at deploy | Sign `initialize` and program upgrades. |
-| Reserve admin (`VaultConfig.admin`) | Admin multisig vault (Squads v4) | Set at deploy | Caps, coverage ratio, stress buffer, roles and guardians, `revoke_pauser`, money accounts, allowlist, capital fills, parking pending deposit and redeem requests, claim approvals above the per-call cap (`approve_claim`), unpause, halt clearing. Unsolicited money comes with a later upgrade. Rotated only by `propose_admin` then `accept_admin`. |
+| Reserve admin (`VaultConfig.admin`) | Admin multisig vault (Squads v4) | Set at deploy | Caps, coverage ratio, stress buffer, roles and guardians, `revoke_pauser`, money accounts, allowlist, capital fills, parking pending deposit and redeem requests, claim approvals above the per-call cap (`approve_claim`), unpause, halt clearing. Unsolicited money and backstops (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`). Rotated only by `propose_admin` then `accept_admin`. |
 | Operator (`VaultConfig.operator`) | Hot key | Set at deploy | Guarantees (register, close), guarantee fees, issuer income, claims (file, pay) and settlement records. Reinstating a guarantee and amending or re-filing a claim come with a later upgrade. `Pubkey::default()` when revoked. On devnet a keypair generated at deploy and used by hand from the operator console. Later a KMS-backed key in the MUTAV platform. |
 | Pauser (`VaultConfig.pauser`) | Separate key | Set at deploy | `pause` and `revoke_operator`, with no time lock. Generated at deploy. |
 | Guardians (`VaultConfig.guardians`) | Up to 3 keys, appointed by the admin in one step | Set at deploy | `pause` only in the pilot. Devnet starts with 1 guardian, a key separate from the pauser. With the first adapter upgrade, also the risk-reducing adapter actions of ADR 0027. |
@@ -160,11 +160,11 @@ Statuses, legs, kinds and modes are `u8` constants, never Borsh enums. An unknow
 | `ClaimFiling.status` | `FILED = 0`, `PAID = 1`, `WITHDRAWN = 2`, `SETTLED = 3`. Append-only. This binary moves `FILED → PAID → SETTLED`; `SETTLED` is terminal. `WITHDRAWN` is reserved for the later claim withdrawal and is neither written nor accepted. |
 | `DepositRequest.status` | `PENDING = 0`, `FULFILLED = 1` |
 | `RedeemRequest.status` | `PENDING = 0`, `FILLED = 1`. A cancelled request is closed. |
-| `IncomeReceipt.kind` | `ISSUER_STATEMENT = 0`, `FEE = 1`. Reserved for later upgrades: `UNSOLICITED = 2`, `BACKSTOP = 3`. |
+| `IncomeReceipt.kind` | `ISSUER_STATEMENT = 0`, `FEE = 1`, `UNSOLICITED = 2`, `BACKSTOP = 3` (the last two written by `book_unsolicited`, seed `"unasked"`). |
 | Roles (`propose_role`, `accept_role`, `cancel_pending`) | `ROLE_OPERATOR = 1`, `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3` (`cancel_pending` only; the admin handover uses `propose_admin` / `accept_admin`) |
 | `advance_queue_head` queue | `QUEUE_DEPOSIT = 1`, `QUEUE_REDEEM = 2` |
 
-Argument enums are Borsh enums, append-only: `ConfigParam` (one variant per settable field), `Eligibility` (`Merkle { proof }` only; an attestation variant is appended when built). The `Source` of the later `return_unsolicited` will be one too.
+Argument enums are Borsh enums, append-only: `ConfigParam` (one variant per settable field), `Eligibility` (`Merkle { proof }` only; an attestation variant is appended when built). The `Source` of `return_unsolicited` is one too.
 
 ## Account sizes
 
@@ -177,8 +177,8 @@ Sizes include the 8-byte Anchor discriminator. Every program-owned account start
 | `Guarantee` | 377 | 203 | Grown from 64 before the freeze, to hold the planned guarantee lifecycle fields without migration. |
 | `ClaimFiling` | 380 | 192 | Holds `approved_amount` and the payment and settlement fields of the former `Payout` account. The padding holds the planned claim and settlement fields. |
 | `IncomeReceipt` | 143 | 64 | Holds `kind`. |
-| `DepositRequest` | 155 | 56 | Holds `min_shares_out`. |
-| `RedeemRequest` | 155 | 48 | Holds `min_assets_out`. The padding test reserves room for the partial-fill fields. |
+| `DepositRequest` | 187 | 56 | Holds `min_shares_out`. |
+| `RedeemRequest` | 187 | 48 | Holds `min_assets_out`. The padding test reserves room for the partial-fill fields. |
 | Nested `Caps` | | 32 | Holds `stress_buffer`, `max_queue_wait_secs` and `max_reinstate_age`. A later concentration limit is carved here. |
 
 Sizes follow the v1 layout of ADR 0019. Sizes are pinned in `constants.rs` (`VAULT_CONFIG_SIZE` and the others) and asserted against `8 + INIT_SPACE`; exact field offsets are pinned by the golden layout test against `tests/fixtures/layout/v1/` at the freeze.

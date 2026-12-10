@@ -12,6 +12,8 @@ use anchor_spl::{
     token_interface::{burn, Burn, Mint, TokenAccount, TokenInterface},
 };
 
+use crate::instructions::admin::refuse_advance_nonce;
+use crate::instructions::capital::reanchor_guard;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -23,7 +25,7 @@ use crate::{
         split_adapter_accounts, store, NavBounds, Slot,
     },
     math::{assets_for, conversion_nav},
-    state::{RedeemRequest, VaultConfig, VaultState},
+    state::{ProtocolConfig, RedeemRequest, ReserveConfig, VaultState},
 };
 
 /// Remaining accounts: the `RedeemRequest` PDAs from `redeem_head`, in `seq`
@@ -34,44 +36,57 @@ pub struct FulfilRedeems<'info> {
     pub admin: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = admin.key() == config.admin @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = admin.key() == protocol.admin @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
 
-    #[account(mut, seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [CLAIMS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [CLAIMS_SEED, reserve_config.key().as_ref()], bump)]
     pub claims: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [PENDING_REDEMPTIONS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [PENDING_REDEMPTIONS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_redemptions: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, address = config.share_mint @ MutavError::InvalidMint)]
+    #[account(mut, address = reserve_config.share_mint @ MutavError::InvalidMint)]
     pub share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     /// CHECK: data-less PDA that owns the token accounts; signs the moves.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     pub share_token_program: Program<'info, Token>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 /// The error for a call that fills nothing: `InsufficientLiquidBalance` when
@@ -104,12 +119,13 @@ pub fn handle_fulfil_redeems(
     max_assets: u64,
     nav_bounds: NavBounds,
 ) -> Result<()> {
-    let config = &ctx.accounts.config;
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
 
     // Rules, in the spec's order.
-    require!(!config.paused, MutavError::Paused);
+    require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
     require!(
         count > 0 && count <= MAX_FULFIL_BATCH,
         MutavError::InvalidParameter
@@ -121,17 +137,21 @@ pub fn handle_fulfil_redeems(
         Coverage::compute(&CoverageInputs {
             brs_balance,
             remaining_cover_total: state.remaining_cover_total,
-            coverage_ratio_bps: config.coverage_ratio_bps,
+            coverage_ratio_bps: reserve_config.c_eff(&ctx.accounts.protocol),
             provisions: state.provisions,
-            stress_buffer: config.caps.stress_buffer,
+            stress_buffer: reserve_config.caps.stress_buffer,
         })
     };
     let start = snapshot(state.brs_balance)?;
     require!(!start.under_covered(), MutavError::UnderCovered);
     require_not_underwater(state.shares_outstanding, start.net_assets)?;
-    require_nav_within_guard(state, start.net_assets, config.caps.max_nav_move_bps)?;
+    require_nav_within_guard(
+        state,
+        start.net_assets,
+        reserve_config.caps.max_nav_move_bps,
+    )?;
 
-    let config_key = config.key();
+    let config_key = reserve_config.key();
     let now = Clock::get()?.unix_timestamp;
     let next_seq = state.next_redeem_seq;
     let mut seq = state.redeem_head;
@@ -141,12 +161,16 @@ pub fn handle_fulfil_redeems(
     let mut fills: Vec<Fill> = Vec::with_capacity(count as usize);
     let mut blocked: Option<MutavError> = None;
 
-    let requests = split_adapter_accounts(config, ctx.remaining_accounts)?;
+    let requests = split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     for info in requests.iter() {
         if seq >= next_seq || fills.len() >= count as usize {
             break;
         }
         let expected = redeem_request_address(&config_key, seq);
+        // Not the PDA of the current seq: skipped (ADR 0038 d8, #139).
+        if *info.key != expected {
+            continue;
+        }
         let mut r = match load_slot::<RedeemRequest>(info, &expected)? {
             // A closed seq passes the skip proof.
             Slot::Closed => {
@@ -156,7 +180,10 @@ pub fn handle_fulfil_redeems(
             Slot::Open(r) => r,
         };
         require!(r.is_supported(), MutavError::UnsupportedVersion);
-        require!(r.seq == seq, MutavError::QueueOrderViolation);
+        require!(
+            r.seq == seq && r.reserve_config == config_key,
+            MutavError::QueueOrderViolation
+        );
         if r.status != REDEEM_PENDING {
             // Filled, or parked by the admin (ADR 0030): dead for the queue,
             // skipped, never filled.
@@ -234,7 +261,7 @@ pub fn handle_fulfil_redeems(
     let authority_seeds: &[&[u8]] = &[
         AUTHORITY_SEED,
         config_key.as_ref(),
-        &[config.authority_bump],
+        &[reserve_config.authority_bump],
     ];
     burn(
         CpiContext::new_with_signer(
@@ -255,7 +282,7 @@ pub fn handle_fulfil_redeems(
         ctx.accounts.claims.to_account_info(),
         ctx.accounts.vault_authority.to_account_info(),
         &config_key,
-        config.authority_bump,
+        reserve_config.authority_bump,
         paid,
         ctx.accounts.reserve_mint.decimals,
     )?;
@@ -268,13 +295,17 @@ pub fn handle_fulfil_redeems(
         .checked_add(paid)
         .ok_or(MutavError::MathOverflow)?;
     state.shares_outstanding = shares_outstanding;
-    // The last shares leave: the NAV-move guard's baseline is cleared, so the
-    // next first deposit seeds it afresh (ADR 0023) and no stale NAV is
-    // compared against a new supply.
-    if shares_outstanding == 0 {
-        state.nav_per_share = 0;
-        state.inflow_nav = 0;
-    }
+    // A fill re-anchors the guard (ADR 0038 d4). The locked shares never
+    // leave, so the supply never reaches zero (ADR 0038 d1).
+    let net_after = Coverage::compute(&CoverageInputs {
+        brs_balance,
+        remaining_cover_total: state.remaining_cover_total,
+        coverage_ratio_bps: ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
+        provisions: state.provisions,
+        stress_buffer: ctx.accounts.reserve_config.caps.stress_buffer,
+    })?
+    .net_assets;
+    reanchor_guard(state, net_after)?;
     state.pending_redeem_shares = state
         .pending_redeem_shares
         .checked_sub(burned)
@@ -295,7 +326,7 @@ pub fn handle_fulfil_redeems(
         emit_event!(
             ctx,
             RedeemFilled {
-                config: config_key,
+                reserve: config_key,
                 ts: now,
                 owner: x.owner,
                 seq: x.seq,
@@ -309,7 +340,7 @@ pub fn handle_fulfil_redeems(
     emit_event!(
         ctx,
         RedeemsFulfilled {
-            config: config_key,
+            reserve: config_key,
             ts: now,
             from_seq: first.seq,
             to_seq: last.seq,

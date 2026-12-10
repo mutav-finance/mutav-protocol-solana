@@ -24,12 +24,15 @@ use crate::{
 /// `0` exactly when no shares are outstanding, otherwise `nav_per_share`
 /// floored at `1` (10⁻⁹ BRS per share). The floor makes `0` unambiguous, so a
 /// collapse to NAV 0 with shares outstanding, and the recovery from it, are
-/// measured moves rather than skipped ones.
+/// measured moves rather than skipped ones. Saturates at `u64::MAX`
+/// (ADR 0038 d1), so a cached figure can never stop `refresh`.
 pub fn published_nav(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
     if shares_outstanding == 0 {
         return Ok(0);
     }
-    Ok(nav_per_share(net_assets, shares_outstanding)?.max(1))
+    Ok(nav_per_share(net_assets, shares_outstanding)
+        .unwrap_or(u64::MAX)
+        .max(1))
 }
 
 /// `true` when NAV per share moved from `prev` to `next` by strictly more

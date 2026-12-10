@@ -1,6 +1,6 @@
 # 0037 — The program stays on Anchor through the layout reset and the external audit
 
-- **Status:** Proposed (2026-12-04). Decider: Julia (CTO). Records a choice the program has made since the stack research of 2026-09-30 ([Solana landscape and stack](../research/solana-landscape-and-stack.md)) but never wrote down as a decision with exit conditions. Changes no instruction, account, event or economic rule, so it needs no spec update.
+- **Status:** Accepted (Julia, 2026-12-10). Proposed (2026-12-04). Decider: Julia (CTO). Records a choice the program has made since the stack research of 2026-09-30 ([Solana landscape and stack](../research/solana-landscape-and-stack.md)) but never wrote down as a decision with exit conditions. Changes no instruction, account, event or economic rule, so it needs no spec update.
 
 ## Context
 

@@ -7,15 +7,23 @@
  */
 import { getAddressDecoder, getBase58Decoder, type Address } from "@solana/kit";
 import {
+  agencyKey as deriveAgencyKey,
+  bookPda,
   findReserveAddresses,
+  guaranteePda,
   NAV_SCALE,
   coverageFromAccounts,
-  type VaultConfig,
+  productPda,
+  type AgencyBook,
+  type Guarantee,
+  type Product,
+  type ProtocolConfig,
+  type ReserveConfig,
   type VaultState,
 } from "@mutav-finance/mutav-protocol-solana";
 import { REF, refHex, sha256 } from "../refs";
-import { fromHex } from "../serde";
-import type { Ledger, ReserveView } from "../view";
+import { bytesToHex, fromHex } from "../serde";
+import { reconcileListing, type GuaranteeRow, type Ledger, type ReserveView, type Row } from "../view";
 import type { OperatorHistory } from "./operator";
 import type { InvestorView } from "./investor";
 import type { MultisigView, ProposalView } from "./squads";
@@ -57,52 +65,85 @@ async function build() {
       (["mint", "admin", "operator", "pauser", "capital", "treasury", "payments", "multisig", "member2", "member3"] as const).map(async (k) => [k, await addressOf(k)]),
     ),
   ) as Keys;
-  const addresses = await findReserveAddresses(keys.mint, { programAddress: PROGRAM });
+  const addresses = await findReserveAddresses(0, { programAddress: PROGRAM });
 
-  // Opaque agency ids and a salted refs hash (ADR 0019 decision 8); no rent on-chain.
-  const agencyA = await bytes(refHex("mock:agency:A"));
-  const agencyB = await bytes(refHex("mock:agency:B"));
+  // Opaque agency ids → 16-byte agency keys (ADR 0036 decision 2); no rent on-chain.
+  const agencyA = await deriveAgencyKey(await bytes(refHex("mock:agency:A")));
+  const agencyB = await deriveAgencyKey(await bytes(refHex("mock:agency:B")));
   const SALT = "6d6f636b";
-  const lease = (id: string, agencyId: Uint8Array, rent: bigint, at: bigint, over: Partial<Record<string, unknown>> = {}) =>
-    Promise.all([bytes(REF.guaranteeId(id)), bytes(REF.refsHash(id, SALT))]).then(([gid, refs]) => ({
+  const leg = (cover: bigint, paid = 0n, provision = 0n) => ({ cover, paid, provision });
+  type Over = Partial<Guarantee> & { paid?: bigint; provision?: bigint };
+  const seqs = new Map<string, number>();
+  const lease = async (id: string, agencyKey: Uint8Array, rent: bigint, over: Over = {}) => {
+    const k = bytesToHex(agencyKey);
+    const agencySeq = seqs.get(k) ?? 0;
+    seqs.set(k, agencySeq + 1);
+    const { paid = 0n, provision = 0n, ...rest } = over;
+    const data: Guarantee = {
       discriminator: disc,
       version: 1,
       bump: 255,
-      id: gid,
-      agencyId,
-      refsHash: refs,
-      defaultCover: 3n * rent * BRL,
-      exitCover: 2n * rent * BRL,
-      defaultPaid: 0n,
-      exitPaid: 0n,
-      provisionDefault: 0n,
-      provisionExit: 0n,
-      openClaims: 0,
       status: 0,
-      registeredAt: at,
-      closedAt: 0n,
+      prevStatus: 0,
       closeReason: 0,
-      coverAdjustedAt: 0n,
-      coverAnniversaryAt: 0n,
-      pendingDefaultCover: 0n,
-      pendingExitCover: 0n,
-      pendingRefsHash: zeros(32),
-      pendingAt: 0n,
-      reserved: zeros(64),
-      ...over,
-    }));
-  const g = await Promise.all([
-    lease("LEASE-2026-0001", agencyA, 2_500n, now - 60n * DAY, { defaultPaid: 2_500n * BRL }),
-    lease("LEASE-2026-0002", agencyA, 3_200n, now - 45n * DAY, { provisionDefault: 3_200n * BRL, openClaims: 1 }),
-    lease("LEASE-2026-0003", agencyB, 1_800n, now - 30n * DAY),
-    lease("LEASE-2026-0004", agencyB, 2_000n, now - 90n * DAY, { status: 1, closedAt: now - 10n * DAY }),
+      endReason: 0,
+      flags: 0,
+      openClaims: 0,
+      liveFilings: 0,
+      productId: 1,
+      productVersion: 1,
+      extensions: 0,
+      agencySeq,
+      legs: [leg(3n * rent * BRL, paid, provision), leg(2n * rent * BRL), leg(0n), leg(0n)],
+      refsRoot: await bytes(REF.refsHash(id, SALT)),
+      liabilityEndTs: 0,
+      closedAt: 0,
+      coverAnniversaryAt: 0,
+      coverAdjustedAt: 0,
+      endRecordedDay: 0,
+      reserved: zeros(17),
+      ...rest,
+    };
+    return { address: await guaranteePda(addresses.config, agencyKey, agencySeq, { programAddress: PROGRAM }), agencyKey: k, data } satisfies GuaranteeRow;
+  };
+  const g: GuaranteeRow[] = [];
+  for (const [id, ag, rent, over] of [
+    ["LEASE-2026-0001", agencyA, 2_500n, { paid: 2_500n * BRL, liveFilings: 1 }],
+    ["LEASE-2026-0002", agencyA, 3_200n, { provision: 3_200n * BRL, openClaims: 1, liveFilings: 1 }],
+    ["LEASE-2026-0003", agencyB, 1_800n, {}],
+    ["LEASE-2026-0004", agencyB, 2_000n, { status: 1, prevStatus: 3, closeReason: 1, closedAt: Number(now - 10n * DAY) }],
     // A claim above `maxClaimPerCall`: it waits for the Reserve Admin's approve_claim.
-    lease("LEASE-2026-0005", agencyB, 6_000n, now - 20n * DAY, { provisionDefault: 16_000n * BRL, openClaims: 1 }),
-  ]);
-  const gAddr = await Promise.all(g.map((_, i) => addressOf(`guarantee:${i}`)));
-  const remaining = (x: (typeof g)[number]) => (x.status === 0 ? x.defaultCover - x.defaultPaid + x.exitCover - x.exitPaid : 0n);
-  const remainingCoverTotal = g.reduce((s, x) => s + remaining(x), 0n);
-  const provisions = g.reduce((s, x) => s + x.provisionDefault + x.provisionExit, 0n);
+    ["LEASE-2026-0005", agencyB, 6_000n, { provision: 16_000n * BRL, openClaims: 1, liveFilings: 1 }],
+  ] as const) {
+    g.push(await lease(id, ag, rent, over as Over));
+  }
+  const gAddr = g.map((x) => x.address);
+  const left = (x: GuaranteeRow) => (x.data.status !== 1 ? x.data.legs.reduce((t, l) => t + l.cover - l.paid, 0n) : 0n);
+  const remainingCoverTotal = g.reduce((t, x) => t + left(x), 0n);
+  const provisions = g.reduce((t, x) => t + x.data.legs.reduce((u, l) => u + l.provision, 0n), 0n);
+  const books: Row<AgencyBook>[] = await Promise.all(
+    [agencyA, agencyB].map(async (k) => {
+      const mine = g.filter((x) => x.agencyKey === bytesToHex(k));
+      const live = mine.filter((x) => x.data.status !== 1);
+      return {
+        address: await bookPda(addresses.config, k, { programAddress: PROGRAM }),
+        data: {
+          discriminator: disc,
+          version: 1,
+          bump: 255,
+          agencyKey: k,
+          guaranteeCount: live.length,
+          nextAgencySeq: mine.length,
+          remainingCoverSum: live.reduce((t, x) => t + left(x), 0n),
+          provisionsSum: live.reduce((t, x) => t + x.data.legs.reduce((u, l) => u + l.provision, 0n), 0n),
+          claimsFiledCount: mine.reduce((t, x) => t + x.data.liveFilings, 0),
+          claimsPaidSum: mine.reduce((t, x) => t + x.data.legs.reduce((u, l) => u + l.paid, 0n), 0n),
+          exposureLimit: 0n,
+          reserved: zeros(32),
+        },
+      };
+    }),
+  );
 
   const fees = await Promise.all(
     (
@@ -138,19 +179,15 @@ async function build() {
   const notice1 = await bytes(REF.notice("NOTICE-0001"));
   const notice2 = await bytes(REF.notice("NOTICE-0002"));
   const notice3 = await bytes(REF.notice("NOTICE-0003"));
-  const unpaid = { paidAmount: 0n, paidAt: 0n, paymentsAccount: ZERO, pixE2eHash: zeros(32), settledAt: 0n, approvedAmount: 0n, revision: 0 };
+  const filing = (guarantee: string, noticeRefHash: Uint8Array, provision: bigint, ago: bigint, status: number, settlementHash: Uint8Array = zeros(32)) => ({
+    discriminator: disc, version: 1, bump: 255, leg: 1, category: 1, status, flags: 0, revision: 0, provision, approvedAmount: 0n,
+    filedAt: Number(now - ago * DAY), accruedUntilTs: Number(now - ago * DAY), guarantee: guarantee as Address, noticeRefHash, settlementHash, reserved: zeros(8),
+  });
   const filings = [
-    {
-      address: await addressOf("filing:0"),
-      data: {
-        discriminator: disc, version: 1, bump: 255, guarantee: gAddr[0]!, leg: 1, noticeRefHash: notice1, provision: 2_500n * BRL, filedAt: now - 20n * DAY, status: 3,
-        paidAmount: 2_500n * BRL, paidAt: now - 19n * DAY, paymentsAccount: keys.payments, pixE2eHash: await bytes(REF.pixE2e("E1234567820261006120000demo0001")), settledAt: now - 18n * DAY,
-        approvedAmount: 0n, revision: 0, reserved: zeros(32),
-      },
-    },
-    { address: await addressOf("filing:1"), data: { discriminator: disc, version: 1, bump: 255, guarantee: gAddr[1]!, leg: 1, noticeRefHash: notice2, provision: 3_200n * BRL, filedAt: now - 2n * DAY, status: 0, ...unpaid, reserved: zeros(32) } },
+    { address: await addressOf("filing:0"), data: filing(gAddr[0]!, notice1, 2_500n * BRL, 20n, 3, await bytes(REF.pixE2e("E1234567820261006120000demo0001"))) },
+    { address: await addressOf("filing:1"), data: filing(gAddr[1]!, notice2, 3_200n * BRL, 2n, 0) },
     // Above the operator limit per payment (R$15k): not approved yet (approvedAmount 0).
-    { address: await addressOf("filing:2"), data: { discriminator: disc, version: 1, bump: 255, guarantee: gAddr[4]!, leg: 1, noticeRefHash: notice3, provision: 16_000n * BRL, filedAt: now - 1n * DAY, status: 0, ...unpaid, reserved: zeros(32) } },
+    { address: await addressOf("filing:2"), data: filing(gAddr[4]!, notice3, 16_000n * BRL, 1n, 0) },
   ];
 
   const deposited = 50_000n * BRL;
@@ -158,20 +195,20 @@ async function build() {
   const seedFill = 10_000n * BRL;
   const feesNet = fees.reduce((s, f) => s + f.data.net, 0n);
   const incomeNet = income.reduce((s, r) => s + r.data.net, 0n);
-  const claimsPaid = filings.reduce((s, f) => s + f.data.paidAmount, 0n);
+  const claimsPaid = filings.filter((f) => f.data.status !== 0).reduce((s, f) => s + f.data.provision, 0n);
   const sharesOutstanding = deposited + seedFill;
 
   const deposits = [
     {
       address: await addressOf("deposit:1"),
-      data: { discriminator: disc, version: 1, bump: 255, owner: keys.capital, seq: 2n, assets: 10_000n * BRL, sharesOut: 0n, navAtFulfil: 0n, requestedAt: now - 1n * DAY, fulfilledAt: 0n, status: 0, minSharesOut: 0n, reserved: zeros(32) },
+      data: { discriminator: disc, version: 1, bump: 255, reserveConfig: addresses.config, owner: keys.capital, seq: 2n, assets: 10_000n * BRL, sharesOut: 0n, navAtFulfil: 0n, requestedAt: now - 1n * DAY, fulfilledAt: 0n, status: 0, minSharesOut: 0n, reserved: zeros(32) },
     },
   ];
   const redeems = [
     {
       address: await addressOf("redeem:0"),
       data: {
-        discriminator: disc, version: 1, bump: 255, owner: keys.capital, seq: 0n, shares: 5_000n * BRL, assetsOut: 0n, navAtFill: 0n,
+        discriminator: disc, version: 1, bump: 255, reserveConfig: addresses.config, owner: keys.capital, seq: 0n, shares: 5_000n * BRL, assetsOut: 0n, navAtFill: 0n,
         requestedAt: now - 3n * DAY, filledAt: 0n, status: 0, sharesFilled: 0n, minAssetsOut: 0n, reserved: zeros(32),
       },
     },
@@ -179,63 +216,59 @@ async function build() {
       // Parked by the Reserve Admin (ADR 0030): out of the queue, the shares still owed to the owner.
       address: await addressOf("redeem:1"),
       data: {
-        discriminator: disc, version: 1, bump: 255, owner: keys.capital, seq: 1n, shares: 2_000n * BRL, assetsOut: 0n, navAtFill: 0n,
+        discriminator: disc, version: 1, bump: 255, reserveConfig: addresses.config, owner: keys.capital, seq: 1n, shares: 2_000n * BRL, assetsOut: 0n, navAtFill: 0n,
         requestedAt: now - 2n * DAY, filledAt: 0n, status: 2, sharesFilled: 0n, minAssetsOut: 0n, reserved: zeros(32),
       },
     },
   ];
 
+  const caps = {
+    maxTvl: 1_000_000n * BRL,
+    maxCoverPerGuarantee: 120_000n * BRL,
+    maxClaimPerCall: 15_000n * BRL,
+    maxClaimPerPeriod: 20_000n * BRL,
+    minRequest: 1_000n * BRL,
+    maxRequest: 100_000n * BRL,
+    maxNavMoveBps: 10_000,
+    stressBuffer: 19_000n * BRL,
+    maxQueueWaitSecs: 0n,
+    maxReinstateAge: 0n,
+    maxCoverAdjustBps: 0,
+    reserved: zeros(30),
+  };
   const config = {
-    discriminator: disc,
-    version: 1,
-    bump: 255,
-    authorityBump: 254,
-    admin: keys.admin,
-    operator: keys.operator,
-    pauser: keys.pauser,
-    reserveMint: keys.mint,
-    reserveTokenProgram: TOKEN_PROGRAM,
-    reserveDecimals: 6,
-    shareMint: addresses.shareMint,
-    coverageRatioBps: 2_500,
-    feeTakeBps: 2_000,
-    paymentsAccount: keys.payments,
-    treasuryAccount: keys.treasury,
-    investorAllowlistRoot: await sha256("mock:allowlist-root"),
-    caps: {
-      maxTvl: 1_000_000n * BRL,
-      maxCoverPerGuarantee: 120_000n * BRL,
-      maxClaimPerCall: 15_000n * BRL,
-      maxClaimPerPeriod: 20_000n * BRL,
-      minRequest: 1_000n * BRL,
-      maxRequest: 100_000n * BRL,
-      maxNavMoveBps: 10_000,
-      stressBuffer: 19_000n * BRL,
-      maxQueueWaitSecs: 0n,
-      maxReinstateAge: 0n,
-      maxCoverAdjustBps: 0,
-      reserved: zeros(30),
-    },
-    paused: false,
-    featureFlags: 0n,
-    mutavCapitalWallet: keys.capital,
-    adapterCount: 0,
-    adapterBitmap: 0,
-    pendingAdmin: ZERO,
-    pendingAdminExpiresAt: 0n,
-    pendingOperator: ZERO,
-    pendingOperatorExpiresAt: 0n,
-    pendingPauser: ZERO,
-    pendingPauserExpiresAt: 0n,
-    guardians: [],
-    disabledOps: 0,
-    kycAttester: ZERO,
-    maxCoverAdjustUntil: 0n,
-    attestationProgram: ZERO,
-    requiredAttestationType: zeros(32),
-    attesterEpoch: 0,
+    discriminator: disc, version: 1, bump: 255, authorityBump: 254, statusFlags: 0, reserveIndex: 0, protocol: addresses.protocol,
+    operator: keys.operator, reserveAdmin: ZERO, reserveMint: keys.mint, reserveTokenProgram: TOKEN_PROGRAM, reserveDecimals: 6, shareMint: addresses.shareMint,
+    coverageRatioBps: 2_500, paymentsAccount: keys.payments, treasuryAccount: keys.treasury, investorAllowlistRoot: await sha256("mock:allowlist-root"), caps,
+    featureFlags: 0n, mutavCapitalWallet: keys.capital, adapterCount: 0, adapterBitmap: 0, pendingOperator: ZERO, pendingOperatorExpiresAt: 0n, disabledOps: 0,
+    kycAttester: ZERO, attestationProgram: ZERO, requiredAttestationType: zeros(32), attesterEpoch: 0, maxCoverAdjustUntil: 0n, jurisdiction: zeros(2),
+    productMask: 1n, riskBandMin: 0, riskBandMax: 255, agencyRoot: zeros(32), closeDelaySecs: 0n, settleGraceSecs: 0n,
+    pendingPaymentsAccount: ZERO, pendingPaymentsAt: 0n, pendingTreasuryAccount: ZERO, pendingTreasuryAt: 0n, pendingPaymentsExpiresAt: 0n, pendingTreasuryExpiresAt: 0n,
     reserved: zeros(64),
-  } as unknown as VaultConfig;
+  } as unknown as ReserveConfig;
+  const protocol = {
+    discriminator: disc, version: 1, bump: 255, paused: 0, feeTakeBps: 2_000, minCoverageRatioBps: 1_000, maxCoverAdjustBpsCeiling: 0, productCount: 1, reserveCount: 1,
+    admin: keys.admin, pauser: keys.pauser, guardians: [ZERO, ZERO, ZERO], pendingAdmin: ZERO, pendingAdminReadyAt: 0n, pendingAdminExpiresAt: 0n,
+    pendingPauser: ZERO, pendingPauserExpiresAt: 0n, rentCollector: keys.treasury, pendingRentCollector: ZERO, pendingRentCollectorAt: 0n, configSeq: 3n,
+    pendingRentCollectorExpiresAt: 0n, reserved: zeros(32), complianceAccount: ZERO, pendingComplianceAccount: ZERO, pendingComplianceAt: 0n, pendingComplianceExpiresAt: 0n,
+  } as unknown as ProtocolConfig;
+  const categoryRules = new Uint8Array(32);
+  for (const c of [1, 2, 7]) categoryRules[c] = 1;
+  for (const c of [3, 6]) categoryRules[c] = 2;
+  const endReasonRules = new Uint8Array(8);
+  endReasonRules[1] = 0x81;
+  endReasonRules[2] = 0x82;
+  const product = {
+    discriminator: disc, version: 1, bump: 255, productId: 1, productVersion: 1, kind: 1, status: 1, createdAt: now - 120n * DAY, activatedAt: now - 120n * DAY,
+    legs: [
+      { meaning: 1, categoryMask: 0b1000_0110, reserved: zeros(3) },
+      { meaning: 2, categoryMask: 0b1101_1110, reserved: zeros(3) },
+      { meaning: 0, categoryMask: 0, reserved: zeros(3) },
+      { meaning: 0, categoryMask: 0, reserved: zeros(3) },
+    ],
+    categoryRules, adjustEnabled: 1, adjustIntervalSecs: 365n * DAY, adjustWindowSecs: 30n * DAY, adjustDelaySecs: 2n * DAY, adjustProposalLifetimeSecs: 30n * DAY,
+    claimsTailSecs: 365n * DAY, paymentTermSecs: 0n, guarantorNoticeSecs: 120n * DAY, termsHash: zeros(32), endReasonRules, refSchema: 1, reserved: zeros(32),
+  } as unknown as Product;
 
   const brsBalance = deposited + seedFill + feesNet + incomeNet - claimsPaid;
   const state = {
@@ -252,7 +285,8 @@ async function build() {
     pendingDepositsTotal: deposits.reduce((s, d) => s + d.data.assets, 0n),
     pendingRedeemShares: redeems.reduce((s, r) => s + r.data.shares, 0n),
     claimableAssetsTotal: 0n,
-    activeGuarantees: g.filter((x) => x.status === 0).length,
+    activeGuarantees: g.filter((x) => x.data.status !== 1).length,
+    booksOpened: books.length,
     nextDepositSeq: 3n,
     depositHead: 2n,
     nextRedeemSeq: 2n,
@@ -287,8 +321,10 @@ async function build() {
     programId: PROGRAM,
     explorerRpc: "http://127.0.0.1:8899",
     addresses,
+    protocol,
     config,
     state,
+    products: [{ address: await productPda(1, 1, { programAddress: PROGRAM }), data: product }],
     coverage: coverageFromAccounts(config, state),
     now,
     slot: 400_020_500n,
@@ -300,7 +336,13 @@ async function build() {
       { side: "deposit", signature: await signatureOf("fill:0"), ts: now - 59n * DAY, fromSeq: 1n, toSeq: 1n, assets: deposited, shares: deposited, nav: NAV_SCALE },
       { side: "deposit", signature: await signatureOf("fill:seed"), ts: now - 88n * DAY, fromSeq: 0n, toSeq: 0n, assets: seedFill, shares: seedFill, nav: NAV_SCALE },
     ],
-    guarantees: g.map((data, i) => ({ address: gAddr[i]!, data: data as never })),
+    claimPayments: [
+      { signature: await signatureOf("pay:0"), ts: now - 19n * DAY, agencyKey: g[0]!.agencyKey, agencySeq: 0, leg: 1, amount: 2_500n * BRL, noticeRefHash: bytesToHex(notice1) },
+    ],
+    registrations: [{ signature: await signatureOf("reg:2"), ts: now - 30n * DAY, cover: 5n * 1_800n * BRL }],
+    books,
+    guarantees: g,
+    listing: reconcileListing(state, books, g),
     filings: filings as never,
     fees: fees as never,
     income: income as never,

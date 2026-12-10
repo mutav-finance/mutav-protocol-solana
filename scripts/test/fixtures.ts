@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { address, getAddressDecoder, getAddressEncoder, type Address } from '@solana/kit';
+import { getProtocolConfigDecoder, getProtocolConfigSize, PROTOCOL_CONFIG_DISCRIMINATOR, type ProtocolConfig } from '../../clients/js/src';
 import { DEFAULT_PUBKEY, MULTISIG_DISCRIMINATOR } from '../devnet/lib/squads';
 
 const enc = getAddressEncoder();
@@ -77,3 +78,10 @@ export function programData(authority: Address | null): Uint8Array {
   return b;
 }
 
+
+/** A zeroed `ProtocolConfig` with its discriminator, decoded (addresses are the default key). */
+export function blankProtocol(): ProtocolConfig {
+  const b = new Uint8Array(getProtocolConfigSize());
+  b.set(PROTOCOL_CONFIG_DISCRIMINATOR, 0);
+  return getProtocolConfigDecoder().decode(b);
+}

@@ -41,6 +41,7 @@ import {
   findClaimsPda,
   findPendingDepositsPda,
   findPendingRedemptionsPda,
+  findProtocolPda,
   findReservePda,
   findStatePda,
 } from "../pdas";
@@ -56,7 +57,8 @@ export function getRefreshDiscriminatorBytes(): ReadonlyUint8Array {
 
 export type RefreshInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
   TAccountPendingDeposits extends string | AccountMeta<string> = string,
@@ -69,9 +71,12 @@ export type RefreshInstruction<
   InstructionWithData<ReadonlyUint8Array> &
   InstructionWithAccounts<
     [
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -125,7 +130,9 @@ export function getRefreshInstructionDataCodec(): FixedSizeCodec<
 }
 
 export type RefreshAsyncInput<
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput =
@@ -137,7 +144,8 @@ export type RefreshAsyncInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   /** The four reserve token accounts (spec §3.3), for freeze detection. */
   reserve?: TAccountReserve;
@@ -149,7 +157,8 @@ export type RefreshAsyncInput<
 };
 
 export async function getRefreshInstructionAsync<
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput,
@@ -160,7 +169,8 @@ export async function getRefreshInstructionAsync<
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: RefreshAsyncInput<
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountReserve,
     TAccountPendingDeposits,
@@ -174,8 +184,12 @@ export async function getRefreshInstructionAsync<
   RefreshInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -215,7 +229,16 @@ export async function getRefreshInstructionAsync<
 
   // Original accounts.
   const originalAccounts = {
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     reserve: {
       value: input.reserve ?? null,
@@ -250,12 +273,15 @@ export async function getRefreshInstructionAsync<
   >;
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -264,9 +290,9 @@ export async function getRefreshInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -275,9 +301,9 @@ export async function getRefreshInstructionAsync<
   if (!accounts.pendingDeposits.value) {
     accounts.pendingDeposits.value = await findPendingDepositsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -286,9 +312,9 @@ export async function getRefreshInstructionAsync<
   if (!accounts.pendingRedemptions.value) {
     accounts.pendingRedemptions.value = await findPendingRedemptionsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -297,9 +323,9 @@ export async function getRefreshInstructionAsync<
   if (!accounts.claims.value) {
     accounts.claims.value = await findClaimsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -308,7 +334,8 @@ export async function getRefreshInstructionAsync<
 
   return Object.freeze({
     accounts: [
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("reserve", accounts.reserve),
       getAccountMeta("pendingDeposits", accounts.pendingDeposits),
@@ -322,8 +349,12 @@ export async function getRefreshInstructionAsync<
   } as RefreshInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -357,7 +388,9 @@ export async function getRefreshInstructionAsync<
 }
 
 export type RefreshInput<
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput =
@@ -369,7 +402,8 @@ export type RefreshInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   /** The four reserve token accounts (spec §3.3), for freeze detection. */
   reserve: TAccountReserve;
@@ -381,7 +415,8 @@ export type RefreshInput<
 };
 
 export function getRefreshInstruction<
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput,
@@ -392,7 +427,8 @@ export function getRefreshInstruction<
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: RefreshInput<
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountReserve,
     TAccountPendingDeposits,
@@ -405,8 +441,12 @@ export function getRefreshInstruction<
 ): RefreshInstruction<
   TProgramAddress,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -445,7 +485,16 @@ export function getRefreshInstruction<
 
   // Original accounts.
   const originalAccounts = {
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     reserve: {
       value: input.reserve ?? null,
@@ -481,7 +530,8 @@ export function getRefreshInstruction<
 
   return Object.freeze({
     accounts: [
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("reserve", accounts.reserve),
       getAccountMeta("pendingDeposits", accounts.pendingDeposits),
@@ -495,8 +545,12 @@ export function getRefreshInstruction<
   } as RefreshInstruction<
     TProgramAddress,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -535,15 +589,16 @@ export type ParsedRefreshInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    config: TAccountMetas[0];
-    state: TAccountMetas[1];
+    protocol: TAccountMetas[0];
+    reserveConfig: TAccountMetas[1];
+    state: TAccountMetas[2];
     /** The four reserve token accounts (spec §3.3), for freeze detection. */
-    reserve: TAccountMetas[2];
-    pendingDeposits: TAccountMetas[3];
-    pendingRedemptions: TAccountMetas[4];
-    claims: TAccountMetas[5];
-    eventAuthority: TAccountMetas[6];
-    program: TAccountMetas[7];
+    reserve: TAccountMetas[3];
+    pendingDeposits: TAccountMetas[4];
+    pendingRedemptions: TAccountMetas[5];
+    claims: TAccountMetas[6];
+    eventAuthority: TAccountMetas[7];
+    program: TAccountMetas[8];
   };
   data: RefreshInstructionData;
 };
@@ -556,12 +611,12 @@ export function parseRefreshInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedRefreshInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 8) {
+  if (instruction.accounts.length < 9) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 8,
+        expectedAccountMetas: 9,
       },
     );
   }
@@ -574,7 +629,8 @@ export function parseRefreshInstruction<
   return {
     programAddress: instruction.programAddress,
     accounts: {
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       reserve: getNextAccount(),
       pendingDeposits: getNextAccount(),

@@ -18,7 +18,7 @@ The program is new, upgradeable and unaudited. An internal security audit comes 
 | Exit delays | BRS returned later than requested | FIFO, cancel and claim always open, exit of the balance below the minimum. The admin can park a stuck deposit or redemption so the queue moves; the owner then collects it ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) |
 | Operator key misuse | Value leaves through claim payments | Loss bounded by the admin-set claim caps; registrations are reversible now, closes and filings with Wave 2 |
 | Admin or upgrade error | Rules or parameters change | Two multisigs with time locks; parameter bounds in the program; append-only layout |
-| Unsolicited money | None on NAV until booked | Untracked; skim, return and admin booking come in Wave 2 |
+| Unsolicited money | None on NAV until booked | Untracked; `skim` moves it aside, then the admin books it or returns it through MUTAV's compliance account |
 
 ## Claims
 
@@ -50,7 +50,7 @@ New guarantees and redemption fills must fit in the free capital above `coverage
 Claim payments continue below target and can draw liquid BRS down. Landlords are owed by MUTAV as fiador, not by the reserve alone, so MUTAV's own balance sheet carries what the reserve cannot. For holders:
 
 - if NAV per share falls below the smallest published unit with shares outstanding (the reserve is underwater), deposit and redemption fills are refused (`ReserveUnderwater`), so new money never pays for old losses and no exit is paid 0; cancels stay open;
-- MUTAV recapitalises with its own BRS. Until the Wave 2 `BACKSTOP` booking ships, the operator sends it through `contribute_fees` under a fresh invoice reference recorded as a backstop, grossed up for the fee take; later the admin books it with `book_unsolicited` as kind `BACKSTOP`. No shares are minted, so it raises NAV for every holder.
+- MUTAV recapitalises with its own BRS. MUTAV sends it to `unsolicited`, and the admin books it with `book_unsolicited` as kind `BACKSTOP`. There is no fee take. No shares are minted, so it raises NAV for every holder. A backstop booking also works when no shares are outstanding.
 
 On public pages this state reads "reserve below target; MUTAV backstop active". The backstop amount is not yet set and is disclosed when it is (see [Open questions](../meta/open-questions.md#open-questions)).
 
@@ -132,7 +132,6 @@ None of these is a feature of the devnet release.
 | Claim-notice gate (holds fills while a missed-rent notice is open) | Built before outside capital. Until then, MUTAV files a claim before any fill. |
 | Cumulative baseline for the NAV-move guard, and a real-pilot bound | First upgrade after the hackathon, carved from reserved bytes. |
 | Claim amendment and re-filing (`amend_claim`, `refile_claim`) and `reinstate_guarantee` | Wave 2. `approve_claim` is already in the program. |
-| Unsolicited money (`skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`) and the `BACKSTOP` booking | Wave 2. Until then, MUTAV recapitalizes through `contribute_fees`. |
 | Share transferability | Transfer-restricted shares before mainnet. Devnet uses classic SPL shares. |
 | Take on issuer income | None in v1; a take needs a commercial decision and a carve (spec §12 Q47). |
 | Backstop amount | Not yet set; disclosed when set. |

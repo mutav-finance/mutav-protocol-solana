@@ -119,7 +119,7 @@ export function stressTerm(remainingCoverTotal: bigint, provisions: bigint, stre
 /**
  * `max(ceil(c × remaining_cover_total / 10_000), provisions + min(stress_buffer,
  * unprovisioned))` (ADR 0016, ADR 0022). Filed claims, plus the claims that
- * could be filed next (`stressBuffer`, `VaultConfig.caps.stressBuffer`), stay
+ * could be filed next (`stressBuffer`, `ReserveConfig.caps.stressBuffer`), stay
  * covered when `c < 1`.
  *
  * `stressBuffer` defaults to `0n` (ADR 0016's formula) only so existing
@@ -159,16 +159,21 @@ export function navPerShare(netAssets: bigint, sharesOutstanding: bigint): bigin
  */
 export function publishedNav(netAssets: bigint, sharesOutstanding: bigint): bigint {
   if (u64(sharesOutstanding) === 0n) return 0n;
-  const nav = navPerShare(netAssets, sharesOutstanding);
+  // Saturates at u64::MAX (ADR 0038 d1), as the program publishes.
+  const raw = (u64(netAssets) * NAV_SCALE) / u64(sharesOutstanding);
+  const nav = raw > U64_MAX ? U64_MAX : raw;
   return nav > 1n ? nav : 1n;
 }
+
+/** Shares minted to `["locked_shares", reserve]` at `init_reserve` and never redeemed (ADR 0038 d1). */
+export const LOCKED_MIN_SHARES = 10_000_000n;
 
 export type CoverageInputs = {
   brsBalance: bigint;
   remainingCoverTotal: bigint;
   coverageRatioBps: number;
   provisions: bigint;
-  /** `VaultConfig.caps.stressBuffer` (ADR 0022). Omitted = `0n`. */
+  /** `ReserveConfig.caps.stressBuffer` (ADR 0022). Omitted = `0n`. */
   stressBuffer?: bigint;
 };
 

@@ -40,7 +40,8 @@ export function getRedeemFilledEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type RedeemFilledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
@@ -50,7 +51,8 @@ export type RedeemFilledEvent = {
 };
 
 export type RedeemFilledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
@@ -63,7 +65,8 @@ export type RedeemFilledEventArgs = {
 export function getRedeemFilledEventEncoder(): FixedSizeEncoder<RedeemFilledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
@@ -79,7 +82,8 @@ export function getRedeemFilledEventEncoder(): FixedSizeEncoder<RedeemFilledEven
 export function getRedeemFilledEventDecoder(): FixedSizeDecoder<RedeemFilledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],
