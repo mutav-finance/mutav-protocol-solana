@@ -133,7 +133,13 @@ export type DestinationTx =
    * key or a guardian: `cancel_config_change`, signed by the connected
    * wallet. The admin's veto is the Squads proposal `cancel_config_change`.
    */
-  | { kind: "veto_config_change"; target: ConfigTarget };
+  | { kind: "veto_config_change"; target: ConfigTarget }
+  /**
+   * The direct veto of a pending admin handover (ADR 0034 decision 7) by the
+   * pauser key or a guardian: `cancel_pending(3)`, signed by the connected
+   * wallet. The admin's own cancel is the Squads proposal `cancel_pending`.
+   */
+  | { kind: "veto_admin" };
 
 /** `PriceParams` fields the admin may change through `set_config` (spec §7). Addresses travel as base58. */
 export type PriceDraft = Partial<{
@@ -257,49 +263,86 @@ export type AdminTx =
 export type TxRequest = OperatorTx | InvestorTx | PublicTx | RoleTx | AdminTx | CoverVetoTx | DestinationTx;
 export type TxKind = TxRequest["kind"];
 
-export const ADMIN_KINDS: ReadonlySet<TxKind> = new Set([
-  "fulfil_deposits",
-  "fulfil_redeems",
-  "unpause",
-  "clear_fulfil_halt",
-  "set_protocol_config",
-  "set_reserve_config",
-  "set_allowlist_root",
-  "set_roles",
-  "cancel_pending",
-  "propose_admin",
-  "propose_destination",
-  "create_product",
-  "activate_product",
-  "retire_product",
-  "approve_claim",
-  "approve_claims",
-  "park_deposit",
-  "park_redeem",
-  "cancel_config_change",
-  "withdraw_filing",
-  "set_agency_exposure_limit",
-  "classify_unsolicited",
-  "book_unsolicited",
-  "return_unsolicited",
-]);
-export const OPERATOR_KINDS: ReadonlySet<TxKind> = new Set([
-  "register_guarantee",
-  "record_liability_end",
-  "amend_refs",
-  "close_guarantee",
-  "contribute_fees",
-  "sweep_income",
-  "file_claim",
-  "pay_claim",
-  "settle_payout",
-]);
+/**
+ * Who signs each kind on chain, and so how this app sends it (Julia
+ * 2026-12-10). Checked against the program's signer constraints in
+ * lib/__tests__/signer-groups.test.ts; `satisfies` makes an unclassified kind
+ * a type error.
+ * - `admin`: only the admin (the Squads multisig off localnet). /admin
+ *   exports it for the Squads app; /api/tx/build refuses it off localnet.
+ * - `role`: a role key (pauser, guardian, proposed key; the admin may also
+ *   sign some). The connected wallet signs it on every cluster.
+ * - `anyone`: permissionless. The connected wallet signs it on every cluster.
+ * - `operator`, `investor`: signed by those keys on their own pages.
+ */
+export type SignerGroup = "admin" | "role" | "anyone" | "operator" | "investor";
+export const SIGNER_GROUP = {
+  fulfil_deposits: "admin",
+  fulfil_redeems: "admin",
+  unpause: "admin",
+  clear_fulfil_halt: "admin",
+  set_protocol_config: "admin",
+  set_reserve_config: "admin",
+  set_allowlist_root: "admin",
+  set_roles: "admin",
+  // Roles 1 and 2 are the admin's alone; the pauser's or a guardian's veto of role 3 is `veto_admin`.
+  cancel_pending: "admin",
+  propose_admin: "admin",
+  propose_destination: "admin",
+  create_product: "admin",
+  activate_product: "admin",
+  // shortcut: the pause set may also retire (plan D14) but /admin only exports it; pause already stops new guarantees.
+  retire_product: "admin",
+  approve_claim: "admin",
+  approve_claims: "admin",
+  park_deposit: "admin",
+  park_redeem: "admin",
+  cancel_config_change: "admin",
+  withdraw_filing: "admin",
+  set_agency_exposure_limit: "admin",
+  classify_unsolicited: "admin",
+  book_unsolicited: "admin",
+  return_unsolicited: "admin",
+  pause: "role",
+  revoke_operator: "role",
+  cancel_cover_adjustment: "role",
+  cancel_destination: "role",
+  veto_config_change: "role",
+  veto_admin: "role",
+  accept_role: "role",
+  accept_admin: "role",
+  refresh: "anyone",
+  advance_queue_head: "anyone",
+  skim: "anyone",
+  activate_config_change: "anyone",
+  activate_destination: "anyone",
+  register_guarantee: "operator",
+  record_liability_end: "operator",
+  amend_refs: "operator",
+  close_guarantee: "operator",
+  contribute_fees: "operator",
+  sweep_income: "operator",
+  file_claim: "operator",
+  pay_claim: "operator",
+  settle_payout: "operator",
+  request_deposit: "investor",
+  cancel_deposit: "investor",
+  claim_shares: "investor",
+  request_redeem: "investor",
+  cancel_redeem: "investor",
+  claim_assets: "investor",
+} as const satisfies Record<TxKind, SignerGroup>;
+
+const kindsIn = (g: SignerGroup): ReadonlySet<TxKind> => new Set((Object.keys(SIGNER_GROUP) as TxKind[]).filter((k) => SIGNER_GROUP[k] === g));
+/** Only the admin multisig signs these: exported for the Squads app, never wallet-signed off localnet. */
+export const ADMIN_KINDS = kindsIn("admin");
+export const OPERATOR_KINDS = kindsIn("operator");
 
 /** Which configured role the program checks as signer, for the UI warning. */
 export function expectedSigner(kind: TxKind): "operator" | "admin" | "pauser-or-admin" | "operator, pauser or guardian" | "admin, pauser or guardian" | "investor" | "anyone" | "proposed key" {
   if (kind === "accept_role" || kind === "accept_admin") return "proposed key";
   if (kind === "cancel_cover_adjustment") return "operator, pauser or guardian";
-  if (kind === "cancel_destination" || kind === "veto_config_change") return "admin, pauser or guardian";
+  if (kind === "cancel_destination" || kind === "veto_config_change" || kind === "veto_admin") return "admin, pauser or guardian";
   if (kind === "activate_destination" || kind === "activate_config_change") return "anyone";
   if (OPERATOR_KINDS.has(kind)) return "operator";
   if (ADMIN_KINDS.has(kind)) return "admin";
@@ -352,6 +395,7 @@ export const IX_LABEL: Record<string, string> = {
   activate_config_change: "Apply config change",
   cancel_config_change: "Veto config change",
   veto_config_change: "Veto config change",
+  veto_admin: "Veto admin handover",
   withdraw_filing: "Withdraw claim",
   set_agency_exposure_limit: "Set agency exposure limit",
   skim: "Skim untracked BRS",

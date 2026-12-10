@@ -175,10 +175,10 @@ export const PAUSER_OR_ADMIN: ReadonlySet<Instruction> = new Set(["pause", "revo
  * `cancel_pending_destination` (ADR 0034);
  * `park_deposit` / `park_redeem` are the admin's `cancel_deposit` /
  * `cancel_redeem` (ADR 0030); `approve_claims` is a batch of `approve_claim`; `veto_config_change` is
- * `cancel_config_change` signed directly by the pauser or a guardian.
+ * `cancel_config_change` and `veto_admin` is `cancel_pending(3)`, each signed directly by the pauser or a guardian.
  */
 export const roleOf = (ix: Instruction | TxKind): Role =>
-  ix === "set_roles" || ix === "park_deposit" || ix === "park_redeem" || ix === "cancel_destination" || ix === "approve_claims" || ix === "veto_config_change"
+  ix === "set_roles" || ix === "park_deposit" || ix === "park_redeem" || ix === "cancel_destination" || ix === "approve_claims" || ix === "veto_config_change" || ix === "veto_admin"
     ? "admin"
     : ix === "activate_destination"
       ? "anyone"

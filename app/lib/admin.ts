@@ -4,6 +4,9 @@
  */
 import { isAddress } from "@solana/kit";
 import { MIN_COVERAGE_RATIO_BPS } from "@mutav-finance/mutav-protocol-solana";
+import { SIGNER_GROUP, type TxKind, type TxRequest } from "./tx-kinds";
+import { UNSET_ADDRESS } from "./reserve-assets";
+import type { ReserveView } from "./view";
 
 /** Program maximum for `fee_take_bps` (`MAX_FEE_TAKE_BPS`, 30%); a test checks it against constants.rs. */
 export const MAX_FEE_TAKE_BPS = 3_000;
@@ -83,4 +86,32 @@ export function generalConfigError(req: { coverageRatioBps?: number; feeTakeBps?
 export function capsError(caps: { minRequest: bigint; maxRequest: bigint }): string | null {
   if (caps.minRequest > caps.maxRequest) return "min_request must be ≤ max_request";
   return null;
+}
+
+type RoleKind = { [K in TxKind]: (typeof SIGNER_GROUP)[K] extends "role" ? K : never }[TxKind];
+type Keys = Pick<ReserveView, "protocol" | "config">;
+
+/** The keys the program accepts for each role-key kind, mirrored from its signer checks (`can_pause`, `can_veto`, …). */
+const ROLE_SIGNERS: Record<RoleKind, (r: Keys, req: TxRequest) => string[]> = {
+  pause: ({ protocol: p }) => [p.pauser, p.admin, ...p.guardians],
+  revoke_operator: ({ protocol: p }) => [p.pauser, p.admin],
+  cancel_cover_adjustment: ({ protocol: p, config: c }) => [c.operator, p.pauser, ...p.guardians],
+  cancel_destination: ({ protocol: p }) => [p.pauser, ...p.guardians, p.admin],
+  veto_config_change: ({ protocol: p }) => [p.pauser, ...p.guardians, p.admin],
+  veto_admin: ({ protocol: p }) => [p.pauser, ...p.guardians, p.admin],
+  accept_role: ({ protocol: p, config: c }, req) => [req.kind === "accept_role" && req.role === 1 ? c.pendingOperator : p.pendingPauser],
+  accept_admin: ({ protocol: p }) => [p.pendingAdmin],
+};
+
+/**
+ * Who may sign `req` from the /admin wallet path: the set role keys, or
+ * `null` for any wallet (permissionless). The program checks the signer
+ * regardless; this only enables the button for the right wallet.
+ */
+export function walletSigners(req: TxRequest, r: Keys): string[] | null {
+  const k = req.kind;
+  if (SIGNER_GROUP[k] === "anyone") return null;
+  const f = ROLE_SIGNERS[k as RoleKind];
+  // Admin kinds: the admin (a plain key on localnet only).
+  return (f ? f(r, req) : [r.protocol.admin]).filter((a) => a !== UNSET_ADDRESS);
 }

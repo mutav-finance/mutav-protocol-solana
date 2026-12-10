@@ -26,7 +26,7 @@ import { VERIFY_COMMAND, VERIFY_PROPOSAL_DOC } from "@/lib/squads-link";
 import { rolesError } from "@/lib/admin";
 import { fmtBrs, fmtPct, fmtTime, parseBrs } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
-import { LOCAL_SIGNING, LocalnetSign } from "@/components/admin/LocalnetSign";
+import { WalletSign } from "@/components/admin/WalletSign";
 import { ACCOUNT_ROLES } from "@/lib/roles";
 import { operatorDay } from "@/lib/operator";
 import { paymentsAlerts, type PendingConfigRow } from "@/lib/view";
@@ -62,16 +62,16 @@ function Emergency({ mode }: { mode: Mode }) {
         {flag(revoked, "OPERATOR REVOKED", "OPERATOR ACTIVE")}
       </div>
       <p className="font-body" style={{ fontSize: 13, color: "var(--color-text-2)", margin: 0, lineHeight: 1.6 }}>
-        <RoleTag role="admin" prefix="pauser key or" /> can <Mono>pause</Mono> and <Mono>revoke_operator</Mono> at once, signing directly (outside this app off localnet), without the multisig or its time lock.{" "}
+        <RoleTag role="admin" prefix="pauser key or" /> can <Mono>pause</Mono> and <Mono>revoke_operator</Mono> at once, signing from the connected wallet, without the multisig or its time lock.{" "}
         <RoleTag role="admin" /> alone can <Mono>unpause</Mono> and <Mono>clear_fulfil_halt</Mono>, through a Squads proposal. Claim payments are never paused.
       </p>
       <Cards>
         <PauserAction title="Pause" note="Stops capital flows and new guarantees. Fees, income sweeps and claim payments stay open.">
-          <LocalnetSign label={ixLabel("pause")} ix="pause" request={{ kind: "pause" }} variant="destructive-outline" disabled={paused} />
+          <WalletSign label={ixLabel("pause")} ix="pause" request={{ kind: "pause" }} variant="destructive-outline" disabled={paused} />
         </PauserAction>
         <AdminAction title="Unpause" label="unpause" mode={mode} request={paused ? { kind: "unpause" } : null} note={paused ? "Reopens what pause stopped." : "The reserve is not paused."} />
         <PauserAction title="Revoke operator" note={revoked ? "The operator role is already revoked: propose a new key below; it accepts with accept_role." : "Clears the operator key if it is compromised: every operator instruction fails until a key the admin proposes accepts the role."}>
-          <LocalnetSign label={ixLabel("revoke_operator")} ix="revoke_operator" request={{ kind: "revoke_operator" }} variant="destructive-outline" disabled={revoked} />
+          <WalletSign label={ixLabel("revoke_operator")} ix="revoke_operator" request={{ kind: "revoke_operator" }} variant="destructive-outline" disabled={revoked} />
         </PauserAction>
         <VetoAdjustment />
         <AdminAction title="Reopen queue fills" label="clear_fulfil_halt" mode={mode} request={halted ? { kind: "clear_fulfil_halt" } : null} note={halted ? "The share-price guard halted both queues. Reopening resets the share-price baseline (ADR 0015)." : "Queue fills are open."} />
@@ -91,7 +91,7 @@ function Emergency({ mode }: { mode: Mode }) {
 /**
  * The veto of a pending cover adjustment (ADR 0032; audit #3 NEW-R3-6,
  * A-R3-11): the pauser or a guardian signs `cancel_cover_adjustment`
- * directly, outside this app. The admin multisig is not on the list (ADR 0020).
+ * from the connected wallet. The admin multisig is not on the list (ADR 0020).
  */
 function VetoAdjustment() {
   const [key, setKey] = useState("");
@@ -103,12 +103,12 @@ function VetoAdjustment() {
       <Note>
         The pauser key or a guardian (the operator too) cancels a pending <Mono>adjust_cover</Mono> before its delay ends. The governance watch lists each pending one with its agency key and seq. Runbook: docs/security/incident-response.md, &quot;Veto a cover adjustment&quot;.
       </Note>
-      <LocalnetSign label={ixLabel("cancel_cover_adjustment")} ix="cancel_cover_adjustment" request={ok ? { kind: "cancel_cover_adjustment", agencyKey: key.trim().toLowerCase(), agencySeq: Number(seq.trim()) } : null} variant="destructive-outline" disabled={!ok} outside={<>From its own machine: <Mono>bun run cancel-cover-adjustment</Mono>.</>}>
+      <WalletSign label={ixLabel("cancel_cover_adjustment")} ix="cancel_cover_adjustment" request={ok ? { kind: "cancel_cover_adjustment", agencyKey: key.trim().toLowerCase(), agencySeq: Number(seq.trim()) } : null} variant="destructive-outline" disabled={!ok} outside={<>From its own machine: <Mono>bun run cancel-cover-adjustment</Mono>.</>}>
         <Grid>
           <TextField id="adm-veto-key" label="Agency key (32 hex)" value={key} onChange={setKey} />
           <TextField id="adm-veto-seq" label="Agency seq" value={seq} onChange={setSeq} />
         </Grid>
-      </LocalnetSign>
+      </WalletSign>
     </article>
   );
 }
@@ -251,8 +251,8 @@ function PendingConfigs({ mode }: { mode: Mode }) {
               does="Raises a risk limit once applied. Until then the admin, the pauser or a guardian can veto it (cancel_config_change); its rent goes back to the wallet that proposed it."
             />
             {expired && <Note tone="warn">Expired: it can no longer be applied. Veto it to clear the slot, then propose it again if still wanted.</Note>}
-            <LocalnetSign label={ixLabel("activate_config_change")} ix="activate_config_change" request={ready ? { kind: "activate_config_change", target: p.scope } : null} disabled={!ready} />
-            <LocalnetSign label={ixLabel("veto_config_change")} ix="veto_config_change" request={{ kind: "veto_config_change", target: p.scope }} variant="destructive-outline" />
+            <WalletSign label={ixLabel("activate_config_change")} ix="activate_config_change" request={ready ? { kind: "activate_config_change", target: p.scope } : null} disabled={!ready} />
+            <WalletSign label={ixLabel("veto_config_change")} ix="veto_config_change" request={{ kind: "veto_config_change", target: p.scope }} variant="destructive-outline" />
             <Note tone="dim">Apply: any wallet, once ready. Veto: the pauser key or a guardian signs directly; the admin proposes the veto (below).</Note>
           </AdminAction>
         );
@@ -334,7 +334,7 @@ function RolesControl({ mode }: { mode: Mode }) {
 
 /**
  * Two-step role handover (ADR 0020): the admin proposes a key; that key
- * signs accept_role itself, from its own wallet outside this app, within 72 hours. The admin
+ * signs accept_role itself, from its own connected wallet, within 72 hours. The admin
  * can cancel a pending handover through a proposal.
  */
 function Handovers({ mode }: { mode: Mode }) {
@@ -351,7 +351,7 @@ function Handovers({ mode }: { mode: Mode }) {
     <div id="general-handovers" style={{ display: "flex", flexDirection: "column", gap: 10, scrollMarginTop: 112 }}>
       <h3 style={{ fontSize: 15, margin: 0 }}>Pending handovers</h3>
       {rows.length === 0 ? (
-        <Note>No role handover is pending. The admin proposes one with the operator and pauser keys card; the proposed key then accepts it, signing accept_role from its own wallet outside this app.</Note>
+        <Note>No role handover is pending. The admin proposes one with the operator and pauser keys card; the proposed key then accepts it, signing accept_role from its own connected wallet.</Note>
       ) : (
         <Cards>
           {rows.map((r) => {
@@ -365,19 +365,19 @@ function Handovers({ mode }: { mode: Mode }) {
                   bound={m(expired ? `expired ${fmtTime(r.expiresAt)}` : r.readyAt > 0n ? `accept from ${fmtTime(r.readyAt)} until ${fmtTime(r.expiresAt)}` : `accept by ${fmtTime(r.expiresAt)}`)}
                   does={
                     r.role === 3
-                      ? "The new admin signs accept_admin itself, from 24 hours after the proposal (ADR 0034). The pauser or a guardian may veto it before then. A Squads vault accepts through its own proposal, in the Squads app."
+                      ? "The new admin signs accept_admin itself, from 24 hours after the proposal (ADR 0034). The pauser or a guardian may veto it before then. A Squads vault accepts through its own proposal, in the Squads app. The pauser or a guardian vetoes here from its own wallet (veto_admin); the admin cancels with a proposal."
                       : `The proposed key signs ${r.role === 1 ? "accept_operator" : "accept_role"} from its own wallet. ${r.role === 1 ? "The program checks the new operator owns neither money account." : ""}`
                   }
                 />
-                {LOCAL_SIGNING && <Note tone="dim">Connect the proposed key&apos;s wallet to accept.</Note>}
                 {early && <Note tone="dim">Not yet: the 24-hour wait ends {fmtTime(r.readyAt)}.</Note>}
                 {expired && <Note tone="warn">Expired: the admin cancels it and proposes again.</Note>}
-                <LocalnetSign
+                <WalletSign
                   label={`Accept the ${r.name} role`}
                   ix={r.role === 3 ? "accept_admin" : "accept_role"}
                   request={!expired && !early ? (r.role === 3 ? { kind: "accept_admin" } : { kind: "accept_role", role: r.role }) : null}
                   outside={r.role === 1 ? <>The proposed operator accepts on /operator.</> : null}
                 />
+                {r.role === 3 && !expired && <WalletSign label={ixLabel("veto_admin")} ix="veto_admin" request={{ kind: "veto_admin" }} variant="destructive-outline" />}
                 <AdminAction title={`Cancel the ${r.name} handover`} label="cancel_pending" mode={mode} request={{ kind: "cancel_pending", role: r.role }} />
               </article>
             );
@@ -464,8 +464,8 @@ function DestinationCard({ d, mode, now }: { d: DestinationRow; mode: Mode; now:
             ]}
           />
           {expired && <Note tone="warn">Expired: propose it again.</Note>}
-          <LocalnetSign label={ixLabel("activate_destination")} ix="activate_destination" request={ready ? { kind: "activate_destination", destination: d.kind } : null} disabled={!ready} />
-          <LocalnetSign label={ixLabel("cancel_destination")} ix="cancel_destination" request={!expired ? { kind: "cancel_destination", destination: d.kind } : null} variant="destructive-outline" disabled={expired} />
+          <WalletSign label={ixLabel("activate_destination")} ix="activate_destination" request={ready ? { kind: "activate_destination", destination: d.kind } : null} disabled={!ready} />
+          <WalletSign label={ixLabel("cancel_destination")} ix="cancel_destination" request={!expired ? { kind: "cancel_destination", destination: d.kind } : null} variant="destructive-outline" disabled={expired} />
           <Note tone="dim">Activate: any wallet, once ready. Veto: the pauser key or a guardian, signing directly; the admin vetoes by proposing again.</Note>
         </div>
       )}
@@ -568,7 +568,7 @@ export function General({ mode, sq, sqError }: { mode: Mode; sq: SquadsResp | nu
 
           Every admin change on this page is a Squads vault-transaction proposal. This page exports it (the vault transaction and a draft intent); one member creates it by importing the export into the Squads app, members approve it there (the creator too), and any member executes it once the threshold is met and the time lock has passed. Members reject a proposal while it is Active, or vote to cancel it once Approved; a live config change blocks the next export until it runs or is rejected or cancelled.{" "}
           {`Every member checks it on their own machine with ${VERIFY_COMMAND} (${VERIFY_PROPOSAL_DOC}) before approving; this page shows each proposal decoded, read-only, as a cross-check. Confirm a config diff still holds before executing.`}{" "}
-          This page holds no key and never asks a wallet to sign.
+          This page holds no key and never asks a wallet to sign an admin action; the pauser, guardians and anyone sign their own actions from the connected wallet.
         </Note>
         <SquadsPanel sq={sq} error={sqError} />
         <div className="grid-2">

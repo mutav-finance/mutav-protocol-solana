@@ -3,8 +3,8 @@
 /**
  * Building blocks shared by the /admin sections: proposal-export cards,
  * tables, sub-area headings. /admin is read-only: nothing here asks a wallet
- * to sign (#152; founder decision 2026-12-06), except `LocalnetSign` on
- * localnet builds.
+ * to sign for the admin (#152; founder decision 2026-12-06): `WalletSign`
+ * signs role-key and permissionless actions, and admin ones on localnet only.
  */
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { pendingSetConfigText } from "@/lib/config-diff";
@@ -15,7 +15,7 @@ import { Note } from "@/components/demo/shared";
 import { postJson } from "@/lib/client/api";
 import { CREATE_PREVIEW_RULE, VERIFY_COMMAND, VERIFY_PROPOSAL_DOC_URL } from "@/lib/squads-link";
 import { ixLabel, type AdminTx, type TxKind, type TxRequest } from "@/lib/tx-kinds";
-import { LocalnetSign } from "@/components/admin/LocalnetSign";
+import { WalletSign } from "@/components/admin/WalletSign";
 
 /** How admin actions are sent: exported for the Squads app, or (localnet only, admin a plain key) signed directly. */
 export type Mode = { via: "squads" | "direct"; label: string } | null;
@@ -109,7 +109,7 @@ export function AdminAction({ title, children, mode, request, label, note }: { t
       {mode?.via === "squads" ? (
         <ExportButton label={`Export for Squads: ${ixLabel(label)}`} ix={label} request={blocked ? null : request} />
       ) : mode?.via === "direct" ? (
-        <LocalnetSign label={`Sign directly: ${ixLabel(label)}`} ix={label as TxKind} request={request} variant="outline" />
+        <WalletSign label={`Sign directly: ${ixLabel(label)}`} ix={label as TxKind} request={request} variant="outline" />
       ) : (
         <Note tone="warn">No Squads multisig is configured as the admin, so no proposal can be exported.</Note>
       )}
@@ -211,7 +211,7 @@ export function ExternalTag({ label = "Nora · external" }: { label?: string }) 
   );
 }
 
-/** A pauser-key card (pauser key or admin, no time lock): pause, revoke_operator. Signed outside this app. */
+/** A pauser-key card (pauser key or admin, no time lock): pause, revoke_operator. The connected wallet signs it (#152 follow-up, Julia 2026-12-10). */
 export function PauserAction({ title, note, children }: { title: string; note: ReactNode; children?: ReactNode }) {
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
@@ -224,7 +224,7 @@ export function PauserAction({ title, note, children }: { title: string; note: R
   );
 }
 
-/** A permissionless crank shown on /admin (anyone signs it, outside this app, no proposal): advance_queue_head. */
+/** A permissionless crank shown on /admin (any connected wallet signs it, no proposal): advance_queue_head. */
 export function CrankAction({ title, note, children }: { title: string; note: ReactNode; children?: ReactNode }) {
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>

@@ -186,7 +186,7 @@ export function SquadsPanel({ sq, error, cluster = CLUSTER }: { sq: SquadsResp |
         members: {ms.members.map((m) => `${m.key} (${squadsPermissions(m.permissions)})`).join(" · ") || "none"}
       </Mono>
       <Note>
-        Read-only: this page never asks a wallet to sign. Members create a proposal by importing its export into the Squads app, then approve, reject, cancel and execute there. {VERIFY_BEFORE_APPROVING}{" "}
+        Read-only: this page never asks a wallet to sign a proposal. Members create a proposal by importing its export into the Squads app, then approve, reject, cancel and execute there. {VERIFY_BEFORE_APPROVING}{" "}
         <a href={VERIFY_PROPOSAL_DOC_URL} target="_blank" rel="noopener noreferrer" className="ext-link">How to verify a proposal</a>. Before executing a set_config, confirm its diff still holds: a field another proposal changed since would be overwritten.
       </Note>
       {ms.proposals.length === 0 ? (

@@ -17,7 +17,7 @@ import { AdminAction, Cards, CrankAction, DataTable, ExternalTag, Facts, Sub, Wh
 import { ConfigCard, bpsField, brsField } from "@/components/admin/ConfigCard";
 import { capsError, MAX_FEE_TAKE_BPS } from "@/lib/admin";
 import { ixLabel, MAX_APPROVALS_PER_PROPOSAL } from "@/lib/tx-kinds";
-import { LocalnetSign } from "@/components/admin/LocalnetSign";
+import { WalletSign } from "@/components/admin/WalletSign";
 import { conversionNav, navBoundsAround } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtPct, fmtShares, fmtSharePrice, fmtTime, parseBrs } from "@/lib/format";
 import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
@@ -99,7 +99,7 @@ function ParkAndAdvance({ side, mode, head }: { side: "deposit" | "redeem"; mode
       </AdminAction>
       <CrankAction title="Advance the queue head" note={`advance_queue_head moves the ${side} head over parked, filled or closed requests, up to the first pending one. Anyone may send it; it moves no funds.`}>
         {m(`${dead} dead seq${dead === 1n ? "" : "s"} at the head (seq ${side === "deposit" ? reserve.state.depositHead : reserve.state.redeemHead})`)}
-        <LocalnetSign label={ixLabel("advance_queue_head")} ix="advance_queue_head" variant="outline" request={dead > 0n ? { kind: "advance_queue_head", queue: side } : null} />
+        <WalletSign label={ixLabel("advance_queue_head")} ix="advance_queue_head" variant="outline" request={dead > 0n ? { kind: "advance_queue_head", queue: side } : null} />
       </CrankAction>
     </>
   );
@@ -249,7 +249,7 @@ function Unsolicited({ mode }: { mode: Mode }) {
         {SKIM_NAMES.map((name, i) => (
           <CrankAction key={name} title={`Skim ${name}`} note={`skim moves BRS sent straight to ${name} above its tracked total into unsolicited. Anyone may send it; it moves nothing out of the program.`}>
             {m(`${fmtBrs(surplus[i]!)} untracked`)}
-            <LocalnetSign label={ixLabel("skim")} ix="skim" variant="outline" request={surplus[i]! > 0n ? { kind: "skim", account: i as 0 | 1 | 2 } : null} />
+            <WalletSign label={ixLabel("skim")} ix="skim" variant="outline" request={surplus[i]! > 0n ? { kind: "skim", account: i as 0 | 1 | 2 } : null} />
           </CrankAction>
         ))}
         <AdminAction title="Classify inbox money" label="classify_unsolicited" mode={mode} request={c ? { kind: "classify_unsolicited", amount: c } : null} note="Only after the operator swept every issuer statement of the period: issuer income is never classified.">

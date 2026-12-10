@@ -4,13 +4,14 @@
  * /admin — for Squads members, in three sections: General controls (the
  * cross-cutting settings and the stop switches), Money in & out (each flow
  * with its settings and the admin's queue fills), and Allocation (where the
- * reserve's assets sit). Read-only: it never asks a wallet to sign (#152;
- * founder decision 2026-12-06). Every admin change is a Squads v4
- * vault-transaction proposal: this page exports it, members import it into
- * the Squads app and approve and execute it there; pause and revoke_operator
- * are signed by the pauser key outside this app. Localnet builds only, when
- * the admin is a plain local key: actions are signed directly, clearly
- * labelled (`LocalnetSign`).
+ * reserve's assets sit). It holds no admin authority (#152; founder decision
+ * 2026-12-06): every admin change is a Squads v4 vault-transaction proposal,
+ * exported here and approved and executed in the Squads app. Actions the
+ * admin multisig does not sign (pause and the vetoes by the pauser or a
+ * guardian, accept_* by the proposed key, permissionless cranks) are signed
+ * by the connected wallet on every cluster (Julia 2026-12-10). Localnet
+ * builds only, when the admin is a plain local key: admin actions are signed
+ * directly, clearly labelled (`WalletSign`).
  */
 import { useEffect, useState } from "react";
 import { Page, ReadError } from "@/components/Section";
@@ -19,7 +20,7 @@ import { ReserveStats } from "@/components/ReserveStats";
 import { RoleTag } from "@/components/RoleTag";
 import { LiveProvider, Note } from "@/components/demo/shared";
 import { PendingSetConfig, type Mode } from "@/components/admin/shared";
-import { LOCAL_SIGNING } from "@/components/admin/LocalnetSign";
+import { LOCAL_SIGNING } from "@/components/admin/WalletSign";
 import { StatusBadge } from "@/components/StatusBadge";
 import { pendingSetConfig } from "@/lib/config-diff";
 import type { SquadsResp } from "@/components/admin/Squads";
@@ -88,7 +89,7 @@ export function AdminPage() {
     <Page
       kicker={`Admin · Solana ${CLUSTER}`}
       title="Admin console"
-      lede={<>For members of MUTAV&apos;s admin multisig: general controls, the money flows the admin acts on, and where the reserve&apos;s assets sit. Every change is a Squads proposal, exported here and created, approved and executed in the Squads app; this page never asks a wallet to sign.</>}
+      lede={<>For members of MUTAV&apos;s admin multisig: general controls, the money flows the admin acts on, and where the reserve&apos;s assets sit. Every change is a Squads proposal, exported here and created, approved and executed in the Squads app; this page never asks a wallet to sign an admin action.</>}
       aside={<RoleTag role="admin" bordered />}
     >
       {poll.error && !d && <ReadError error={poll.error} />}
@@ -100,7 +101,7 @@ export function AdminPage() {
           {mode?.via === "direct" && (
             <div role="note" style={{ border: "1px solid var(--color-border)", padding: "10px 14px", marginBottom: 8 }}>
               <StatusBadge color="var(--color-text-3)" label="DIRECT SIGNING · LOCALNET ONLY" />
-              <Note>The configured admin is a plain local key, not a Squads vault. Actions are signed directly by that key. On devnet this page is read-only: every admin action is exported as a Squads proposal.</Note>
+              <Note>The configured admin is a plain local key, not a Squads vault. Actions are signed directly by that key. On devnet every admin action is exported as a Squads proposal; only role-key and permissionless actions are signed from the wallet.</Note>
             </div>
           )}
           <General mode={mode} sq={sq.data} sqError={sq.error} />

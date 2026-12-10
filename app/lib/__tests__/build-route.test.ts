@@ -56,6 +56,15 @@ describe("/api/tx/build RPC budget (A2)", () => {
     }
     expect(readReserve).not.toHaveBeenCalled();
   });
+  it("devnet: composes every non-admin kind /admin signs from the wallet, and refuses every admin-multisig kind (Julia 2026-12-10)", async () => {
+    const { SIGNER_GROUP } = await import("@/lib/tx-kinds");
+    for (const [kind, group] of Object.entries(SIGNER_GROUP)) {
+      if (group !== "admin" && group !== "role" && group !== "anyone") continue;
+      const res = await post({ kind });
+      expect([kind, res.status]).toEqual([kind, group === "admin" ? 400 : 200]);
+      if (group === "admin") expect(await res.text()).toMatch(/not signed in this app/);
+    }
+  });
   it("localnet only: the plain local admin key signs a fill directly, reading only the deposit queue", async () => {
     h.env.cluster = "localnet";
     const res = await post({ kind: "fulfil_deposits", count: 1 });

@@ -1148,6 +1148,10 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return req.role === ROLE_OPERATOR
         ? [getCancelPendingOperatorInstruction({ ...both, admin: signer }, o)]
         : [getCancelPendingInstruction({ ...proto, authority: signer, role: req.role }, o)];
+    case "veto_admin":
+      // ADR 0034 decision 7: the pauser or a guardian vetoes a pending admin directly; the program checks the signer.
+      if (r.protocol.pendingAdmin === DEFAULT_KEY) throw new ComposeError("no admin handover is pending");
+      return [getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_ADMIN }, o)];
     case "cancel_cover_adjustment": {
       // The veto (ADR 0032; audit #3 NEW-R3-6). The program also refuses when nothing is pending.
       const p = r.protocol;

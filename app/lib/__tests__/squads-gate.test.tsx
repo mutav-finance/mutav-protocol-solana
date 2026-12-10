@@ -10,6 +10,7 @@ import { composeVaultExport, plainConfigAction, proposalIntent, vaultAddress } f
 import type { ServerEnv } from "../server/env";
 import { SquadsPanel, type ProposalView, type SquadsResp } from "@/components/admin/Squads";
 import { squadsConfigChange, unknownTransactionAccount } from "../proposal-decode";
+import { SIGNER_GROUP, type TxKind } from "../tx-kinds";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -178,12 +179,12 @@ describe("the /admin export is a vault transaction for the Squads app, never a m
   });
 });
 
-// /admin never asks a wallet to sign (#152; founder decision 2026-12-06).
+// /admin never asks a wallet to sign for the admin (#152; founder decision 2026-12-06).
 describe("no /admin module reaches the wallet sign hook", () => {
   const root = join(__dirname, "../..");
   const read = (rel: string) => readFileSync(join(root, rel), "utf8");
-  // The one exception: LocalnetSign renders a wallet button on localnet builds only (tested below).
-  const adminFiles = [...readdirSync(join(root, "components/admin")).filter((f) => f !== "LocalnetSign.tsx").map((f) => `components/admin/${f}`), "app/(app)/admin/page.tsx"];
+  // The one exception: WalletSign, which signs non-admin kinds everywhere and admin kinds on localnet only (tested below).
+  const adminFiles = [...readdirSync(join(root, "components/admin")).filter((f) => f !== "WalletSign.tsx").map((f) => `components/admin/${f}`), "app/(app)/admin/page.tsx"];
   /** Exported names of a module whose body calls useTx or useWallet. */
   const signers = (rel: string) =>
     read(rel)
@@ -213,27 +214,76 @@ describe("no /admin module reaches the wallet sign hook", () => {
     for (const { names, from } of imports(src)) {
       expect(from).not.toMatch(/use-tx|WalletProvider/);
       const f = from.startsWith("@/") ? file(from) : null;
-      if (!f) continue;
+      // WalletSign is the guarded exception (below).
+      if (!f || f === "components/admin/WalletSign.tsx") continue;
       const bad = signers(f);
       expect(names.filter((n) => bad.includes(n)), `${rel} imports ${from}`).toEqual([]);
     }
   });
 });
 
-describe("LocalnetSign is the only /admin wallet path, and only on localnet builds", () => {
-  const props = { label: "Pause", ix: "pause" as const, request: { kind: "pause" as const } };
-  it("renders a note and no button on a devnet build", async () => {
-    vi.stubEnv("NEXT_PUBLIC_CLUSTER", "devnet");
+describe("WalletSign is the only /admin wallet path: non-admin kinds on every cluster, admin kinds on localnet only (Julia 2026-12-10)", () => {
+  const root = join(__dirname, "../..");
+  const PAUSER = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
+  const reserve = { protocol: { admin: "SysvarRent111111111111111111111111111111111", pauser: PAUSER, guardians: [], pendingPauser: "11111111111111111111111111111111", pendingAdmin: "11111111111111111111111111111111" }, config: { operator: "11111111111111111111111111111111", pendingOperator: "11111111111111111111111111111111" } };
+  /** A build of WalletSign for `cluster`, with the wallet `connected` and Action stubbed to a marked button. */
+  const build = async (cluster: string, connected: string | null = null) => {
+    vi.stubEnv("NEXT_PUBLIC_CLUSTER", cluster);
     vi.resetModules();
-    const { LocalnetSign, LOCAL_SIGNING } = await import("@/components/admin/LocalnetSign");
-    expect(LOCAL_SIGNING).toBe(false);
-    const html = renderToStaticMarkup(<LocalnetSign {...props}><input aria-label="field" /></LocalnetSign>);
-    expect(html).not.toMatch(/<button|<input/);
-    expect(text(html)).toMatch(/signed by the pauser-or-admin outside this app/);
+    vi.doMock("@/components/WalletProvider", () => ({ useWallet: () => ({ address: connected }) }));
+    vi.doMock("@/components/demo/shared", async (orig) => ({
+      ...(await orig<object>()),
+      useLive: () => ({ reserve }),
+      Action: ({ ix, disabled }: { ix: string; disabled?: boolean }) => <button data-ix={ix} disabled={disabled} />,
+    }));
+    return import("@/components/admin/WalletSign");
+  };
+  afterEach(() => {
+    vi.doUnmock("@/components/WalletProvider");
+    vi.doUnmock("@/components/demo/shared");
   });
-  it("is on for a localnet build", async () => {
-    vi.stubEnv("NEXT_PUBLIC_CLUSTER", "localnet");
-    vi.resetModules();
-    expect((await import("@/components/admin/LocalnetSign")).LOCAL_SIGNING).toBe(true);
+  /** Every `<WalletSign … ix="…"` and `<AdminAction … label="…"` on /admin, with its kind. */
+  const uses = (tag: "WalletSign" | "AdminAction", attr: "ix" | "label") =>
+    readdirSync(join(root, "components/admin")).flatMap((f) => [...readFileSync(join(root, "components/admin", f), "utf8").matchAll(new RegExp(`<${tag}\\b[^>]*?\\b${attr}=(?:"(\\w+)"|\\{(?:ixLabel\\()?"(\\w+)")`, "g"))].map((m) => (m[1] ?? m[2]) as TxKind));
+  const walletKinds = [...new Set(uses("WalletSign", "ix"))];
+  // Some labels name a program instruction (set_config, propose_role), not an app kind.
+  const exportKinds = [...new Set(uses("AdminAction", "label"))].filter((k) => k in SIGNER_GROUP);
+
+  it("finds the /admin actions", () => {
+    expect(walletKinds).toEqual(expect.arrayContaining(["pause", "revoke_operator", "cancel_cover_adjustment", "veto_admin", "skim", "advance_queue_head"]));
+    expect(exportKinds).toEqual(expect.arrayContaining(["unpause", "cancel_pending", "cancel_config_change"]));
+  });
+  it("no admin-multisig kind is a wallet button, and every exported kind is admin-multisig", () => {
+    expect(walletKinds.filter((k) => SIGNER_GROUP[k] === "admin")).toEqual([]);
+    expect(exportKinds.filter((k) => SIGNER_GROUP[k] !== "admin")).toEqual([]);
+  });
+  it("devnet build: a button for every non-admin /admin kind, a note for an admin one", async () => {
+    const { WalletSign, LOCAL_SIGNING } = await build("devnet", PAUSER);
+    expect(LOCAL_SIGNING).toBe(false);
+    for (const ix of walletKinds) {
+      const html = renderToStaticMarkup(<WalletSign label="x" ix={ix} request={{ kind: "refresh" }} />);
+      expect(html, ix).toContain(`data-ix="${ix}"`);
+    }
+    const html = renderToStaticMarkup(<WalletSign label="x" ix="unpause" request={{ kind: "unpause" }}><input aria-label="field" /></WalletSign>);
+    expect(html).not.toMatch(/<button|<input/);
+    expect(text(html)).toMatch(/signed by the admin outside this app/);
+  });
+  it("devnet build: a role-key button is enabled only for a wallet holding the key", async () => {
+    const pause = async (who: string | null) => {
+      const { WalletSign } = await build("devnet", who);
+      return renderToStaticMarkup(<WalletSign label="Pause" ix="pause" request={{ kind: "pause" }} />);
+    };
+    expect(await pause(PAUSER)).not.toMatch(/disabled/);
+    expect(await pause("Vote111111111111111111111111111111111111111")).toMatch(/disabled=""[\s\S]*holds none of those keys/);
+    expect(await pause(null)).toMatch(/connect that wallet/);
+  });
+  it("devnet build: a permissionless button is enabled for any wallet", async () => {
+    const { WalletSign } = await build("devnet", null);
+    expect(renderToStaticMarkup(<WalletSign label="Skim" ix="skim" request={{ kind: "skim", account: 0 }} />)).not.toMatch(/disabled/);
+  });
+  it("localnet build: admin kinds get a button too", async () => {
+    const { WalletSign, LOCAL_SIGNING } = await build("localnet");
+    expect(LOCAL_SIGNING).toBe(true);
+    expect(renderToStaticMarkup(<WalletSign label="Unpause" ix="unpause" request={{ kind: "unpause" }} />)).toContain('data-ix="unpause"');
   });
 });

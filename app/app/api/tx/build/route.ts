@@ -23,8 +23,9 @@ export async function POST(req: Request) {
     const body = decode<BuildBody>(await boundedBody(req));
     const env = await guardedEnv();
     const signer = address(body.signer);
-    // /admin is read-only (#152): off localnet admin actions are exported for the Squads app (POST /api/squads), never signed here.
+    // /admin holds no admin authority (#152): off localnet admin-multisig actions (SIGNER_GROUP "admin") are exported for the Squads app (POST /api/squads), never signed here.
     // Localnet only: the plain local admin key signs them directly (the Squads app cannot reach a local validator).
+    // Role-key and permissionless kinds are composed for the wallet on every cluster (Julia 2026-12-10); the program checks the signer.
     if (isAdminKind(body.request) && env.cluster !== "localnet") throw new ComposeError("admin actions are not signed in this app: export them for the Squads app from /admin");
     const reserve = await readReserve(env);
     // Only a deposit fill needs chain data beyond the reserve: the pending queue from the head.
