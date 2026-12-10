@@ -171,9 +171,9 @@ An **exit fallback** is part of the design: after a maximum queue wait, anyone c
 | Situation | What happens |
 |---|---|
 | Claims push the reserve below target | New guarantees and redemptions stop. Claims keep being paid. Capital comes back through deposits, guarantee fees, or a MUTAV backstop. The public label is "reserve below target; MUTAV backstop active". |
-| The reserve is underwater: the value of a share falls below the smallest published unit while shares are outstanding | Deposit and redemption fills are refused, so new money never pays for old losses. Holders can still cancel their requests. MUTAV recapitalises through `contribute_fees`, with a fresh reference recorded as a backstop; it mints no shares. |
+| The reserve is underwater: the value of a share falls below the smallest published unit while shares are outstanding | Deposit and redemption fills are refused, so new money never pays for old losses. Holders can still cancel their requests. MUTAV recapitalises with a backstop: it sends its own BRS to the `unsolicited` account and the admin books it (`book_unsolicited`, kind `BACKSTOP`); it mints no shares. |
 | The share value moves sharply without a booked inflow | Capital fills refuse, and the next `refresh` latches a halt that only the admin clears. |
-| Someone sends money straight to a reserve account | It does not change the share value. A planned upgrade lets anyone sweep it into a separate account for unsolicited money, and the admin return it to the sender or book it into the reserve. |
+| Someone sends money straight to a reserve account | It does not change the share value. Anyone can sweep it into a separate account for unsolicited money (`skim`). The admin then returns it through MUTAV's compliance account or books it into the reserve. |
 | The operator key is compromised | The pauser revokes the operator at once. The admin appoints a new operator, who reconciles the platform's records with on-chain events and corrects them with ordinary operator actions. The most a misused operator key can cost is the admin-set claim caps. |
 | An emergency | The pauser, a guardian or the admin pauses. Pause stops only capital flows and new guarantees. It never stops claims and never traps holders' money. Only the admin unpauses. |
 

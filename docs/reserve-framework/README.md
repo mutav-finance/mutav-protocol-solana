@@ -14,7 +14,7 @@ This section describes the reserve as built for the devnet release ([ADRs 0019 t
 | Knows how much it must hold | `coverage_required`, computed on-chain from the remaining cover of every guarantee, the open claim provisions and an admin-set stress buffer ([Coverage model](coverage-model.md)) |
 | Pays claims | `pay_claim` sends BRS to MUTAV's whitelisted payments account. The coverage gate never refuses it ([Claims and payments](claims-and-payments.md)) |
 | Protects the backing | A coverage gate refuses new guarantees and redemption fills that would leave the cover under-backed; both fills refuse an underwater reserve |
-| Takes in money only through booking paths | Guarantee fees, issuer income and capital deposits (admin bookings of unsolicited and backstop money come in Wave 2). Anything else stays untracked ([Assets and income](assets-and-income.md), [Unsolicited money](unsolicited-money.md)) |
+| Takes in money only through booking paths | Guarantee fees, issuer income and capital deposits, plus admin bookings of unsolicited and backstop money (`book_unsolicited`). Anything else stays untracked ([Assets and income](assets-and-income.md), [Unsolicited money](unsolicited-money.md)) |
 | Stays recomputable by anyone | Every guarantee, provision, payment and capital movement is an account or an event. `refresh` is permissionless |
 
 ## Principles
@@ -25,7 +25,7 @@ This section describes the reserve as built for the devnet release ([ADRs 0019 t
 4. **Losses are recognised early.** A filed claim becomes a provision at once and lowers the share value before it is paid.
 5. **Separate money flows.** Guarantee fees, MUTAV's operating take, MUTAV's own capital and issuer income each have their own instruction and their own account. They never mix.
 6. **Operator and admin are separate.** The operator runs the guarantee and claim cycle. The reserve admin looks after financial health and security through ceilings. The most a compromised operator key can take is bounded by the admin-set claim caps.
-7. **No stuck money.** Every token that reaches a program account has a defined way out: booked into the reserve, paid to its owner, or returned to its sender. The paths for unsolicited money ship in Wave 2.
+7. **No stuck money.** Every token that reaches a program account has a defined way out: booked into the reserve, paid to its owner, or returned to its sender (through MUTAV's compliance account).
 
 ## Money map
 
@@ -56,20 +56,20 @@ flowchart LR
     F -- take --> T
     I --> INB
     INB -- sweep_income --> R
-    INB -. classify_unsolicited, Wave 2 .-> UN
+    INB -- classify_unsolicited --> UN
     D --> PD
     PD -- fulfil_deposits --> R
     R -- fulfil_redeems --> CL
     CL -- claim_assets --> H
     U -.-> UN
-    R -. skim surplus, Wave 2 .-> UN
-    UN -. book_unsolicited / backstop, Wave 2 .-> R
-    UN -. return_unsolicited, Wave 2 .-> S[Original sender]
+    R -- skim surplus --> UN
+    UN -- book_unsolicited / backstop --> R
+    UN -- return_unsolicited --> S[MUTAV compliance account]
     R -- pay_claim --> P
     P -- MUTAV pays off-chain --> A
 ```
 
-Dotted arrows are Wave 2 instructions, not in the devnet binary. Until they ship, unsolicited money stays where it lands, untracked and outside NAV.
+The dotted arrow is a transfer outside the booking paths. Unsolicited money stays untracked and outside NAV until the admin books it. A MUTAV backstop is sent to `unsolicited` and booked with `book_unsolicited(kind = BACKSTOP)`.
 
 ## Accounts that hold money
 
@@ -82,23 +82,23 @@ All reserve token accounts are ordinary SPL Token accounts owned by the vault au
 | `pending_redemptions` | `["pending_redemptions", config]` | Shares escrowed by redeem requests | No (shares, not BRS) |
 | `claims` | `["claims", config]` | BRS owed to holders on filled redemptions | No |
 | Income inbox | Associated token account of the vault authority for BRS | Issuer income waiting to be swept | No, until `sweep_income` books a statement |
-| `unsolicited` | `["unsolicited", config]` | Money that arrived outside a booking path. Created at `initialize`; its instructions are Wave 2 | No, until the admin books it |
+| `unsolicited` | `["unsolicited", config]` | Money that arrived outside a booking path. Created at `initialize`; filled by `skim` and `classify_unsolicited`, emptied by `book_unsolicited` and `return_unsolicited` | No, until the admin books it |
 
 ## Who acts on the reserve
 
 | Role | Key | Reserve duties |
 |---|---|---|
 | Operator | Hot key (devnet: generated at deploy) | Registers and closes guarantees, books guarantee fees and issuer income, files and pays claims, records settlement. Reinstating guarantees and amending (including to 0, a withdrawal) and re-filing claims come in Wave 2 |
-| Reserve admin | Squads v4 multisig vault, time-locked | Sets caps, the coverage ratio and the stress buffer (`set_config`); fills the capital queues; parks a stuck request for its owner to collect; approves claim amounts above the per-call cap; clears a NAV halt; appoints roles and guardians. In Wave 2 also books or returns unsolicited money and books MUTAV's backstop |
+| Reserve admin | Squads v4 multisig vault, time-locked | Sets caps, the coverage ratio and the stress buffer (`set_config`); fills the capital queues; parks a stuck request for its owner to collect; approves claim amounts above the per-call cap; clears a NAV halt; appoints roles and guardians; books or returns unsolicited money and books MUTAV's backstop |
 | Pauser and guardians | Separate keys | Pause capital flows and new guarantees. The pauser can also revoke the operator. Up to three guardians, one on devnet |
-| Anyone | Any signer | `refresh`, `advance_queue_head` (`skim` in Wave 2) |
+| Anyone | Any signer | `refresh`, `advance_queue_head`, `skim` |
 
 ## Pages in this section
 
 1. [Coverage model](coverage-model.md): how much the reserve must hold, the coverage gate, under-coverage, the underwater reserve and its recapitalization.
 2. [Claims and payments](claims-and-payments.md): filing, exact payment and settlement of claims, within per-call and sliding 31-day caps; approval, amendment and withdrawal in Wave 2.
 3. [Assets and income](assets-and-income.md): the BRS-only reserve, the settlement floor, adapters and the liquidity floor later, guarantee fees and issuer income.
-4. [Unsolicited money](unsolicited-money.md): how money that arrives outside a booking path will be held, returned or booked (Wave 2).
+4. [Unsolicited money](unsolicited-money.md): how money that arrives outside a booking path is held, returned or booked.
 5. [Parameters](parameters.md): every devnet and pilot parameter, its value and who sets it.
 
 ## Related sections

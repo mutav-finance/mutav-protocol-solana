@@ -20,7 +20,7 @@ export const PendingSetConfig = createContext<bigint | null>(null);
 
 export function AdminAction({ title, children, mode, request, label, note }: { title: string; children?: ReactNode; mode: Mode; request: AdminTx | TxRequest | null | (() => Promise<AdminTx | null>); label: string; note?: ReactNode }) {
   const pending = useContext(PendingSetConfig);
-  const blocked = pending !== null && mode?.via === "squads" && request !== null && typeof request !== "function" && request.kind === "set_config";
+  const blocked = pending !== null && mode?.via === "squads" && request !== null && typeof request !== "function" && (request.kind === "set_reserve_config" || request.kind === "set_protocol_config");
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
       <h3 style={{ fontSize: 15, margin: 0, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>

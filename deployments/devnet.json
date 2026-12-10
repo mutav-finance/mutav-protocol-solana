@@ -49,6 +49,7 @@
     "minRequest": 1000000000,
     "maxRequest": 100000000000,
     "maxNavMoveBps": 10000,
-    "stressBuffer": 19000000000
+    "stressBuffer": 19000000000,
+    "nextDeployNote": "This record predates ADR 0038. The layout-pass redeploy sets maxNewCoverPerPeriod 1350000000000 (R$1.35M per 31 days, ADR 0038 d2, founder decision 2026-12-08) in the init_reserve proposal; exposure limits and maxOpenProvisions stay 0 (off); config_delay_secs 48 h. Record them here when that deploy lands."
   }
 }

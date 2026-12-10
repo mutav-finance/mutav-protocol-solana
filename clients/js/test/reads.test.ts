@@ -1,34 +1,34 @@
 import { describe, expect, test } from 'bun:test';
-import { address, type Address } from '@solana/kit';
+import { address, getAddressEncoder, type Address } from '@solana/kit';
 import {
+  AGENCY_BOOK_DISCRIMINATOR,
+  untrackedSurplus,
+  bookPda,
   fetchIncomeInbox,
-  fetchIncomeReceiptsForReserve,
   findIncomeInboxAddress,
-  findIncomeReceiptPda,
-  getIncomeReceiptEncoder,
-  getIncomeReceiptDecoder,
-  getIncomeReceiptSize,
-  INCOME_RECEIPT_DISCRIMINATOR,
   TOKEN_PROGRAM_ADDRESS,
-  fetchGuaranteesForReserve,
   fetchClaimFilingsForGuarantee,
   fetchReserve,
-  findClaimFilingPda,
-  findFeeReceiptPda,
-  findGuaranteePda,
+  filingPda,
   findRedeemRequestPda,
   findDepositRequestPda,
   findReserveAddresses,
+  getAgencyBookDecoder,
+  getAgencyBookEncoder,
+  getAgencyBookSize,
   getDepositQueuePosition,
   getGuaranteeDecoder,
   getGuaranteeEncoder,
   getGuaranteeSize,
+  GUARANTEE_CLOSED,
   GUARANTEE_DISCRIMINATOR,
+  guaranteePda,
   getClaimFilingDecoder,
   getClaimFilingEncoder,
   getClaimFilingSize,
   CLAIM_FILING_DISCRIMINATOR,
   getRedeemQueuePosition,
+  listGuaranteesByBook,
   DEPOSIT_CANCELLED,
   DEPOSIT_FULFILLED,
   DEPOSIT_PENDING,
@@ -47,10 +47,15 @@ import {
   DEPOSIT_REQUEST_DISCRIMINATOR,
   fetchLiveDepositRequests,
   fetchLiveRedeemRequests,
+  verifyAgencyBook,
+  type AgencyBook,
+  type Guarantee,
+  type VaultState,
 } from '../src';
 import { blankConfig, blankState, encodeConfig, encodeState, FakeRpc } from './fakes';
 
 const MINT = address('So11111111111111111111111111111111111111112');
+const INDEX = 0;
 
 function blank<T>(size: number, disc: Uint8Array, decode: (b: Uint8Array) => T): T {
   const b = new Uint8Array(size);
@@ -58,29 +63,30 @@ function blank<T>(size: number, disc: Uint8Array, decode: (b: Uint8Array) => T):
   return decode(b);
 }
 
+const baseState = (): VaultState => ({
+  ...blankState(),
+  version: 1,
+  brsBalance: 10_000n,
+  remainingCoverTotal: 4_000n,
+  redeemHead: 0n,
+  nextRedeemSeq: 4n,
+  depositHead: 1n,
+  nextDepositSeq: 3n,
+});
+
 async function setup() {
   const rpc = new FakeRpc();
-  const a = await findReserveAddresses(MINT);
+  const a = await findReserveAddresses(INDEX);
   const config = { ...blankConfig(), version: 1, reserveMint: MINT, coverageRatioBps: 10_000 };
-  const state = {
-    ...blankState(),
-    version: 1,
-    brsBalance: 10_000n,
-    remainingCoverTotal: 4_000n,
-    redeemHead: 0n,
-    nextRedeemSeq: 4n,
-    depositHead: 1n,
-    nextDepositSeq: 3n,
-  };
   rpc.set(a.config, encodeConfig(config));
-  rpc.set(a.state, encodeState(state));
+  rpc.set(a.state, encodeState(baseState()));
   return { rpc, a };
 }
 
 describe('fetchReserve', () => {
   test('decodes config and state and derives the coverage snapshot', async () => {
     const { rpc, a } = await setup();
-    const r = await fetchReserve(rpc as never, MINT);
+    const r = await fetchReserve(rpc as never, INDEX);
     expect(r.addresses.config).toBe(a.config);
     expect(r.config.data.reserveMint).toBe(MINT);
     expect(r.state.data.brsBalance).toBe(10_000n);
@@ -90,34 +96,225 @@ describe('fetchReserve', () => {
 
   test('throws when the reserve is not initialized', async () => {
     const rpc = new FakeRpc();
-    expect(fetchReserve(rpc as never, MINT)).rejects.toThrow();
+    expect(fetchReserve(rpc as never, INDEX)).rejects.toThrow();
   });
 });
 
-describe('guarantees and claim filings', () => {
-  test('lists only this reserve’s guarantees and a guarantee’s filings', async () => {
+const KEY = new Uint8Array(16).fill(5);
+
+const guarantee = (agencySeq: number, legs: [bigint, bigint, bigint][], status = 0): Guarantee => ({
+  ...blank(getGuaranteeSize(), GUARANTEE_DISCRIMINATOR as Uint8Array, (b) => getGuaranteeDecoder().decode(b)),
+  version: 1,
+  status,
+  agencySeq,
+  legs: [0, 1, 2, 3].map((i) => {
+    const [cover, paid, provision] = legs[i] ?? [0n, 0n, 0n];
+    return { cover, paid, provision };
+  }),
+});
+
+const book = (b: Partial<AgencyBook>): AgencyBook => ({
+  ...blank(getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR as Uint8Array, (x) => getAgencyBookDecoder().decode(x)),
+  version: 1,
+  agencyKey: KEY,
+  ...b,
+});
+
+/**
+ * One agency: seq 0 live (cover 1,000, paid 200, provision 50 on two legs),
+ * seq 1 reclaimed (no account), seq 2 closed but not reclaimed, seq 3 ended
+ * (still counted until closed).
+ */
+async function agency() {
+  const { rpc, a } = await setup();
+  const put = async (g: Guarantee) =>
+    rpc.set(await guaranteePda(a.config, KEY, g.agencySeq), getGuaranteeEncoder().encode(g) as Uint8Array);
+  await put(guarantee(0, [[600n, 200n, 50n], [400n, 0n, 0n]]));
+  await put(guarantee(2, [[0n, 0n, 0n]], GUARANTEE_CLOSED));
+  await put(guarantee(3, [[300n, 0n, 0n]], 3));
+  const bookAddr = await bookPda(a.config, KEY);
+  const setBook = (b: Partial<AgencyBook>) =>
+    rpc.set(bookAddr, getAgencyBookEncoder().encode(book({ nextAgencySeq: 4, guaranteeCount: 2, remainingCoverSum: 1_100n, provisionsSum: 50n, ...b })) as Uint8Array);
+  setBook({});
+  return { rpc, a, setBook };
+}
+
+describe('agency verifier (ADR 0036 §5)', () => {
+  test('lists a book range by seq; a missing seq is a reclaimed record', async () => {
+    const { rpc, a } = await agency();
+    const rs = await listGuaranteesByBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY, from: 0, to: 4 });
+    expect(rs.map((r) => [r.agencySeq, r.guarantee?.status ?? null])).toEqual([
+      [0, 0],
+      [1, null],
+      [2, GUARANTEE_CLOSED],
+      [3, 3],
+    ]);
+    expect(rs[1]!.address).toBe(await guaranteePda(a.config, KEY, 1));
+  });
+
+  test('reads in getMultipleAccounts chunks of 100', async () => {
     const { rpc, a } = await setup();
-    const mk = (id: number) => ({
-      ...blank(getGuaranteeSize(), GUARANTEE_DISCRIMINATOR as Uint8Array, (b) =>
-        getGuaranteeDecoder().decode(b),
-      ),
-      version: 1,
-      id: new Uint8Array(32).fill(id),
-    });
-    const [g1] = await findGuaranteePda({ config: a.config, id: new Uint8Array(32).fill(1) });
-    const [g2] = await findGuaranteePda({ config: a.config, id: new Uint8Array(32).fill(2) });
-    rpc.set(g1, getGuaranteeEncoder().encode(mk(1)) as Uint8Array);
-    rpc.set(g2, getGuaranteeEncoder().encode(mk(2)) as Uint8Array);
-    // Same id under another reserve's config: not ours.
-    const other = await findReserveAddresses(address('11111111111111111111111111111112'));
-    const [g3] = await findGuaranteePda({ config: other.config, id: new Uint8Array(32).fill(3) });
-    rpc.set(g3, getGuaranteeEncoder().encode(mk(3)) as Uint8Array);
+    const sizes: number[] = [];
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      sizes.push(addrs.length);
+      return orig(addrs);
+    };
+    await listGuaranteesByBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY, from: 0, to: 250 });
+    expect(sizes).toEqual([100, 100, 50]);
+  });
 
-    const gs = await fetchGuaranteesForReserve(rpc as never, a.config);
-    expect(gs.map((g) => g.address).sort()).toEqual([g1, g2].sort());
+  test('a consistent book passes every assertion', async () => {
+    const { rpc, a } = await agency();
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY, expectedCount: 4 });
+    expect(r.failures).toEqual([]);
+    expect(r.ok).toBe(true);
+    expect(r.reclaimed).toEqual([1]);
+    expect(r.records.length).toBe(4);
+  });
 
+  test('each mismatch is reported', async () => {
+    const { rpc, a, setBook } = await agency();
+    setBook({ guaranteeCount: 3, remainingCoverSum: 1n, provisionsSum: 2n });
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY, expectedCount: 5 });
+    expect(r.ok).toBe(false);
+    expect(r.failures).toEqual([
+      'live records 2 != guarantee_count 3',
+      'Σ remaining cover 1100 != remaining_cover_sum 1',
+      'Σ provisions 50 != provisions_sum 2',
+      'next_agency_seq 4 != expected 5',
+    ]);
+  });
+
+  test('an RPC that drops a live account is caught', async () => {
+    const { rpc, a } = await agency();
+    rpc.accounts.delete(await guaranteePda(a.config, KEY, 3));
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.ok).toBe(false);
+    expect(r.failures[0]).toBe('live records 1 != guarantee_count 2');
+  });
+
+  test('an account not owned by MUTAV at a guarantee address throws', async () => {
+    const { rpc, a } = await agency();
+    const g = await guaranteePda(a.config, KEY, 0);
+    rpc.set(g, rpc.accounts.get(g)!.data, TOKEN_PROGRAM_ADDRESS);
+    expect(verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).rejects.toThrow();
+  });
+
+  test('a reserve that moves elsewhere does not block the check (audit #5 C-R3-1)', async () => {
+    const { rpc, a } = await agency();
+    let calls = 0;
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: BigInt(++calls) }));
+      return orig(addrs);
+    };
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.ok).toBe(true);
+    expect(r.eventSeq).toBe(1n);
+  });
+
+  test('re-reads while the book moves, and gives up after the attempt limit', async () => {
+    const { rpc, a, setBook } = await agency();
+    let n = 0;
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    // The book changes between the first head and the second, twice.
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state && n++ < 3) setBook({ claimsFiledCount: n });
+      return orig(addrs);
+    };
+    expect((await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).ok).toBe(true);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state) setBook({ claimsFiledCount: ++n });
+      return orig(addrs);
+    };
+    expect(verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).rejects.toThrow(/kept moving/);
+  });
+
+  test('a failure under a moved event_seq is re-read; a lasting one is reported', async () => {
+    const { rpc, a } = await agency();
+    const g3 = await guaranteePda(a.config, KEY, 3);
+    const real = rpc.accounts.get(g3)!;
+    let calls = 0;
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    // Attempt 1: seq 3 reads as gone while event_seq moves (a write undone in between); attempt 2 is quiet.
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      calls++;
+      if (addrs[0] === a.state) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: calls < 3 ? BigInt(calls) : 9n }));
+      if (calls === 2) rpc.accounts.delete(g3);
+      else rpc.accounts.set(g3, real);
+      return orig(addrs);
+    };
+    expect((await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).ok).toBe(true);
+    rpc.accounts.delete(g3);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === a.state) rpc.set(a.state, encodeState({ ...baseState(), eventSeq: BigInt(++calls) }));
+      return orig(addrs);
+    };
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.failures[0]).toBe('live records 1 != guarantee_count 2');
+  });
+
+  test('passes the commitment and a rising minContextSlot; a response from before the first read is a retry (audit #5 C-R3-1, C-R3-2)', async () => {
+    const { rpc, a } = await agency();
+    const seen: { commitment?: string; minContextSlot?: bigint }[] = [];
+    const slots = [10n, 12n, 13n];
+    rpc.getMultipleAccounts = ((addrs: Address[], cfg: { commitment?: string; minContextSlot?: bigint }) => {
+      seen.push({ commitment: cfg.commitment, minContextSlot: cfg.minContextSlot });
+      const slot = slots[seen.length - 1] ?? 20n;
+      return { send: async () => ({ context: { slot }, value: addrs.map((x) => (rpc as unknown as { info(a: string): unknown }).info(x)) }) };
+    }) as never;
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY }, { commitment: 'confirmed' });
+    expect(r.ok).toBe(true);
+    expect(seen).toEqual([
+      { commitment: 'confirmed', minContextSlot: undefined },
+      { commitment: 'confirmed', minContextSlot: 10n },
+      { commitment: 'confirmed', minContextSlot: 12n },
+    ]);
+    // A record chunk older than the first head read is refused and the read retried.
+    seen.length = 0;
+    slots.splice(0, 3, 10n, 9n, 13n, 14n, 15n, 16n);
+    expect((await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).ok).toBe(true);
+    expect(seen.length).toBe(6);
+  });
+
+  test('the book is key 0 of every record chunk; a chunk whose copy differs is a retry (audit #5 C-R3-1)', async () => {
+    const { rpc, a, setBook } = await agency();
+    const book = await bookPda(a.config, KEY);
+    const orig = rpc.getMultipleAccounts.bind(rpc);
+    const chunks: Address[][] = [];
+    let moved = 0;
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs[0] === book) {
+        chunks.push(addrs);
+        // The first record chunk sees another book (a write, then its exact undo before the second head).
+        if (moved++ === 0) {
+          setBook({ claimsFiledCount: 7 });
+          const r = orig(addrs);
+          return { send: async () => { const out = await r.send(); setBook({}); return out; } };
+        }
+      }
+      return orig(addrs);
+    };
+    const r = await verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY });
+    expect(r.ok).toBe(true);
+    expect(chunks.length).toBe(2);
+    expect(chunks[0]!.length).toBe(5);
+  });
+
+  test('a missing book throws', async () => {
+    const { rpc, a } = await setup();
+    expect(verifyAgencyBook(rpc as never, { reserveConfig: a.config, agencyKey: KEY })).rejects.toThrow(/agency book/);
+  });
+});
+
+describe('claim filings', () => {
+  test('lists a guarantee’s filings by the guarantee field', async () => {
+    const { rpc, a } = await setup();
+    const g1 = await guaranteePda(a.config, KEY, 0);
+    const g2 = await guaranteePda(a.config, KEY, 1);
     const notice = new Uint8Array(32).fill(9);
-    const [p1] = await findClaimFilingPda({ guarantee: g1, noticeRefHash: notice });
+    const p1 = await filingPda({ reserveConfig: a.config, agencyKey: KEY, agencySeq: 0, noticeRefHash: notice });
     const filing = {
       ...blank(getClaimFilingSize(), CLAIM_FILING_DISCRIMINATOR as Uint8Array, (b) =>
         getClaimFilingDecoder().decode(b),
@@ -126,13 +323,27 @@ describe('guarantees and claim filings', () => {
       guarantee: g1,
       noticeRefHash: notice,
       status: 1,
-      paidAmount: 42n,
+      approvedAmount: 42n,
     };
     rpc.set(p1, getClaimFilingEncoder().encode(filing) as Uint8Array);
     const ps = await fetchClaimFilingsForGuarantee(rpc as never, g1);
     expect(ps.map((p) => p.address)).toEqual([p1]);
-    expect(ps[0]!.data.paidAmount).toBe(42n);
+    expect(ps[0]!.data.approvedAmount).toBe(42n);
     expect(await fetchClaimFilingsForGuarantee(rpc as never, g2)).toEqual([]);
+  });
+});
+
+describe('request layout (187 B, reserve_config after bump)', () => {
+  test('both requests are 187 bytes with reserveConfig at offset 10', () => {
+    const rc = address('11111111111111111111111111111112');
+    const rcBytes = Array.from(getAddressEncoder().encode(rc));
+    const d = blank(getDepositRequestSize(), DEPOSIT_REQUEST_DISCRIMINATOR as Uint8Array, (b) => getDepositRequestDecoder().decode(b));
+    const r = blank(getRedeemRequestSize(), REDEEM_REQUEST_DISCRIMINATOR as Uint8Array, (b) => getRedeemRequestDecoder().decode(b));
+    const dBytes = getDepositRequestEncoder().encode({ ...d, reserveConfig: rc });
+    const rBytes = getRedeemRequestEncoder().encode({ ...r, reserveConfig: rc });
+    expect([getDepositRequestSize(), getRedeemRequestSize(), dBytes.length, rBytes.length]).toEqual([187, 187, 187, 187]);
+    expect(Array.from(dBytes.slice(10, 42))).toEqual(rcBytes);
+    expect(Array.from(rBytes.slice(10, 42))).toEqual(rcBytes);
   });
 });
 
@@ -264,37 +475,15 @@ describe('issuer income (ADR 0017)', () => {
     expect(inbox.exists).toBe(true);
     expect(inbox.amount).toBe(1_234_500_000n);
   });
+});
 
-  test('lists only this reserve’s income receipts, newest first', async () => {
-    const { rpc, a } = await setup();
-    const mk = (fill: number, slot: bigint) => ({
-      ...blank(getIncomeReceiptSize(), INCOME_RECEIPT_DISCRIMINATOR as Uint8Array, (b) =>
-        getIncomeReceiptDecoder().decode(b),
+describe('untrackedSurplus (ADR 0024)', () => {
+  test('balance above the tracked total, never negative', () => {
+    expect(
+      untrackedSurplus(
+        { brsBalance: 100n, pendingDepositsTotal: 50n, claimableAssetsTotal: 9n },
+        { reserve: 107n, pendingDeposits: 50n, claims: 4n },
       ),
-      version: 1,
-      refHash: new Uint8Array(32).fill(fill),
-      period: 202_610,
-      gross: 1_000n,
-      net: 1_000n,
-      slot,
-    });
-    const [r1] = await findIncomeReceiptPda({ config: a.config, incomeRefHash: new Uint8Array(32).fill(1) });
-    const [r2] = await findIncomeReceiptPda({ config: a.config, incomeRefHash: new Uint8Array(32).fill(2) });
-    rpc.set(r1, getIncomeReceiptEncoder().encode(mk(1, 5n)) as Uint8Array);
-    rpc.set(r2, getIncomeReceiptEncoder().encode(mk(2, 9n)) as Uint8Array);
-    const other = await findReserveAddresses(address('11111111111111111111111111111112'));
-    const [r3] = await findIncomeReceiptPda({ config: other.config, incomeRefHash: new Uint8Array(32).fill(3) });
-    rpc.set(r3, getIncomeReceiptEncoder().encode(mk(3, 7n)) as Uint8Array);
-
-    // A fee receipt (kind 1) under the "fee" seed counts too (ADR 0019).
-    const [r4] = await findFeeReceiptPda({ config: a.config, invoiceRefHash: new Uint8Array(32).fill(4) });
-    rpc.set(r4, getIncomeReceiptEncoder().encode({ ...mk(4, 3n), kind: 1, period: 0 }) as Uint8Array);
-    // A kind-0 receipt at the fee address is not this reserve's.
-    const [r5] = await findFeeReceiptPda({ config: a.config, invoiceRefHash: new Uint8Array(32).fill(5) });
-    rpc.set(r5, getIncomeReceiptEncoder().encode(mk(5, 4n)) as Uint8Array);
-
-    const rs = await fetchIncomeReceiptsForReserve(rpc as never, a.config);
-    expect(rs.map((r) => r.address)).toEqual([r2, r1, r4]);
-    expect(rs[0]!.data.period).toBe(202_610);
+    ).toEqual({ reserve: 7n, pendingDeposits: 0n, claims: 0n });
   });
 });

@@ -191,7 +191,8 @@ impl Fixture {
             .data(),
             mutav::accounts::RequestDeposit {
                 owner: *owner,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 deposit_request: deposit_pda(&config, seq),
                 source: *source,
@@ -221,7 +222,8 @@ impl Fixture {
             mutav::accounts::CancelDeposit {
                 signer: *signer,
                 owner: *owner,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 deposit_request: deposit_pda(&config, seq),
                 destination: *destination,
@@ -231,6 +233,7 @@ impl Fixture {
                 token_program: self.token_program,
                 associated_token_program: ATA_PROGRAM,
                 system_program: SYSTEM_PROGRAM,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -264,13 +267,15 @@ impl Fixture {
         let config = self.pdas.config;
         let mut metas = mutav::accounts::FulfilDeposits {
             admin: *signer,
-            config,
+            protocol: self.pdas.protocol,
+            reserve_config: config,
             state: self.pdas.state,
             pending_deposits: self.pdas.pending_deposits,
             reserve: self.pdas.reserve,
             vault_authority: self.pdas.authority,
             reserve_mint: self.reserve_mint,
             token_program: self.token_program,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -291,7 +296,8 @@ impl Fixture {
             mutav::instruction::ClaimShares {}.data(),
             mutav::accounts::ClaimShares {
                 owner: *owner,
-                config,
+                reserve_config: config,
+                state: self.pdas.state,
                 deposit_request: deposit_pda(&config, seq),
                 share_mint: self.pdas.share_mint,
                 owner_shares: *owner_shares,
@@ -336,7 +342,8 @@ impl Fixture {
             .data(),
             mutav::accounts::RequestRedeem {
                 owner: *owner,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 redeem_request: redeem_pda(&config, seq),
                 owner_shares: *owner_shares,
@@ -366,7 +373,8 @@ impl Fixture {
             mutav::accounts::CancelRedeem {
                 signer: *signer,
                 owner: *owner,
-                config,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
                 state: self.pdas.state,
                 redeem_request: redeem_pda(&config, seq),
                 owner_shares: *owner_shares,
@@ -376,6 +384,7 @@ impl Fixture {
                 share_token_program: TOKEN_PROGRAM,
                 associated_token_program: ATA_PROGRAM,
                 system_program: SYSTEM_PROGRAM,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -406,7 +415,8 @@ impl Fixture {
         let config = self.pdas.config;
         let mut metas = mutav::accounts::FulfilRedeems {
             admin: *signer,
-            config,
+            protocol: self.pdas.protocol,
+            reserve_config: config,
             state: self.pdas.state,
             reserve: self.pdas.reserve,
             claims: self.pdas.claims,
@@ -416,6 +426,7 @@ impl Fixture {
             reserve_mint: self.reserve_mint,
             token_program: self.token_program,
             share_token_program: TOKEN_PROGRAM,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
@@ -441,7 +452,7 @@ impl Fixture {
             mutav::instruction::ClaimAssets {}.data(),
             mutav::accounts::ClaimAssets {
                 owner: *owner,
-                config,
+                reserve_config: config,
                 state: self.pdas.state,
                 redeem_request: redeem_pda(&config, seq),
                 destination: *destination,
@@ -463,7 +474,7 @@ impl Fixture {
     pub fn advance_queue_head_ix(&self, queue: u8, max: u8, seqs: &[u64]) -> Instruction {
         let config = self.pdas.config;
         let mut metas = mutav::accounts::AdvanceQueueHead {
-            config,
+            reserve_config: config,
             state: self.pdas.state,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
@@ -724,14 +735,8 @@ impl Fixture {
     /// after `book_instructions`: request two deposits, cancel one, fulfil,
     /// claim the shares, request two redemptions, cancel one, fulfil, claim
     /// the assets, crank the heads, refresh. Building the list allowlists a fresh
-    /// investor (by injecting the root) and, if the reserve holds BRS but no
-    /// shares (funding injected by `book_instructions`), injects shares at
-    /// NAV 1.0 so the deposit buys a normal amount.
+    /// investor (by injecting the root).
     pub fn capital_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
-        let s = self.state();
-        if s.shares_outstanding == 0 && s.brs_balance > 0 {
-            self.inject_shares(s.brs_balance);
-        }
         let inv = self.investor(10_000 * super::BRL);
         let tree = Allowlist::new(&[inv.pubkey()]);
         let mut c = self.config();
@@ -746,14 +751,20 @@ impl Fixture {
         let admin = self.admin.pubkey();
         let k = || inv.key.insecure_clone();
 
-        let mut deposit =
-            self.request_deposit_ix(&owner, &inv.brs, 3_000 * super::BRL, proof.clone());
+        let deposit = self.request_deposit_ix(&owner, &inv.brs, 3_000 * super::BRL, proof.clone());
         let mut deposit2 = deposit.clone();
         // The builders read `next_*_seq` now; the second request takes the
         // next seq.
         let config = self.pdas.config;
-        deposit.accounts[3].pubkey = deposit_pda(&config, d0);
-        deposit2.accounts[3].pubkey = deposit_pda(&config, d1);
+        // The request account, wherever the context puts it.
+        let at = |ix: &Instruction, addr: Pubkey| {
+            ix.accounts
+                .iter()
+                .position(|m| m.pubkey == addr)
+                .expect("request account")
+        };
+        let i = at(&deposit, deposit_pda(&config, d0));
+        deposit2.accounts[i].pubkey = deposit_pda(&config, d1);
         deposit2.data = mutav::instruction::RequestDeposit {
             assets: 1_000 * super::BRL,
             min_shares_out: 0,
@@ -762,10 +773,10 @@ impl Fixture {
             },
         }
         .data();
-        let mut redeem = self.request_redeem_ix(&owner, &inv.shares, 1_100 * super::BRL, proof);
+        let redeem = self.request_redeem_ix(&owner, &inv.shares, 1_100 * super::BRL, proof);
         let mut redeem2 = redeem.clone();
-        redeem.accounts[3].pubkey = redeem_pda(&config, r0);
-        redeem2.accounts[3].pubkey = redeem_pda(&config, r1);
+        let i = at(&redeem, redeem_pda(&config, r0));
+        redeem2.accounts[i].pubkey = redeem_pda(&config, r1);
 
         vec![
             ("request_deposit", deposit, k()),
@@ -821,7 +832,8 @@ impl Fixture {
     /// `refresh` (spec §5.8). It takes no remaining accounts.
     pub fn refresh_ix(&self) -> Instruction {
         let metas = mutav::accounts::Refresh {
-            config: self.pdas.config,
+            protocol: self.pdas.protocol,
+            reserve_config: self.pdas.config,
             state: self.pdas.state,
             reserve: self.pdas.reserve,
             pending_deposits: self.pdas.pending_deposits,
@@ -850,9 +862,11 @@ impl Fixture {
             &mutav::instruction::ClearFulfilHalt { nav_bounds }.data(),
             mutav::accounts::ClearFulfilHalt {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
                 state: self.pdas.state,
                 reserve: self.pdas.reserve,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }

@@ -210,7 +210,7 @@ export function Flows({ r, l }: { r: ReserveView; l: Ledger }) {
   };
 
   const earnings: Bar[] = [
-    { label: "Guarantee fees", sub: `after ${fmtBrs(totals.feeTakeToTreasury)} MUTAV fee (${fmtPct(r.config.feeTakeBps)})`, amount: totals.feesNetToReserve, dir: "in" },
+    { label: "Guarantee fees", sub: `after ${fmtBrs(totals.feeTakeToTreasury)} MUTAV fee (${fmtPct(r.protocol.feeTakeBps)})`, amount: totals.feesNetToReserve, dir: "in" },
     {
       label: "Issuer income",
       // No take on issuer income (ADR 0019).

@@ -13,7 +13,7 @@ use crate::{
     errors::MutavError,
     events::AssetsClaimed,
     instructions::capital::{create_owner_ata, owner_ata},
-    state::{RedeemRequest, VaultConfig, VaultState},
+    state::{RedeemRequest, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -24,15 +24,15 @@ pub struct ClaimAssets<'info> {
     pub owner: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -40,8 +40,9 @@ pub struct ClaimAssets<'info> {
 
     #[account(
         mut,
-        seeds = [REDEEM_SEED, config.key().as_ref(), redeem_request.seq.to_le_bytes().as_ref()],
+        seeds = [REDEEM_SEED, reserve_config.key().as_ref(), redeem_request.seq.to_le_bytes().as_ref()],
         bump = redeem_request.bump,
+        has_one = reserve_config,
         has_one = owner @ MutavError::Unauthorized,
         constraint = redeem_request.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -52,22 +53,22 @@ pub struct ClaimAssets<'info> {
     /// CHECK: address-bound to the owner's associated token account.
     #[account(
         mut,
-        address = owner_ata(&owner.key(), &config.reserve_mint, &config.reserve_token_program)
+        address = owner_ata(&owner.key(), &reserve_config.reserve_mint, &reserve_config.reserve_token_program)
             @ MutavError::Unauthorized,
     )]
     pub destination: UncheckedAccount<'info>,
 
-    #[account(mut, seeds = [CLAIMS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [CLAIMS_SEED, reserve_config.key().as_ref()], bump)]
     pub claims: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// CHECK: data-less PDA that owns `claims`; signs the transfer.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     pub associated_token_program: Program<'info, AssociatedToken>,
@@ -92,7 +93,7 @@ pub fn handle_claim_assets(ctx: Context<ClaimAssets>) -> Result<()> {
         a.associated_token_program.key(),
     )?;
 
-    let config_key = ctx.accounts.config.key();
+    let config_key = ctx.accounts.reserve_config.key();
     vault_transfer(
         ctx.accounts.token_program.key(),
         ctx.accounts.claims.to_account_info(),
@@ -100,7 +101,7 @@ pub fn handle_claim_assets(ctx: Context<ClaimAssets>) -> Result<()> {
         ctx.accounts.destination.to_account_info(),
         ctx.accounts.vault_authority.to_account_info(),
         &config_key,
-        ctx.accounts.config.authority_bump,
+        ctx.accounts.reserve_config.authority_bump,
         assets,
         ctx.accounts.reserve_mint.decimals,
     )?;
@@ -114,7 +115,7 @@ pub fn handle_claim_assets(ctx: Context<ClaimAssets>) -> Result<()> {
     emit_event!(
         ctx,
         AssetsClaimed {
-            config: config_key,
+            reserve: config_key,
             ts: Clock::get()?.unix_timestamp,
             owner,
             seq,

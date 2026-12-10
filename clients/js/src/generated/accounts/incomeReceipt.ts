@@ -15,6 +15,8 @@ import {
   fetchEncodedAccounts,
   fixDecoderSize,
   fixEncoderSize,
+  getAddressDecoder,
+  getAddressEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getStructDecoder,
@@ -54,11 +56,13 @@ export type IncomeReceipt = {
   version: number;
   bump: number;
   /**
-   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`) or `INCOME_KIND_FEE`
-   * (`contribute_fees`). `INCOME_KIND_UNSOLICITED` and
-   * `INCOME_KIND_BACKSTOP` are reserved for a later upgrade.
+   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`), `INCOME_KIND_FEE`
+   * (`contribute_fees`), `INCOME_KIND_UNSOLICITED` or
+   * `INCOME_KIND_BACKSTOP` (`book_unsolicited`).
    */
   kind: number;
+  /** The reserve it was booked to (ADR 0033). */
+  reserveConfig: Address;
   /** Commitment to the issuer's statement or the fee invoice. */
   refHash: ReadonlyUint8Array;
   /** The statement's month, `YYYYMM`. `0` for a fee. */
@@ -78,11 +82,13 @@ export type IncomeReceiptArgs = {
   version: number;
   bump: number;
   /**
-   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`) or `INCOME_KIND_FEE`
-   * (`contribute_fees`). `INCOME_KIND_UNSOLICITED` and
-   * `INCOME_KIND_BACKSTOP` are reserved for a later upgrade.
+   * `INCOME_KIND_ISSUER_STATEMENT` (`sweep_income`), `INCOME_KIND_FEE`
+   * (`contribute_fees`), `INCOME_KIND_UNSOLICITED` or
+   * `INCOME_KIND_BACKSTOP` (`book_unsolicited`).
    */
   kind: number;
+  /** The reserve it was booked to (ADR 0033). */
+  reserveConfig: Address;
   /** Commitment to the issuer's statement or the fee invoice. */
   refHash: ReadonlyUint8Array;
   /** The statement's month, `YYYYMM`. `0` for a fee. */
@@ -106,13 +112,14 @@ export function getIncomeReceiptEncoder(): FixedSizeEncoder<IncomeReceiptArgs> {
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
       ["kind", getU8Encoder()],
+      ["reserveConfig", getAddressEncoder()],
       ["refHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["period", getU32Encoder()],
       ["gross", getU64Encoder()],
       ["take", getU64Encoder()],
       ["net", getU64Encoder()],
       ["slot", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 64)],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     (value) => ({ ...value, discriminator: INCOME_RECEIPT_DISCRIMINATOR }),
   );
@@ -125,13 +132,14 @@ export function getIncomeReceiptDecoder(): FixedSizeDecoder<IncomeReceipt> {
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
     ["kind", getU8Decoder()],
+    ["reserveConfig", getAddressDecoder()],
     ["refHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["period", getU32Decoder()],
     ["gross", getU64Decoder()],
     ["take", getU64Decoder()],
     ["net", getU64Decoder()],
     ["slot", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 64)],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 32)],
   ]);
 }
 

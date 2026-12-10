@@ -40,7 +40,8 @@ export function getRedeemsFulfilledEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type RedeemsFulfilledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   fromSeq: bigint;
   toSeq: bigint;
@@ -54,7 +55,8 @@ export type RedeemsFulfilledEvent = {
 };
 
 export type RedeemsFulfilledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   fromSeq: number | bigint;
   toSeq: number | bigint;
@@ -71,7 +73,8 @@ export type RedeemsFulfilledEventArgs = {
 export function getRedeemsFulfilledEventEncoder(): FixedSizeEncoder<RedeemsFulfilledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["fromSeq", getU64Encoder()],
       ["toSeq", getU64Encoder()],
@@ -90,7 +93,8 @@ export function getRedeemsFulfilledEventEncoder(): FixedSizeEncoder<RedeemsFulfi
 export function getRedeemsFulfilledEventDecoder(): FixedSizeDecoder<RedeemsFulfilledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["fromSeq", getU64Decoder()],
       ["toSeq", getU64Decoder()],

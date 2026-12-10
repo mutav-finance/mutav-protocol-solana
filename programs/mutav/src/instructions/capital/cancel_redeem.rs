@@ -21,13 +21,14 @@ use anchor_spl::{
     token_interface::{Mint, TokenAccount},
 };
 
+use crate::instructions::admin::refuse_advance_nonce;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
     errors::MutavError,
     events::{RedeemCancelled, RedeemParked},
     instructions::capital::{create_owner_ata, owner_ata},
-    state::{RedeemRequest, VaultConfig, VaultState},
+    state::{ProtocolConfig, RedeemRequest, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -38,7 +39,7 @@ pub struct CancelRedeem<'info> {
     /// (ADR 0030).
     #[account(
         mut,
-        constraint = signer.key() == redeem_request.owner || signer.key() == config.admin
+        constraint = signer.key() == redeem_request.owner || signer.key() == protocol.admin
             @ MutavError::Unauthorized,
     )]
     pub signer: Signer<'info>,
@@ -50,15 +51,23 @@ pub struct CancelRedeem<'info> {
     pub owner: UncheckedAccount<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -66,8 +75,9 @@ pub struct CancelRedeem<'info> {
 
     #[account(
         mut,
-        seeds = [REDEEM_SEED, config.key().as_ref(), redeem_request.seq.to_le_bytes().as_ref()],
+        seeds = [REDEEM_SEED, reserve_config.key().as_ref(), redeem_request.seq.to_le_bytes().as_ref()],
         bump = redeem_request.bump,
+        has_one = reserve_config,
         constraint = redeem_request.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub redeem_request: Box<Account<'info, RedeemRequest>>,
@@ -78,33 +88,41 @@ pub struct CancelRedeem<'info> {
     /// CHECK: address-bound to the owner's associated token account.
     #[account(
         mut,
-        address = owner_ata(&redeem_request.owner, &config.share_mint, &anchor_spl::token::ID)
+        address = owner_ata(&redeem_request.owner, &reserve_config.share_mint, &anchor_spl::token::ID)
             @ MutavError::Unauthorized,
     )]
     pub owner_shares: UncheckedAccount<'info>,
 
-    #[account(mut, seeds = [PENDING_REDEMPTIONS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [PENDING_REDEMPTIONS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_redemptions: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// CHECK: data-less PDA that owns `pending_redemptions`.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.share_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
     pub share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     pub share_token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
+    if ctx.accounts.signer.key() == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    }
     // Never paused. Only this request changes; `redeem_head` is not moved
     // here.
     let r = &ctx.accounts.redeem_request;
     let (seq, shares, owner, status) = (r.seq, r.shares, r.owner, r.status);
     let by = ctx.accounts.signer.key();
-    let config_key = ctx.accounts.config.key();
+    let config_key = ctx.accounts.reserve_config.key();
     let ts = Clock::get()?.unix_timestamp;
 
     // The signer is the owner or the admin (account constraint).
@@ -116,7 +134,7 @@ pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
         emit_event!(
             ctx,
             RedeemParked {
-                config: config_key,
+                reserve: config_key,
                 ts,
                 owner,
                 seq,
@@ -150,7 +168,7 @@ pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
         a.owner_shares.to_account_info(),
         a.vault_authority.to_account_info(),
         &config_key,
-        a.config.authority_bump,
+        a.reserve_config.authority_bump,
         shares,
         a.share_mint.decimals,
     )?;
@@ -164,7 +182,7 @@ pub fn handle_cancel_redeem(ctx: Context<CancelRedeem>) -> Result<()> {
     emit_event!(
         ctx,
         RedeemCancelled {
-            config: config_key,
+            reserve: config_key,
             ts,
             owner,
             seq,

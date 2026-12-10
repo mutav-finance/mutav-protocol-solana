@@ -231,3 +231,14 @@ export function fmtAgeShort(secs: bigint): string {
   if (secs >= 3_600n) return `${secs / 3_600n}h`;
   return `${secs / 60n}m`;
 }
+
+/** `YYYY-MM-DD` → unix seconds at 00:00 UTC that day; null if not a real date. */
+export function parseDay(input: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(input.trim());
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const ms = Date.UTC(y, mo - 1, d);
+  const back = new Date(ms);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d || ms <= 0) return null;
+  return ms / 1000;
+}
