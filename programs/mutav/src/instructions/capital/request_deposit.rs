@@ -82,6 +82,10 @@ pub fn handle_request_deposit(
     let reserve_config = &ctx.accounts.reserve_config;
     let owner = ctx.accounts.owner.key();
     require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
+    require!(
+        ctx.accounts.reserve_config.disabled_ops & DISABLED_OP_DEPOSITS == 0,
+        MutavError::DepositsStopped
+    );
     require_eligible(reserve_config, &owner, &eligibility)?;
     require_request_size(reserve_config, assets)?;
     // The source's owner is the signer (account constraint).

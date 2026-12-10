@@ -338,8 +338,15 @@ pub const RESERVE_SANDBOX: u8 = 1 << 0;
 /// `ReserveConfig.disabled_ops` bit 2 (ADR 0036): stops the reclaim
 /// instructions.
 pub const DISABLED_OP_RECLAIM: u8 = 1 << 2;
-/// Every `disabled_ops` bit this binary knows: deposits, redeems, reclaim.
-pub const KNOWN_DISABLED_OPS: u8 = 0b111;
+/// `ReserveConfig.disabled_ops` bit 0 (audit #5 AV-P2-3): the per-reserve
+/// deposit stop. `request_deposit` and `fulfil_deposits` refuse while set;
+/// cancels still run. Setting it tightens (immediate); clearing waits the
+/// config delay.
+pub const DISABLED_OP_DEPOSITS: u8 = 1 << 0;
+/// Every `disabled_ops` bit a config may set: deposits and reclaim. Bit 1
+/// (`DISABLED_OP_REDEEMS`) is refused until a redemption stop is designed:
+/// it would look like a stop and stop nothing (audit #5 AV-P2-3).
+pub const KNOWN_DISABLED_OPS: u8 = DISABLED_OP_DEPOSITS | DISABLED_OP_RECLAIM;
 
 /// Product timing bounds (ADR 0035, audit #3).
 pub const MIN_COVER_ADJUST_DELAY_SECS: i64 = 24 * 3_600;
@@ -372,7 +379,8 @@ pub const DEFAULT_CONFIG_DELAY_SECS: i64 = 60;
 pub const MAX_CONFIG_DELAY_SECS: i64 = 30 * 86_400;
 /// Most params one pending config change carries (ADR 0038 d7).
 pub const MAX_PENDING_PARAMS: usize = 8;
-/// `ReserveConfig.disabled_ops` bit 1: redemptions (read by nothing yet).
+/// `ReserveConfig.disabled_ops` bit 1: redemptions. Read by nothing, and
+/// refused by `validate_reserve_config` (not in `KNOWN_DISABLED_OPS`).
 pub const DISABLED_OP_REDEEMS: u8 = 1 << 1;
 
 /// Destination delay with veto (ADR 0034 decision 7).

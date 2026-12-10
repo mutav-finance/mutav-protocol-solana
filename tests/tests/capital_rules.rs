@@ -497,3 +497,31 @@ fn a_full_exit_worth_nothing_at_request_is_refused() {
     f.file_claim(Claim::on(&g, 10_000 * BRL)).unwrap();
     assert_mutav_err(f.request_redeem(a, &list, 1).0, MutavError::RequestTooSmall);
 }
+
+/// Audit #5 AV-P2-3: `disabled_ops` bit 0 stops deposits on this reserve at
+/// once (a tightening): new requests and fills are refused, cancels run.
+/// Clearing it is a loosening, so it waits the config delay. Bit 1 (a
+/// redemption stop nothing reads) is refused.
+#[test]
+fn the_deposit_stop_refuses_requests_and_fills() {
+    let (mut f, list, inv) = setup(2, 10_000 * BRL);
+    let (r, queued) = f.request_deposit(&inv[0], &list, 1_000 * BRL);
+    r.unwrap();
+    f.set_config(vec![DisabledOps(DISABLED_OP_DEPOSITS)])
+        .expect("a stop is immediate");
+    let (r, _) = f.request_deposit(&inv[1], &list, 1_000 * BRL);
+    assert_mutav_err(r, MutavError::DepositsStopped);
+    assert_mutav_err(f.fulfil_deposits(1, &[queued]), MutavError::DepositsStopped);
+    f.cancel_deposit(&inv[0], queued)
+        .expect("cancels still run");
+    assert_mutav_err(
+        f.set_config_alone(vec![DisabledOps(0)]),
+        MutavError::LooseningNeedsDelay,
+    );
+    assert_mutav_err(
+        f.set_config(vec![DisabledOps(
+            DISABLED_OP_DEPOSITS | DISABLED_OP_REDEEMS,
+        )]),
+        MutavError::InvalidParameter,
+    );
+}

@@ -399,7 +399,7 @@ fn directions(c: &mutav::state::ReserveConfig) -> Vec<(ReserveParam, ReservePara
         ),
         (
             DisabledOps(c.disabled_ops | 1),
-            DisabledOps(c.disabled_ops | 2),
+            DisabledOps(c.disabled_ops & !DISABLED_OP_DEPOSITS),
         ),
         (MaxNewCoverPerPeriod(5 * BRL), MaxNewCoverPerPeriod(0)),
         (MaxOpenProvisions(5 * BRL), MaxOpenProvisions(0)),
@@ -420,6 +420,7 @@ fn every_reserve_field_tightens_at_once_and_loosens_only_after_the_delay() {
             ReserveParam::RiskBandMin(_) => cc.risk_band_min = 1,
             ReserveParam::RiskBandMax(_) => cc.risk_band_max = 254,
             ReserveParam::StressBuffer(_) => cc.caps.stress_buffer = 1,
+            ReserveParam::DisabledOps(_) => cc.disabled_ops |= DISABLED_OP_DEPOSITS,
             _ => {}
         }
         g.write_config(&cc);

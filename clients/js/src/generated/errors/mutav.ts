@@ -200,6 +200,8 @@ export const MUTAV_ERROR__INVALID_RETURN_SOURCE = 0x17ca; // 6090
 export const MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE = 0x17cb; // 6091
 /** FilingStillOpen: The claim filing is still open: settle it with settle_payout */
 export const MUTAV_ERROR__FILING_STILL_OPEN = 0x17cc; // 6092
+/** DepositsStopped: Deposits are stopped on this reserve (disabled_ops bit 0) */
+export const MUTAV_ERROR__DEPOSITS_STOPPED = 0x17cd; // 6093
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -226,6 +228,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OFF
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS
   | typeof MUTAV_ERROR__COVER_ADJUST_TOO_SOON
+  | typeof MUTAV_ERROR__DEPOSITS_STOPPED
   | typeof MUTAV_ERROR__DESTINATION_NOT_READY
   | typeof MUTAV_ERROR__DESTINATION_PENDING
   | typeof MUTAV_ERROR__DUPLICATE_PARAM
@@ -323,6 +326,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__COVER_ADJUSTMENT_OFF]: `Cover adjustments are off`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS]: `New cover is below the current cover or above the adjustment cap`,
     [MUTAV_ERROR__COVER_ADJUST_TOO_SOON]: `Outside the guarantee's cover anniversary window, or already adjusted in it`,
+    [MUTAV_ERROR__DEPOSITS_STOPPED]: `Deposits are stopped on this reserve (disabled_ops bit 0)`,
     [MUTAV_ERROR__DESTINATION_NOT_READY]: `The destination delay has not passed`,
     [MUTAV_ERROR__DESTINATION_PENDING]: `A destination of this kind is already pending`,
     [MUTAV_ERROR__DUPLICATE_PARAM]: `A config parameter appears more than once`,

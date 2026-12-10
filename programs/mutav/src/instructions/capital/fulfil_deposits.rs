@@ -93,6 +93,10 @@ pub fn handle_fulfil_deposits(
 
     // Rules, in the spec's order. Under-coverage is allowed (ADR 0008).
     require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
+    require!(
+        ctx.accounts.reserve_config.disabled_ops & DISABLED_OP_DEPOSITS == 0,
+        MutavError::DepositsStopped
+    );
     require!(!state.fulfil_halted, MutavError::FulfilHalted);
     let before = coverage_snapshot(reserve_config, &ctx.accounts.protocol, state)?;
     require_not_underwater(state.shares_outstanding, before.net_assets)?;

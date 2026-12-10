@@ -727,8 +727,8 @@ fn layout_pass_reserve_params_bounds() {
         f.set_config(vec![SettleGraceSecs(g)])
             .expect("settle grace");
     }
-    // disabled_ops ⊆ 0b111.
-    for d in [0b1000u8, 0xff] {
+    // disabled_ops ⊆ 0b101: bit 1 is refused (audit #5 AV-P2-3).
+    for d in [DISABLED_OP_REDEEMS, 0b1000u8, 0xff] {
         assert_mutav_err(
             f.set_config(vec![DisabledOps(d)]),
             MutavError::InvalidParameter,

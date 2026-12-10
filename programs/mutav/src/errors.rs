@@ -204,4 +204,7 @@ pub enum MutavError {
     VetoerChangeMustStandAlone,
     #[msg("The claim filing is still open: settle it with settle_payout")]
     FilingStillOpen,
+    // -- Audit #5 program batch. --
+    #[msg("Deposits are stopped on this reserve (disabled_ops bit 0)")]
+    DepositsStopped,
 }

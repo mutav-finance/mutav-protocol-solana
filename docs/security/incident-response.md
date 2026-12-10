@@ -18,6 +18,10 @@ This page describes the tools the program gives MUTAV in an incident and the run
 
 Pause never traps holders' money and never blocks a claim. After the first adapter upgrade, the same keys that can pause also have the risk-reducing adapter actions described in [Adapter emergency](#adapter-emergency).
 
+### Deposit stop for one reserve
+
+`disabled_ops` bit 0 (`DISABLED_OP_DEPOSITS`, audit #5 AV-P2-3) stops deposits on one reserve without pausing the protocol: `request_deposit` and `fulfil_deposits` refuse (`DepositsStopped`); cancels, claims of filled requests, redemptions and every claim instruction keep running. The protocol admin sets it with `set_reserve_config` (a tightening, so immediate); clearing it is a loosening and waits the config delay with veto. Bit 1 (a redemption stop) is refused until one is designed.
+
 ### NAV halt
 
 The NAV-move guard is a second, narrower stop. It runs in `refresh` and inline in both fill instructions. When NAV per share (net of booked inflows) moves more than `max_nav_move_bps` from the baseline, both fills refuse with `FulfilHalted`. The inline check runs at batch start and does not latch; `refresh` (anyone) latches `fulfil_halted`, and then both queues refuse fills until it is cleared. The halt is sticky. Only the admin's `clear_fulfil_halt(nav_bounds)` clears it and resets the baseline to the current NAV, which must lie within `nav_bounds`; it refuses while the reserve is frozen. On devnet `max_nav_move_bps` is 10,000, so the guard rarely trips there.
