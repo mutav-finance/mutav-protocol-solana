@@ -44,6 +44,7 @@ import { BRS_DECIMALS, fmtBrs, fmtDuration, fmtNav, fmtTime, fmtUnits } from "./
 import { bytesToHex } from "./serde";
 
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
+const ASSOCIATED_TOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 
 /** One fact an approver reads; `warn` ones are shown as red flags. */
 export type ProposalDetail = { label: string; value: string; warn?: boolean };
@@ -568,6 +569,11 @@ export function decodeInstruction(ix: RawInstruction, ctx: DecodeContext): Decod
     if (tag === 2 && ix.data.length >= 5) details.push({ label: "units", value: String(new DataView(ix.data.buffer, ix.data.byteOffset).getUint32(1, true)) });
     if (tag === 3 && ix.data.length >= 9) details.push({ label: "micro-lamports per unit", value: String(new DataView(ix.data.buffer, ix.data.byteOffset).getBigUint64(1, true)) });
     return { program: "compute-budget", programId: ix.programId, name, details };
+  }
+  // CreateIdempotent ahead of a token return_unsolicited (the compliance account's ATA): payer, ata, owner, mint.
+  if (ix.programId === ASSOCIATED_TOKEN_PROGRAM && ix.data.length === 1 && ix.data[0] === 1) {
+    const [payer, ata, owner, mint] = ix.accounts;
+    return { program: "foreign", programId: ix.programId, name: "create associated token account (idempotent)", details: [{ label: "owner", value: owner ?? "not resolvable" }, { label: "mint", value: mint ?? "not resolvable" }, { label: "account", value: ata ?? "not resolvable" }, { label: "payer", value: payer ?? "not resolvable" }] };
   }
   if (ix.programId !== ctx.programId) {
     return { program: "foreign", programId: ix.programId, name: "foreign instruction", details: [{ label: "program", value: ix.programId, warn: true }] };

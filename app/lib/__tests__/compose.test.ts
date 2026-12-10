@@ -815,6 +815,8 @@ describe("compose: ADR 0038 admin actions", () => {
       const raw = req.kind === "cancel_config_change" ? [pend, await book(100n)] : [await book(100n)];
       const ixs = await withChain(raw, () => composeInstructions(req, WALLET, { reserve: r, env, allowlist: [WALLET], ledger }));
       for (const ix of ixs) {
+        // A token return creates the compliance account's ATA first (checked below).
+        if (ix.programAddress !== r.programId) continue;
         const kind = identifyMutavInstruction(ix.data!);
         seen.add(kind);
         const d = decodeInstruction({ programId: ix.programAddress, accounts: (ix.accounts ?? []).map((m) => m.address), data: new Uint8Array(ix.data!) }, dctx);
@@ -834,7 +836,8 @@ describe("compose: ADR 0038 admin actions", () => {
     // Audit #5 R5T-2 (design B): a token return goes to the compliance account's associated token
     // account, SOL to the compliance account itself; a burn has no `to`; with no compliance account, refused.
     const { findOwnerTokenAddress } = await import("@mutav-finance/mutav-protocol-solana");
-    const ret = async (q: TxRequest, reserve = r) => (await withChain([await book(100n)], () => composeInstructions(q, WALLET, { reserve, env, allowlist: [WALLET], ledger })))[0]!;
+    const rets = async (q: TxRequest, reserve = r) => await withChain([await book(100n)], () => composeInstructions(q, WALLET, { reserve, env, allowlist: [WALLET], ledger }));
+    const ret = async (q: TxRequest, reserve = r) => (await rets(q, reserve)).at(-1)!;
     type Ret = Extract<TxRequest, { kind: "return_unsolicited" }>;
     const [brs, shares, sol] = reqs.return_unsolicited! as Ret[];
     const C = r.protocol.complianceAccount;
@@ -842,6 +845,15 @@ describe("compose: ADR 0038 admin actions", () => {
     expect((await ret(brs!)).accounts![6]!.address).toBe(ata);
     expect((await ret(sol!)).accounts![6]!.address).toBe(C);
     expect((await ret(shares!)).accounts![6]!.address).toBe(MUTAV_PROGRAM_ADDRESS);
+    // The ATA may not exist yet: a token return creates it first, idempotently, the signer (the vault) paying;
+    // SOL and a burn need none.
+    const { ASSOCIATED_TOKEN_PROGRAM } = await import("../server/compose");
+    const [create, back] = await rets(brs!);
+    expect([create!.programAddress, [...create!.data!], create!.accounts!.map((m) => m.address).slice(0, 4)]).toEqual([ASSOCIATED_TOKEN_PROGRAM, [1], [WALLET, ata, C, MINT]]);
+    expect(identifyMutavInstruction(back!.data!)).toBe(MutavInstruction.ReturnUnsolicited);
+    expect(decodeInstruction({ programId: create!.programAddress, accounts: create!.accounts!.map((m) => m.address), data: new Uint8Array(create!.data!) }, dctx).details.some((x) => x.warn)).toBe(false);
+    expect((await rets(sol!)).length).toBe(1);
+    expect((await rets(shares!)).length).toBe(1);
     await expect(ret(brs!, { ...r, protocol: { ...r.protocol, complianceAccount: address("11111111111111111111111111111111") } })).rejects.toThrow(/no compliance account is set/);
     // More than the transfer brought in.
     await expect(ret({ ...brs!, amount: 6n })).rejects.toThrow(/above what the transfer brought in \(5\)/);

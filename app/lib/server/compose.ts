@@ -433,7 +433,12 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         nowSecs: Number(r.now),
       });
       if (problems.length) throw new ComposeError(`transfer ${req.transferSig}: ${problems.join("; ")}`);
+      // A token return needs the compliance account's ATA: create it if absent,
+      // the signer's vault paying (as book_unsolicited pays its receipt). About
+      // 25-30k CU more, well inside SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT.
+      const ata = to && src.mint && src.tokenProgram ? [await createAtaIdempotent(signerAddress, compliance, src.mint, src.tokenProgram)] : [];
       return [
+        ...ata,
         getReturnUnsolicitedInstruction(
           { ...both, admin: signer, vaultAuthority: a.vaultAuthority, from: src.from, to, mint: src.mint, tokenProgram: src.tokenProgram, systemProgram: SYSTEM_PROGRAM, source: src.source, amount: req.amount, refHash },
           o,
