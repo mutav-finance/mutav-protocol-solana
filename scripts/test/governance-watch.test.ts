@@ -933,6 +933,15 @@ describe('pending config change (ADR 0038 d7)', () => {
     );
     return [at, { owner: e.program.id, data }] as const;
   };
+  test('an account another program owns at the pending-config PDA is HIGH, not a pending change (audit #5 S-R4-4)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const at = await pendingConfigPda(e.protocol.address, { programAddress: e.program.id });
+    f.accounts.set(at, { owner: DEFAULT_PUBKEY, data: new Uint8Array(0) });
+    const live = (await checkProtocol(source(f), e, NOW)).filter((x) => x.check === 'pending config');
+    expect(live.map((x) => x.severity)).toEqual(['HIGH']);
+    expect(live[0]!.message).toContain('not a pending change');
+  });
   test('a pending pauser removal on the protocol is CRITICAL and names who may veto (audit #5 NEW-P2-1, R5T-8)', async () => {
     const e = expected();
     const f = await matching(e);

@@ -62,6 +62,11 @@ export type DeployConfig = {
   maxCoverAdjustBpsCeiling: number;
   /** `ProtocolConfig.rent_collector` (plan D29); the default key leaves reclaim off. */
   rentCollector: Address;
+  /**
+   * `ProtocolConfig.compliance_account` (audit #5 R5T-2): where every unsolicited return goes. Set
+   * after init through `propose_destination(DEST_COMPLIANCE)`; required on devnet, optional locally.
+   */
+  complianceAccount?: Address;
   /** `ProtocolConfig.config_delay_secs` (ADR 0038 d7); verify.ts compares it (audit #5 S-R4-4). */
   configDelaySecs: bigint;
   /** `ReserveConfig.settle_grace_secs` (plan D8; 30 days). */
@@ -176,6 +181,7 @@ export function parseConfig(raw: any): DeployConfig {
     minCoverageRatioBps: int(raw.minCoverageRatioBps, 'minCoverageRatioBps', 65_535),
     maxCoverAdjustBpsCeiling: int(raw.maxCoverAdjustBpsCeiling, 'maxCoverAdjustBpsCeiling', 65_535),
     rentCollector: addr(raw.rentCollector, 'rentCollector'),
+    ...(raw.complianceAccount === undefined || raw.complianceAccount === null ? {} : { complianceAccount: addr(raw.complianceAccount, 'complianceAccount') }),
     configDelaySecs: big(raw.configDelaySecs, 'configDelaySecs'),
     settleGraceSecs: big(raw.settleGraceSecs, 'settleGraceSecs'),
     caps: {
@@ -229,6 +235,7 @@ export function parseConfig(raw: any): DeployConfig {
   // Governance (two multisigs, devnet time-lock floors). The localnet dry run
   // stands one throwaway key in for both.
   if (c.cluster === 'devnet') {
+    if (!c.complianceAccount) throw new Error('complianceAccount is required on devnet (audit #5 R5T-2)');
     if (c.squads.multisig === c.upgradeSquads.multisig) throw new Error('squads and upgradeSquads must be different multisigs (admin and upgrade)');
     if (c.admin === c.upgradeAuthority) throw new Error('admin and upgradeAuthority must be different vaults');
     if (c.squads.timeLockFloorSecs < DEVNET_TIME_LOCK_FLOORS.admin) {

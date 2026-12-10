@@ -364,7 +364,8 @@ async function pendingConfigChange(
   const at = await pendingConfigPda(target, { programAddress: e.program.id });
   const acc = await src.account(at);
   if (!acc) return [];
-  if (acc.owner !== e.program.id) return [{ severity: 'CRITICAL', check, message: `${label}: ${at} owned by ${acc.owner}, not the program` }];
+  // Not a pending change (it cannot activate), but lamports parked there may block the next propose_config_change.
+  if (acc.owner !== e.program.id) return [{ severity: 'HIGH', check, message: `${label}: ${at} owned by ${acc.owner}, not the program: not a pending change; check that the next propose_config_change can still create it` }];
   const p = getPendingConfigChangeDecoder().decode(acc.data);
   const params = p.params.map((x) => JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? v.toString() : v))).join(', ');
   // A guardian removal or replacement, or the pauser's revocation, takes a vetoer away (audit #5 NEW-P2-1).

@@ -405,7 +405,7 @@ describe('destinations (ADR 0034 §7)', () => {
   const at = (): Chain => {
     const c = chain();
     c.reserve = { ...c.reserve, paymentsAccount: cfg.paymentsAccount, treasuryAccount: cfg.treasuryAccount };
-    c.protocol = { ...c.protocol, rentCollector: cfg.rentCollector };
+    c.protocol = { ...c.protocol, rentCollector: cfg.rentCollector, complianceAccount: cfg.complianceAccount! };
     return c;
   };
   test('the file matches: nothing to propose', async () => {

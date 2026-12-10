@@ -35,8 +35,10 @@
   "minCoverageRatioBps": 1000,
   "maxCoverAdjustBpsCeiling": 5000,
   "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 to leave reclaim off>",
-  "_configDelaySecs": "ProtocolConfig.config_delay_secs (ADR 0038 d7): initialize_protocol sets 48 h; verify.ts compares it.",
-  "configDelaySecs": 172800,
+  "_complianceAccount": "ProtocolConfig.compliance_account (audit #5 R5T-2): MUTAV's account where every unsolicited return goes. Not an account of the program. destinations.ts proposes it (48 h delay, veto), verify.ts and the governance watch compare it.",
+  "complianceAccount": "<FILL: MUTAV compliance account (audit #5 R5T-2)>",
+  "_configDelaySecs": "ProtocolConfig.config_delay_secs (ADR 0038 d7): devnet runs the short-delays build (audit #5 S-R4-6), where initialize_protocol sets 60 s; the default build (pilot, mainnet) sets 48 h, and a mainnet deploy must hold at least 86,400 s (D-P2-1). verify.ts compares it.",
+  "configDelaySecs": 60,
   "settleGraceSecs": 2592000,
   "caps": {
     "_comment": "BRS base units (6 dp). The pilot parameters (ADR 0028, superseding the devnet caps of ADR 0016 / ADR 0022): c = 0.25, R$1M reserve (max_tvl), R$120k per guarantee, R$15k / R$20k claim payments per call / per 31 days (a 6x-rent eviction fits the per-call cap; the bounded loss from a compromised operator is R$20k per 31 days, about 2% of max_tvl), stress buffer R$19k, requests R$1k–R$100k. maxNavMoveBps is 10000 (100%) on devnet on purpose: the guard nets out guarantee fees and swept income per share (ADR 0017), but a claim provision or payment against a small demo reserve is a real NAV move and would trip it and halt fulfilment. If it trips, the admin clears it with clear_fulfil_halt (ADR 0015). Lower it for the real pilot.",

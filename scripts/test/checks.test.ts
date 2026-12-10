@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { address, type Address } from '@solana/kit';
 import { programData } from './fixtures';
-import { checkProgramHash, postDeployChecks, programDataUpgradeAuthority } from '../devnet/lib/checks';
+import { checkDestinationKey, checkProgramHash, postDeployChecks, programDataUpgradeAuthority } from '../devnet/lib/checks';
 import { executableHash, programDataHash } from '../devnet/lib/hash';
 import { blankConfig } from '../../clients/js/test/fakes';
 import { blankProtocol } from './fixtures';
@@ -49,6 +49,15 @@ describe('postDeployChecks', () => {
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, guardians: [] })).toEqual([]);
     expect(postDeployChecks(programData(VAULT), c([OTHER, D, D]), { ...e, guardians: [] })[0]).toContain('guardians are');
     expect(postDeployChecks(programData(VAULT), c([D, D, D]), { ...e, guardians: [OTHER] })[0]).toContain(`expected [${OTHER}]`);
+  });
+
+  test('off localnet and devnet the config delay is at least 24 h (audit #5 D-P2-1)', () => {
+    const c = (configDelaySecs: bigint) => chain({ configDelaySecs });
+    expect(postDeployChecks(programData(VAULT), c(60n), { ...e, cluster: 'mainnet' }).filter((m) => m.startsWith('config_delay_secs'))).toEqual([
+      'config_delay_secs is 60, below 86400 on mainnet: a short-delays build or a lowered delay',
+    ]);
+    expect(postDeployChecks(programData(VAULT), c(86_400n), { ...e, cluster: 'mainnet' }).filter((m) => m.startsWith('config_delay_secs'))).toEqual([]);
+    expect(postDeployChecks(programData(VAULT), c(60n), { ...e, cluster: 'devnet' }).filter((m) => m.startsWith('config_delay_secs'))).toEqual([]);
   });
 
   test('off localnet two vetoers besides the admin are set (audit #5 NEW-P2-1)', () => {
@@ -128,5 +137,16 @@ describe('checkProgramHash', () => {
     const b = deployed(ELF);
     b[0] = 1;
     expect(() => checkProgramHash(b, executableHash(ELF))).toThrow('ProgramData');
+  });
+});
+
+describe('checkDestinationKey (audit #5 AV-P2-4)', () => {
+  const PROGRAM = address('8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9');
+  const KEY = address('Vote111111111111111111111111111111111111111');
+  test('an account of the program is refused; a wallet, a missing account and the default key pass', () => {
+    expect(checkDestinationKey('rentCollector', KEY, { owner: PROGRAM }, PROGRAM)).toEqual([`rentCollector ${KEY} is an account of the program ${PROGRAM}`]);
+    expect(checkDestinationKey('rentCollector', KEY, { owner: address('11111111111111111111111111111111') }, PROGRAM)).toEqual([]);
+    expect(checkDestinationKey('rentCollector', KEY, null, PROGRAM)).toEqual([]);
+    expect(checkDestinationKey('rentCollector', address('11111111111111111111111111111111'), { owner: PROGRAM }, PROGRAM)).toEqual([]);
   });
 });

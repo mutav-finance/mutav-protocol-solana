@@ -21,7 +21,8 @@ anchor build --ignore-keys                                               # the d
 ```
 
 - `-p mutav` is needed with `anchor build`: the feature exists only in `mutav`, and `mutav-adapter-mock` refuses it.
-- The pilot and mainnet build never enables it: the release workflow builds the default features. A `short-delays` binary hashes differently from the default one, so `solana-verify get-program-hash` tells them apart, and `ProtocolConfig.config_delay_secs` reads 60 on a `short-delays` deploy.
+- **Devnet runs the `short-delays` build** (decided once, audit #5 S-R4-6): `configDelaySecs` is 60 in `devnet.example.json` and `governance/expected-state.devnet.json`. The pilot and mainnet build never enables it. The release workflow's `features` input is `default` unless a devnet release asks for `short-delays`, and any other cluster refuses it. The executable hash is the gate: `verify-proposal` compares the buffer with the intent's `expectedHash` and your own reproduced build, so the flavour is whatever binary that hash names; the IDL carries no flavour marker. A deploy off localnet and devnet must hold `config_delay_secs ≥ 86,400` (`verify.ts`, audit #5 D-P2-1).
+- The release workflow builds the default features unless told otherwise. A `short-delays` binary hashes differently from the default one, so `solana-verify get-program-hash` tells them apart, and `ProtocolConfig.config_delay_secs` reads 60 on a `short-delays` deploy.
 - Both builds write `target/deploy/mutav.so`. The Rust suite tests the 24 h default, so rebuild without the feature before `cargo test -p mutav-tests` (a `short-delays` binary fails `gate_limits` on the default delay). `cargo test -p mutav --lib --features short-delays` checks the 60 s constants.
 - The app's seed refuses a binary whose `config_delay_secs` is above 60 s and names the build command.
 
@@ -106,7 +107,10 @@ Members create each proposal in the admin console (or the Squads app) and approv
 - `feature_flags == 0`.
 - Admin, operator, pauser and the allowlist root are as configured. No operator, pauser or admin handover is pending. The guardians are exactly the config's `guardians` (none when the list is empty or absent).
 - Off localnet (devnet, and mainnet when it comes), at least two vetoers besides the admin are set: the pauser and a guardian, or two guardians (audit #5 NEW-P2-1). A vetoer may not veto its own removal and filling an empty seat is instant, so with one vetoer left a compromised admin fills the vacated seat with its own key and removes the last honest vetoer after one delay. The program cannot know its cluster, so `verify.ts`, `verify-proposal` and the governance watch enforce the floor, not the program. Appoint the replacement before proposing any removal ([runbook](../security/incident-response.md#rotating-a-vetoer)).
-- Every other `VaultConfig` field equals the config file: `c`, fee take, every cap including `max_nav_move_bps` and the stress buffer, decimals 6, mint, token program, money accounts, capital wallet.
+- No pending config change is owned by the program (an account another program owns at the pending-config PDA is printed as a NOTE, not a failure; audit #5 S-R4-4).
+- The rent collector and the compliance account are not accounts of the program (audit #5 AV-P2-4); the compliance account equals the file's `complianceAccount` (required on devnet, audit #5 R5T-2), set after init with `destinations.ts`.
+- `config_delay_secs` equals the file, and off localnet and devnet is at least 86,400 s (audit #5 D-P2-1).
+- Every other `VaultConfig` field equals the config file, the three ADR 0019 carves (`stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age`, 0 when the file leaves them out) included; a test requires every cap to be compared: `c`, fee take, every cap including `max_nav_move_bps` and the stress buffer, decimals 6, mint, token program, money accounts, capital wallet.
 - On devnet, the locked devnet values of ADR 0028 (`DEVNET_LOCKED` in `scripts/devnet/lib/compare.ts`).
 - The reserve mint is owned by the configured token program and has 6 decimals.
 - Treasury and payments accounts hold the reserve mint and are not owned by the operator.

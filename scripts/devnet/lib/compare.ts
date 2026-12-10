@@ -11,6 +11,7 @@ import { RESERVE_DECIMALS } from './checks';
 import type { DeployConfig } from './config';
 
 type Value = bigint | string;
+const DEFAULT_KEY = '11111111111111111111111111111111';
 const v = (x: number | bigint | string): Value => (typeof x === 'string' ? x : BigInt(x));
 
 /** The two config accounts verify.ts reads. */
@@ -35,6 +36,8 @@ export const CONFIG_FIELDS: FieldCheck[] = [
   // Audit #5 S-R4-4.
   { field: 'config_delay_secs', onChain: P((p) => v(p.configDelaySecs)), expected: (f) => v(f.configDelaySecs) },
   { field: 'reserve_count', onChain: P((p) => v(p.reserveCount)), expected: (f) => v(f.reserveIndex + 1) },
+  // Audit #5 R5T-2: unset (the default key) until the file names one.
+  { field: 'compliance_account', onChain: P((p) => p.complianceAccount), expected: (f) => f.complianceAccount ?? DEFAULT_KEY },
   // Off at deploy (ADR 0038 values off by default; cover adjustments off until set through governance, ADR 0032).
   { field: 'caps.max_open_provisions', onChain: R((c) => v(c.caps.maxOpenProvisions)), expected: () => 0n },
   { field: 'caps.max_cover_adjust_bps', onChain: R((c) => v(c.caps.maxCoverAdjustBps)), expected: () => 0n },
@@ -50,6 +53,10 @@ export const CONFIG_FIELDS: FieldCheck[] = [
   { field: 'caps.max_request', onChain: R((c) => v(c.caps.maxRequest)), expected: (f) => v(f.caps.maxRequest) },
   { field: 'caps.max_nav_move_bps', onChain: R((c) => v(c.caps.maxNavMoveBps)), expected: (f) => v(f.caps.maxNavMoveBps) },
   { field: 'caps.max_new_cover_per_period', onChain: R((c) => v(c.caps.maxNewCoverPerPeriod)), expected: (f) => v(f.caps.maxNewCoverPerPeriod) },
+  // Audit #5 S-R4-4: the ADR 0019 carves, 0 when the file leaves them out (init writes 0, caps.ts keeps on-chain).
+  { field: 'caps.stress_buffer', onChain: R((c) => v(c.caps.stressBuffer)), expected: (f) => v(f.caps.stressBuffer ?? 0n) },
+  { field: 'caps.max_queue_wait_secs', onChain: R((c) => v(c.caps.maxQueueWaitSecs)), expected: (f) => v(f.caps.maxQueueWaitSecs ?? 0n) },
+  { field: 'caps.max_reinstate_age', onChain: R((c) => v(c.caps.maxReinstateAge)), expected: (f) => v(f.caps.maxReinstateAge ?? 0n) },
   { field: 'product_mask', onChain: R((c) => v(c.productMask)), expected: () => PILOT_PRODUCT_MASK },
   { field: 'risk_band_min', onChain: R((c) => v(c.riskBandMin)), expected: () => v(PILOT_RISK_BANDS.min) },
   { field: 'risk_band_max', onChain: R((c) => v(c.riskBandMax)), expected: () => v(PILOT_RISK_BANDS.max) },

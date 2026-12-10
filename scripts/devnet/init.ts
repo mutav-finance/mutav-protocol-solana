@@ -44,7 +44,7 @@ import {
 import { compareConfig } from './lib/compare';
 import { loadConfig, type DeployConfig } from './lib/config';
 import { SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT } from './lib/compute';
-import { checkReserveMint, postDeployChecks, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
+import { checkDestinationKey, checkReserveMint, postDeployChecks, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
 import { toPayload, writePayload } from './lib/proposal';
 import { accountData, accountInfo, fetchChain, rpcFor, type ReadRpc } from './lib/rpc';
 import { squadsVaultAddress } from './lib/squads';
@@ -75,6 +75,8 @@ export async function composeStep(rpc: ReadRpc, cfg: DeployConfig, step: InitSte
     if (!pd) throw new Error(`program ${cfg.programId} is not deployed`);
     const ua = programDataUpgradeAuthority(pd);
     if (ua !== cfg.upgradeAuthority) throw new Error(`upgrade authority is ${ua}, expected ${cfg.upgradeAuthority}; run deploy.ts first`);
+    const rc = checkDestinationKey('rentCollector', cfg.rentCollector, await accountInfo(rpc, cfg.rentCollector), cfg.programId);
+    if (rc.length) throw new Error(`refusing to initialize the protocol:\n  ${rc.join('\n  ')}`);
     const vault = createNoopSigner(cfg.upgradeAuthority);
     return { title: 'MUTAV: initialize_protocol', ixs: [await composeInitializeProtocol(cfg, { upgradeAuthority: vault, payer: vault })] };
   }

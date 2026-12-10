@@ -77,6 +77,7 @@ export const ROLE_ADMIN = 3;
 export const DEST_PAYMENTS = 1;
 export const DEST_TREASURY = 2;
 export const DEST_RENT_COLLECTOR = 3;
+export const DEST_COMPLIANCE = 4;
 
 export const BPF_LOADER_UPGRADEABLE = address('BPFLoaderUpgradeab1e11111111111111111111111');
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
@@ -552,7 +553,7 @@ export async function composeAcceptAdmin(cfg: DeployConfig, newAdmin: Transactio
 
 export type DestinationState = {
   kind: number;
-  name: 'payments' | 'treasury' | 'rent collector';
+  name: 'payments' | 'treasury' | 'rent collector' | 'compliance account';
   current: Address;
   want: Address;
   pending: Address;
@@ -563,13 +564,17 @@ export type DestinationState = {
   other: Address;
 };
 
-/** The three destinations, chain against file. */
+/** The destinations, chain against file (the compliance account only when the file names one). */
 export function destinations(cfg: DeployConfig, chain: Chain): DestinationState[] {
   const { protocol: p, reserve: r } = chain;
+  const compliance: DestinationState[] = cfg.complianceAccount
+    ? [{ kind: DEST_COMPLIANCE, name: 'compliance account', current: p.complianceAccount, want: cfg.complianceAccount, pending: p.pendingComplianceAccount, readyAt: p.pendingComplianceAt, expiresAt: p.pendingComplianceExpiresAt, other: cfg.programId }]
+    : [];
   return [
     { kind: DEST_PAYMENTS, name: 'payments', current: r.paymentsAccount, want: cfg.paymentsAccount, pending: r.pendingPaymentsAccount, readyAt: r.pendingPaymentsAt, expiresAt: r.pendingPaymentsExpiresAt, other: r.treasuryAccount },
     { kind: DEST_TREASURY, name: 'treasury', current: r.treasuryAccount, want: cfg.treasuryAccount, pending: r.pendingTreasuryAccount, readyAt: r.pendingTreasuryAt, expiresAt: r.pendingTreasuryExpiresAt, other: r.paymentsAccount },
     { kind: DEST_RENT_COLLECTOR, name: 'rent collector', current: p.rentCollector, want: cfg.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: cfg.programId },
+    ...compliance,
   ];
 }
 

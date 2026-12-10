@@ -53,6 +53,17 @@ function isMintSized(owner: Address, data: Uint8Array): boolean {
 export const RESERVE_DECIMALS = 6;
 
 /**
+ * A protocol destination key (`rent_collector`, `compliance_account`) as read from the chain (audit #5
+ * AV-P2-4): never an account of this program. `initialize_protocol` writes `rent_collector` unchecked, so
+ * init and verify check it off-chain; `propose_destination` checks it on-chain later. The default key
+ * (unset) passes.
+ */
+export function checkDestinationKey(label: string, key: Address, account: { owner: Address } | null, programId: Address): string[] {
+  if (key === DEFAULT_ADDRESS || !account) return [];
+  return account.owner === programId ? [`${label} ${key} is an account of the program ${programId}`] : [];
+}
+
+/**
  * The reserve mint as read from the chain: owned by the configured token
  * program, mint-sized, initialised, with 6 decimals. Returns the failures.
  */
@@ -88,6 +99,9 @@ export type Expected = {
   /** The config's cluster: any but localnet needs two vetoers besides the admin (audit #5 NEW-P2-1). Unchecked when absent. */
   cluster?: string;
 };
+
+/** The least `config_delay_secs` a deploy off localnet and devnet may hold (24 h, the default build's floor; audit #5 D-P2-1). */
+export const MAINNET_MIN_CONFIG_DELAY_SECS = 86_400n;
 
 /** `ReserveConfig.status_flags` bit set by `init_reserve`, cleared by `promote_reserve` (ADR 0033 §7). */
 export const RESERVE_SANDBOX = 1;
@@ -148,6 +162,10 @@ export function postDeployChecks(
     if (left.length < MIN_INDEPENDENT_VETOERS) {
       out.push(`${left.length} vetoer${left.length === 1 ? '' : 's'} besides the admin (pauser and guardians): a ${e.cluster} deploy needs at least ${MIN_INDEPENDENT_VETOERS} (set_guardians), so a removal always leaves an independent vetoer`);
     }
+  }
+  // Audit #5 D-P2-1, S-R4-6: only localnet and devnet may run the short-delays build.
+  if (e.cluster && e.cluster !== 'localnet' && e.cluster !== 'devnet' && p.configDelaySecs < MAINNET_MIN_CONFIG_DELAY_SECS) {
+    out.push(`config_delay_secs is ${p.configDelaySecs}, below ${MAINNET_MIN_CONFIG_DELAY_SECS} on ${e.cluster}: a short-delays build or a lowered delay`);
   }
   if (p.paused) out.push('protocol is paused');
   if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);

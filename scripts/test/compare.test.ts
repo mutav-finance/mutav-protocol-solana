@@ -20,6 +20,7 @@ function onChainFrom(cfg: DeployConfig): OnChain {
       minCoverageRatioBps: cfg.minCoverageRatioBps,
       maxCoverAdjustBpsCeiling: cfg.maxCoverAdjustBpsCeiling,
       rentCollector: cfg.rentCollector,
+      complianceAccount: cfg.complianceAccount!,
       configDelaySecs: cfg.configDelaySecs,
       reserveCount: cfg.reserveIndex + 1,
     },
@@ -39,7 +40,8 @@ function onChainFrom(cfg: DeployConfig): OnChain {
       riskBandMin: 0,
       riskBandMax: 255,
       settleGraceSecs: cfg.settleGraceSecs,
-      caps: { ...b.caps, ...cfg.caps },
+      // A carve the file leaves out is 0 on-chain (init writes 0).
+      caps: { ...b.caps, ...cfg.caps, stressBuffer: cfg.caps.stressBuffer ?? 0n, maxQueueWaitSecs: cfg.caps.maxQueueWaitSecs ?? 0n, maxReinstateAge: cfg.caps.maxReinstateAge ?? 0n },
     },
   };
 }
@@ -57,7 +59,11 @@ describe('compareConfig (on-chain vs the deploy config)', () => {
     ['min_coverage_ratio_bps', (c) => (c.protocol.minCoverageRatioBps = 2_000)],
     ['max_cover_adjust_bps_ceiling', (c) => (c.protocol.maxCoverAdjustBpsCeiling = 1)],
     ['rent_collector', (c) => (c.protocol.rentCollector = testAddress(55))],
-    ['config_delay_secs', (c) => (c.protocol.configDelaySecs = 60n)],
+    ['compliance_account', (c) => (c.protocol.complianceAccount = testAddress(56))],
+    ['caps.stress_buffer', (c) => (c.reserve.caps.stressBuffer += 1n)],
+    ['caps.max_queue_wait_secs', (c) => (c.reserve.caps.maxQueueWaitSecs = 1n)],
+    ['caps.max_reinstate_age', (c) => (c.reserve.caps.maxReinstateAge = 1n)],
+    ['config_delay_secs', (c) => (c.protocol.configDelaySecs = 172_800n)],
     ['reserve_count', (c) => (c.protocol.reserveCount = 2)],
     ['caps.max_open_provisions', (c) => (c.reserve.caps.maxOpenProvisions = 1n)],
     ['caps.max_cover_adjust_bps', (c) => (c.reserve.caps.maxCoverAdjustBps = 450)],
@@ -178,5 +184,22 @@ describe('checkMoneyAccounts', () => {
     expect(checkMoneyAccounts(a, cfg, cfg.operator).join()).toContain('treasury_account holds mint');
     expect(checkMoneyAccounts({ ...ok(), treasury: { ...ok().treasury, owner: testAddress(63) } }, cfg, cfg.operator).join()).toContain('treasury_account is owned by program');
     expect(checkMoneyAccounts({ ...ok(), payments: null }, cfg, cfg.operator).join()).toContain('payments_account not found');
+  });
+});
+
+describe('verify field coverage (audit #5 S-R4-4)', () => {
+  const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+  test('every cap is compared', () => {
+    const fields = new Set(CONFIG_FIELDS.map((f) => f.field));
+    const caps = Object.keys(blankConfig().caps).filter((k) => k !== 'reserved');
+    expect(caps.filter((k) => !fields.has(`caps.${snake(k)}`))).toEqual([]);
+  });
+  test('every ProtocolConfig field is compared here or by postDeployChecks, or is not a deploy value', () => {
+    const fields = new Set(CONFIG_FIELDS.map((f) => f.field));
+    // postDeployChecks: admin, pauser, guardians, every pending handover or destination, the pause flag.
+    const elsewhere = /^(admin|pauser|guardians|paused|pending_.*)$/;
+    const notDeploy = new Set(['discriminator', 'version', 'bump', 'config_seq', 'reserved', 'product_count']);
+    const keys = Object.keys(blankProtocol()).map(snake);
+    expect(keys.filter((k) => !fields.has(k) && !elsewhere.test(k) && !notDeploy.has(k))).toEqual([]);
   });
 });

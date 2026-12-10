@@ -32,7 +32,7 @@
  */
 import { buildAllowlist } from '../../clients/js/src';
 import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } from './lib/cli';
-import { checkProgramHash, checkReserveMint, postDeployChecks } from './lib/checks';
+import { checkDestinationKey, checkProgramHash, checkReserveMint, postDeployChecks } from './lib/checks';
 import { parseExpectedHash } from './lib/hash';
 import { programDataAddress, sandboxCaps } from './lib/compose';
 import { checkDevnetLocked, checkMoneyAccounts, compareConfig } from './lib/compare';
@@ -65,6 +65,7 @@ export async function main(args: Args) {
   if (!pd) throw new Error(`program ${cfg.programId} is not deployed at ${url}`);
   const sandboxed = args['sandbox'] === true;
   const chain = await fetchChain(rpc, cfg);
+  for (const n of chain.notes) console.log(`NOTE ${n}`);
   const failures = postDeployChecks(pd, chain, {
     upgradeAuthority: cfg.upgradeAuthority,
     admin: cfg.admin,
@@ -77,6 +78,10 @@ export async function main(args: Args) {
   });
   failures.push(...checkProgramHash(pd, expectedHash));
   failures.push(...checkReserveMint(await accountInfo(rpc, cfg.reserveMint), cfg));
+  // Audit #5 AV-P2-4: initialize_protocol does not check the rent collector.
+  for (const [label, key] of [['rent_collector', chain.protocol.rentCollector], ['compliance_account', chain.protocol.complianceAccount]] as const) {
+    failures.push(...checkDestinationKey(label, key, await accountInfo(rpc, key), cfg.programId));
+  }
   // In the sandbox the caps are init_reserve's (plan D6); caps.ts brings them to the file after promote_reserve.
   failures.push(...compareConfig(chain, sandboxed ? { ...cfg, caps: { ...cfg.caps, ...sandboxCaps(cfg) } } : cfg));
   if (cfg.cluster === 'devnet' && !sandboxed) failures.push(...checkDevnetLocked(chain));
