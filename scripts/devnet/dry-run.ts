@@ -13,8 +13,12 @@
  * init.ts's real promote step, refused while the roles and the root are not set
  * (audit #5 S-R4-5) → propose_operator and its accept (a set pauser is replaced
  * only after the config delay, audit #5 NEW-P2-1, so the pauser stays) →
- * set_guardians (one guardian) → set_allowlist_root → the promote step again,
- * run as a devnet config with one guardian, which now passes → promote_reserve →
+ * set_guardians (one guardian) → set_allowlist_root → destinations.ts
+ * (compliance): propose_destination(4), after which activation is not yet
+ * composable and promote is still refused on compliance_account (the 48 h
+ * destination delay, which short-delays does not shorten, cannot pass on a
+ * local validator) → the promote step again, run as a devnet config with one
+ * guardian and the compliance account left unset, which now passes → promote_reserve →
  * set_reserve_config (caps out of the sandbox) → post-deploy checks, plus one
  * allowlisted `request_deposit` to prove the root and proofs match the program
  * (plan §7.2).
@@ -49,7 +53,9 @@ import { parseConfig, type DeployConfig } from './lib/config';
 import {
   associatedTokenAddress,
   composeAcceptRole,
+  composeActivateDestinations,
   composeCreateProduct,
+  composeDestinationChanges,
   composeInitializeProtocol,
   composeInitReserve,
   composeProposeRoles,
@@ -120,7 +126,7 @@ export async function dryRun(programKeypair?: string) {
     console.log(`validator pid ${validator.pid} at ${URL}`);
 
     // Stand-ins: the Squads vault, roles, money-account owners, investor.
-    const [vault, op1, pause1, op2, capital, treasuryOwner, paymentsOwner, investor, guardian] = await newSigners(9);
+    const [vault, op1, pause1, op2, capital, treasuryOwner, paymentsOwner, investor, guardian, compliance] = await newSigners(10);
     for (const s of [vault!, investor!]) await airdrop(rpc, s.address, 10);
 
     step('test BRS mint (classic SPL, 6 dp) and money accounts');
@@ -200,7 +206,11 @@ export async function dryRun(programKeypair?: string) {
 
     // Audit #5 S-R4-5: init.ts's real promote step, as a devnet config with one guardian (the vetoer floor and
     // the guardian check apply off localnet). Before the roles, the guardian and the root it must refuse.
-    const rotated: DeployConfig = { ...cfg, operator: op2!.address, cluster: 'devnet', guardians: [guardian!.address] };
+    // A devnet file names a compliance account (config.ts requires it); here a wallet never funded.
+    const devnet: DeployConfig = { ...cfg, operator: op2!.address, cluster: 'devnet', guardians: [guardian!.address], complianceAccount: compliance!.address };
+    // What promote checks once the compliance account is installed: no local validator can wait the 48 h
+    // destination delay, so past that point the dry run carries the file without one (unset on chain too).
+    const { complianceAccount: _unset, ...rotated } = devnet;
     step('promote step before the roles and the root: refused');
     const refused = await composeStep(rpc, rotated, 'promote').then(
       () => null,
@@ -222,6 +232,25 @@ export async function dryRun(programKeypair?: string) {
     step('set_allowlist_root');
     const tree = await buildAllowlist(cfg.allowlist);
     await sendAs(vault!, [await composeSetAllowlistRoot(cfg, tree.root, vault!)]);
+
+    // Runbook (audit #5 delta re-review): destinations.ts (compliance) → wait 48 h → activate → promote.
+    step('destinations.ts (compliance): propose_destination(4), then promote refused until it is activated');
+    const props = await composeDestinationChanges(devnet, await fetchChain(rpc, cfg), vault!);
+    if (props.instructions.length !== 1) throw new Error(`expected one propose_destination(compliance), got ${props.instructions.length} instruction(s)`);
+    await sendAs(vault!, props.instructions);
+    const proposed = (await fetchChain(rpc, cfg)).protocol;
+    if (proposed.pendingComplianceAccount !== compliance!.address) throw new Error(`pending compliance account is ${proposed.pendingComplianceAccount}`);
+    const now = BigInt(Math.floor(Date.now() / 1000));
+    // DESTINATION_DELAY_SECS = 48 h (program constant), less clock slack.
+    if (proposed.pendingComplianceAt < now + 48n * 3_600n - 120n) throw new Error(`the compliance account is ready at ${proposed.pendingComplianceAt}, before the 48 h delay`);
+    const early = await composeActivateDestinations(devnet, await fetchChain(rpc, cfg), now);
+    if (early.length !== 0) throw new Error('activate_pending_destination(compliance) composed before the 48 h delay');
+    const waiting = await composeStep(rpc, devnet, 'promote').then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    if (!waiting?.includes('compliance_account')) throw new Error(`promote did not refuse the unset compliance account: ${waiting ?? 'it composed promote_reserve'}`);
+    console.log(`pending compliance account ${compliance!.address}, ready at ${proposed.pendingComplianceAt} (48 h): activation and promote wait; not run here`);
 
     step('promote step (init.ts): passes, then promote_reserve');
     const promote = await composeStep(rpc, rotated, 'promote');

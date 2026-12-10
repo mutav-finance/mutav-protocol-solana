@@ -1,8 +1,12 @@
 /**
  * Money destinations to the config (ADR 0034 §7): the payments and treasury
- * accounts of the reserve and the protocol's rent collector. `init_reserve`
- * and `initialize_protocol` set them once; every later change is
- * propose → 48 h (the pauser or a guardian may veto) → activate within 72 h.
+ * accounts of the reserve, the protocol's rent collector and, when the file
+ * names one, the compliance account. `init_reserve` and
+ * `initialize_protocol` set the first three once; every later change, and
+ * the compliance account from unset, is propose → 48 h (the pauser or a
+ * guardian may veto) → activate within 72 h. On devnet the compliance
+ * account must be active before `init.ts --step promote`, and the
+ * short-delays build does not shorten the 48 h.
  *
  *   bun scripts/devnet/destinations.ts --config <deploy.json> --url <rpc> [--confirm-cluster devnet] --out <proposal.json>
  *

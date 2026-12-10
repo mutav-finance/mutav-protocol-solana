@@ -156,7 +156,12 @@ bun scripts/devnet/allowlist.ts --config $CFG --proofs allowlist-proofs.json --o
 #    pending operator or pauser handover the config does not ask for.
 #    A pending admin is kept if the config names it as `nextAdmin`; otherwise roles.ts refuses unless --cancel-admin is passed.
 bun scripts/devnet/roles.ts     --config $CFG --url $RPC --confirm-cluster devnet --out roles.json
-#    … execute them, then promote: it runs the sandbox verify first and refuses until it passes (audit #5 S-R4-5).
+#    The compliance account (required on devnet) goes through the 48 h destination delay, which the
+#    short-delays build does not shorten: propose it, wait 48 h, then activate it (anyone, unsigned tx).
+bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --out destinations.json
+bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --activate --fee-payer <ADDRESS>  # after 48 h
+#    … execute them, then promote: it runs the sandbox verify first (roles, root, compliance_account …)
+#    and refuses until it passes (audit #5 S-R4-5).
 bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step promote  --out promote.json
 bun scripts/devnet/caps.ts      --config $CFG --url $RPC --confirm-cluster devnet --out caps.json
 

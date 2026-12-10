@@ -442,10 +442,10 @@ describe('destinations (ADR 0034 §7)', () => {
     c.protocol = { ...c.protocol, complianceAccount: testAddress(244) };
     const marker = await operatorKeyPda(cfg.complianceAccount!, { programAddress: cfg.programId });
     const [p] = (await composeDestinationChanges(cfg, c, admin, NOW)).instructions;
-    expect(p!.accounts!.slice(4, 6).map((m) => m.address)).toEqual([cfg.complianceAccount, marker]);
+    expect(p!.accounts!.slice(4, 6).map((m) => m.address)).toEqual([cfg.complianceAccount!, marker]);
     c.protocol = { ...c.protocol, pendingComplianceAccount: cfg.complianceAccount!, pendingComplianceAt: NOW, pendingComplianceExpiresAt: NOW + 5n };
     const [a] = await composeActivateDestinations(cfg, c, NOW);
-    expect(a!.accounts!.slice(3, 5).map((m) => m.address)).toEqual([cfg.complianceAccount, marker]);
+    expect(a!.accounts!.slice(3, 5).map((m) => m.address)).toEqual([cfg.complianceAccount!, marker]);
   });
 });
 
