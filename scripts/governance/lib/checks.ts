@@ -579,8 +579,9 @@ export async function checkLimits(src: WatchSource, e: ExpectedState, nowSecs: n
 export const UNSOLICITED_ALERT_UNITS = 10n * UNIT;
 /** Unsolicited money waits at most this long for a return request before it is booked (ADR 0024 §4). */
 export const UNSOLICITED_MAX_AGE_SECS = 30 * 86_400;
-/** Signatures of `unsolicited` read to date its balance. */
+/** Signatures of `unsolicited` read per page, and pages at most, to date its balance (audit #5 R5T-6). */
 export const UNSOLICITED_SCAN_LIMIT = 100;
+export const UNSOLICITED_SCAN_PAGES = 5;
 
 const tokenAmount = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset).getBigUint64(64, true);
 
@@ -588,14 +589,16 @@ const tokenAmount = (data: Uint8Array) => new DataView(data.buffer, data.byteOff
  * Unsolicited money (ADR 0024 runbook), both HIGH: an untracked surplus
  * above `UNSOLICITED_ALERT_UNITS` in `reserve`, `pending_deposits` or
  * `claims` (run `skim`), and a balance in `unsolicited` older than 30 days
- * (return or book it). The age assumes the oldest money leaves first: the
- * newest inflows are walked back until they cover the balance. Inflows below
- * the R$10 dust line count toward the balance but never date it, and an
- * undated remainder at or below the dust line is not reported (audit #5
- * R5T-6). Limits: the scan reads the last `UNSOLICITED_SCAN_LIMIT`
- * transactions, so more transfers than that (dust spam included) push older
- * money out of view and report it as older than the scan; and money that
- * left newest-first makes the age look younger than it is.
+ * (return or book it). The R$10 dust line is a balance rule (ADR 0024), so
+ * the balance is dated from the last time it was at or below R$10 (audit #5
+ * R5T-6): the transactions of `unsolicited` are walked newest first, and the
+ * first one whose post-balance is at most R$10 is that low point; the money
+ * held now has been above the line since the transaction after it. A
+ * balance at or below R$10 now is not reported; many small transfers that
+ * add up above it are. A transaction the RPC no longer serves, or one with no
+ * post-balance for the account, is skipped, never taken as a low point.
+ * Limit: `UNSOLICITED_SCAN_LIMIT` × `UNSOLICITED_SCAN_PAGES` signatures; with
+ * no low point in them the balance is reported as older than the scan.
  */
 export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSecs: number): Promise<Finding[]> {
   const check = 'unsolicited';
@@ -620,26 +623,46 @@ export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSe
       out.push({ severity: 'HIGH', check, message: `${label}: ${name} ${a} holds ${surplus} untracked above its tracked ${tracked}; run skim, then return or book it (docs/security/incident-response.md#unsolicited-money-and-backstops)` });
     }
   }
-  let left = await balance(at.unsolicited);
-  if (left === 0n) return out;
-  let oldest: number | null = null;
-  for (const sig of await src.signatures(at.unsolicited, { limit: UNSOLICITED_SCAN_LIMIT })) {
-    if (sig.err) continue;
-    const tx = await src.transaction(sig.signature);
-    const d = tx ? balanceDelta(tx, at.unsolicited) : 0n;
-    if (d <= 0n) continue;
-    if (d > UNSOLICITED_ALERT_UNITS) oldest = sig.blockTime;
-    left -= d;
-    if (left <= 0n) break;
-  }
-  // Only dust left undated: nothing to return or book by hand.
-  if (oldest === null && left <= UNSOLICITED_ALERT_UNITS) return out;
-  const age = oldest === null ? null : nowSecs - oldest;
-  if (left > UNSOLICITED_ALERT_UNITS || age === null || age > UNSOLICITED_MAX_AGE_SECS) {
-    const since = left > UNSOLICITED_ALERT_UNITS || oldest === null ? `older than the last ${UNSOLICITED_SCAN_LIMIT} transactions` : `since ${iso(oldest)}`;
-    out.push({ severity: 'HIGH', check, message: `${label}: unsolicited ${at.unsolicited} holds money ${since}, past the 30-day return window; book it (book_unsolicited) or return it (return_unsolicited)` });
+  if ((await balance(at.unsolicited)) <= UNSOLICITED_ALERT_UNITS) return out;
+  const since = await aboveDustSince(src, at.unsolicited);
+  if (since === 'beyond' || (since !== null && nowSecs - since > UNSOLICITED_MAX_AGE_SECS)) {
+    const when = since === 'beyond' ? `older than the last ${UNSOLICITED_SCAN_LIMIT * UNSOLICITED_SCAN_PAGES} transactions` : `since ${iso(since)}`;
+    out.push({ severity: 'HIGH', check, message: `${label}: unsolicited ${at.unsolicited} holds money ${when}, past the 30-day return window; book it (book_unsolicited) or return it (return_unsolicited)` });
   }
   return out;
+}
+
+/** The account's post-balance in `tx`, or null when the transaction carries none for it. */
+function postBalance(tx: TxBalances, tokenAccount: string): bigint | null {
+  const i = tx.accountKeys.indexOf(tokenAccount);
+  const b = i < 0 ? undefined : tx.post.find((x) => x.accountIndex === i);
+  return b ? BigInt(b.amount) : null;
+}
+
+/**
+ * When `account`'s balance last rose above the dust line: the block time of
+ * the transaction after its newest post-balance at or below R$10 (audit #5
+ * R5T-6). `beyond`: no such point in the scanned pages. null: the newest
+ * readable transaction is itself at or below the line (nothing to date).
+ */
+async function aboveDustSince(src: WatchSource, account: Address): Promise<number | 'beyond' | null> {
+  let after: number | null = null;
+  let before: string | undefined;
+  for (let page = 0; page < UNSOLICITED_SCAN_PAGES; page++) {
+    const sigs = await src.signatures(account, { before, limit: UNSOLICITED_SCAN_LIMIT });
+    for (const sig of sigs) {
+      if (sig.err) continue;
+      const tx = await src.transaction(sig.signature);
+      const post = tx ? postBalance(tx, account) : null;
+      if (post === null) continue;
+      if (post <= UNSOLICITED_ALERT_UNITS) return after;
+      after = sig.blockTime;
+    }
+    // History ends: the account opened above the line, or was created by the oldest one read.
+    if (sigs.length < UNSOLICITED_SCAN_LIMIT) return after ?? 'beyond';
+    before = sigs.at(-1)?.signature;
+  }
+  return 'beyond';
 }
 
 /**

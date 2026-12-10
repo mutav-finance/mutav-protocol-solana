@@ -980,11 +980,6 @@ describe('checkUnsolicited (ADR 0024)', () => {
     f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(balances.unsolicited ?? 0n) });
     return { e, f, at };
   }
-  const inflow = (acct: string, amount: bigint): TxBalances => ({
-    accountKeys: [acct],
-    pre: [{ accountIndex: 0, amount: '0' }],
-    post: [{ accountIndex: 0, amount: String(amount) }],
-  });
 
   test('an untracked surplus above R$10 in reserve is HIGH; at R$10 it is not', async () => {
     let { e, f } = await chain({ reserve: 1_010n * BRS }, { brsBalance: 1_000n * BRS });
@@ -995,38 +990,66 @@ describe('checkUnsolicited (ADR 0024)', () => {
     expect(x!.message).toContain('run skim');
   });
 
-  test('unsolicited money older than 30 days is HIGH, dated oldest-first', async () => {
+  /** A transaction leaving `acct` at `amount`. */
+  const at_ = (acct: string, amount: bigint): TxBalances => ({ accountKeys: [acct], pre: [], post: [{ accountIndex: 0, amount: String(amount) }] });
+  const day = 86_400;
+
+  test('dated from the last time the balance was at most R$10: past 30 days is HIGH (audit #5 R5T-6)', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
-    // Newest first: 30 BRS 1 day ago, 40 BRS 40 days ago; the 50 BRS left needs both.
+    // Newest first: 50 BRS after a transfer 1 day ago, 20 BRS after one 40 days ago, 0 before that.
     f.sigs = [
-      { signature: 'new', blockTime: NOW - 86_400, err: null },
-      { signature: 'old', blockTime: NOW - 40 * 86_400, err: null },
+      { signature: 'new', blockTime: NOW - day, err: null },
+      { signature: 'old', blockTime: NOW - 40 * day, err: null },
+      { signature: 'open', blockTime: NOW - 50 * day, err: null },
     ];
-    f.txs = { new: inflow(at.unsolicited, 30n * BRS), old: inflow(at.unsolicited, 40n * BRS) };
+    f.txs = { new: at_(at.unsolicited, 50n * BRS), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
     const [x] = await checkUnsolicited(source(f), e, NOW);
-    expect(x?.message).toContain('past the 30-day return window');
-    // Covered by the recent inflow alone: within the window.
-    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(30n * BRS) });
+    expect(x?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
+    // Back at R$5 forty days ago: above the line only since yesterday.
+    f.txs.old = at_(at.unsolicited, 5n * BRS);
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
   });
 
-  test('a balance the scanned history does not cover is HIGH', async () => {
-    const { e, f } = await chain({ unsolicited: 11n * BRS });
-    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 100 transactions');
-  });
-
-  test('dust inflows never date the balance; undated dust alone is not reported (audit #5 R5T-6)', async () => {
+  test('many transfers under R$10 each add up and are dated; a balance at most R$10 is not reported', async () => {
     const { e, f, at } = await chain({ unsolicited: 25n * BRS });
-    // Newest first: 5 BRS of dust today, then 20 BRS 40 days ago.
     f.sigs = [
-      { signature: 'dust', blockTime: NOW - 3_600, err: null },
-      { signature: 'old', blockTime: NOW - 40 * 86_400, err: null },
+      { signature: 'a', blockTime: NOW - 3_600, err: null },
+      { signature: 'b', blockTime: NOW - 40 * day, err: null },
+      { signature: 'c', blockTime: NOW - 41 * day, err: null },
     ];
-    f.txs = { dust: inflow(at.unsolicited, 5n * BRS), old: inflow(at.unsolicited, 20n * BRS) };
+    f.txs = { a: at_(at.unsolicited, 25n * BRS), b: at_(at.unsolicited, 15n * BRS), c: at_(at.unsolicited, 9n * BRS) };
     expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('past the 30-day return window');
-    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(5n * BRS) });
-    f.sigs = [f.sigs[0]!];
+    f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(10n * BRS) });
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+  });
+
+  test('a transaction the RPC no longer serves, or with no post-balance, is never a low point', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - day, err: null },
+      { signature: 'gone', blockTime: NOW - 35 * day, err: null },
+      { signature: 'other', blockTime: NOW - 36 * day, err: null },
+      { signature: 'old', blockTime: NOW - 40 * day, err: null },
+      { signature: 'open', blockTime: NOW - 50 * day, err: null },
+    ];
+    f.txs = { new: at_(at.unsolicited, 50n * BRS), other: at_('11111111111111111111111111111111', 0n), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
+  });
+
+  test('the scan pages back 100 at a time; no low point in 500 is HIGH, older than the scan', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    f.sigs = Array.from({ length: 150 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 3_600, err: null }));
+    f.txs = Object.fromEntries(f.sigs.map((x, i) => [x.signature, at_(at.unsolicited, i === 149 ? 0n : 50n * BRS)]));
+    // The low point is on page 2, at 150 h: the balance rose at 149 h, within 30 days.
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+    f.sigs = Array.from({ length: 600 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 60, err: null }));
+    f.txs = Object.fromEntries(f.sigs.map((x) => [x.signature, at_(at.unsolicited, 50n * BRS)]));
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 500 transactions');
+  });
+
+  test('a balance with no readable history is HIGH, older than the scan', async () => {
+    const { e, f } = await chain({ unsolicited: 11n * BRS });
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 500 transactions');
   });
 });
 
