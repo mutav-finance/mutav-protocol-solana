@@ -304,6 +304,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
+                share_mint: self.pdas.share_mint,
                 fee_receipt: fee_receipt_pda(&config, &invoice_ref_hash),
                 source: a.source,
                 reserve: a.reserve,

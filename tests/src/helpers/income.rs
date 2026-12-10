@@ -86,6 +86,7 @@ impl Fixture {
                 operator: a.operator,
                 reserve_config: config,
                 state: self.pdas.state,
+                share_mint: self.pdas.share_mint,
                 income_receipt: income_receipt_pda(&config, &income_ref_hash),
                 income_inbox: a.income_inbox,
                 reserve: a.reserve,

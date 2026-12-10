@@ -254,6 +254,10 @@ pub fn handle_fulfil_deposits(
         .minted_shares_total
         .checked_add(total_shares)
         .ok_or(MutavError::MathOverflow)?;
+    state.unclaimed_shares = state
+        .unclaimed_shares
+        .checked_add(total_shares)
+        .ok_or(MutavError::MathOverflow)?;
     if fills > 0 {
         reanchor_guard(state, net_assets)?;
     }

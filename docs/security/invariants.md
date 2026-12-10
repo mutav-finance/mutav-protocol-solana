@@ -23,7 +23,7 @@ Each invariant has a stable number on this page. The "Basis" column points to th
 | 1 | `stable_assets` uses only tracked balances (and a bounded price for a priced asset). It never reads raw token balances. | Spec invariant 1; [ADR 0004](../decisions/0004-onchain-nav-internal-accounting.md) |
 | 2 | Token balances are at least the tracked totals: `reserve ≥ brs_balance`, `pending_deposits ≥ pending_deposits_total`, `claims ≥ claimable_assets_total`, `pending_redemptions ≥ pending_redeem_shares`. The income inbox and the `unsolicited` account track nothing. | Spec invariant 4 |
 | 3 | With no outside transfers into `reserve`, `reserve.amount == brs_balance` after any sequence of instructions. | Spec invariant 25 |
-| 4 | Share supply plus shares owed on filled, unclaimed deposits equals `shares_outstanding`. Escrowed redeem shares stay in `shares_outstanding` until a fill burns them. | Spec invariant 5 |
+| 4 | Share supply plus `unclaimed_shares` (shares owed on filled, unclaimed deposits) is at most `shares_outstanding`; the gap is shares holders burned themselves (audit #5 F-P2-1). Escrowed redeem shares stay in `shares_outstanding` until a fill burns them. | Spec invariant 5 |
 | 5 | The shares of open redeem requests, pending or parked by the admin, sum to `pending_redeem_shares`. The assets owed on filled, unclaimed redemptions sum to `claimable_assets_total`. | Spec invariants 8, 9 |
 | 6 | A frozen reserve token account counts as 0 BRS in every coverage computation that reads it (`refresh`, `register_guarantee`, `clear_fulfil_halt`). | [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) decision 9 |
 

@@ -525,3 +525,69 @@ fn the_deposit_stop_refuses_requests_and_fills() {
         MutavError::InvalidParameter,
     );
 }
+
+/// Audit #5 F-P2-1: shares a holder burns with the token program still count
+/// in `shares_outstanding`, so that alone cannot tell a full exit. The gate
+/// reads the share mint's supply plus the fills not yet claimed: a holder
+/// who burns every share leaves no one to credit, and fees, issuer income
+/// and unsolicited bookings wait; a backstop is still accepted.
+#[test]
+fn self_burned_shares_do_not_open_the_inflow_gate() {
+    let (mut f, list, inv) = setup(1, 10_000 * BRL);
+    let held = f.deposit(&inv[0], &list, 10_000 * BRL);
+    assert_eq!(f.state().unclaimed_shares, 0, "claimed");
+    let ix = anchor_spl::token::spl_token::instruction::burn(
+        &TOKEN_PROGRAM,
+        &inv[0].shares,
+        &f.pdas.share_mint,
+        &inv[0].pubkey(),
+        &[],
+        held,
+    )
+    .unwrap();
+    f.send_as(ix, &inv[0].key)
+        .expect("holder burns every share");
+    let s = f.state();
+    assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES + held);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES);
+    // Invariant 5: supply + unclaimed ≤ shares_outstanding; the gap is the burn.
+    assert_eq!(
+        s.shares_outstanding - (f.share_supply() + s.unclaimed_shares),
+        held
+    );
+    assert_mutav_err(f.contribute(1_000 * BRL).0, MutavError::NoSharesOutstanding);
+    f.pay_income(500 * BRL);
+    assert_mutav_err(f.sweep(500 * BRL).0, MutavError::NoSharesOutstanding);
+    f.fund_unsolicited(100 * BRL);
+    assert_mutav_err(
+        f.book_unsolicited(10 * BRL, INCOME_KIND_UNSOLICITED).0,
+        MutavError::NoSharesOutstanding,
+    );
+    f.book_unsolicited(10 * BRL, INCOME_KIND_BACKSTOP)
+        .0
+        .expect("a backstop is exempt");
+}
+
+/// A fill not yet claimed counts: its shares are owed to the depositor, so
+/// fees are accepted before the claim, and `claim_shares` moves them from
+/// the counter to the supply.
+#[test]
+fn an_unclaimed_fill_opens_the_inflow_gate() {
+    let (mut f, list, inv) = setup(1, 10_000 * BRL);
+    let (r, seq) = f.request_deposit(&inv[0], &list, 10_000 * BRL);
+    r.unwrap();
+    f.fulfil_deposits(1, &[seq]).unwrap();
+    let shares = f.deposit_request(seq).unwrap().shares_out;
+    assert_eq!(f.state().unclaimed_shares, shares);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES);
+    f.contribute(1_000 * BRL)
+        .0
+        .expect("fees while the fill is unclaimed");
+    f.claim_shares(&inv[0], seq).unwrap();
+    assert_eq!(f.state().unclaimed_shares, 0);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES + shares);
+    assert_eq!(
+        f.state().shares_outstanding,
+        f.share_supply() + f.state().unclaimed_shares
+    );
+}

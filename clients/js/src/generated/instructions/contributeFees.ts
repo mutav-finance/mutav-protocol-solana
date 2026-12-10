@@ -68,6 +68,7 @@ export type ContributeFeesInstruction<
   TAccountProtocol extends string | AccountMeta<string> = string,
   TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountShareMint extends string | AccountMeta<string> = string,
   TAccountFeeReceipt extends string | AccountMeta<string> = string,
   TAccountSource extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
@@ -98,6 +99,9 @@ export type ContributeFeesInstruction<
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountShareMint extends string
+        ? ReadonlyAccount<TAccountShareMint>
+        : TAccountShareMint,
       TAccountFeeReceipt extends string
         ? WritableAccount<TAccountFeeReceipt>
         : TAccountFeeReceipt,
@@ -179,6 +183,7 @@ export type ContributeFeesAsyncInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountFeeReceipt extends InstructionAccountInput = InstructionAccountInput,
   TAccountSource extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
@@ -199,6 +204,11 @@ export type ContributeFeesAsyncInput<
   protocol?: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
+  /**
+   * The reserve's share mint, read-only: its supply counts the shares
+   * holders still hold (audit #5 F-P2-1).
+   */
+  shareMint: TAccountShareMint;
   /**
    * The fee's `IncomeReceipt` (kind `FEE`): one per invoice, so a second
    * contribution of the same invoice fails here.
@@ -228,6 +238,7 @@ export async function getContributeFeesInstructionAsync<
   TAccountProtocol extends InstructionAccountInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput,
   TAccountFeeReceipt extends InstructionAccountInput,
   TAccountSource extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -245,6 +256,7 @@ export async function getContributeFeesInstructionAsync<
     TAccountProtocol,
     TAccountReserveConfig,
     TAccountState,
+    TAccountShareMint,
     TAccountFeeReceipt,
     TAccountSource,
     TAccountReserve,
@@ -275,6 +287,10 @@ export async function getContributeFeesInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountFeeReceipt,
@@ -342,6 +358,11 @@ export async function getContributeFeesInstructionAsync<
       isWritable: false,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    shareMint: {
+      value: input.shareMint ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     feeReceipt: {
       value: input.feeReceipt ?? null,
       isSigner: false,
@@ -449,6 +470,7 @@ export async function getContributeFeesInstructionAsync<
       getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("feeReceipt", accounts.feeReceipt),
       getAccountMeta("source", accounts.source),
       getAccountMeta("reserve", accounts.reserve),
@@ -481,6 +503,10 @@ export async function getContributeFeesInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountFeeReceipt,
@@ -531,6 +557,7 @@ export type ContributeFeesInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountFeeReceipt extends InstructionAccountInput = InstructionAccountInput,
   TAccountSource extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
@@ -551,6 +578,11 @@ export type ContributeFeesInput<
   protocol: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
   state: TAccountState;
+  /**
+   * The reserve's share mint, read-only: its supply counts the shares
+   * holders still hold (audit #5 F-P2-1).
+   */
+  shareMint: TAccountShareMint;
   /**
    * The fee's `IncomeReceipt` (kind `FEE`): one per invoice, so a second
    * contribution of the same invoice fails here.
@@ -580,6 +612,7 @@ export function getContributeFeesInstruction<
   TAccountProtocol extends InstructionAccountInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput,
   TAccountFeeReceipt extends InstructionAccountInput,
   TAccountSource extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -597,6 +630,7 @@ export function getContributeFeesInstruction<
     TAccountProtocol,
     TAccountReserveConfig,
     TAccountState,
+    TAccountShareMint,
     TAccountFeeReceipt,
     TAccountSource,
     TAccountReserve,
@@ -626,6 +660,10 @@ export function getContributeFeesInstruction<
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountShareMint,
+    InstructionAccountInputAddress<TAccountShareMint>
   >,
   ResolvedInstructionAccountMeta<
     TAccountFeeReceipt,
@@ -692,6 +730,11 @@ export function getContributeFeesInstruction<
       isWritable: false,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    shareMint: {
+      value: input.shareMint ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     feeReceipt: {
       value: input.feeReceipt ?? null,
       isSigner: false,
@@ -759,6 +802,7 @@ export function getContributeFeesInstruction<
       getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("feeReceipt", accounts.feeReceipt),
       getAccountMeta("source", accounts.source),
       getAccountMeta("reserve", accounts.reserve),
@@ -791,6 +835,10 @@ export function getContributeFeesInstruction<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountFeeReceipt,
@@ -847,25 +895,30 @@ export type ParsedContributeFeesInstruction<
     reserveConfig: TAccountMetas[2];
     state: TAccountMetas[3];
     /**
+     * The reserve's share mint, read-only: its supply counts the shares
+     * holders still hold (audit #5 F-P2-1).
+     */
+    shareMint: TAccountMetas[4];
+    /**
      * The fee's `IncomeReceipt` (kind `FEE`): one per invoice, so a second
      * contribution of the same invoice fails here.
      */
-    feeReceipt: TAccountMetas[4];
+    feeReceipt: TAccountMetas[5];
     /**
      * The operator's own BRS token account (fees reach it via PIX → BRS).
      * Must be owned by the operator: spending through a delegate is refused
      * (spec §5.3).
      */
-    source: TAccountMetas[5];
-    reserve: TAccountMetas[6];
+    source: TAccountMetas[6];
+    reserve: TAccountMetas[7];
     /** The whitelisted MUTAV treasury: receives the take directly. */
-    treasuryAccount: TAccountMetas[7];
-    reserveMint: TAccountMetas[8];
-    tokenProgram: TAccountMetas[9];
-    payer: TAccountMetas[10];
-    systemProgram: TAccountMetas[11];
-    eventAuthority: TAccountMetas[12];
-    program: TAccountMetas[13];
+    treasuryAccount: TAccountMetas[8];
+    reserveMint: TAccountMetas[9];
+    tokenProgram: TAccountMetas[10];
+    payer: TAccountMetas[11];
+    systemProgram: TAccountMetas[12];
+    eventAuthority: TAccountMetas[13];
+    program: TAccountMetas[14];
   };
   data: ContributeFeesInstructionData;
 };
@@ -878,12 +931,12 @@ export function parseContributeFeesInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedContributeFeesInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 14) {
+  if (instruction.accounts.length < 15) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 14,
+        expectedAccountMetas: 15,
       },
     );
   }
@@ -900,6 +953,7 @@ export function parseContributeFeesInstruction<
       protocol: getNextAccount(),
       reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      shareMint: getNextAccount(),
       feeReceipt: getNextAccount(),
       source: getNextAccount(),
       reserve: getNextAccount(),

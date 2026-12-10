@@ -285,7 +285,7 @@ export async function forkHappyPath(programKeypair?: string) {
     await sendAs(operator!, [
       getContributeFeesInstruction(
         {
-          ...op, protocol: a.protocol, feeReceipt: (await findFeeReceiptPda({ reserveConfig: a.config, invoiceRefHash: invoice }, po))[0],
+          ...op, protocol: a.protocol, shareMint: a.shareMint, feeReceipt: (await findFeeReceiptPda({ reserveConfig: a.config, invoiceRefHash: invoice }, po))[0],
           source: operatorBrs, reserve: a.reserve, treasuryAccount: treasury, reserveMint: BRS_DEVNET_MINT,
           tokenProgram: TOKEN_PROGRAM, payer: operator!, invoiceRefHash: invoice, amount: fee,
         },

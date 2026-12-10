@@ -45,6 +45,11 @@ pub struct ContributeFees<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// The reserve's share mint, read-only: its supply counts the shares
+    /// holders still hold (audit #5 F-P2-1).
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
+
     /// The fee's `IncomeReceipt` (kind `FEE`): one per invoice, so a second
     /// contribution of the same invoice fails here.
     #[account(
@@ -95,10 +100,9 @@ pub fn handle_contribute_fees(
     // Inflows wait for shares beyond the locked minimum (ADR 0023, ADR 0038
     // d1): otherwise the fee would sit behind shares nobody can redeem. The
     // fee waits with the operator.
-    require!(
-        ctx.accounts.state.shares_outstanding > LOCKED_MIN_SHARES,
-        MutavError::NoSharesOutstanding
-    );
+    ctx.accounts
+        .state
+        .require_holders(ctx.accounts.share_mint.supply)?;
 
     let take = mul_div(
         amount,

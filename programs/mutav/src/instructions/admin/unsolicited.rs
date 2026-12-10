@@ -184,6 +184,11 @@ pub struct BookUnsolicited<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// The reserve's share mint, read-only: its supply counts the shares
+    /// holders still hold (audit #5 F-P2-1).
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
+
     /// One per reference, in the issuer statements' namespace (`"income"`):
     /// a second booking of the same `ref_hash` fails here.
     #[account(
@@ -236,10 +241,11 @@ pub fn handle_book_unsolicited(
     // Inflows wait for shares beyond the locked minimum (ADR 0038 d1). A
     // backstop is exempt, so MUTAV can pay a wound-down reserve's last
     // claims (founders, 2026-12-09): it accrues to the locked shares.
-    require!(
-        kind == INCOME_KIND_BACKSTOP || ctx.accounts.state.shares_outstanding > LOCKED_MIN_SHARES,
-        MutavError::NoSharesOutstanding
-    );
+    if kind != INCOME_KIND_BACKSTOP {
+        ctx.accounts
+            .state
+            .require_holders(ctx.accounts.share_mint.supply)?;
+    }
     let a = &ctx.accounts;
     require!(
         amount <= a.unsolicited.amount,

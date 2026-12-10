@@ -71,6 +71,7 @@ export type BookUnsolicitedInstruction<
   TAccountProtocol extends string | AccountMeta<string> = string,
   TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountShareMint extends string | AccountMeta<string> = string,
   TAccountReceipt extends string | AccountMeta<string> = string,
   TAccountUnsolicited extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
@@ -103,6 +104,9 @@ export type BookUnsolicitedInstruction<
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountShareMint extends string
+        ? ReadonlyAccount<TAccountShareMint>
+        : TAccountShareMint,
       TAccountReceipt extends string
         ? WritableAccount<TAccountReceipt>
         : TAccountReceipt,
@@ -191,6 +195,7 @@ export type BookUnsolicitedAsyncInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountReceipt extends InstructionAccountInput = InstructionAccountInput,
   TAccountUnsolicited extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
@@ -212,6 +217,11 @@ export type BookUnsolicitedAsyncInput<
   protocol?: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
+  /**
+   * The reserve's share mint, read-only: its supply counts the shares
+   * holders still hold (audit #5 F-P2-1).
+   */
+  shareMint: TAccountShareMint;
   /**
    * One per reference, in the issuer statements' namespace (`"income"`):
    * a second booking of the same `ref_hash` fails here.
@@ -237,6 +247,7 @@ export async function getBookUnsolicitedInstructionAsync<
   TAccountProtocol extends InstructionAccountInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput,
   TAccountReceipt extends InstructionAccountInput,
   TAccountUnsolicited extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -255,6 +266,7 @@ export async function getBookUnsolicitedInstructionAsync<
     TAccountProtocol,
     TAccountReserveConfig,
     TAccountState,
+    TAccountShareMint,
     TAccountReceipt,
     TAccountUnsolicited,
     TAccountReserve,
@@ -286,6 +298,10 @@ export async function getBookUnsolicitedInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountReceipt,
@@ -353,6 +369,11 @@ export async function getBookUnsolicitedInstructionAsync<
       isWritable: false,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    shareMint: {
+      value: input.shareMint ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     receipt: {
       value: input.receipt ?? null,
       isSigner: false,
@@ -492,6 +513,7 @@ export async function getBookUnsolicitedInstructionAsync<
       getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("receipt", accounts.receipt),
       getAccountMeta("unsolicited", accounts.unsolicited),
       getAccountMeta("reserve", accounts.reserve),
@@ -525,6 +547,10 @@ export async function getBookUnsolicitedInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountReceipt,
@@ -579,6 +605,7 @@ export type BookUnsolicitedInput<
   TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountReceipt extends InstructionAccountInput = InstructionAccountInput,
   TAccountUnsolicited extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
@@ -600,6 +627,11 @@ export type BookUnsolicitedInput<
   protocol: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
   state: TAccountState;
+  /**
+   * The reserve's share mint, read-only: its supply counts the shares
+   * holders still hold (audit #5 F-P2-1).
+   */
+  shareMint: TAccountShareMint;
   /**
    * One per reference, in the issuer statements' namespace (`"income"`):
    * a second booking of the same `ref_hash` fails here.
@@ -625,6 +657,7 @@ export function getBookUnsolicitedInstruction<
   TAccountProtocol extends InstructionAccountInput,
   TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput,
   TAccountReceipt extends InstructionAccountInput,
   TAccountUnsolicited extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -643,6 +676,7 @@ export function getBookUnsolicitedInstruction<
     TAccountProtocol,
     TAccountReserveConfig,
     TAccountState,
+    TAccountShareMint,
     TAccountReceipt,
     TAccountUnsolicited,
     TAccountReserve,
@@ -673,6 +707,10 @@ export function getBookUnsolicitedInstruction<
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountShareMint,
+    InstructionAccountInputAddress<TAccountShareMint>
   >,
   ResolvedInstructionAccountMeta<
     TAccountReceipt,
@@ -739,6 +777,11 @@ export function getBookUnsolicitedInstruction<
       isWritable: false,
     },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    shareMint: {
+      value: input.shareMint ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     receipt: {
       value: input.receipt ?? null,
       isSigner: false,
@@ -819,6 +862,7 @@ export function getBookUnsolicitedInstruction<
       getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("receipt", accounts.receipt),
       getAccountMeta("unsolicited", accounts.unsolicited),
       getAccountMeta("reserve", accounts.reserve),
@@ -852,6 +896,10 @@ export function getBookUnsolicitedInstruction<
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountReceipt,
@@ -911,20 +959,25 @@ export type ParsedBookUnsolicitedInstruction<
     reserveConfig: TAccountMetas[2];
     state: TAccountMetas[3];
     /**
+     * The reserve's share mint, read-only: its supply counts the shares
+     * holders still hold (audit #5 F-P2-1).
+     */
+    shareMint: TAccountMetas[4];
+    /**
      * One per reference, in the issuer statements' namespace (`"income"`):
      * a second booking of the same `ref_hash` fails here.
      */
-    receipt: TAccountMetas[4];
-    unsolicited: TAccountMetas[5];
-    reserve: TAccountMetas[6];
-    vaultAuthority: TAccountMetas[7];
-    reserveMint: TAccountMetas[8];
-    tokenProgram: TAccountMetas[9];
-    payer: TAccountMetas[10];
-    systemProgram: TAccountMetas[11];
-    instructionsSysvar: TAccountMetas[12];
-    eventAuthority: TAccountMetas[13];
-    program: TAccountMetas[14];
+    receipt: TAccountMetas[5];
+    unsolicited: TAccountMetas[6];
+    reserve: TAccountMetas[7];
+    vaultAuthority: TAccountMetas[8];
+    reserveMint: TAccountMetas[9];
+    tokenProgram: TAccountMetas[10];
+    payer: TAccountMetas[11];
+    systemProgram: TAccountMetas[12];
+    instructionsSysvar: TAccountMetas[13];
+    eventAuthority: TAccountMetas[14];
+    program: TAccountMetas[15];
   };
   data: BookUnsolicitedInstructionData;
 };
@@ -937,12 +990,12 @@ export function parseBookUnsolicitedInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedBookUnsolicitedInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 15) {
+  if (instruction.accounts.length < 16) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 15,
+        expectedAccountMetas: 16,
       },
     );
   }
@@ -959,6 +1012,7 @@ export function parseBookUnsolicitedInstruction<
       protocol: getNextAccount(),
       reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      shareMint: getNextAccount(),
       receipt: getNextAccount(),
       unsolicited: getNextAccount(),
       reserve: getNextAccount(),

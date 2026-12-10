@@ -550,7 +550,7 @@ describe("A-R3-1 (#190): propose_config_change shows every pending param from â†
 describe("ADR 0024: unsolicited money and backstops", () => {
   const acc = { vaultAuthority: ANY, unsolicited: ANY, reserve: ANY, reserveMint: MINT, tokenProgram: TOKEN };
   it("book_unsolicited BACKSTOP says MUTAV money, no shares, and flags the kind", () => {
-    const ix = getBookUnsolicitedInstruction({ ...common, ...acc, admin, payer: admin, receipt: ANY, amount: 5_000_000n, refHash: new Uint8Array(32).fill(1), kind: 3 }, o);
+    const ix = getBookUnsolicitedInstruction({ ...common, ...acc, admin, payer: admin, shareMint: ANY, receipt: ANY, amount: 5_000_000n, refHash: new Uint8Array(32).fill(1), kind: 3 }, o);
     const d = decodeInstruction(raw(ix), ctx());
     expect(detail(d, "kind")).toEqual({ label: "kind", value: "BACKSTOP: MUTAV money, no shares", warn: true });
     expect(detail(d, "ref hash")!.value).toContain("decision record");

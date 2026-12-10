@@ -112,6 +112,13 @@ pub fn handle_claim_shares(ctx: Context<ClaimShares>) -> Result<()> {
         )?;
     }
 
+    // Minted now: no longer unclaimed (audit #5 F-P2-1).
+    let state = &mut ctx.accounts.state;
+    state.unclaimed_shares = state
+        .unclaimed_shares
+        .checked_sub(shares)
+        .ok_or(MutavError::MathOverflow)?;
+
     let now = Clock::get()?.unix_timestamp;
 
     // The request closes on exit (`close = owner`), rent to the owner.

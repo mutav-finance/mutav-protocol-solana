@@ -5,8 +5,8 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    CLAIM_WINDOW_DAYS, MODE_NORMAL, MODE_UNDER_COVERED, PROGRAM_LAYOUT_VERSION, RESERVE_DECIMALS,
-    VAULT_STATE_SIZE,
+    CLAIM_WINDOW_DAYS, LOCKED_MIN_SHARES, MODE_NORMAL, MODE_UNDER_COVERED, PROGRAM_LAYOUT_VERSION,
+    RESERVE_DECIMALS, VAULT_STATE_SIZE,
 };
 use crate::errors::MutavError;
 
@@ -102,10 +102,16 @@ pub struct VaultState {
     /// lifetime, so `minted − redeemed − burned` reconciles with
     /// `shares_outstanding` (audit #5 R5P-4). Carved from `_reserved`.
     pub burned_surplus_shares_total: u64,
+    /// Shares of fulfilled deposits not yet claimed (minted): `fulfil_deposits`
+    /// adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share
+    /// mint's supply it bounds what holders still hold:
+    /// `supply + unclaimed_shares ≤ shares_outstanding` (invariant 5), the
+    /// difference being shares holders burned. Carved from `_reserved`.
+    pub unclaimed_shares: u64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
     /// the ADR 0012 counters 16, the registry tree and root 64.
-    pub _reserved: [u8; 404],
+    pub _reserved: [u8; 396],
     /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
     /// of this reserve, in emission order; each reserve event carries it.
     /// Appended after `_reserved` so its earmarks and the R9 floor stay.
@@ -118,6 +124,20 @@ pub struct VaultState {
 }
 
 const _: () = assert!(8 + VaultState::INIT_SPACE == VAULT_STATE_SIZE);
+
+impl VaultState {
+    /// Inflows wait for shares beyond the locked minimum that someone still
+    /// holds or can claim (ADR 0023, ADR 0038 d1; audit #5 F-P2-1): the
+    /// share mint's supply plus the unclaimed fills, so shares holders burned
+    /// themselves never count (`NoSharesOutstanding`).
+    pub fn require_holders(&self, share_supply: u64) -> Result<()> {
+        require!(
+            share_supply as u128 + self.unclaimed_shares as u128 > LOCKED_MIN_SHARES as u128,
+            MutavError::NoSharesOutstanding
+        );
+        Ok(())
+    }
+}
 
 impl VaultState {
     /// Version guard (spec §14.2 R1b): a layout version this binary

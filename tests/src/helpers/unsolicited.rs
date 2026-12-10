@@ -105,6 +105,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
+                share_mint: self.pdas.share_mint,
                 receipt: unsolicited_receipt_pda(&config, &ref_hash),
                 unsolicited: self.pdas.unsolicited,
                 reserve: self.pdas.reserve,

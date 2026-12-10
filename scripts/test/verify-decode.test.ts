@@ -165,6 +165,7 @@ describe('MUTAV (Codama client)', () => {
     const book = getBookUnsolicitedInstruction({
       ...base,
       payer: admin,
+      shareMint: testAddress(27),
       receipt: testAddress(21),
       unsolicited: testAddress(22),
       reserve: testAddress(23),

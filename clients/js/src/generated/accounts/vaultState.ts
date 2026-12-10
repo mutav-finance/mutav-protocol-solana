@@ -130,6 +130,14 @@ export type VaultState = {
    */
   burnedSurplusSharesTotal: bigint;
   /**
+   * Shares of fulfilled deposits not yet claimed (minted): `fulfil_deposits`
+   * adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share
+   * mint's supply it bounds what holders still hold:
+   * `supply + unclaimed_shares ≤ shares_outstanding` (invariant 5), the
+   * difference being shares holders burned. Carved from `_reserved`.
+   */
+  unclaimedShares: bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -224,6 +232,14 @@ export type VaultStateArgs = {
    */
   burnedSurplusSharesTotal: number | bigint;
   /**
+   * Shares of fulfilled deposits not yet claimed (minted): `fulfil_deposits`
+   * adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share
+   * mint's supply it bounds what holders still hold:
+   * `supply + unclaimed_shares ≤ shares_outstanding` (invariant 5), the
+   * difference being shares holders burned. Carved from `_reserved`.
+   */
+  unclaimedShares: number | bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -292,7 +308,8 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["unsolicitedTotal", getU64Encoder()],
       ["backstopTotal", getU64Encoder()],
       ["burnedSurplusSharesTotal", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 404)],
+      ["unclaimedShares", getU64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 396)],
       ["eventSeq", getU64Encoder()],
       ["eventHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["reservedTail", fixEncoderSize(getBytesEncoder(), 24)],
@@ -348,7 +365,8 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["unsolicitedTotal", getU64Decoder()],
     ["backstopTotal", getU64Decoder()],
     ["burnedSurplusSharesTotal", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 404)],
+    ["unclaimedShares", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 396)],
     ["eventSeq", getU64Decoder()],
     ["eventHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["reservedTail", fixDecoderSize(getBytesDecoder(), 24)],

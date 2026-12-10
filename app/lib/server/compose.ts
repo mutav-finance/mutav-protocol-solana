@@ -385,7 +385,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const receipt = await unsolicitedReceiptPda(config, refHash, o);
       return [
         getBookUnsolicitedInstruction(
-          { ...both, admin: signer, receipt, unsolicited: a.unsolicited, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, payer: signer, systemProgram: SYSTEM_PROGRAM, amount: req.amount, refHash, kind: req.backstop ? 3 : 2 },
+          { ...both, admin: signer, shareMint: a.shareMint, receipt, unsolicited: a.unsolicited, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, payer: signer, systemProgram: SYSTEM_PROGRAM, amount: req.amount, refHash, kind: req.backstop ? 3 : 2 },
           o,
         ),
       ];
@@ -570,6 +570,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
           {
             ...both,
             operator: signer,
+            // Audit #5 F-P2-1: the share supply gates inflows.
+            shareMint: a.shareMint,
             feeReceipt,
             source: await associatedTokenAddress(signerAddress, mint, tokenProgram),
             reserve: a.reserve,
@@ -596,6 +598,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
           {
             ...reserveAcc,
             operator: signer,
+            shareMint: a.shareMint,
             incomeReceipt,
             incomeInbox: await findIncomeInboxAddress({ vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram }),
             reserve: a.reserve,

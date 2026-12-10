@@ -172,7 +172,8 @@ pub const VAULT_STATE: OffsetTable = &[
     ("unsolicited_total", 692, 8),
     ("backstop_total", 700, 8),
     ("burned_surplus_shares_total", 708, 8),
-    ("_reserved", 716, 404),
+    ("unclaimed_shares", 716, 8),
+    ("_reserved", 724, 396),
     ("event_seq", 1120, 8),
     ("event_hash", 1128, 32),
     ("_reserved_tail", 1160, 24),
@@ -527,6 +528,7 @@ fn offsets_match_plan_section_2() {
         "new_cover_day_anchor" => new_cover_day_anchor,
         "unsolicited_total" => unsolicited_total, "backstop_total" => backstop_total,
         "burned_surplus_shares_total" => burned_surplus_shares_total,
+        "unclaimed_shares" => unclaimed_shares,
         "_reserved" => _reserved,
         "event_seq" => event_seq, "event_hash" => event_hash,
         "_reserved_tail" => _reserved_tail,
@@ -739,9 +741,10 @@ fn padding_holds_every_planned_carve() {
     assert_eq!(state_planned, 180);
     let state_reserved = VAULT_STATE.iter().find(|f| f.0 == "_reserved").unwrap().2;
     // `unsolicited_total` and `backstop_total` (ADR 0024, layout pass 2.13)
-    // and `burned_surplus_shares_total` (audit #5 R5P-4) were carved from
-    // the front: 24 of the 248 spare.
-    assert_eq!(state_reserved - state_planned, 224);
+    // and `burned_surplus_shares_total` (audit #5 R5P-4) and
+    // `unclaimed_shares` (audit #5 F-P2-1) were carved from the front: 32 of
+    // the 248 spare.
+    assert_eq!(state_reserved - state_planned, 216);
     assert!(state_reserved - state_planned >= SINGLETON_FLOOR);
     assert_eq!(VAULT_STATE.last().unwrap(), &("_reserved_tail", 1160, 24));
 
@@ -780,7 +783,7 @@ fn padding_holds_every_planned_carve() {
     // The structs carry the padding of the tables.
     assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 177);
     assert_eq!(zeroed::<ReserveConfig>()._reserved.len(), 496);
-    assert_eq!(zeroed::<VaultState>()._reserved.len(), 404);
+    assert_eq!(zeroed::<VaultState>()._reserved.len(), 396);
     assert_eq!(zeroed::<Product>()._reserved.len(), 127);
     assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 186);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 17);

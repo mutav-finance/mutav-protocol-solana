@@ -45,6 +45,11 @@ pub struct SweepIncome<'info> {
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// The reserve's share mint, read-only: its supply counts the shares
+    /// holders still hold (audit #5 F-P2-1).
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
+
     /// One per statement: a second sweep of the same reference fails here.
     #[account(
         init,
@@ -102,10 +107,9 @@ pub fn handle_sweep_income(
     require!(is_valid_period(period), MutavError::InvalidParameter);
     // Inflows wait for shares beyond the locked minimum (ADR 0023, ADR 0038
     // d1): the income stays in the inbox until a deposit is filled.
-    require!(
-        ctx.accounts.state.shares_outstanding > LOCKED_MIN_SHARES,
-        MutavError::NoSharesOutstanding
-    );
+    ctx.accounts
+        .state
+        .require_holders(ctx.accounts.share_mint.supply)?;
 
     let a = &ctx.accounts;
     let inbox = get_associated_token_address_with_program_id(
