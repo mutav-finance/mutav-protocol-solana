@@ -18,6 +18,7 @@ import {
   PROPOSE_ROLE_DISCRIMINATOR,
   SETTLE_PAYOUT_DISCRIMINATOR,
   SWEEP_INCOME_DISCRIMINATOR,
+  AMEND_REFS_DISCRIMINATOR,
 } from "@mutav-finance/mutav-protocol-solana";
 import { instructionName, type OperatorActivity } from "../operator";
 import type { ReserveView } from "../view";
@@ -27,6 +28,7 @@ import type { ServerEnv } from "./env";
 const TABLE = [
   ["register_guarantee", REGISTER_GUARANTEE_DISCRIMINATOR],
   ["close_guarantee", CLOSE_GUARANTEE_DISCRIMINATOR],
+  ["amend_refs", AMEND_REFS_DISCRIMINATOR],
   ["contribute_fees", CONTRIBUTE_FEES_DISCRIMINATOR],
   ["sweep_income", SWEEP_INCOME_DISCRIMINATOR],
   ["file_claim", FILE_CLAIM_DISCRIMINATOR],

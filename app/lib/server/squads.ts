@@ -17,6 +17,10 @@ import {
 } from "@solana/web3.js";
 import { AccountRole, getBase58Decoder, type Address, type Instruction } from "@solana/kit";
 import {
+  bookPda,
+  getAgencyBookDecoder,
+  getPendingConfigChangeDecoder,
+  pendingConfigPda,
   buildAllowlist,
   conversionNav,
   identifyMutavInstruction,
@@ -27,9 +31,10 @@ import {
   coverageFromAccounts,
 } from "@mutav-finance/mutav-protocol-solana";
 import type { ServerEnv } from "./env";
+import { ASSOCIATED_TOKEN_PROGRAM } from "./compose";
 import { isLiveProposal } from "../config-diff";
-import { contextForProposal, decodeInstruction, emptyVaultTransaction, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
-import { bytesToHex } from "../serde";
+import { contextForProposal, decodeInstruction, emptyVaultTransaction, exposureLimitKeys, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
+import { bytesToHex, fromHex } from "../serde";
 import type { ReserveView } from "../view";
 
 export type ProposalStatus = "None" | "Draft" | "Active" | "Rejected" | "Approved" | "Executing" | "Executed" | "Cancelled";
@@ -141,18 +146,54 @@ async function decodeProposals<P extends Omit<ProposalView, "decoded" | "foreign
   env: ServerEnv,
   c: Connection,
   shown: P[],
-  reserve?: Pick<ReserveView, "config" | "state">,
+  reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses">,
   msNow?: MultisigNow,
 ): Promise<ProposalView[]> {
   const flat = shown.flatMap((p) => (p.account?.kind === "vault" ? p.account.raw : []));
   const ctx: DecodeContext = { programId: env.programId, configAddress: env.configAddress };
   if (reserve) {
     const sol = coverageFromAccounts(reserve.config, reserve.state);
-    ctx.config = reserve.config;
+    ctx.config = { protocol: reserve.protocol, config: reserve.config };
+    ctx.configAddress = reserve.addresses.config;
+    ctx.protocolAddress = reserve.addresses.protocol;
     ctx.nav = { conversion: conversionNav(reserve.state.sharesOutstanding, sol.netAssets), published: publishedNav(sol.netAssets, reserve.state.sharesOutstanding) };
     ctx.paymentsOwner = env.paymentsOwner;
     const money = flat.map((ix) => newMoneyAccount(ix, env.programId)).filter((a): a is string => a !== null);
     if (money.length > 0) ctx.tokenAccounts = await readMoneyAccounts(c, money);
+    // Audit #5 R5T-4: the exposure limit a proposal changes, read from its book ("from").
+    const keys = [...new Set(flat.flatMap((ix) => exposureLimitKeys(ix, env.programId)))];
+    if (keys.length > 0) {
+      const books = await Promise.all(keys.map((k) => bookPda(reserve.addresses.config as Address, fromHex(k), { programAddress: env.programId as Address })));
+      const infos = await c.getMultipleAccountsInfo(books.map((b) => pk(b)), "confirmed");
+      ctx.exposureLimits = {};
+      keys.forEach((k, i) => {
+        const info = infos[i];
+        // null: no book yet (R5T-4), so activation would fail.
+        ctx.exposureLimits![k] = info ? getAgencyBookDecoder().decode(new Uint8Array(info.data)).exposureLimit : null;
+      });
+    }
+    // Audit #5 A-R3-1: a cancel names its target; what each slot holds now (kept for live proposals only).
+    const o = { programAddress: env.programId as Address };
+    const slots = [
+      { target: "protocol" as const, at: await pendingConfigPda(reserve.addresses.protocol as Address, o) },
+      { target: "reserve" as const, at: await pendingConfigPda(reserve.addresses.config as Address, o) },
+    ];
+    const cancels = flat.some((ix) => {
+      try {
+        return ix.programId === env.programId && identifyMutavInstruction(ix.data) === MutavInstruction.CancelConfigChange;
+      } catch {
+        return false;
+      }
+    });
+    const infos = cancels ? await c.getMultipleAccountsInfo(slots.map((s) => pk(s.at)), "confirmed") : [];
+    ctx.pendingSlots = Object.fromEntries(
+      slots.map((s, i) => {
+        const info = infos[i];
+        // Owned by the program: a foreign-owned account at the PDA is not a pending change (S-R4-4).
+        const pending = !cancels ? undefined : info && info.owner.toBase58() === env.programId ? getPendingConfigChangeDecoder().decode(new Uint8Array(info.data)) : null;
+        return [s.at, { target: s.target, pending }];
+      }),
+    );
   }
   const isRoot = (ix: RawInstruction) => {
     try {
@@ -244,7 +285,7 @@ export function scanIndices(txIndex: bigint, max = MAX_PROPOSAL_SCAN): bigint[] 
  * set_config waiting on the time lock is never missed), plus the last few
  * finished ones for context.
  */
-export async function readMultisig(env: ServerEnv, now: bigint, reserve?: Pick<ReserveView, "config" | "state">): Promise<MultisigView> {
+export async function readMultisig(env: ServerEnv, now: bigint, reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses">): Promise<MultisigView> {
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
   const c = conn(env);
   const msPda = pk(env.squadsMultisig);
@@ -369,23 +410,30 @@ function intentJson(v: unknown): unknown {
 const snake = (k: string) => k.replace(/(?<!^)[A-Z]/g, (ch) => `_${ch}`).toLowerCase();
 const MUTAV_KEYS = Object.fromEntries(Object.entries(MutavInstruction).filter(([, v]) => typeof v === "number").map(([k, v]) => [v as number, k])) as Record<number, string>;
 
+/** Account names verify-proposal gives an ATA create (scripts/release/lib/decode.ts). */
+const ATA_CREATE_ACCOUNTS = ["payer", "associatedAccount", "wallet", "mint", "systemProgram", "tokenProgram"] as const;
+
 /** Admin multisig time-lock floor on localnet and devnet (ADR 0020; docs/security/verify-proposal.md). */
 export const ADMIN_MIN_TIME_LOCK_SECS = 300;
 
 /**
  * A draft intent for `bun run verify-proposal` (format: scripts/release/lib/intent.ts):
- * the inner MUTAV instructions with Codama account names, the vault as
+ * the inner MUTAV instructions with Codama account names (and an ATA create), the vault as
  * `$vault`. A draft only: members review it in a PR before the proposal exists.
  */
 export function proposalIntent(env: ServerEnv, index: bigint, title: string, inner: Instruction[]) {
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
   const vault = vaultAddress(env.squadsMultisig);
+  const acct = (a: string) => (a === vault ? "$vault" : a);
   const instructions = inner.map((ix) => {
-    if (ix.programAddress !== env.programId) throw new Error(`instruction for ${ix.programAddress}: only MUTAV instructions are exported`);
+    const metas = ix.accounts ?? [];
+    // A token return creates the compliance account's ATA first (verify-proposal decodes it as ata.CreateIdempotent).
+    if (ix.programAddress === ASSOCIATED_TOKEN_PROGRAM && ix.data?.length === 1 && ix.data[0] === 1 && metas.length === ATA_CREATE_ACCOUNTS.length) {
+      return { program: "ata", name: "CreateIdempotent", args: {}, accounts: Object.fromEntries(ATA_CREATE_ACCOUNTS.map((n, i) => [n, acct(metas[i]!.address)])), remainingAccounts: [] };
+    }
+    if (ix.programAddress !== env.programId) throw new Error(`instruction for ${ix.programAddress}: only MUTAV instructions and an ATA create are exported`);
     const parsed = parseMutavInstruction({ programAddress: ix.programAddress, accounts: ix.accounts ?? [], data: ix.data ?? new Uint8Array() } as Parameters<typeof parseMutavInstruction>[0]);
     const named = Object.keys(parsed.accounts as Record<string, unknown>);
-    const metas = ix.accounts ?? [];
-    const acct = (a: string) => (a === vault ? "$vault" : a);
     const args = Object.fromEntries(Object.entries((parsed as unknown as { data: Record<string, unknown> }).data).filter(([k]) => k !== "discriminator"));
     return {
       program: "mutav",

@@ -21,6 +21,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   getU8Decoder,
   getU8Encoder,
   type Address,
@@ -40,7 +42,8 @@ export function getRoleProposedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type RoleProposedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   role: number;
   key: Address;
@@ -48,7 +51,8 @@ export type RoleProposedEvent = {
 };
 
 export type RoleProposedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   role: number;
   key: Address;
@@ -59,7 +63,8 @@ export type RoleProposedEventArgs = {
 export function getRoleProposedEventEncoder(): FixedSizeEncoder<RoleProposedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["role", getU8Encoder()],
       ["key", getAddressEncoder()],
@@ -73,7 +78,8 @@ export function getRoleProposedEventEncoder(): FixedSizeEncoder<RoleProposedEven
 export function getRoleProposedEventDecoder(): FixedSizeDecoder<RoleProposedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["role", getU8Decoder()],
       ["key", getAddressDecoder()],

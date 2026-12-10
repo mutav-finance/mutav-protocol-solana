@@ -44,11 +44,11 @@ The admin-set claim caps. Claim payments are the only irreversible operator acti
 
 ### Who can move BRS out of the reserve's accounts?
 
-BRS leaves only to: MUTAV's payments account (claim payments), the treasury (MUTAV's take of guarantee fees), the `claims` escrow and on to its owner (redemptions), and the owner of a pending deposit (the owner's `cancel_deposit`; the admin's cancel only parks the request and moves nothing). With a later upgrade, money that arrived outside a booking path can also be returned to its original sender, from the `unsolicited` account only.
+BRS leaves only to: MUTAV's payments account (claim payments), the treasury (MUTAV's take of guarantee fees), the `claims` escrow and on to its owner (redemptions), and the owner of a pending deposit (the owner's `cancel_deposit`; the admin's cancel only parks the request and moves nothing). Money that arrived outside a booking path can also leave the `unsolicited` account (only that one) to MUTAV's compliance account, which refunds the sender off-chain.
 
 ### Why can't a direct transfer change the share price?
 
-The program prices shares from tracked balances, not raw token balances. BRS sent straight to a reserve account is untracked and stays outside NAV. With a later upgrade, anyone can `skim` it into the `unsolicited` account, and the admin then returns it to the sender or books it.
+The program prices shares from tracked balances, not raw token balances. BRS sent straight to a reserve account is untracked and stays outside NAV. Anyone can `skim` it into the `unsolicited` account, and the admin then returns it through MUTAV's compliance account or books it.
 
 ### What happens if the issuer freezes a reserve account?
 
@@ -74,7 +74,7 @@ Claims arrive one event at a time: one month's rent per default claim, one exit 
 
 ### What happens when the reserve is under-covered?
 
-New guarantees and redemption fills stop until capital comes in or guarantees run off. Claims keep being paid. Deposit fills stay open, because they recapitalise the reserve, unless the reserve is underwater (NAV per share below the smallest published unit while shares are outstanding): then both fills refuse with `ReserveUnderwater`. The interim recovery is MUTAV's recapitalisation through `contribute_fees`, recorded as a backstop, with no shares minted; cancels stay open.
+New guarantees and redemption fills stop until capital comes in or guarantees run off. Claims keep being paid. Deposit fills stay open, because they recapitalise the reserve, unless the reserve is underwater (NAV per share below the smallest published unit while shares are outstanding): then both fills refuse with `ReserveUnderwater`. Recovery is a MUTAV backstop: MUTAV sends its own BRS to `unsolicited` and the admin books it with `book_unsolicited(kind = BACKSTOP)`, with no shares minted and no fee take; it works even with no shares outstanding. Cancels stay open.
 
 ### Why did fills stop with `FulfilHalted`?
 

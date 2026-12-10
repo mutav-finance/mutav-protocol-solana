@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import * as multisig from "@sqds/multisig";
 import { Connection, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { address, createNoopSigner, getBase58Encoder } from "@solana/kit";
-import { getSetConfigInstruction } from "@mutav-finance/mutav-protocol-solana";
+import { getSetReserveConfigInstruction } from "@mutav-finance/mutav-protocol-solana";
 import { composeVaultExport, plainConfigAction, proposalIntent, vaultAddress } from "../server/squads";
 import type { ServerEnv } from "../server/env";
 import { SquadsPanel, type ProposalView, type SquadsResp } from "@/components/admin/Squads";
@@ -125,15 +125,17 @@ describe("the /admin export is a vault transaction for the Squads app, never a m
   const ms = PublicKey.unique().toBase58();
   const vault = vaultAddress(ms);
   const env = { cluster: "devnet", rpcUrl: "https://api.devnet.solana.com", squadsMultisig: ms, programId: "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9" } as unknown as ServerEnv;
-  const example = JSON.parse(readFileSync(join(__dirname, "../../../governance/intents/examples/set-config-max-tvl.json"), "utf8"));
+  const example = JSON.parse(readFileSync(join(__dirname, "../../../governance/intents/examples/set-reserve-config-max-tvl.json"), "utf8"));
   const accounts = example.transaction.instructions[0].accounts as Record<string, string>;
-  const setConfig = getSetConfigInstruction(
+  const setConfig = getSetReserveConfigInstruction(
     {
       admin: createNoopSigner(address(vault)),
-      config: address(accounts.config),
+      protocol: address(accounts.protocol),
+      reserveConfig: address(accounts.reserveConfig),
       state: address(accounts.state),
       treasuryAccount: address(accounts.treasuryAccount),
       paymentsAccount: address(accounts.paymentsAccount),
+      instructionsSysvar: address(accounts.instructionsSysvar),
       eventAuthority: address(accounts.eventAuthority),
       program: address(accounts.program),
       params: [{ __kind: "MaxTvl", fields: [5_000_000_000n] }],
@@ -156,13 +158,23 @@ describe("the /admin export is a vault transaction for the Squads app, never a m
   });
 
   it("drafts the intent verify-proposal checks, as the documented example writes it", () => {
-    const intent = proposalIntent(env, 4n, "mutav set_config", [setConfig]);
+    const intent = proposalIntent(env, 4n, "mutav set_reserve_config", [setConfig]);
     expect(intent).toMatchObject({ version: "mutav-proposal-intent/v1", cluster: "devnet", multisig: ms, index: 4, mutavProgramId: env.programId, minTimeLockSecs: 300 });
     expect(intent.transaction).toEqual({ kind: "vault", vaultIndex: 0, ephemeralSigners: 0, instructions: [{ ...example.transaction.instructions[0], remainingAccounts: [] }] });
   });
 
+  it("drafts a token return's ATA create as verify-proposal decodes it", async () => {
+    const { createAtaIdempotent } = await import("../server/compose");
+    const owner = address(PublicKey.unique().toBase58());
+    const mint = address(PublicKey.unique().toBase58());
+    const ata = await createAtaIdempotent(address(vault), owner, mint);
+    const [ix] = proposalIntent(env, 4n, "x", [ata, setConfig]).transaction.instructions;
+    expect(ix).toMatchObject({ program: "ata", name: "CreateIdempotent", args: {}, remainingAccounts: [] });
+    expect(ix!.accounts).toMatchObject({ payer: "$vault", wallet: owner, mint });
+  });
+
   it("refuses a non-MUTAV instruction rather than draft an intent the check would reject", () => {
-    expect(() => proposalIntent(env, 4n, "x", [{ programAddress: address("11111111111111111111111111111111"), accounts: [], data: new Uint8Array() }])).toThrow(/only MUTAV instructions/);
+    expect(() => proposalIntent(env, 4n, "x", [{ programAddress: address("11111111111111111111111111111111"), accounts: [], data: new Uint8Array() }])).toThrow(/only MUTAV instructions and an ATA create/);
   });
 });
 
@@ -170,7 +182,8 @@ describe("the /admin export is a vault transaction for the Squads app, never a m
 describe("no /admin module reaches the wallet sign hook", () => {
   const root = join(__dirname, "../..");
   const read = (rel: string) => readFileSync(join(root, rel), "utf8");
-  const adminFiles = [...readdirSync(join(root, "components/admin")).map((f) => `components/admin/${f}`), "app/(app)/admin/page.tsx"];
+  // The one exception: LocalnetSign renders a wallet button on localnet builds only (tested below).
+  const adminFiles = [...readdirSync(join(root, "components/admin")).filter((f) => f !== "LocalnetSign.tsx").map((f) => `components/admin/${f}`), "app/(app)/admin/page.tsx"];
   /** Exported names of a module whose body calls useTx or useWallet. */
   const signers = (rel: string) =>
     read(rel)
@@ -204,5 +217,23 @@ describe("no /admin module reaches the wallet sign hook", () => {
       const bad = signers(f);
       expect(names.filter((n) => bad.includes(n)), `${rel} imports ${from}`).toEqual([]);
     }
+  });
+});
+
+describe("LocalnetSign is the only /admin wallet path, and only on localnet builds", () => {
+  const props = { label: "Pause", ix: "pause" as const, request: { kind: "pause" as const } };
+  it("renders a note and no button on a devnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CLUSTER", "devnet");
+    vi.resetModules();
+    const { LocalnetSign, LOCAL_SIGNING } = await import("@/components/admin/LocalnetSign");
+    expect(LOCAL_SIGNING).toBe(false);
+    const html = renderToStaticMarkup(<LocalnetSign {...props}><input aria-label="field" /></LocalnetSign>);
+    expect(html).not.toMatch(/<button|<input/);
+    expect(text(html)).toMatch(/signed by the pauser-or-admin outside this app/);
+  });
+  it("is on for a localnet build", async () => {
+    vi.stubEnv("NEXT_PUBLIC_CLUSTER", "localnet");
+    vi.resetModules();
+    expect((await import("@/components/admin/LocalnetSign")).LOCAL_SIGNING).toBe(true);
   });
 });

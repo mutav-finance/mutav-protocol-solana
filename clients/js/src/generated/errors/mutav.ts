@@ -104,7 +104,7 @@ export const MUTAV_ERROR__REFRESH_REQUIRED = 0x179a; // 6042
 export const MUTAV_ERROR__PRICE_LIMIT_NOT_MET = 0x179b; // 6043
 /** ReserveUnderwater: NAV per share is below the smallest published unit while shares are outstanding */
 export const MUTAV_ERROR__RESERVE_UNDERWATER = 0x179c; // 6044
-/** NoSharesOutstanding: No shares are outstanding */
+/** NoSharesOutstanding: No shares are outstanding beyond the locked minimum */
 export const MUTAV_ERROR__NO_SHARES_OUTSTANDING = 0x179d; // 6045
 /** ClaimRevisionMismatch: The claim filing changed since the approval was proposed */
 export const MUTAV_ERROR__CLAIM_REVISION_MISMATCH = 0x179e; // 6046
@@ -124,122 +124,282 @@ export const MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED = 0x17a4; // 6052
 export const MUTAV_ERROR__ADJUSTMENT_EXPIRED = 0x17a5; // 6053
 /** ClaimNeedsApproval: A claim filed soon after a cover adjustment needs the protocol admin's approval */
 export const MUTAV_ERROR__CLAIM_NEEDS_APPROVAL = 0x17a6; // 6054
+/** ProductNotActive: The product is not in the status this needs */
+export const MUTAV_ERROR__PRODUCT_NOT_ACTIVE = 0x17a7; // 6055
+/** ProductLimitReached: Every product id is taken */
+export const MUTAV_ERROR__PRODUCT_LIMIT_REACHED = 0x17a8; // 6056
+/** NotEligible: The product or risk band is not eligible on this reserve */
+export const MUTAV_ERROR__NOT_ELIGIBLE = 0x17a9; // 6057
+/** ReserveSandboxed: The reserve is in its sandbox: no new cover */
+export const MUTAV_ERROR__RESERVE_SANDBOXED = 0x17aa; // 6058
+/** CategoryNotAllowed: The claim category is not allowed on this leg of the product */
+export const MUTAV_ERROR__CATEGORY_NOT_ALLOWED = 0x17ab; // 6059
+/** AccruedAfterLiabilityEnd: The claim accrues past the guarantee's liability end */
+export const MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END = 0x17ac; // 6060
+/** AssetNotReturned: This claim category needs the asset returned first */
+export const MUTAV_ERROR__ASSET_NOT_RETURNED = 0x17ad; // 6061
+/** ClaimsTailNotSet: The product has no claims tail, so an ended guarantee could never be released */
+export const MUTAV_ERROR__CLAIMS_TAIL_NOT_SET = 0x17ae; // 6062
+/** ClaimsTailEnded: The claims tail of this guarantee has ended */
+export const MUTAV_ERROR__CLAIMS_TAIL_ENDED = 0x17af; // 6063
+/** ClaimsTailOpen: The claims tail of this guarantee is still open */
+export const MUTAV_ERROR__CLAIMS_TAIL_OPEN = 0x17b0; // 6064
+/** InvalidGuaranteeStatus: The guarantee's status does not allow this */
+export const MUTAV_ERROR__INVALID_GUARANTEE_STATUS = 0x17b1; // 6065
+/** AgencySeqMismatch: agency_seq is not the agency book's next sequence */
+export const MUTAV_ERROR__AGENCY_SEQ_MISMATCH = 0x17b2; // 6066
+/** GuaranteeNotClosed: The guarantee is not closed */
+export const MUTAV_ERROR__GUARANTEE_NOT_CLOSED = 0x17b3; // 6067
+/** ReclaimDisabled: Record reclaim is off on this reserve */
+export const MUTAV_ERROR__RECLAIM_DISABLED = 0x17b4; // 6068
+/** RentCollectorNotSet: The rent collector is not set */
+export const MUTAV_ERROR__RENT_COLLECTOR_NOT_SET = 0x17b5; // 6069
+/** CloseDelayNotElapsed: The reserve's close delay has not passed since the guarantee closed */
+export const MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED = 0x17b6; // 6070
+/** LiveFilings: The guarantee still has claim filings */
+export const MUTAV_ERROR__LIVE_FILINGS = 0x17b7; // 6071
+/** FilingNotClosable: The claim filing is not settled, or its settle grace has not passed */
+export const MUTAV_ERROR__FILING_NOT_CLOSABLE = 0x17b8; // 6072
+/** DurableNonceRefused: An admin instruction may not run in a durable-nonce transaction */
+export const MUTAV_ERROR__DURABLE_NONCE_REFUSED = 0x17b9; // 6073
+/** DestinationPending: A destination of this kind is already pending */
+export const MUTAV_ERROR__DESTINATION_PENDING = 0x17ba; // 6074
+/** NoPendingDestination: No destination of this kind is pending */
+export const MUTAV_ERROR__NO_PENDING_DESTINATION = 0x17bb; // 6075
+/** DestinationNotReady: The destination delay has not passed */
+export const MUTAV_ERROR__DESTINATION_NOT_READY = 0x17bc; // 6076
+/** HandoverNotReady: The proposed admin may not accept before its delay has passed */
+export const MUTAV_ERROR__HANDOVER_NOT_READY = 0x17bd; // 6077
+/** RefsRootMismatch: The guarantee's refs_root is not the expected one */
+export const MUTAV_ERROR__REFS_ROOT_MISMATCH = 0x17be; // 6078
+/** NewCoverBudgetExceeded: New cover in the last 31 days would exceed the reserve's budget */
+export const MUTAV_ERROR__NEW_COVER_BUDGET_EXCEEDED = 0x17bf; // 6079
+/** AgencyExposureLimitExceeded: The agency's exposure limit would be exceeded */
+export const MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED = 0x17c0; // 6080
+/** OpenProvisionsCapExceeded: Open claim provisions would exceed the reserve's cap */
+export const MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED = 0x17c1; // 6081
+/** LooseningNeedsDelay: This change increases risk: propose it with propose_config_change */
+export const MUTAV_ERROR__LOOSENING_NEEDS_DELAY = 0x17c2; // 6082
+/** ConfigChangeNotReady: The pending config change's delay has not passed */
+export const MUTAV_ERROR__CONFIG_CHANGE_NOT_READY = 0x17c3; // 6083
+/** EndBeforeRegistration: Unused (was: liability end before registration) */
+export const MUTAV_ERROR__END_BEFORE_REGISTRATION = 0x17c4; // 6084
+/** StaleRoleTarget: The key this change removes is no longer in place */
+export const MUTAV_ERROR__STALE_ROLE_TARGET = 0x17c5; // 6085
+/** CannotVetoOwnRemoval: A vetoer may not veto its own removal */
+export const MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL = 0x17c6; // 6086
+/** NothingToSkim: The account holds nothing above its tracked total */
+export const MUTAV_ERROR__NOTHING_TO_SKIM = 0x17c7; // 6087
+/** InvalidIncomeKind: Only UNSOLICITED or BACKSTOP may be booked */
+export const MUTAV_ERROR__INVALID_INCOME_KIND = 0x17c8; // 6088
+/** UnsolicitedExceedsBalance: The amount exceeds the source's untracked balance */
+export const MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE = 0x17c9; // 6089
+/** InvalidReturnSource: This account may not be the source of a return */
+export const MUTAV_ERROR__INVALID_RETURN_SOURCE = 0x17ca; // 6090
+/** VetoerChangeMustStandAlone: A vetoer's removal or replacement must be the only param of its change */
+export const MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE = 0x17cb; // 6091
+/** FilingStillOpen: The claim filing is still open: settle it with settle_payout */
+export const MUTAV_ERROR__FILING_STILL_OPEN = 0x17cc; // 6092
+/** DepositsStopped: Deposits are stopped on this reserve (disabled_ops bit 0) */
+export const MUTAV_ERROR__DEPOSITS_STOPPED = 0x17cd; // 6093
+/** ComplianceAccountNotSet: No compliance account is set: propose one with propose_destination(4) */
+export const MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET = 0x17ce; // 6094
 
 export type MutavError =
+  | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
   | typeof MUTAV_ERROR__ADJUSTMENT_EXPIRED
   | typeof MUTAV_ERROR__ADJUSTMENT_NOT_READY
   | typeof MUTAV_ERROR__ADJUSTMENT_PENDING
+  | typeof MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED
+  | typeof MUTAV_ERROR__AGENCY_SEQ_MISMATCH
+  | typeof MUTAV_ERROR__ASSET_NOT_RETURNED
+  | typeof MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL
+  | typeof MUTAV_ERROR__CATEGORY_NOT_ALLOWED
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
   | typeof MUTAV_ERROR__CLAIM_NEEDS_APPROVAL
   | typeof MUTAV_ERROR__CLAIM_NOT_FILED
   | typeof MUTAV_ERROR__CLAIM_NOT_PAID
   | typeof MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED
   | typeof MUTAV_ERROR__CLAIM_REVISION_MISMATCH
+  | typeof MUTAV_ERROR__CLAIMS_TAIL_ENDED
+  | typeof MUTAV_ERROR__CLAIMS_TAIL_NOT_SET
+  | typeof MUTAV_ERROR__CLAIMS_TAIL_OPEN
+  | typeof MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED
+  | typeof MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET
+  | typeof MUTAV_ERROR__CONFIG_CHANGE_NOT_READY
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OFF
   | typeof MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS
   | typeof MUTAV_ERROR__COVER_ADJUST_TOO_SOON
+  | typeof MUTAV_ERROR__DEPOSITS_STOPPED
+  | typeof MUTAV_ERROR__DESTINATION_NOT_READY
+  | typeof MUTAV_ERROR__DESTINATION_PENDING
   | typeof MUTAV_ERROR__DUPLICATE_PARAM
+  | typeof MUTAV_ERROR__DURABLE_NONCE_REFUSED
+  | typeof MUTAV_ERROR__END_BEFORE_REGISTRATION
   | typeof MUTAV_ERROR__EXCEEDS_REMAINING_COVER
   | typeof MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH
   | typeof MUTAV_ERROR__FEATURE_NOT_SUPPORTED
+  | typeof MUTAV_ERROR__FILING_NOT_CLOSABLE
+  | typeof MUTAV_ERROR__FILING_STILL_OPEN
   | typeof MUTAV_ERROR__FULFIL_HALTED
   | typeof MUTAV_ERROR__GUARANTEE_CAP_EXCEEDED
   | typeof MUTAV_ERROR__GUARANTEE_HAS_PAYMENTS
   | typeof MUTAV_ERROR__GUARANTEE_NOT_ACTIVE
+  | typeof MUTAV_ERROR__GUARANTEE_NOT_CLOSED
   | typeof MUTAV_ERROR__HANDOVER_EXPIRED
+  | typeof MUTAV_ERROR__HANDOVER_NOT_READY
   | typeof MUTAV_ERROR__HANDOVER_PENDING
   | typeof MUTAV_ERROR__INCOME_EXCEEDS_INBOX
   | typeof MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL
   | typeof MUTAV_ERROR__INSUFFICIENT_LIQUID_BALANCE
+  | typeof MUTAV_ERROR__INVALID_GUARANTEE_STATUS
+  | typeof MUTAV_ERROR__INVALID_INCOME_KIND
   | typeof MUTAV_ERROR__INVALID_INCOME_SOURCE
   | typeof MUTAV_ERROR__INVALID_MINT
   | typeof MUTAV_ERROR__INVALID_PARAMETER
   | typeof MUTAV_ERROR__INVALID_PAYMENTS_ACCOUNT
   | typeof MUTAV_ERROR__INVALID_REQUEST_STATUS
+  | typeof MUTAV_ERROR__INVALID_RETURN_SOURCE
   | typeof MUTAV_ERROR__INVALID_TOKEN_PROGRAM
   | typeof MUTAV_ERROR__INVALID_TREASURY_ACCOUNT
+  | typeof MUTAV_ERROR__LIVE_FILINGS
+  | typeof MUTAV_ERROR__LOOSENING_NEEDS_DELAY
   | typeof MUTAV_ERROR__MATH_OVERFLOW
   | typeof MUTAV_ERROR__NAV_OUT_OF_BOUNDS
+  | typeof MUTAV_ERROR__NEW_COVER_BUDGET_EXCEEDED
+  | typeof MUTAV_ERROR__NO_PENDING_DESTINATION
   | typeof MUTAV_ERROR__NO_PENDING_HANDOVER
   | typeof MUTAV_ERROR__NO_SHARES_OUTSTANDING
   | typeof MUTAV_ERROR__NOT_ALLOWLISTED
+  | typeof MUTAV_ERROR__NOT_ELIGIBLE
+  | typeof MUTAV_ERROR__NOTHING_TO_SKIM
   | typeof MUTAV_ERROR__OPEN_CLAIMS
+  | typeof MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED
   | typeof MUTAV_ERROR__PAUSED
   | typeof MUTAV_ERROR__PAYOUT_ALREADY_SETTLED
   | typeof MUTAV_ERROR__POST_CPI_CHECK_FAILED
   | typeof MUTAV_ERROR__PRICE_LIMIT_NOT_MET
+  | typeof MUTAV_ERROR__PRODUCT_LIMIT_REACHED
+  | typeof MUTAV_ERROR__PRODUCT_NOT_ACTIVE
   | typeof MUTAV_ERROR__QUEUE_ORDER_VIOLATION
+  | typeof MUTAV_ERROR__RECLAIM_DISABLED
   | typeof MUTAV_ERROR__REFRESH_REQUIRED
+  | typeof MUTAV_ERROR__REFS_ROOT_MISMATCH
+  | typeof MUTAV_ERROR__RENT_COLLECTOR_NOT_SET
   | typeof MUTAV_ERROR__REQUEST_TOO_LARGE
   | typeof MUTAV_ERROR__REQUEST_TOO_SMALL
   | typeof MUTAV_ERROR__RESERVE_FROZEN
+  | typeof MUTAV_ERROR__RESERVE_SANDBOXED
   | typeof MUTAV_ERROR__RESERVE_UNDERWATER
   | typeof MUTAV_ERROR__ROLES_NOT_DISTINCT
+  | typeof MUTAV_ERROR__STALE_ROLE_TARGET
   | typeof MUTAV_ERROR__TVL_CAP_EXCEEDED
   | typeof MUTAV_ERROR__UNAUTHORIZED
   | typeof MUTAV_ERROR__UNDER_COVERED
+  | typeof MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE
   | typeof MUTAV_ERROR__UNSUPPORTED_MINT_EXTENSION
-  | typeof MUTAV_ERROR__UNSUPPORTED_VERSION;
+  | typeof MUTAV_ERROR__UNSUPPORTED_VERSION
+  | typeof MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE;
 
 let mutavErrorMessages: Record<MutavError, string> | undefined;
 if (process.env["NODE_ENV"] !== "production") {
   mutavErrorMessages = {
+    [MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END]: `The claim accrues past the guarantee's liability end`,
     [MUTAV_ERROR__ADJUSTMENT_EXPIRED]: `The pending cover adjustment is older than its 30-day lifetime; cancel it`,
     [MUTAV_ERROR__ADJUSTMENT_NOT_READY]: `No pending cover adjustment, or its delay has not passed`,
     [MUTAV_ERROR__ADJUSTMENT_PENDING]: `A cover adjustment is already pending on this guarantee`,
+    [MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED]: `The agency's exposure limit would be exceeded`,
+    [MUTAV_ERROR__AGENCY_SEQ_MISMATCH]: `agency_seq is not the agency book's next sequence`,
+    [MUTAV_ERROR__ASSET_NOT_RETURNED]: `This claim category needs the asset returned first`,
+    [MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL]: `A vetoer may not veto its own removal`,
+    [MUTAV_ERROR__CATEGORY_NOT_ALLOWED]: `The claim category is not allowed on this leg of the product`,
     [MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED]: `Above the per-call claim cap without a matching approval`,
     [MUTAV_ERROR__CLAIM_NEEDS_APPROVAL]: `A claim filed soon after a cover adjustment needs the protocol admin's approval`,
     [MUTAV_ERROR__CLAIM_NOT_FILED]: `Claim has not been filed`,
     [MUTAV_ERROR__CLAIM_NOT_PAID]: `Claim has not been paid`,
     [MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED]: `Per-period claim payment cap exceeded`,
     [MUTAV_ERROR__CLAIM_REVISION_MISMATCH]: `The claim filing changed since the approval was proposed`,
+    [MUTAV_ERROR__CLAIMS_TAIL_ENDED]: `The claims tail of this guarantee has ended`,
+    [MUTAV_ERROR__CLAIMS_TAIL_NOT_SET]: `The product has no claims tail, so an ended guarantee could never be released`,
+    [MUTAV_ERROR__CLAIMS_TAIL_OPEN]: `The claims tail of this guarantee is still open`,
+    [MUTAV_ERROR__CLOSE_DELAY_NOT_ELAPSED]: `The reserve's close delay has not passed since the guarantee closed`,
+    [MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET]: `No compliance account is set: propose one with propose_destination(4)`,
+    [MUTAV_ERROR__CONFIG_CHANGE_NOT_READY]: `The pending config change's delay has not passed`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_CAP_EXPIRED]: `The cover adjustment cap is undated or its date has passed`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_OFF]: `Cover adjustments are off`,
     [MUTAV_ERROR__COVER_ADJUSTMENT_OUT_OF_BOUNDS]: `New cover is below the current cover or above the adjustment cap`,
     [MUTAV_ERROR__COVER_ADJUST_TOO_SOON]: `Outside the guarantee's cover anniversary window, or already adjusted in it`,
+    [MUTAV_ERROR__DEPOSITS_STOPPED]: `Deposits are stopped on this reserve (disabled_ops bit 0)`,
+    [MUTAV_ERROR__DESTINATION_NOT_READY]: `The destination delay has not passed`,
+    [MUTAV_ERROR__DESTINATION_PENDING]: `A destination of this kind is already pending`,
     [MUTAV_ERROR__DUPLICATE_PARAM]: `A config parameter appears more than once`,
+    [MUTAV_ERROR__DURABLE_NONCE_REFUSED]: `An admin instruction may not run in a durable-nonce transaction`,
+    [MUTAV_ERROR__END_BEFORE_REGISTRATION]: `Unused (was: liability end before registration)`,
     [MUTAV_ERROR__EXCEEDS_REMAINING_COVER]: `Amount exceeds the remaining cover`,
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,
     [MUTAV_ERROR__FEATURE_NOT_SUPPORTED]: `Feature not supported by this program version`,
+    [MUTAV_ERROR__FILING_NOT_CLOSABLE]: `The claim filing is not settled, or its settle grace has not passed`,
+    [MUTAV_ERROR__FILING_STILL_OPEN]: `The claim filing is still open: settle it with settle_payout`,
     [MUTAV_ERROR__FULFIL_HALTED]: `Fulfilment is halted by the NAV-move guard`,
     [MUTAV_ERROR__GUARANTEE_CAP_EXCEEDED]: `Per-guarantee cap exceeded`,
     [MUTAV_ERROR__GUARANTEE_HAS_PAYMENTS]: `Guarantee has claim payments`,
     [MUTAV_ERROR__GUARANTEE_NOT_ACTIVE]: `Guarantee is not active`,
+    [MUTAV_ERROR__GUARANTEE_NOT_CLOSED]: `The guarantee is not closed`,
     [MUTAV_ERROR__HANDOVER_EXPIRED]: `The pending handover has expired`,
+    [MUTAV_ERROR__HANDOVER_NOT_READY]: `The proposed admin may not accept before its delay has passed`,
     [MUTAV_ERROR__HANDOVER_PENDING]: `A handover is already pending for this role`,
     [MUTAV_ERROR__INCOME_EXCEEDS_INBOX]: `Amount exceeds the income inbox balance`,
     [MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL]: `Insufficient free capital`,
     [MUTAV_ERROR__INSUFFICIENT_LIQUID_BALANCE]: `Insufficient liquid balance`,
+    [MUTAV_ERROR__INVALID_GUARANTEE_STATUS]: `The guarantee's status does not allow this`,
+    [MUTAV_ERROR__INVALID_INCOME_KIND]: `Only UNSOLICITED or BACKSTOP may be booked`,
     [MUTAV_ERROR__INVALID_INCOME_SOURCE]: `Income source is not the reserve's income inbox`,
     [MUTAV_ERROR__INVALID_MINT]: `Invalid mint`,
     [MUTAV_ERROR__INVALID_PARAMETER]: `Invalid parameter`,
     [MUTAV_ERROR__INVALID_PAYMENTS_ACCOUNT]: `Invalid payments account`,
     [MUTAV_ERROR__INVALID_REQUEST_STATUS]: `Invalid request status`,
+    [MUTAV_ERROR__INVALID_RETURN_SOURCE]: `This account may not be the source of a return`,
     [MUTAV_ERROR__INVALID_TOKEN_PROGRAM]: `Token program is not the reserve's token program`,
     [MUTAV_ERROR__INVALID_TREASURY_ACCOUNT]: `Invalid treasury account`,
+    [MUTAV_ERROR__LIVE_FILINGS]: `The guarantee still has claim filings`,
+    [MUTAV_ERROR__LOOSENING_NEEDS_DELAY]: `This change increases risk: propose it with propose_config_change`,
     [MUTAV_ERROR__MATH_OVERFLOW]: `Math overflow`,
     [MUTAV_ERROR__NAV_OUT_OF_BOUNDS]: `NAV per share is outside the given bounds`,
+    [MUTAV_ERROR__NEW_COVER_BUDGET_EXCEEDED]: `New cover in the last 31 days would exceed the reserve's budget`,
+    [MUTAV_ERROR__NO_PENDING_DESTINATION]: `No destination of this kind is pending`,
     [MUTAV_ERROR__NO_PENDING_HANDOVER]: `No handover is pending for this role`,
-    [MUTAV_ERROR__NO_SHARES_OUTSTANDING]: `No shares are outstanding`,
+    [MUTAV_ERROR__NO_SHARES_OUTSTANDING]: `No shares are outstanding beyond the locked minimum`,
     [MUTAV_ERROR__NOT_ALLOWLISTED]: `Wallet is not allowlisted`,
+    [MUTAV_ERROR__NOT_ELIGIBLE]: `The product or risk band is not eligible on this reserve`,
+    [MUTAV_ERROR__NOTHING_TO_SKIM]: `The account holds nothing above its tracked total`,
     [MUTAV_ERROR__OPEN_CLAIMS]: `Guarantee has open claims`,
+    [MUTAV_ERROR__OPEN_PROVISIONS_CAP_EXCEEDED]: `Open claim provisions would exceed the reserve's cap`,
     [MUTAV_ERROR__PAUSED]: `The reserve is paused`,
     [MUTAV_ERROR__PAYOUT_ALREADY_SETTLED]: `Payout already settled`,
     [MUTAV_ERROR__POST_CPI_CHECK_FAILED]: `Post-CPI check failed`,
     [MUTAV_ERROR__PRICE_LIMIT_NOT_MET]: `The head request's price limit is not met`,
+    [MUTAV_ERROR__PRODUCT_LIMIT_REACHED]: `Every product id is taken`,
+    [MUTAV_ERROR__PRODUCT_NOT_ACTIVE]: `The product is not in the status this needs`,
     [MUTAV_ERROR__QUEUE_ORDER_VIOLATION]: `Queue order violation`,
+    [MUTAV_ERROR__RECLAIM_DISABLED]: `Record reclaim is off on this reserve`,
     [MUTAV_ERROR__REFRESH_REQUIRED]: `Refresh the reserve in the same slot first`,
+    [MUTAV_ERROR__REFS_ROOT_MISMATCH]: `The guarantee's refs_root is not the expected one`,
+    [MUTAV_ERROR__RENT_COLLECTOR_NOT_SET]: `The rent collector is not set`,
     [MUTAV_ERROR__REQUEST_TOO_LARGE]: `Request is above the maximum`,
     [MUTAV_ERROR__REQUEST_TOO_SMALL]: `Request is below the minimum`,
     [MUTAV_ERROR__RESERVE_FROZEN]: `A reserve token account is frozen`,
+    [MUTAV_ERROR__RESERVE_SANDBOXED]: `The reserve is in its sandbox: no new cover`,
     [MUTAV_ERROR__RESERVE_UNDERWATER]: `NAV per share is below the smallest published unit while shares are outstanding`,
     [MUTAV_ERROR__ROLES_NOT_DISTINCT]: `Roles must be distinct keys`,
+    [MUTAV_ERROR__STALE_ROLE_TARGET]: `The key this change removes is no longer in place`,
     [MUTAV_ERROR__TVL_CAP_EXCEEDED]: `TVL cap exceeded`,
     [MUTAV_ERROR__UNAUTHORIZED]: `Signer is not authorized for this instruction`,
     [MUTAV_ERROR__UNDER_COVERED]: `The reserve is under-covered`,
+    [MUTAV_ERROR__UNSOLICITED_EXCEEDS_BALANCE]: `The amount exceeds the source's untracked balance`,
     [MUTAV_ERROR__UNSUPPORTED_MINT_EXTENSION]: `Mint has an unsupported Token-2022 extension`,
     [MUTAV_ERROR__UNSUPPORTED_VERSION]: `Unsupported account version or status`,
+    [MUTAV_ERROR__VETOER_CHANGE_MUST_STAND_ALONE]: `A vetoer's removal or replacement must be the only param of its change`,
   };
 }
 

@@ -48,6 +48,8 @@ export function claimStatus(c: ClaimRow): Status {
       return s("awaiting payment", 2, "Filed, not paid yet.");
     case "paid":
       return s(CLAIM_STAGE_LABEL.paid, 3, "Paid from the reserve; the agency has not received it by PIX yet.");
+    case "withdrawn":
+      return s(CLAIM_STAGE_LABEL.withdrawn, 5, "Withdrawn by the protocol admin: its provision was released and nothing was paid (ADR 0038).");
     default:
       return s(CLAIM_STAGE_LABEL.settled, 4);
   }

@@ -9,7 +9,7 @@
  * be on the current allowlist (a de-listed owner's deposit is parked by the
  * admin, ADR 0030, not filled).
  */
-import { assetsFor, sharesFor, type VaultConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
+import { assetsFor, sharesFor, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtShares } from "./format";
 import { capitalQueue, type Ledger } from "./view";
 
@@ -32,7 +32,7 @@ export type HeadStatus = {
 const lim = (side: "deposit" | "redeem", limit: bigint) => (side === "deposit" ? `${fmtShares(limit)} shares` : fmtBrs(limit));
 
 export function depositHead(
-  config: Pick<VaultConfig, "paused" | "caps">,
+  config: Pick<ReserveConfig, "caps"> & { paused: boolean },
   state: Pick<VaultState, "depositHead" | "redeemHead" | "sharesOutstanding" | "fulfilHalted">,
   sol: Solv,
   ledger: Pick<Ledger, "deposits" | "redeems">,
@@ -53,7 +53,7 @@ export function depositHead(
 }
 
 export function redeemHead(
-  config: Pick<VaultConfig, "paused">,
+  config: { paused: boolean },
   state: Pick<VaultState, "depositHead" | "redeemHead" | "sharesOutstanding" | "fulfilHalted" | "mode">,
   sol: Solv,
   ledger: Pick<Ledger, "deposits" | "redeems">,

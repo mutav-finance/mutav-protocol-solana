@@ -8,15 +8,19 @@
  * founder decision 2026-12-06). Every admin change is a Squads v4
  * vault-transaction proposal: this page exports it, members import it into
  * the Squads app and approve and execute it there; pause and revoke_operator
- * are signed by the pauser key outside this app.
+ * are signed by the pauser key outside this app. Localnet builds only, when
+ * the admin is a plain local key: actions are signed directly, clearly
+ * labelled (`LocalnetSign`).
  */
 import { useEffect, useState } from "react";
 import { Page, ReadError } from "@/components/Section";
 import { MoneyProvider } from "@/components/MoneyProvider";
 import { ReserveStats } from "@/components/ReserveStats";
 import { RoleTag } from "@/components/RoleTag";
-import { LiveProvider } from "@/components/demo/shared";
+import { LiveProvider, Note } from "@/components/demo/shared";
 import { PendingSetConfig, type Mode } from "@/components/admin/shared";
+import { LOCAL_SIGNING } from "@/components/admin/LocalnetSign";
+import { StatusBadge } from "@/components/StatusBadge";
 import { pendingSetConfig } from "@/lib/config-diff";
 import type { SquadsResp } from "@/components/admin/Squads";
 import { General } from "@/components/admin/General";
@@ -28,7 +32,10 @@ import { usePoll } from "@/lib/client/use-poll";
 import type { Ledger, ReserveView } from "@/lib/view";
 
 function modeOf(sq: SquadsResp | null): Mode {
-  return sq?.configured && sq.adminIsVault ? { via: "squads", label: "Squads proposal" } : null;
+  if (sq?.configured && sq.adminIsVault) return { via: "squads", label: "Squads proposal" };
+  // Localnet builds only (the server refuses off localnet too): the admin is a plain local key.
+  if (LOCAL_SIGNING) return { via: "direct", label: "Direct signing · localnet only" };
+  return null;
 }
 
 /**
@@ -90,6 +97,12 @@ export function AdminPage() {
           <PendingSetConfig.Provider value={sq.data?.configured ? pendingSetConfig(sq.data.multisig.proposals) : null}>
           <ReserveStats r={d.reserve} />
           <SectionNav />
+          {mode?.via === "direct" && (
+            <div role="note" style={{ border: "1px solid var(--color-border)", padding: "10px 14px", marginBottom: 8 }}>
+              <StatusBadge color="var(--color-text-3)" label="DIRECT SIGNING · LOCALNET ONLY" />
+              <Note>The configured admin is a plain local key, not a Squads vault. Actions are signed directly by that key. On devnet this page is read-only: every admin action is exported as a Squads proposal.</Note>
+            </div>
+          )}
           <General mode={mode} sq={sq.data} sqError={sq.error} />
           <Money mode={mode} />
           <Allocation mode={mode} />

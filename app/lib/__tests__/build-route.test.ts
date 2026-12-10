@@ -7,7 +7,7 @@ const MULTISIG = "SysvarRent111111111111111111111111111111111";
 
 const { h, reserve, readReserve, readLedger, readDepositQueue } = vi.hoisted(() => {
   const h: { env: Record<string, unknown> } = { env: {} };
-  const reserve = { config: { admin: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T" }, state: {}, now: 0n };
+  const reserve = { protocol: { admin: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T" }, config: {}, state: {}, now: 0n };
   return { h, reserve, readReserve: vi.fn(async () => reserve), readLedger: vi.fn(async () => ({})), readDepositQueue: vi.fn(async () => []) };
 });
 vi.mock("@/lib/server/chain", async (orig) => ({
@@ -47,15 +47,21 @@ describe("/api/tx/build RPC budget (A2)", () => {
     expect(readLedger).not.toHaveBeenCalled();
     expect(readDepositQueue).not.toHaveBeenCalled();
   });
-  it("never composes an admin action for a wallet, on any cluster, before any chain read (#152)", async () => {
-    for (const cluster of ["devnet", "localnet"]) {
-      h.env.cluster = cluster;
-      h.env.squadsMultisig = MULTISIG;
+  it("never composes an admin action for a wallet off localnet, before any chain read (#152)", async () => {
+    for (const squadsMultisig of [null, MULTISIG]) {
+      h.env.squadsMultisig = squadsMultisig;
       const res = await post({ kind: "fulfil_deposits", count: 1 });
       expect(res.status).toBe(400);
       expect(await res.text()).toMatch(/not signed in this app/);
     }
     expect(readReserve).not.toHaveBeenCalled();
+  });
+  it("localnet only: the plain local admin key signs a fill directly, reading only the deposit queue", async () => {
+    h.env.cluster = "localnet";
+    const res = await post({ kind: "fulfil_deposits", count: 1 });
+    expect(res.status).toBe(200);
+    expect(readDepositQueue).toHaveBeenCalledTimes(1);
+    expect(readLedger).not.toHaveBeenCalled();
   });
 });
 
@@ -77,10 +83,10 @@ describe("POST /api/squads export RPC budget (A2)", () => {
   });
   it("reads only the deposit queue for a fill", async () => {
     h.env.squadsMultisig = MULTISIG;
-    const admin = reserve.config.admin;
-    reserve.config.admin = vaultAddress(MULTISIG);
+    const admin = reserve.protocol.admin;
+    reserve.protocol.admin = vaultAddress(MULTISIG);
     const res = await exportPost({ kind: "fulfil_deposits", count: 1 });
-    reserve.config.admin = admin;
+    reserve.protocol.admin = admin;
     expect(res.status).toBe(200);
     expect(readDepositQueue).toHaveBeenCalledTimes(1);
     expect(readLedger).not.toHaveBeenCalled();

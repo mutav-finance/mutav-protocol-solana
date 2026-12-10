@@ -3,7 +3,8 @@
 /**
  * Building blocks shared by the /admin sections: proposal-export cards,
  * tables, sub-area headings. /admin is read-only: nothing here asks a wallet
- * to sign (#152; founder decision 2026-12-06).
+ * to sign (#152; founder decision 2026-12-06), except `LocalnetSign` on
+ * localnet builds.
  */
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { pendingSetConfigText } from "@/lib/config-diff";
@@ -13,10 +14,11 @@ import { Button } from "@/components/ui/button";
 import { Note } from "@/components/demo/shared";
 import { postJson } from "@/lib/client/api";
 import { CREATE_PREVIEW_RULE, VERIFY_COMMAND, VERIFY_PROPOSAL_DOC_URL } from "@/lib/squads-link";
-import { ixLabel, type AdminTx, type TxRequest } from "@/lib/tx-kinds";
+import { ixLabel, type AdminTx, type TxKind, type TxRequest } from "@/lib/tx-kinds";
+import { LocalnetSign } from "@/components/admin/LocalnetSign";
 
-/** Whether admin actions can be exported: the configured admin is the Squads vault. */
-export type Mode = { via: "squads"; label: string } | null;
+/** How admin actions are sent: exported for the Squads app, or (localnet only, admin a plain key) signed directly. */
+export type Mode = { via: "squads" | "direct"; label: string } | null;
 
 /** What POST /api/squads returns: the vault transaction to import into the Squads app and a draft intent. */
 export type SquadsExport = { vaultTransaction: string; index: bigint; intent: { cluster: string; multisig: string; index: number } & Record<string, unknown> };
@@ -92,10 +94,10 @@ function ExportButton({ label, ix, request }: { label: string; ix: string; reque
  */
 export const PendingSetConfig = createContext<bigint | null>(null);
 
-/** One admin action: a Squads proposal export (the vault transaction to import into the Squads app). */
+/** One admin action: a Squads proposal export (the vault transaction to import into the Squads app), or direct signing on localnet. */
 export function AdminAction({ title, children, mode, request, label, note }: { title: string; children?: ReactNode; mode: Mode; request: AdminTx | TxRequest | null | (() => Promise<AdminTx | null>); label: string; note?: ReactNode }) {
   const pending = useContext(PendingSetConfig);
-  const blocked = pending !== null && mode !== null && request !== null && typeof request !== "function" && request.kind === "set_config";
+  const blocked = pending !== null && mode?.via === "squads" && request !== null && typeof request !== "function" && (request.kind === "set_reserve_config" || request.kind === "set_protocol_config");
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
       <h3 style={{ fontSize: 15, margin: 0, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
@@ -104,8 +106,10 @@ export function AdminAction({ title, children, mode, request, label, note }: { t
       {note && <Note>{note}</Note>}
       {children}
       {blocked && <Note tone="warn">{pendingSetConfigText(pending!)}.</Note>}
-      {mode ? (
+      {mode?.via === "squads" ? (
         <ExportButton label={`Export for Squads: ${ixLabel(label)}`} ix={label} request={blocked ? null : request} />
+      ) : mode?.via === "direct" ? (
+        <LocalnetSign label={`Sign directly: ${ixLabel(label)}`} ix={label as TxKind} request={request} variant="outline" />
       ) : (
         <Note tone="warn">No Squads multisig is configured as the admin, so no proposal can be exported.</Note>
       )}

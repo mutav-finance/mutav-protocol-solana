@@ -13,8 +13,7 @@ use mutav::{
     events::FulfilHaltRaised,
     math::assets_for,
     pricing::published_nav,
-    ConfigParam::*,
-    RegisterGuaranteeArgs,
+    ReserveParam::*,
 };
 use mutav_tests::helpers::*;
 
@@ -130,8 +129,7 @@ fn file_claim_and_close_keep_the_stress_term_in_the_cache() {
     f.fund_reserve(30_000 * BRL);
     f.set_config(vec![CoverageRatioBps(1_000), StressBuffer(19_000 * BRL)])
         .unwrap();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     assert_eq!(f.state().coverage_required, 19_000 * BRL);
     // 4,000 filed + min(19,000, 26,000 unprovisioned).
     let c = Claim::on(&g, 4_000 * BRL);
@@ -140,7 +138,7 @@ fn file_claim_and_close_keep_the_stress_term_in_the_cache() {
     // Paid: 26,000 of cover left, nothing filed: the buffer alone.
     f.pay_claim(c).unwrap();
     assert_eq!(f.state().coverage_required, 19_000 * BRL);
-    f.close_guarantee(g.id).unwrap();
+    f.end_and_release(g.k, g.seq()).unwrap();
     assert_eq!(
         f.state().coverage_required,
         0,
@@ -153,8 +151,7 @@ fn a_claim_is_paid_when_the_stress_buffer_leaves_the_reserve_under_covered() {
     let mut f = Fixture::new();
     f.fund_reserve(20_000 * BRL);
     f.set_config(vec![CoverageRatioBps(1_000)]).unwrap();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     let c = Claim::on(&g, 5_000 * BRL);
     f.file_claim(c).unwrap();
     f.set_config(vec![StressBuffer(25_000 * BRL)]).unwrap();
@@ -170,20 +167,32 @@ fn a_claim_is_paid_when_the_stress_buffer_leaves_the_reserve_under_covered() {
 // ===========================================================================
 
 #[test]
-fn inflows_are_refused_until_the_first_shares() {
+fn inflows_are_refused_while_only_the_locked_shares_exist() {
+    // ADR 0038 d1: refused at `shares_outstanding <= LOCKED_MIN_SHARES`,
+    // before the first fill and again after a full wind-down, so no inflow
+    // ends up behind shares nobody can redeem.
     let (mut f, list, inv) = setup(1, 10_000 * BRL);
+    assert_eq!(f.state().shares_outstanding, LOCKED_MIN_SHARES);
     assert_mutav_err(f.contribute(1_000 * BRL).0, MutavError::NoSharesOutstanding);
     f.pay_income(500 * BRL);
     let inbox = f.income_inbox();
     assert_mutav_err(f.sweep(500 * BRL).0, MutavError::NoSharesOutstanding);
     assert_eq!(f.balance(&inbox), 500 * BRL, "income waits in the inbox");
-    assert_eq!(f.state().brs_balance, 0);
+    assert_eq!(f.state().brs_balance, LOCKED_MIN_SHARES);
 
     f.deposit(&inv[0], &list, 10_000 * BRL);
     f.contribute(1_000 * BRL)
         .0
         .expect("fees after the first fill");
     f.sweep(500 * BRL).0.expect("income after the first fill");
+
+    // Every holder leaves: only the locked shares remain, inflows refused.
+    let held = f.balance(&inv[0].shares);
+    let (r, seq) = f.request_redeem(&inv[0], &list, held);
+    r.unwrap();
+    f.fulfil_redeems(1, u64::MAX, &[seq]).unwrap();
+    assert_eq!(f.state().shares_outstanding, LOCKED_MIN_SHARES);
+    assert_mutav_err(f.contribute(1_000 * BRL).0, MutavError::NoSharesOutstanding);
 }
 
 // ===========================================================================
@@ -222,12 +231,13 @@ fn fills_refuse_an_underwater_reserve() {
 }
 
 #[test]
-fn a_first_deposit_into_an_empty_reserve_is_not_underwater() {
-    // Zero shares and zero net assets is an empty reserve, not an
-    // underwater one.
+fn a_first_deposit_converts_at_par_over_the_locked_shares() {
     let (mut f, list, inv) = setup(1, 10_000 * BRL);
-    f.deposit(&inv[0], &list, 10_000 * BRL);
-    assert_eq!(f.state().shares_outstanding, 10_000 * BRL);
+    assert_eq!(f.deposit(&inv[0], &list, 10_000 * BRL), 10_000 * BRL);
+    assert_eq!(
+        f.state().shares_outstanding,
+        10_000 * BRL + LOCKED_MIN_SHARES
+    );
 }
 
 // ===========================================================================
@@ -235,30 +245,33 @@ fn a_first_deposit_into_an_empty_reserve_is_not_underwater() {
 // ===========================================================================
 
 #[test]
-fn the_first_deposit_seeds_the_guard_and_the_last_redemption_clears_it() {
+fn the_guard_starts_at_par_and_a_full_redemption_keeps_the_locked_shares() {
     let (mut f, list, inv) = setup(1, 10_000 * BRL);
-    assert_eq!(f.state().nav_per_share, 0);
+    let s = f.state();
+    assert_eq!(
+        (s.nav_per_share, s.nav_guard_baseline),
+        (NAV_SCALE, NAV_SCALE)
+    );
     f.deposit(&inv[0], &list, 10_000 * BRL);
     let s = f.state();
     assert_eq!(
-        s.nav_per_share,
-        published_nav(10_000 * BRL, 10_000 * BRL).unwrap()
+        s.nav_guard_baseline,
+        published_nav(10_000 * BRL + LOCKED_MIN_SHARES, s.shares_outstanding).unwrap()
     );
-    assert_eq!((s.nav_per_share, s.inflow_nav), (NAV_SCALE, 0));
+    assert_eq!((s.nav_guard_baseline, s.inflow_nav), (NAV_SCALE, 0));
 
     let (r, seq) = f.request_redeem(&inv[0], &list, 10_000 * BRL);
     r.unwrap();
     f.fulfil_redeems(1, u64::MAX, &[seq]).unwrap();
     let s = f.state();
-    assert_eq!(s.shares_outstanding, 0);
-    assert_eq!((s.nav_per_share, s.inflow_nav), (0, 0));
+    assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES);
+    assert_eq!((s.nav_guard_baseline, s.inflow_nav), (NAV_SCALE, 0));
 }
 
 /// Holders of 90,000 at NAV 1.0, a 30,000 guarantee and the guard at 1%.
-fn guarded_book() -> (Fixture, Allowlist, Vec<Investor>, RegisterGuaranteeArgs) {
+fn guarded_book() -> (Fixture, Allowlist, Vec<Investor>, GuaranteeArgs) {
     let (mut f, list, inv) = holders(3, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     assert_eq!(f.config().caps.max_nav_move_bps, 100);
     (f, list, inv, g)
 }
@@ -428,8 +441,7 @@ fn a_head_worth_zero_is_not_filled_and_the_admin_cancels_it() {
     r.expect("1 unit at NAV 1.0");
     let (r, next) = f.request_redeem(b, &list, 1_000 * BRL);
     r.unwrap();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     f.file_claim(Claim::on(&g, 10_000 * BRL)).unwrap();
     let (so, na) = (f.state().shares_outstanding, coverage(&f).net_assets);
     assert_eq!(assets_for(1, so, na).unwrap(), 0, "worth 0 at fill time");
@@ -481,8 +493,101 @@ fn a_full_exit_worth_nothing_at_request_is_refused() {
     f.set_config(vec![MaxNavMoveBps(10_000)]).unwrap();
     let (a, b) = (&inv[0], &inv[1]);
     send_shares(&mut f, a, &b.shares, 30_000 * BRL - 1);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     f.file_claim(Claim::on(&g, 10_000 * BRL)).unwrap();
     assert_mutav_err(f.request_redeem(a, &list, 1).0, MutavError::RequestTooSmall);
+}
+
+/// Audit #5 AV-P2-3: `disabled_ops` bit 0 stops deposits on this reserve at
+/// once (a tightening): new requests and fills are refused, cancels run.
+/// Clearing it is a loosening, so it waits the config delay. Bit 1 (a
+/// redemption stop nothing reads) is refused.
+#[test]
+fn the_deposit_stop_refuses_requests_and_fills() {
+    let (mut f, list, inv) = setup(2, 10_000 * BRL);
+    let (r, queued) = f.request_deposit(&inv[0], &list, 1_000 * BRL);
+    r.unwrap();
+    f.set_config(vec![DisabledOps(DISABLED_OP_DEPOSITS)])
+        .expect("a stop is immediate");
+    let (r, _) = f.request_deposit(&inv[1], &list, 1_000 * BRL);
+    assert_mutav_err(r, MutavError::DepositsStopped);
+    assert_mutav_err(f.fulfil_deposits(1, &[queued]), MutavError::DepositsStopped);
+    f.cancel_deposit(&inv[0], queued)
+        .expect("cancels still run");
+    assert_mutav_err(
+        f.set_config_alone(vec![DisabledOps(0)]),
+        MutavError::LooseningNeedsDelay,
+    );
+    assert_mutav_err(
+        f.set_config(vec![DisabledOps(
+            DISABLED_OP_DEPOSITS | DISABLED_OP_REDEEMS,
+        )]),
+        MutavError::InvalidParameter,
+    );
+}
+
+/// Audit #5 F-P2-1: shares a holder burns with the token program still count
+/// in `shares_outstanding`, so that alone cannot tell a full exit. The gate
+/// reads the share mint's supply plus the fills not yet claimed: a holder
+/// who burns every share leaves no one to credit, and fees, issuer income
+/// and unsolicited bookings wait; a backstop is still accepted.
+#[test]
+fn self_burned_shares_do_not_open_the_inflow_gate() {
+    let (mut f, list, inv) = setup(1, 10_000 * BRL);
+    let held = f.deposit(&inv[0], &list, 10_000 * BRL);
+    assert_eq!(f.state().unclaimed_shares, 0, "claimed");
+    let ix = anchor_spl::token::spl_token::instruction::burn(
+        &TOKEN_PROGRAM,
+        &inv[0].shares,
+        &f.pdas.share_mint,
+        &inv[0].pubkey(),
+        &[],
+        held,
+    )
+    .unwrap();
+    f.send_as(ix, &inv[0].key)
+        .expect("holder burns every share");
+    let s = f.state();
+    assert_eq!(s.shares_outstanding, LOCKED_MIN_SHARES + held);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES);
+    // Invariant 5: supply + unclaimed ≤ shares_outstanding; the gap is the burn.
+    assert_eq!(
+        s.shares_outstanding - (f.share_supply() + s.unclaimed_shares),
+        held
+    );
+    assert_mutav_err(f.contribute(1_000 * BRL).0, MutavError::NoSharesOutstanding);
+    f.pay_income(500 * BRL);
+    assert_mutav_err(f.sweep(500 * BRL).0, MutavError::NoSharesOutstanding);
+    f.fund_unsolicited(100 * BRL);
+    assert_mutav_err(
+        f.book_unsolicited(10 * BRL, INCOME_KIND_UNSOLICITED).0,
+        MutavError::NoSharesOutstanding,
+    );
+    f.book_unsolicited(10 * BRL, INCOME_KIND_BACKSTOP)
+        .0
+        .expect("a backstop is exempt");
+}
+
+/// A fill not yet claimed counts: its shares are owed to the depositor, so
+/// fees are accepted before the claim, and `claim_shares` moves them from
+/// the counter to the supply.
+#[test]
+fn an_unclaimed_fill_opens_the_inflow_gate() {
+    let (mut f, list, inv) = setup(1, 10_000 * BRL);
+    let (r, seq) = f.request_deposit(&inv[0], &list, 10_000 * BRL);
+    r.unwrap();
+    f.fulfil_deposits(1, &[seq]).unwrap();
+    let shares = f.deposit_request(seq).unwrap().shares_out;
+    assert_eq!(f.state().unclaimed_shares, shares);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES);
+    f.contribute(1_000 * BRL)
+        .0
+        .expect("fees while the fill is unclaimed");
+    f.claim_shares(&inv[0], seq).unwrap();
+    assert_eq!(f.state().unclaimed_shares, 0);
+    assert_eq!(f.share_supply(), LOCKED_MIN_SHARES + shares);
+    assert_eq!(
+        f.state().shares_outstanding,
+        f.share_supply() + f.state().unclaimed_shares
+    );
 }

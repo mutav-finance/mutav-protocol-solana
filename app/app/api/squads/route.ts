@@ -17,10 +17,10 @@ export async function GET(req: Request) {
     return readResponse(
       await cachedRead("squads", async () => {
         const reserve = await readReserveShared(env, { fresh: isFresh(req) });
-        if (!env.squadsMultisig) return { configured: false, admin: reserve.config.admin, cluster: env.cluster };
+        if (!env.squadsMultisig) return { configured: false, admin: reserve.protocol.admin, cluster: env.cluster };
         const vault = vaultAddress(env.squadsMultisig);
         const ms = await readMultisig(env, reserve.now, reserve);
-        return { configured: true, adminIsVault: reserve.config.admin === vault, multisig: ms, now: reserve.now };
+        return { configured: true, adminIsVault: reserve.protocol.admin === vault, multisig: ms, now: reserve.now };
       }, { fresh: isFresh(req) }),
     );
   } catch (e) {
@@ -44,14 +44,14 @@ export async function POST(req: Request) {
     if (!env.squadsMultisig) throw new ComposeError("SQUADS_MULTISIG is not set: no Squads proposal can be exported");
     const reserve = await readReserve(env);
     const vault = address(vaultAddress(env.squadsMultisig));
-    if (reserve.config.admin !== vault) throw new ComposeError(`VaultConfig.admin ${reserve.config.admin} is not the Squads vault ${vault}`);
-    // set_config writes every field it names: a second live one could undo the first.
-    if (body.request.kind === "set_config") refuseOverlappingSetConfig((await readMultisig(env, reserve.now)).proposals);
+    if (reserve.protocol.admin !== vault) throw new ComposeError(`ProtocolConfig.admin ${reserve.protocol.admin} is not the Squads vault ${vault}`);
+    // A config write names every field it writes: a second live one could undo the first.
+    if (body.request.kind === "set_reserve_config" || body.request.kind === "set_protocol_config") refuseOverlappingSetConfig((await readMultisig(env, reserve.now)).proposals);
     const ledger = body.request.kind === "fulfil_deposits" ? { deposits: await readDepositQueue(env, reserve, body.request.count) } : undefined;
     const inner = await composeInstructions(body.request, vault, { reserve, ledger, allowlist: env.allowlist, env });
     const { tx, index } = await composeVaultExport(env, inner);
     const intent = proposalIntent(env, index, `mutav ${body.request.kind}`, inner);
-    return jsonResponse({ vaultTransaction: tx, index, intent, instructions: describeInstructions(inner, reserve.config) });
+    return jsonResponse({ vaultTransaction: tx, index, intent, instructions: describeInstructions(inner, reserve) });
   } catch (e) {
     return errorResponse(e);
   }

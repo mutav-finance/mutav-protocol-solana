@@ -23,7 +23,7 @@ governance/intents/<cluster>/<first 8 characters of the multisig address>/<index
 
 for example `governance/intents/devnet/5842jNQd/12.json`. The index is the Squads transaction index the proposal will get (the multisig's `transaction_index` + 1 at creation). If another proposal takes the index first, rename the file in a new PR.
 
-The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/release/lib/intent.ts) (the `Intent` type and `parseIntent`). Unknown keys are refused. Examples, not tied to real proposals: [`set-config-max-tvl.json`](../../governance/intents/examples/set-config-max-tvl.json) (a vault transaction) and [`set-time-lock.json`](../../governance/intents/examples/set-time-lock.json) (a Squads config transaction).
+The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/release/lib/intent.ts) (the `Intent` type and `parseIntent`). Unknown keys are refused. Examples, not tied to real proposals: [`set-reserve-config-max-tvl.json`](../../governance/intents/examples/set-reserve-config-max-tvl.json) (a vault transaction) and [`set-time-lock.json`](../../governance/intents/examples/set-time-lock.json) (a Squads config transaction).
 
 | Key | Meaning |
 |---|---|
@@ -41,7 +41,7 @@ The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/relea
 
 Each instruction is `{ "program", "name", "args", "accounts", "remainingAccounts" }`:
 
-- `program` is `mutav`, `loader` (BPF Loader Upgradeable), `system`, `spl-token`, `token-2022`, `ata` or `compute-budget`. MUTAV instructions use program names (`set_config`); native ones use their Rust variant names (`Upgrade`, `TransferChecked`, `SetComputeUnitLimit`).
+- `program` is `mutav`, `loader` (BPF Loader Upgradeable), `system`, `spl-token`, `token-2022`, `ata` or `compute-budget`. MUTAV instructions use program names (`set_reserve_config`); native ones use their Rust variant names (`Upgrade`, `TransferChecked`, `SetComputeUnitLimit`).
 - `args` and `accounts` use the names the report prints (the Codama client's names for MUTAV, e.g. `treasuryAccount`). Write the intent by hand from the change you mean to make, not by copying the report of the proposal you are checking.
 - Values are exact. u64 values may be written as numbers or strings (`"5000000000"`); bytes are hex. Every named account must be listed.
 - Two placeholders: `"$vault"` is the multisig's vault at `vaultIndex` (exact, derived); `"$any"` is allowed only for payer accounts (`ata.Create.payer`, `ata.CreateIdempotent.payer`, `loader.ExtendProgram.payer`, `loader.ExtendProgramChecked.payer`). Any message signer must still be the vault.
@@ -71,6 +71,8 @@ solana-verify get-executable-hash target/deploy/mutav.so
 
 then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
+For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The program pays only the compliance account (design B), so this is a record check: the tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the transfer brought at least the amount into the reserve, and it is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
+
 ## What it checks
 
 - The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets `minTimeLockSecs`; no `SetTimeLock` action goes below it.
@@ -81,6 +83,9 @@ then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 - The proposal: status, approvals against the threshold, who approved, and when it becomes executable. A stale, rejected, cancelled or executed proposal is a warning: it can no longer be approved.
 
 Every instruction is printed with every argument and account and a risk flag (`CRITICAL`: authority or code change; `HIGH`: moves money or changes reserve rules; `CAUTION`: worth a second look).
+
+- Config changes (audit #5 R5P-1, R5T-5): a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other is fatal (the program refuses it); one that leaves no vetoer besides the admin fails (the tool reads the protocol config and prints the vetoers left); two `propose_config_change` in one transaction fail. A change already pending on the target is a **warning**, not a failure (audit #5 R5T-5): activation is permissionless, so the slot may clear before execution; no warning when the same message cancels or activates that slot first.
+- The `/admin` decoder shows more than this tool for a `cancel_config_change` (audit #5 A-R3-1): it names the target (the protocol config or this reserve's) and, for a live proposal, what the slot holds now with `ready_at` and `expires_at`. A cancel acts on whatever is pending at execution; this tool checks only that the instruction matches the intent.
 
 ## What MATCH means
 

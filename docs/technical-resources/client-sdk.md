@@ -70,7 +70,7 @@ The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"
 | `fetchClaimFilingsForGuarantee(rpc, guarantee)` | Every `ClaimFiling` of a guarantee, with its status (`FILED`, `PAID`, `SETTLED`; `WITHDRAWN` is reserved for a later upgrade), payment and settlement fields. `approved_amount` (0 until the admin's `approve_claim`) and `revision`. |
 | `getDepositQueuePosition(rpc, config, seq)`, `getRedeemQueuePosition(rpc, config, seq)` | A request's place in its FIFO queue. |
 | `fetchIncomeInbox(rpc, { vaultAuthority, config })` | The income inbox address, whether it exists, and its balance. Untracked: it never counts toward NAV. |
-| `fetchIncomeReceiptsForReserve(rpc, config)` | One receipt per booked inflow, with its `kind`: issuer statement (0) or guarantee fee (1). Kinds 2 (unsolicited) and 3 (backstop) are reserved for a later upgrade. |
+| `fetchIncomeReceiptsForReserve(rpc, config)` | One receipt per booked inflow, with its `kind`: issuer statement (0), guarantee fee (1), unsolicited (2) or backstop (3) (`INCOME_KIND_*`). |
 
 Scans use `getProgramAccounts` with a discriminator filter, so they need an RPC that serves it. Per-agency figures are derived from the `agency_id` of guarantee accounts; the program keeps no per-agency account.
 
@@ -158,7 +158,7 @@ Admin instructions are signed by the admin multisig's vault, so they are wrapped
 - `set_payments_account`, `set_treasury_account`, `set_allowlist_root`, the role handover (`propose_role`, `propose_admin`, `cancel_pending`, `revoke_pauser`) and `set_guardians` are separate instructions, never part of `set_config`.
 - `fulfil_deposits`, `fulfil_redeems` and `clear_fulfil_halt`: compose `nav_bounds` from the NAV the signers see when the proposal is created (`navBoundsAround(nav, toleranceBps)`).
 - `approve_claim(notice_ref_hash, amount, expected_revision)`: `amount` is the filing's provision and `expected_revision` its current `revision`, read when the proposal is created. Bundle a `set_config` raise of `max_claim_per_period` when the payment would not fit in the 31-day window.
-- Planned for a later upgrade, not in this binary: `return_unsolicited` (with its `Source` and the original transfer's signature in `ref_hash`).
+- Unsolicited money (ADR 0024): `getSkimInstruction` (`SKIM_*`), `getClassifyUnsolicitedInstruction`, `getBookUnsolicitedInstruction` (receipt at `findIncomeReceiptPda`), `getReturnUnsolicitedInstruction` (`UnsolicitedSource`; the original transfer's signature in `ref_hash`); `untrackedSurplus(state, balances)` previews what `skim` would move.
 
 ### Allowlist proofs
 
@@ -213,6 +213,6 @@ After a deliberate program change, the vectors are regenerated from the program 
 - [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md) (claim statuses, 31-day window)
 - [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016)
 - [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md) (`nav_bounds` composed by the admin console, sequence retry)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (receipt kinds; `Source` is future work)
+- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (receipt kinds, `UnsolicitedSource`)
 - [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (sparse `set_config`)
 - [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`isUnderwater`, `redeemSizeError`, preview stop reasons)

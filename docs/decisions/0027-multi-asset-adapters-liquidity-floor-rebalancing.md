@@ -1,6 +1,7 @@
 # 0027 — Multi-asset adapters, liquidity floor and rebalancing
 
 - **Status:** Proposed (2026-10-10), pending founder decision, except decision 4 (who moves assets), and decision 8 (the emergency path), which the founders decided on 2026-10-10: the reserve admin executes `allocate` and `deallocate`, and guardians, the pauser and the admin may take the risk-reducing emergency actions at once. The floor on `fulfil_redeems` (decision 2) is also decided. Decision 8 extends the guardian scope of ADR 0020. Builds on ADR 0018 (BRS-only pilot, settlement floor, `AdapterState`) and ADR 0026 (inline adapter slots removed; `adapter_count` and a bitmap carved at 0; adapter state in its own account). Refines spec §5.7 and §7 and answers issue #30. Uses the role split of ADR 0020. No change to the pilot binary: everything here ships with the first adapter upgrade, and the TESOURO cap stays 0 until the open items below are closed.
+- **Amendment (Proposed, 2026-11-29), pending founder review:** [reserve swap path and asset-management safeguards](#amendment-2026-11-29-reserve-swap-path-and-asset-management-safeguards) (issue #124). It adds decisions A1 to A11 and dated *Since* notes to the context; decisions 1 to 8 keep their text. Like the rest of this ADR it is Proposed, so `docs/spec.md` is not changed until it is accepted.
 
 ## Context
 
@@ -11,6 +12,8 @@ Five facts shape those rules:
 - **Claims are payable only in liquid BRS.** `pay_claim` pays from the `reserve` BRS account and is never refused for solvency or pause (ADR 0005, ADR 0020). An asset that cannot become BRS in time does not help a claim.
 - **TESOURO cannot become BRS inside one transaction.** Primary redemption is KYC-gated through Etherfuse. The Ramp API lists only MXN and CETES, with no documented BRL or Pix route ([Etherfuse Dev Docs](https://app.etherfuse.com/legal/dev-docs)). Etherfuse publishes no redemption settlement time, and does not say whether a program PDA can be the redeeming party.
 - **Market liquidity is thin on both legs.** About 450,293 TESOURO exist on Solana, roughly R$570k at the current price (RPC read, 2026-10-10). Solflare shows about $406k of DEX liquidity ([Solflare](https://www.solflare.com/prices/etherfuse-tesouro/BRNTNaZeTJANz9PeuD8drNbBHwGgg7ZTjiQYrFgWQ48p/)). The same read found only about 3,095 BRS outstanding on Solana. Etherfuse's own instant-redeem and mint instructions fail with `StaleOracle` once their FX data is older than about an hour ([stablebond SDK](https://www.npmjs.com/package/@etherfuse/stablebond-sdk)).
+  - **Since (2026-11-29, mainnet reads):** the TESOURO figure above no longer holds. TESOURO has **no DEX exit**: the Orca Whirlpool TESOURO/USDC pool holds about 349,861 TESOURO against about 98 USDC (on 2026-10-01 it held about 422 TESOURO against 83,031 USDC), and Jupiter returns no route for TESOURO→USDC. Buying from the pool costs about 2.5% over Etherfuse's price. The only exit is Etherfuse primary redemption (`request_redemption_v2`, then `redeem_bond`), which needs a `["kyc", wallet]` PDA. TESOURO supply on Solana is about 610,008 and its mint authority is a 1-of-2 multisig.
+  - **Since (2026-11-29):** BRS supply is about 201,925 (from about 3,095). BRS has one venue, a Meteora DLMM BRS/USDC pool of about US$18.5k (58,909 BRS and 8,050 USDC), trading about 1.7% under par. A 10,000 BRS sale has about 0.29% price impact; a 50,000 BRS sale lands about 20% under par. BRS's mint authority is now a **1-of-2 SPL multisig** and its freeze authority a **single wallet**. Sources: [Solana vault swap paths](../research/solana-vault-swap-paths.md) (research, 2026-11-29).
 - **TESOURO has a BRL-native issuer price.** Etherfuse publishes a `BondPrice` PDA (seeds `["bond_price", mint]`) under its stablebond program, holding the value of one whole token in the bond's currency and the accrual rate `current_basis_points` ([Etherfuse Price Feeds](https://docs.etherfuse.com/price-feeds)). On 2026-10-10 it was 1.264989 BRL per TESOURO at 1,128 bps ([Etherfuse API](https://api.etherfuse.com/lookup/bonds/cost)). The only other on-chain feed, RedStone's, is quoted in USD, has one source (Etherfuse's API) and a 24-hour heartbeat ([RedStone manifest](https://github.com/redstone-finance/redstone-oracles-monorepo/blob/main/packages/relayer-remote-config/main/relayer-manifests-non-evm/solanaMultiFeed.json)). TESOURO tracks LTN zero-coupon bonds ([PistachioFi](https://www.pistachio.fi/blog/tesouros-tokenizados-crypto-2026)), so its market value falls when Brazilian rates rise. An accrual price does not show that.
 - **Most large Solana losses corrupted a NAV input.** Mango and Solend priced collateral from thin markets; Cashio accepted fake accounts; SPL token-lending forks rounded conversions the wrong way ([Helius](https://www.helius.dev/blog/solana-hacks), [Halborn](https://www.halborn.com/blog/post/explained-the-cashio-hack-march-2022), [Neodyme](https://neodyme.io/blog/lending_disclosure/)). The largest, Drift in April 2026 (about $285M), used legitimate admin powers: a 2-of-5 multisig with zero time lock was taken over through pre-signed durable-nonce transactions, and the attacker listed a fake token priced by an oracle backed by about $500 of liquidity ([Chainalysis](https://www.chainalysis.com/blog/lessons-from-the-drift-hack/), [CoinDesk](https://www.coindesk.com/markets/2026/04/05/drift-says-usd270-million-exploit-was-a-six-month-north-korean-intelligence-operation)).
 
@@ -89,6 +92,7 @@ Each adapter carries four limits in `AdapterState`, all admin-set:
 - **The admin entity does the KYC'd redemption.** The Squads vault, or a KYC'd account the admin controls, is the party Etherfuse mints and redeems for. Whether Etherfuse accepts a Squads vault or a program PDA as that party is an open item below.
 - **Two-phase moves.** TESOURO settles off-chain and asynchronously, so a move cannot be atomic. Phase one sends at most `max_in_transit` of value out of the reserve to a whitelisted destination controlled by the admin and books it as `in_transit` at a haircut. Phase two books what returns and requires its value, at the bounded price, to be within `max_slippage_bps` of the booked amount. A move not closed within `in_transit_timeout_secs` is written down to its haircut until the admin closes it. `max_in_transit` stays capped even though the admin signs: it limits what one move can put at risk outside the reserve.
 - **Atomic legs.** A DEX swap inside one transaction instead uses Infinity's start and end pair, where every other state-changing instruction refuses to run while the flag is set. marginfi's flash-loan migration bug shows why the lock must cover admin instructions too ([Asymmetric Research](https://blog.asymmetric.re/threat-contained-marginfi-flash-loan-vulnerability/)).
+  - **Since (2026-11-29):** amendment decision A5 proposes a single-instruction swap through one pinned pool for the pilot and defers the start/end pair until after the audit.
 
 ### 5. Slippage
 
@@ -167,10 +171,197 @@ Every move carries two bounds:
 4. Whether the redeeming party can be the Squads vault or a program PDA. If not, the admin needs a KYC'd account it controls as the whitelisted destination of decision 4.
 5. A BRS or BRL route in and out of TESOURO. TESOURO waits on it (ADR 0018).
 
+## Amendment (2026-11-29): reserve swap path and asset-management safeguards
+
+- **Status:** Proposed (2026-11-29), pending founder review. Addresses issue #124. Builds on decisions 2, 4, 5, 7 and 8 above, on ADR 0018 (BRS-only pilot), ADR 0020 (role split, guardians) and ADR 0024 (unsolicited money). Related in-flight ADRs, both Proposed and written in parallel: 0033 — Per-country reserves, and 0034 — Role split hardening.
+- **Spec:** unchanged. This ADR is Proposed; the spec sections listed under *Consequences* change in the PR that accepts it.
+- **Research:** [Solana vault swap paths](../research/solana-vault-swap-paths.md) (2026-11-29).
+
+### Context since 2026-10-10
+
+The reserve will need to hold, move and convert a second asset (a second BRL stablecoin, TESOURO, or USDC). That design has to be reviewed **before the external audit**, whatever assets are chosen later. Four findings shape it:
+
+- **No production Solana vault swaps by calling an aggregator from its own program.** Jupiter's CPI crate (`jup-ag/jupiter-cpi`) was archived on 2025-11-14; its current docs describe only the off-chain `/build` flow. The programs that do swap (Drift, Sanctum Infinity, Kamino Multiply) lend tokens out in a top-level instruction, let an off-chain route run as sibling instructions, and settle in a closing instruction on **measured balance changes** against an oracle or a value invariant. The vault standards (Solana Foundation `solana-foundation/vault`, Superteam Brasil's SVS-8 and SVS-9) leave swaps out of the program entirely.
+- **Every Solana swap loss traces to an accepted account or a spot price.** Account substitution (Crema, Cashio, remaining-accounts injection with a reused signer PDA) and valuation from a thin pool (Mango, Solend/USDH, Nirvana, Loopscale). A US$18.5k BRS pool is that second hazard at a small scale.
+- **The market leaves one routable pair, and it is thin.** See the *Since* notes in the context above: TESOURO has no DEX exit, and BRS↔USDC carries about R$10k per swap before impact grows. Size has to move through issuer mint and redeem (Nora for BRS, Etherfuse for TESOURO), which is asynchronous and KYC- or KYB-gated.
+- **Issuer authorities changed in eight weeks.** BRS's and TESOURO's mint authorities rotated to 1-of-2 multisigs, and BRS's freeze authority is a single wallet. A check run only once, at setup, cannot see that. Today the mint guard, `check_reserve_mint` in `programs/mutav/src/token_guard.rs`, runs only at `initialize`, on the reserve mint.
+
+### Proposed decision
+
+#### A1. Context figures are dated
+
+Every liquidity, supply or authority figure an ADR cites carries its read date. Later figures are added as dated *Since* notes; the earlier text is not rewritten. The protocol admin re-reads the venue depth and the mint authorities of every allowlisted asset as an operating duty (monitoring, not program logic) before raising any cap.
+
+- **Rationale.** The decision 2 floor and the decision 5 slippage bounds were sized against a TESOURO exit that has since disappeared.
+- **Precedent.** The research's own conclusion: the chain moved faster than the code.
+- **Spec/code impact.** None in the program. A runbook item.
+
+#### A2. Mint screen at allowlisting and at every move
+
+When a mint is allowlisted (`whitelist_adapter`, or a new `SwapBudget` pair under A3), **and again** in every swap, `allocate`, `deallocate`, `emergency_deallocate` and in-transit close, the program reads the mint and refuses:
+
+- `PermanentDelegate`;
+- `TransferHook`, including a hook extension whose program is null (an issuer could switch it on later, as BRZ's mint allows);
+- a non-zero transfer fee in either epoch, or a transfer-fee config authority;
+- `Pausable`, `NonTransferable`, and `DefaultAccountState = Frozen`.
+
+It also:
+
+- **records the freeze authority** at allowlisting. If the freeze authority later differs from the recorded one, risk-adding moves into that asset are refused until the protocol admin re-approves through the slow path of decision 7. Moves back into BRS stay open (A7);
+- **pins mints by address**, never by symbol, and pins the token program per mint.
+
+The screen extends today's guard to adapter assets with one difference. `check_reserve_mint` refuses `InterestBearingConfig` and `ScaledUiAmount` because BRS is valued at par from raw amounts. An adapter asset valued by its own bounded price (TESOURO through `BondPrice`, decision 6) may carry `InterestBearingConfig`: MUTAV values raw units × price, and the extension changes only the displayed amount. This exception holds only once the per-raw-unit meaning of `BondPrice` is confirmed (open question).
+
+- **Rationale.** A permanent delegate can move reserve tokens without the program. A hook adds a CPI and a reentrancy path to every transfer. A screen that runs only once misses an authority that changes later.
+- **Precedent.** The Solana Foundation vault template refuses transfer fees and warns that a permanent delegate "can drain `reserve`" and a freeze authority can freeze it. OnRe refuses transfer fees, and its Ackee audit flagged unvalidated extensions. Drift refuses hooked mints on both swap legs. On 2026-11-29: TESOURO passes (only `interestBearingConfig` and `metadataPointer`, no freeze authority); BRS is classic SPL and passes; BRZ fails (permanent delegate, freeze, close and hook authorities under one key).
+- **Spec/code impact.** Spec §5.1 (PC-19) extended to adapter and swap mints. A `check_asset_mint` sharing the reserve guard's checks, called at allowlisting and at use; the freeze authority stored in `AdapterState` and in each `SwapBudget`. Error: an asset whose freeze authority changed.
+
+#### A3. `SwapBudget`
+
+A `SwapBudget` PDA per directed pair, at `["swap_budget", config, mint_in, mint_out]`, modelled on Drift's `IfRebalanceConfig`:
+
+| Field | Meaning |
+|---|---|
+| `mint_in`, `mint_out`, token programs | The pinned pair (A2) |
+| `venue_program`, `pool` | The pinned venue and pool (A5) |
+| `max_in_per_swap` | The most of `mint_in` one swap may spend, sized to pool depth |
+| `epoch_max_in`, `epoch_duration_secs`, `epoch_start_ts`, `epoch_in` | A rolling spend cap per epoch |
+| `total_in`, `spent_in` | A lifetime cap |
+| `max_slippage_bps` | The bound of A6 |
+| `expires_at` | The budget's deadline |
+| `enabled` | Off refuses every swap on the pair |
+
+- `validate` requires `max_in_per_swap ≤ epoch_max_in ≤ total_in` and `spent_in ≤ total_in`. Every swap decrements the epoch and lifetime counters.
+- **Changed only through the protocol admin's time lock.** Risk-adding changes (creating a budget, raising a cap, widening slippage, extending the deadline, changing venue or pool) also wait for the program delay of decision 7. Risk-reducing changes (lowering, disabling) need only the protocol admin's multisig. Whether guardians and the pauser may also disable a budget is an open question for 0034 — Role split hardening.
+- New budgets start disabled with zero caps, as new adapters start at cap 0 (decision 1).
+- A pilot sizing near 10,000 BRS per swap matches today's depth (about 0.29% impact). The values are a founder decision.
+
+- **Rationale.** It turns the decision 4 authority into a number set in advance: the most a sequence of bad swaps can lose is the budget times its slippage.
+- **Precedent.** Drift's `IfRebalanceConfig` (`total_in_amount`, `epoch_max_in_amount`, `epoch_duration`, `max_slippage_bps`): Drift's admin writes a budget, a narrow key spends it.
+- **Spec/code impact.** Spec §3 (new account), §5.1 (slow and fast actions), §5.7. Instructions `create_swap_budget`, `set_swap_budget`, `disable_swap_budget` through the pending-change queue; errors for an exhausted or expired budget.
+
+#### A4. A dedicated swap PDA
+
+- A `swap_authority` PDA per budget, at `["swap_authority", swap_budget]`, owns only two temporary token accounts, `swap_in` and `swap_out`.
+- In the swap instruction the reserve moves **exactly `amount_in`** into `swap_in` (MUTAV's own `transfer_checked`, signed by the vault authority). Only `swap_authority` signs the venue CPI. The vault authority **never signs a route**. The output is moved from `swap_out` into the pinned reserve account of `mint_out`; any unspent input goes back to the source.
+- **Remaining accounts** are treated as hostile. The instruction refuses any account owned by the MUTAV program, any reserve token account (`reserve`, `pending_deposits`, `claims`, the income inbox, `unsolicited`, adapter position accounts), the vault authority, and any signer other than `swap_authority`.
+- **After the CPI** it reloads `swap_in` and `swap_out` and requires the same owner and authority, `delegate == None`, `close_authority == None`, both accounts still present, and `swap_authority`'s lamports unchanged. The pool's vaults and mints are re-verified against stored values. The venue program ID is pinned, with its last upgrade slot (spec PC-27), as for adapters.
+
+- **Rationale.** Signer status carries into a CPI. If the one PDA that owns every reserve account signs the route, a hostile route can list another reserve account as a source, and the signature authorizes it.
+- **Precedent.** Asymmetric Research's CPI guidance (pin callees, isolate PDA signers per context, reload after the call); the Veilo CRIT-001 finding on remaining accounts checked only by program ID; Crema's spoofed tick account.
+- **Spec/code impact.** Spec §3.3 (new PDA and token accounts). New errors: forbidden remaining account, post-CPI account state changed.
+
+#### A5. Execution
+
+- **Pilot: one instruction, one pinned pool.** `swap(budget, amount_in, min_out)` makes a direct CPI into one pool stored in the budget, Meteora DLMM BRS/USDC first. It passes the A6 minimum as the pool's own threshold, and a price limit derived from the same bound where the venue takes one. Being atomic, it needs no in-flight state. Meteora DLMM's CPI account layout has not been researched and is read from its IDL before any code is written.
+- **Large moves go through issuer mint and redeem** (Nora for BRS, Etherfuse for TESOURO) as the two-phase moves of decision 4, booked under A8.
+- **Deferred: the start/end aggregator path.** Any route built off-chain between top-level start and end instructions waits until after the audit. If it returns, the in-progress flag blocks every other state-changing instruction, protocol admin instructions included (marginfi), and the end instruction is checked through the instructions sysvar.
+- **Flag (from memory, needs verifying):** a Squads vault signs through Squads' own `vault_transaction_execute` CPI, so it probably cannot sign a **top-level-only** start instruction. That is a second reason for the single instruction. A later start/end path would need a narrow executor key that can spend only inside a `SwapBudget` (the Drift hot-wallet model), which is a role question for 0034 — Role split hardening.
+
+- **Rationale.** At pilot depth a route adds no breadth, only the code that needs the most defence. A router CPI also costs most of the CPI depth limit of 4 and runs into transaction size.
+- **Precedent.** Drift's begin/end swap and its later hardening of the "last instruction" check; Kamino kVault and the vault standards, which never route.
+- **Spec/code impact.** Spec §5.7. One `swap` instruction; no start/end instructions in the first adapter upgrade.
+
+#### A6. Minimum out from measured balances
+
+- The program computes, in `u128`, multiplying before dividing and rounding **up**:
+
+  ```text
+  min_out = ceil( amount_in × px_in × (10_000 − max_slippage_bps) × 10^dec_out
+                  / (px_out × 10_000 × 10^dec_in) )
+  ```
+
+  where `px_in` and `px_out` come from an oracle or from the peg band of A9, never from the pool.
+- It checks `received = post(swap_out) − pre(swap_out) ≥ max(min_out, caller_min_out)` and `spent = pre(swap_in) − post(swap_in) ≤ amount_in`, and books only the measured `received`, valued at MUTAV's bounded price.
+- **Don't copy Drift's formula.** `out_oracle_price / (10000 / max_slippage_bps)` truncates the inner division: 300 bps becomes a divisor of 33, about 303 bps, and any bps above 5,000 allows 100%.
+- `max_slippage_bps` must cover the pool's standing discount (about 1.7% under par on 2026-11-29) plus impact, or every BRS sale is refused. That value is a founder decision.
+
+- **Rationale.** A caller's quote is not a trust anchor. A floored minimum loosens the bound by up to one base unit per swap, against the rule that rounding favours the reserve.
+- **Precedent.** Kamino kVault's exact post-CPI equalities; Drift's `end_swap` measuring `amount_out` from the token account; Sanctum's "value did not decrease".
+- **Spec/code impact.** Spec §5.7 and §7. Unit tests at bps values that do not divide 10,000 (150, 300, 333), at 0 and at the cap, plus a fuzz test against a rational reference.
+
+#### A7. The liquidity floor after every move
+
+- `brs_floor` (decision 2) is checked **after** every move that spends BRS: a swap with BRS as input, `allocate`, and the opening of an in-transit entry.
+- **A move into BRS is never blocked** by the floor, a target band or a cap.
+- **Moving out of a venue is never blocked** by its allowlist status: `deallocate` and a swap out of a disabled asset stay open.
+- Both still carry the A6 price bound, because that bounds a loss, not a direction. When a budget is spent, `emergency_deallocate` on an impaired adapter (decision 8) stays open.
+
+- **Rationale.** The floor protects claims; a move that adds BRS can only help them.
+- **Precedent.** SVS-9 checks its idle buffer and per-child weight after the move, inside `allocate` and `rebalance` (`InsufficientBuffer`). Kamino kVault: lowering is always allowed, and the Subtract direction of `invest` is never blocked by the whitelist.
+- **Spec/code impact.** Spec §5.7. Floor checks in `swap` and in-transit open.
+
+#### A8. In-transit accounting
+
+- An issuer leg (Nora redeem or mint, Etherfuse redemption) opens an `in_transit` entry with the amount sent, the expected mint, the expected-out bounds at the bounded price, a haircut and a deadline. It is a **capped pending receivable**: at most `max_in_transit` (decision 4), counted in stable assets at value × (1 − haircut), never at par.
+- **It is resolved only when the tokens are seen to arrive.** Arrivals land in a dedicated receiving token account per mint, not in `reserve`, so ADR 0024's permissionless `skim` cannot race the close and an unrelated transfer cannot close a receivable. A closing instruction measures the balance change and books it. A surplus over the expected maximum goes to the `unsolicited` path of ADR 0024; partial arrivals reduce the entry. An entry still open at its deadline is written down to its haircut (decision 4).
+- **The TESOURO cap stays 0** until Etherfuse confirms in writing that it will issue the `["kyc", wallet]` record to the reserve's receiving wallet (a Squads vault or a program PDA), and states the redemption timing for MUTAV's size. Public sources say both "any business day" and "weekly".
+
+- **Rationale.** Etherfuse redemption is two-phase on-chain (a redemption NFT, then `redeem_bond`), and Nora pays out by PIX to the organisation's own keys. Value leaves the program's view in both cases.
+- **Precedent.** Drift Vaults' `manager_borrowed_value`, which stays at oracle value until repaid. MUTAV's haircut is stricter.
+- **Spec/code impact.** Spec §3 (the entry in `AdapterState`, the receiving accounts) and §5.7. Errors for an arrival on a closed entry and for a deadline passed.
+
+#### A9. Price source for the USD leg
+
+- In MUTAV's books BRS is the BRL unit, so BRS↔USDC needs USD/BRL. **Open:** whether a USD/BRL feed exists on Pyth or Switchboard mainnet. If one does, it is used with staleness and confidence gates, and swaps on that leg are refused while the FX market is closed (decision 6).
+- **Without one, a peg band posted by the protocol admin is the price source for that leg.** The band holds a mid, a half-width and `posted_at`. Each update may move the mid by at most `max_band_step_bps`. A band older than `max_band_age_secs` fails closed for swaps on that leg. This makes the protocol admin key the oracle for that leg, bounded per update and for staleness.
+- The pool's spot price is never a reference or a valuation input. TESOURO keeps `BondPrice` with the corridor of decision 6.
+
+- **Rationale.** A one-slot pump of a US$18.5k pool could otherwise set the bound or the coverage figure.
+- **Precedent.** SVS's oracle module (refuses future timestamps, staleness and deviation, default 3,600 s); Perena's hard stable band; Jupiter Perps' cross-oracle gate.
+- **Spec/code impact.** Spec §7. A `PegBand` field set (or account) per leg; errors for a stale band or a step beyond the bound.
+
+#### A10. Before the audit, and deferred
+
+**Built and tested before the external audit:** the A2 mint screen (at allowlisting and at use); `SwapBudget` with the slow and fast split (A3); the single-instruction BRS↔USDC swap with every A4 and A6 check, capped small (A5); the in-transit record with the TESOURO cap at 0 (A8); and edge-case tests for a fake pool, extra writable accounts, a reserve account passed as a remaining account, a short fill, the bps rounding edges, a floor breach, a mint whose authority changed between allowlisting and use, and an expired budget or band.
+
+**Deferred:** the start/end aggregator path; TESOURO DEX legs (no exit); a CPI into Etherfuse (until a KYC record for a program address is confirmed); USDC↔USDT through JLP or Perena; BRZ (refused by the A2 screen: permanent delegate); and private submission through Jito bundles (off-chain operations).
+
+#### A11. A second BRL stablecoin as the first diversifier
+
+- When a second BRL stablecoin is **issued natively on Solana** and its pinned mint passes A2, it is the preferred first diversifier, ahead of TESOURO. Candidates on public facts: **BRLA** (Avenia) and **BRLV** (Crown). Neither is on Solana in the research of 2026-10-01 (BRLA lists EVM chains; BRLV is on Base); not re-checked on 2026-11-29.
+- A BRS↔BRL-stablecoin swap needs **no FX feed**: both legs are BRL, so its minimum out comes from a peg band around 1:1 (A9), with the A6 formula.
+- Claims stay payable only in BRS (decision 2), so the floor still holds BRS.
+
+- **Rationale.** It spreads issuer risk (BRS's single-wallet freeze authority, its 1-of-2 mint authority) without duration, rate or KYC-redemption risk, and without a USD/BRL price.
+- **Precedent.** Perena's bounded stable pool; JLP's 2 bps stable↔stable pricing.
+- **Spec/code impact.** None beyond A2, A3 and A9: a new `SwapBudget` pair and its band.
+
+### Alternatives considered (amendment)
+
+- **CPI into Jupiter from the program.** The crate is archived, CPI routes hit size and depth limits, and its slippage applies to a quote the caller supplies. Rejected.
+- **The start/end aggregator pair now.** It is the most capable pattern, but it is fragile (Drift hardened it in later PRs), probably cannot be signed by a Squads vault, and adds routing breadth the market does not have. Deferred (A5).
+- **The vault authority signs the swap.** It reuses the one signer that owns every reserve account. Rejected for A4.
+- **Pool spot as the min-out reference.** It is manipulable for one slot. Rejected (A9).
+- **Drift's slippage formula.** It widens the bound through truncation. Rejected (A6).
+
+### Consequences (amendment)
+
+- **Positive.** A swap's worst case is set in advance: the budget times its slippage. The route is never trusted; only measured balances are booked. An issuer's later change to its mint or freeze authority is caught at use.
+- **Negative.** More parameters per pair and per leg for the protocol admin to keep current. Without a USD/BRL feed, the protocol admin key is the oracle for the USD leg within its band. Large moves are slow and off-chain. A posted band that waits for the 24-hour time lock may age before it lands (open question).
+- **Program changes (first adapter upgrade).** `SwapBudget`, `swap_authority` with `swap_in` and `swap_out`, the receiving accounts and in-transit entries, `check_asset_mint` at allowlisting and at use, `swap`, the peg band, and the errors named above.
+- **Spec, when accepted.** §3, §3.3, §5.1 (PC-19 and the slow and fast list), §5.7, §7, §8 (swap, budget, band and in-transit events), §12.
+- **Related.** 0033 — Per-country reserves (Proposed): budgets, bands and the floor would be per reserve. 0034 — Role split hardening (Proposed): who may disable a budget, and whether an executor key exists.
+
+### Open questions (amendment)
+
+- [ ] Does a USD/BRL feed exist on Pyth or Switchboard mainnet, with what staleness and confidence? Without one, adopt the peg band of A9?
+- [ ] Can a Squads vault sign a top-level-only start instruction? (From memory: probably not. Verify on devnet.)
+- [ ] Pilot `SwapBudget` values: per swap (about 10,000 BRS at today's depth?), per epoch, total, deadline.
+- [ ] `max_slippage_bps` for BRS↔USDC, given the pool's standing discount of about 1.7%.
+- [ ] How a peg band is posted without going stale behind the 24-hour time lock: step and age bounds, or a narrower posting key (0034)?
+- [ ] May guardians and the pauser disable a `SwapBudget` at once, as a risk-reducing action (extends ADR 0020 again)?
+- [ ] Will Etherfuse issue a `["kyc", wallet]` record to a Squads vault or a program PDA, and what is TESOURO's redemption timing in writing?
+- [ ] Can Nora mint to, and accept burns from, a Squads vault or PDA-owned receiving account?
+- [ ] Is `BondPrice` per raw unit (so `InterestBearingConfig` is safe to allow for TESOURO under A2)?
+- [ ] Meteora DLMM's CPI account layout and its price-limit argument, from its IDL.
+- [ ] Is the second-BRL-stablecoin preference (A11) adopted ahead of TESOURO?
+
 ## References
 
 - Report: `reports/Multi asset vaults on Solana.md` and notes in `research_notes/Multi asset vaults on Solana/` (`allocation_vaults.md`, `multi_asset_pools.md`, `oracles_pricing.md`, `rwa_treasuries.md`, `security_lessons.md`).
 - Spec §3.9, §5.7, §7, §8, §12; issue #30.
+- Amendment: [Solana vault swap paths](../research/solana-vault-swap-paths.md) (research, 2026-11-29), with its sources (Drift `IfRebalanceConfig` and begin/end swap, Kamino kVault, SVS-8 and SVS-9, Sanctum Infinity, the Solana Foundation vault template, Asymmetric Research on CPI security, Etherfuse stablebond SDK, DexScreener and Jupiter quote reads); issue #124.
 - ADRs 0002, 0005, 0011, 0017, 0018, 0020, 0021, 0022, 0023, 0025, 0026.
 - Kamino kVault: [vault_state.rs](https://github.com/Kamino-Finance/kvault/blob/HEAD/programs/kvault/src/state/vault_state.rs), [handler_invest.rs](https://github.com/Kamino-Finance/kvault/blob/HEAD/programs/kvault/src/handlers/handler_invest.rs), [klend_operations.rs](https://github.com/Kamino-Finance/kvault/blob/HEAD/programs/kvault/src/operations/klend_operations.rs); klend [checks.rs](https://github.com/Kamino-Finance/klend/blob/master/programs/klend/src/utils/prices/checks.rs).
 - Jupiter: [Pool account](https://developers.jup.ag/docs/perps/pool-account), [Custody account](https://developers.jup.ag/docs/perps/custody-account).

@@ -336,6 +336,54 @@ describe('compareIdl: fails closed on unmodelled types', () => {
   });
 });
 
+describe('compareIdl: encoding, _reserved type and baseline (#149)', () => {
+  const def = (idl: Idl, name: string) => idl.types.find((t) => t.name === name)!;
+
+  test('an account switched to bytemuck / repr(C) fails', () => {
+    const next = base();
+    Object.assign(def(next, 'VaultState'), { serialization: 'bytemuck', repr: { kind: 'c' } });
+    expect(compareIdl(base(), next).join('\n')).toContain('VaultState: encoding');
+  });
+
+  test('a nested struct or an instruction-arg type changing repr fails', () => {
+    const nested = base();
+    def(nested, 'Caps').repr = { kind: 'c', packed: true };
+    expect(compareIdl(base(), nested).join('\n')).toContain('Caps: encoding');
+
+    const args = base();
+    def(args, 'RegisterArgs').serialization = 'bytemuck';
+    expect(compareIdl(base(), args).join('\n')).toContain('register: args changed');
+  });
+
+  test('an explicit borsh serialization is no change', () => {
+    const next = base();
+    def(next, 'VaultState').serialization = 'borsh';
+    expect(compareIdl(base(), next)).toEqual([]);
+  });
+
+  test('_reserved retyped to [bool; n] fails', () => {
+    const next = base();
+    typeOf(next, 'VaultState')[4]!.type = { array: ['bool', 256] };
+    expect(compareIdl(base(), next).join('\n')).toContain('VaultState._reserved: reserved element type changed');
+  });
+
+  test('_reserved shrinking by more or less than the carve fails, even at equal total size', () => {
+    const next = base();
+    // u8 + [u16; 127]: same 255 bytes as [u8; 255], but the padding changed type.
+    typeOf(next, 'VaultState').splice(4, 1, { name: 'flags', type: 'u8' }, { name: '_reserved', type: { array: ['u16', 127] } } as any);
+    expect(compareIdl(base(), next).join('\n')).toContain('reserved element type changed');
+
+    const off = base();
+    typeOf(off, 'VaultState').splice(4, 1, { name: 'buffer', type: 'u64' }, { name: '_reserved', type: { array: ['u8', 240] } });
+    expect(compareIdl(base(), off).join('\n')).toContain('VaultState._reserved: shrank by 16 bytes but the carved fields take 8');
+  });
+
+  test('a baseline with no accounts fails', () => {
+    const empty = { ...base(), accounts: [] };
+    expect(compareIdl(empty, base())).toContain('released IDL has no accounts: wrong or empty baseline');
+  });
+});
+
 describe('compareIdl: errors are append-only', () => {
   test('a new error inserted into a gap below the last code fails', () => {
     const prev = base();

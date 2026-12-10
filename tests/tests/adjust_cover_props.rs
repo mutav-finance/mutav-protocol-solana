@@ -21,9 +21,10 @@
 use std::{cell::RefCell, collections::BTreeMap};
 
 use litesvm::types::TransactionResult;
+use mutav::state::PendingAdjustment;
 use mutav::{
-    constants::*, coverage::coverage_required_saturating, errors::MutavError, state::Guarantee,
-    AdjustCoverArgs, ConfigParam,
+    constants::*, coverage::coverage_required_saturating, errors::MutavError, hashing::agency_key,
+    state::Guarantee, AdjustCoverArgs, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use proptest::{
@@ -40,11 +41,14 @@ use solana_signer::Signer;
 use solana_transaction_error::TransactionError;
 
 const T0: i64 = 1_700_000_000;
-const YEAR: i64 = COVER_ADJUST_INTERVAL_SECS;
-const WINDOW: i64 = COVER_ADJUST_WINDOW_SECS;
-const DELAY: i64 = COVER_ADJUST_DELAY_SECS;
-const VALID: i64 = MAX_COVER_ADJUST_VALIDITY_SECS;
 const DAY: i64 = 86_400;
+/// The rental product's timings: `product_v1()`'s `adjust_interval_secs`,
+/// `adjust_window_secs` (= `adjust_proposal_lifetime_secs`) and
+/// `adjust_delay_secs` (checked in `oracles_self_check`).
+const YEAR: i64 = 365 * DAY;
+const WINDOW: i64 = 30 * DAY;
+const DELAY: i64 = 48 * 3_600;
+const VALID: i64 = MAX_COVER_ADJUST_VALIDITY_SECS;
 const COOLDOWN: i64 = COVER_ADJUST_CLAIM_COOLDOWN_SECS;
 /// The claim caps, set high enough never to bind.
 const CLAIM_CAP: u64 = 1_000_000 * BRL;
@@ -576,7 +580,9 @@ struct Pending {
 
 #[derive(Clone, Debug)]
 struct MG {
-    id: [u8; 32],
+    /// The record address `(agency_key, agency_seq)`.
+    k: [u8; 16],
+    s: u32,
     agency: [u8; 32],
     refs: [u8; 32],
     d: u64,
@@ -587,8 +593,12 @@ struct MG {
     eprov: u64,
     open: u16,
     active: bool,
-    registered_at: i64,
+    /// Every leg fully paid: `pay_claim` set `EXHAUSTED`.
+    exhausted: bool,
+    /// `record_liability_end` ran (wind-down only): status `ENDED`.
+    ended: bool,
     closed_at: i64,
+    close_reason: u8,
     pending: Option<Pending>,
     adjusted_at: i64,
     anchor: i64,
@@ -603,15 +613,12 @@ impl MG {
 /// The guarantee fields the model predicts.
 #[derive(Debug, PartialEq, Eq)]
 struct GView {
-    id: [u8; 32],
-    agency: [u8; 32],
     refs: [u8; 32],
     covers: (u64, u64),
     paid: (u64, u64),
     prov: (u64, u64),
     open: u16,
     status: u8,
-    registered_at: i64,
     closed_at: i64,
     close_reason: u8,
     adjusted_at: i64,
@@ -619,27 +626,22 @@ struct GView {
     pending: (u64, u64, [u8; 32], i64),
 }
 
-fn view(g: &Guarantee) -> GView {
+/// The record `g` and its `PendingAdjustment` `p` as the model sees them.
+fn view(g: &Guarantee, p: Option<&PendingAdjustment>) -> GView {
     GView {
-        id: g.id,
-        agency: g.agency_id,
-        refs: g.refs_hash,
-        covers: (g.default_cover, g.exit_cover),
-        paid: (g.default_paid, g.exit_paid),
-        prov: (g.provision_default, g.provision_exit),
+        refs: g.refs_root,
+        covers: (g.legs[0].cover, g.legs[1].cover),
+        paid: (g.legs[0].paid, g.legs[1].paid),
+        prov: (g.legs[0].provision, g.legs[1].provision),
         open: g.open_claims,
         status: g.status,
-        registered_at: g.registered_at,
-        closed_at: g.closed_at,
+        closed_at: g.closed_at.into(),
         close_reason: g.close_reason,
-        adjusted_at: g.cover_adjusted_at,
-        anchor: g.cover_anniversary_at,
-        pending: (
-            g.pending_default_cover,
-            g.pending_exit_cover,
-            g.pending_refs_hash,
-            g.pending_at,
-        ),
+        adjusted_at: g.cover_adjusted_at.into(),
+        anchor: g.cover_anniversary_at.into(),
+        pending: p.map_or((0, 0, [0; 32], 0), |p| {
+            (p.covers[0], p.covers[1], p.refs_root, p.pending_at.into())
+        }),
     }
 }
 
@@ -647,25 +649,31 @@ impl MG {
     fn view(&self) -> GView {
         let p = self.pending.as_ref();
         GView {
-            id: self.id,
-            agency: self.agency,
             refs: self.refs,
             covers: (self.d, self.e),
             paid: (self.dp, self.ep),
             prov: (self.dprov, self.eprov),
             open: self.open,
-            status: if self.active {
-                GUARANTEE_ACTIVE
-            } else {
+            status: if !self.active {
                 GUARANTEE_CLOSED
+            } else if self.exhausted {
+                GUARANTEE_EXHAUSTED
+            } else if self.ended {
+                GUARANTEE_ENDED
+            } else {
+                GUARANTEE_ACTIVE
             },
-            registered_at: self.registered_at,
             closed_at: self.closed_at,
-            close_reason: if self.active { 0 } else { CLOSE_RELEASED },
+            close_reason: self.close_reason,
             adjusted_at: self.adjusted_at,
             anchor: self.anchor,
             pending: p.map_or((0, 0, [0; 32], 0), |p| (p.d, p.e, p.refs, p.at)),
         }
+    }
+
+    /// The layout record `(k, s)`.
+    fn ks(&self) -> ([u8; 16], u32) {
+        (self.k, self.s)
     }
 }
 
@@ -742,7 +750,7 @@ impl Model {
     fn check_step(&self, g: &MG, nd: u64, ne: u64) -> Result<u64, (MutavError, &'static str)> {
         use MutavError::*;
         self.entry_checks()?;
-        if !g.active {
+        if !g.active || g.exhausted {
             return Err((GuaranteeNotActive, ""));
         }
         if g.open > 0 {
@@ -863,13 +871,13 @@ impl<'a> H<'a> {
         set_time(&mut f.svm, T0);
         f.fund_reserve(s.fund);
         f.set_config(vec![
-            ConfigParam::MaxClaimPerCall(CLAIM_CAP),
-            ConfigParam::MaxClaimPerPeriod(CLAIM_CAP),
-            ConfigParam::CoverageRatioBps(s.c),
-            ConfigParam::MaxCoverAdjustBps(s.cap),
-            ConfigParam::StressBuffer(s.stress),
-            ConfigParam::MaxCoverAdjustUntil(T0 + VALID),
-            ConfigParam::MaxCoverPerGuarantee(
+            ReserveParam::MaxClaimPerCall(CLAIM_CAP),
+            ReserveParam::MaxClaimPerPeriod(CLAIM_CAP),
+            ReserveParam::CoverageRatioBps(s.c),
+            ReserveParam::MaxCoverAdjustBps(s.cap),
+            ReserveParam::StressBuffer(s.stress),
+            ReserveParam::MaxCoverAdjustUntil(T0 + VALID),
+            ReserveParam::MaxCoverPerGuarantee(
                 s.per_g.unwrap_or(test_caps().max_cover_per_guarantee),
             ),
         ])
@@ -900,7 +908,7 @@ impl<'a> H<'a> {
             paused: false,
             frozen: false,
             under: false,
-            funded: s.fund,
+            funded: s.fund + LOCKED_MIN_SHARES,
             paid_total: 0,
             total: 0,
             provisions: 0,
@@ -942,7 +950,11 @@ impl<'a> H<'a> {
             self.f.raw(&p.reserve),
         ];
         for g in &self.m.gs {
-            v.push(self.f.raw(&guarantee_pda(&p.config, &g.id)));
+            let (k, s) = g.ks();
+            v.push(self.f.raw(&record_pda(&p.config, &k, s)));
+            v.push(self.f.raw(&book_pda(&p.config, &k)));
+            let pending = self.f.svm.get_account(&adjustment_pda(&p.config, &k, s));
+            v.push(pending.map(|a| a.data).unwrap_or_default());
         }
         v
     }
@@ -954,7 +966,16 @@ impl<'a> H<'a> {
             Err((e, d)) => format!("{what}:{e:?}{d}"),
         };
         self.stats.borrow_mut().hit(key.clone());
-        let want = pred.map_err(|(e, _)| code(e));
+        let want = pred.map_err(|(e, d)| match (e, d) {
+            // The `PendingAdjustment` exists: its `init` refuses first
+            // (System `AccountAlreadyInUse`, custom 0).
+            (MutavError::AdjustmentPending, _) => 0,
+            // None exists: Anchor cannot load it.
+            (MutavError::AdjustmentNotReady, "(none)") => {
+                anchor_lang::error::ErrorCode::AccountNotInitialized as u32
+            }
+            _ => code(e),
+        });
         let got = result_code(&res);
         check!(
             self,
@@ -968,7 +989,7 @@ impl<'a> H<'a> {
         Ok(())
     }
 
-    fn set_config(&mut self, what: &str, params: Vec<ConfigParam>, next: Model) -> R {
+    fn set_config(&mut self, what: &str, params: Vec<ReserveParam>, next: Model) -> R {
         let raws = self.raws();
         let pred = self.m.valid(&next);
         let res = self.f.set_config(params);
@@ -1025,20 +1046,26 @@ impl<'a> H<'a> {
                     Bump::Minus1 => old.saturating_sub(1),
                 };
                 let (nd, ne) = (leg(g.d, bd), leg(g.e, be));
-                let pred = if by_old {
-                    Err((MutavError::Unauthorized, ""))
-                } else if g.pending.is_some() {
+                // Anchor creates the `PendingAdjustment` before any
+                // constraint: an existing one refuses first.
+                let pred = if g.pending.is_some() {
                     Err((MutavError::AdjustmentPending, ""))
+                } else if by_old {
+                    Err((MutavError::Unauthorized, ""))
+                } else if now > u32::MAX as i64 {
+                    Err((MutavError::MathOverflow, "(ts)"))
                 } else if g.anchor != 0 && !naive_window(g.anchor, g.adjusted_at, now) {
                     Err((MutavError::CoverAdjustTooSoon, ""))
                 } else {
                     self.m.check_step(&g, nd, ne).map(|_| ())
                 };
                 let refs = unique_hash();
+                let (k, s) = g.ks();
                 let args = AdjustCoverArgs {
-                    default_cover: nd,
-                    exit_cover: ne,
-                    refs_hash: refs,
+                    agency_key: k,
+                    agency_seq: s,
+                    covers: [nd, ne, 0, 0],
+                    refs_root: refs,
                 };
                 let signer = if by_old {
                     self.old_op.insecure_clone()
@@ -1046,7 +1073,9 @@ impl<'a> H<'a> {
                     self.f.operator.insecure_clone()
                 };
                 let raws = self.raws();
-                let ix = self.f.adjust_cover_ix(&signer.pubkey(), g.id, args);
+                let ix = self
+                    .f
+                    .adjust_cover_ix(&signer.pubkey(), &self.f.payer.pubkey(), args);
                 let res = self.f.send(ix, &signer);
                 self.expect("propose", pred, res, raws)?;
                 if pred.is_ok() {
@@ -1093,6 +1122,22 @@ impl<'a> H<'a> {
                     Who::RemovedGuardian => self.step(&Op::DropGuardian)?,
                     _ => {}
                 }
+                // A missing `PendingAdjustment` refuses before the signer is
+                // checked: propose one first, so the revoked role meets a
+                // real proposal.
+                let none = !self.m.gs.iter().any(|g| g.pending.is_some());
+                if let Some(gi) = self.pick(i, |g| g.active).filter(|_| none) {
+                    let (at, g) = (idx(gi, self.m.gs.len()), &self.m.gs[gi]);
+                    if g.anchor != 0 {
+                        let last_k = (g.adjusted_at - g.anchor).max(0) / YEAR;
+                        let t = g.anchor + (last_k + 1) * YEAR;
+                        if t > self.m.now {
+                            self.step(&Op::Warp(Warp::By(t - self.m.now), at.clone()))?;
+                        }
+                    }
+                    self.step(&Op::SetUntil(Until::Latest))?;
+                    self.step(&Op::Propose(at, Bump::Bps(1), Bump::Bps(1), false))?;
+                }
                 return self.step(&Op::Cancel(i.clone(), who));
             }
             Op::Disturbed(ref i, d, who) => {
@@ -1119,7 +1164,8 @@ impl<'a> H<'a> {
                     Some(p) => self.m.check_step(&g, p.d, p.e).map(|_| ()),
                 };
                 let raws = self.raws();
-                let res = self.f.finalize_cover_adjustment(g.id);
+                let (k, s) = g.ks();
+                let res = self.f.finalize_cover_adjustment(k, s);
                 self.expect("finalize", pred, res, raws)?;
                 if pred.is_ok() {
                     let p = g.pending.clone().unwrap();
@@ -1217,7 +1263,7 @@ impl<'a> H<'a> {
                     Amount::OneOver => unprov + 1,
                     Amount::Percent(p) => unprov * p as u64 / 100,
                 };
-                let pred = if !g.active {
+                let pred = if !g.active || g.exhausted {
                     Err((MutavError::GuaranteeNotActive, ""))
                 } else if amount == 0 {
                     Err((MutavError::InvalidParameter, ""))
@@ -1226,13 +1272,8 @@ impl<'a> H<'a> {
                 } else {
                     Ok(())
                 };
-                let c = Claim {
-                    id: g.id,
-                    agency_id: g.agency,
-                    leg,
-                    amount,
-                    notice: unique_hash(),
-                };
+                let (k, s) = g.ks();
+                let c = Claim::at(k, s, amount).leg(leg);
                 let raws = self.raws();
                 let res = self.f.file_claim(c);
                 self.expect("file", pred, res, raws)?;
@@ -1287,7 +1328,7 @@ impl<'a> H<'a> {
             Op::SetCap(v) => {
                 let mut next = self.m.clone();
                 next.cap = v;
-                self.set_config("set_cap", vec![ConfigParam::MaxCoverAdjustBps(v)], next)?;
+                self.set_config("set_cap", vec![ReserveParam::MaxCoverAdjustBps(v)], next)?;
             }
             Op::SetUntil(u) => {
                 let v = match u {
@@ -1300,26 +1341,30 @@ impl<'a> H<'a> {
                 let mut next = self.m.clone();
                 next.until = v;
                 next.until_written_at = now;
-                self.set_config("set_until", vec![ConfigParam::MaxCoverAdjustUntil(v)], next)?;
+                self.set_config(
+                    "set_until",
+                    vec![ReserveParam::MaxCoverAdjustUntil(v)],
+                    next,
+                )?;
             }
             Op::SetPerGuaranteeCap(v) => {
                 let mut next = self.m.clone();
                 next.per_g_cap = v;
                 self.set_config(
                     "set_per_g_cap",
-                    vec![ConfigParam::MaxCoverPerGuarantee(v)],
+                    vec![ReserveParam::MaxCoverPerGuarantee(v)],
                     next,
                 )?;
             }
             Op::SetRatio(v) => {
                 let mut next = self.m.clone();
                 next.c = v;
-                self.set_config("set_ratio", vec![ConfigParam::CoverageRatioBps(v)], next)?;
+                self.set_config("set_ratio", vec![ReserveParam::CoverageRatioBps(v)], next)?;
             }
             Op::SetStress(v) => {
                 let mut next = self.m.clone();
                 next.stress = v;
-                self.set_config("set_stress", vec![ConfigParam::StressBuffer(v)], next)?;
+                self.set_config("set_stress", vec![ReserveParam::StressBuffer(v)], next)?;
             }
             Op::Pause => {
                 let pauser = self.f.pauser.insecure_clone();
@@ -1367,10 +1412,15 @@ impl<'a> H<'a> {
             }
             Op::RevokePauser => {
                 if self.m.pauser_set {
-                    let admin = self.f.admin.insecure_clone();
-                    let ix = self.f.revoke_pauser_ix(&admin.pubkey());
+                    // Behind the config delay (audit #5 NEW-P2-1).
                     let raws = self.raws();
-                    let res = self.f.send(ix, &admin);
+                    let target = self.f.pdas.protocol;
+                    let old = self.f.protocol().pauser;
+                    let res = self.f.loosen(
+                        target,
+                        vec![mutav::PendingParam::RevokePauser { old }],
+                        None,
+                    );
                     self.expect("revoke_pauser", Ok(()), res, raws)?;
                     self.m.pauser_set = false;
                 }
@@ -1384,17 +1434,18 @@ impl<'a> H<'a> {
             }
             Op::DropGuardian => {
                 if self.m.removed_is_guardian {
-                    let admin = self.f.admin.insecure_clone();
-                    let ix = self.f.set_guardians_ix(
-                        &admin.pubkey(),
-                        [
-                            self.guardian.pubkey(),
-                            Default::default(),
-                            Default::default(),
-                        ],
+                    // Behind the config delay (audit #5 NEW-P2-1).
+                    let target = self.f.pdas.protocol;
+                    let res = self.f.loosen(
+                        target,
+                        vec![mutav::PendingParam::Guardian {
+                            slot: 1,
+                            key: Default::default(),
+                            old: self.f.protocol().guardians[1],
+                        }],
+                        None,
                     );
-                    let res = self.f.send(ix, &admin);
-                    check!(self, res.is_ok(), "set_guardians: {}", logs(&res));
+                    check!(self, res.is_ok(), "drop guardian: {}", logs(&res));
                     self.m.removed_is_guardian = false;
                 }
             }
@@ -1407,7 +1458,6 @@ impl<'a> H<'a> {
             return Ok(());
         }
         let before: Vec<(u64, u64)> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
-        let now = self.m.now;
         let pred = self.m.entry_checks().and_then(|_| {
             let m = &self.m;
             let Some(t) = d.checked_add(e) else {
@@ -1428,13 +1478,17 @@ impl<'a> H<'a> {
             Ok(())
         });
         let args = guarantee_args(unique_hash(), d, e);
+        // Product and book first: the snapshot covers the registration only.
+        self.f
+            .ready_to_register(mutav::hashing::agency_key(&args.agency_id));
         let raws = self.raws();
         let res = self.f.register(args.clone());
         self.expect("register", pred, res, raws)?;
         if pred.is_ok() {
             self.m.total += d + e;
             self.m.gs.push(MG {
-                id: args.id,
+                k: args.k,
+                s: self.f.book(&args.k).next_agency_seq - 1,
                 agency: args.agency_id,
                 refs: args.refs_hash,
                 d,
@@ -1445,10 +1499,13 @@ impl<'a> H<'a> {
                 eprov: 0,
                 open: 0,
                 active: true,
-                registered_at: now,
+                exhausted: false,
+                ended: false,
                 closed_at: 0,
+                close_reason: 0,
                 pending: None,
-                adjusted_at: 0,
+                // Registration starts the claim cooldown (ADR 0038 d6).
+                adjusted_at: self.m.now,
                 anchor: 0,
             });
         }
@@ -1578,10 +1635,11 @@ impl<'a> H<'a> {
 
     fn cancel(&mut self, gi: usize, who: Who) -> R {
         let g = &self.m.gs[gi];
-        let pred = if !self.m.can_cancel(who) {
+        // Anchor loads the `PendingAdjustment` before any constraint.
+        let pred = if g.pending.is_none() {
+            Err((MutavError::AdjustmentNotReady, "(none)"))
+        } else if !self.m.can_cancel(who) {
             Err((MutavError::Unauthorized, ""))
-        } else if g.pending.is_none() {
-            Err((MutavError::AdjustmentNotReady, ""))
         } else {
             Ok(())
         };
@@ -1592,9 +1650,9 @@ impl<'a> H<'a> {
             Who::RemovedGuardian => !self.m.removed_is_guardian,
             _ => false,
         };
-        let (id, k) = (g.id, self.key(who));
+        let ((gk, gs), k) = (g.ks(), self.key(who));
         let raws = self.raws();
-        let res = self.f.cancel_cover_adjustment(&k, id);
+        let res = self.f.cancel_cover_adjustment(&k, gk, gs);
         self.expect("cancel", pred, res, raws)?;
         if revoked {
             let out = pred.map_or_else(|(e, _)| format!("{e:?}"), |_| "ok".into());
@@ -1606,7 +1664,7 @@ impl<'a> H<'a> {
             self.stats.borrow_mut().hit(format!("cancel_ok_by:{who:?}"));
             self.m.gs[gi].pending = None;
             // A9.
-            check!(self, self.f.guarantee(&id).pending_at == 0, "A9 cancel");
+            check!(self, self.no_pending(gi), "A9 cancel");
         }
         Ok(())
     }
@@ -1635,18 +1693,17 @@ impl<'a> H<'a> {
         } else {
             Ok(())
         };
+        let (k, s) = g.ks();
         let c = Claim {
-            id: g.id,
-            agency_id: g.agency,
             leg: x.leg,
-            amount: expected,
             notice: x.notice,
+            ..Claim::at(k, s, expected)
         };
         // T3a, read from the chain before the payment (A2 keeps the stored
         // `coverage_required` current, so the snapshot is the live one).
-        let (s, cfg) = (self.f.state(), self.f.config());
+        let s = self.f.state();
         let gates = [
-            ("paused", cfg.paused),
+            ("paused", self.f.protocol().paused != 0),
             ("under(mode)", s.mode == MODE_UNDER_COVERED),
             ("under(snapshot)", s.brs_balance < s.coverage_required),
         ];
@@ -1688,6 +1745,7 @@ impl<'a> H<'a> {
                 g.dprov -= x.amount;
             }
             g.open -= 1;
+            g.exhausted = g.dp + g.ep == g.d + g.e;
             self.m.provisions -= x.amount;
             self.m.paid_total += x.amount;
             self.m.total -= x.amount;
@@ -1696,18 +1754,28 @@ impl<'a> H<'a> {
         Ok(())
     }
 
+    /// `close_guarantee` with the reason the operator would pick: `VOID`
+    /// with nothing paid, `RELEASED` otherwise. Only the wind-down records
+    /// liability ends (and runs the clock past the claims tail), so before it
+    /// a paid, unexhausted guarantee is refused (ADR 0012, plan D26).
     fn close(&mut self, gi: usize) -> R {
         let g = &self.m.gs[gi];
-        let pred = if !g.active {
-            Err((MutavError::GuaranteeNotActive, ""))
-        } else if g.open > 0 {
+        let unpaid = g.dp + g.ep == 0;
+        let reason = if unpaid && !g.exhausted {
+            CLOSE_VOID
+        } else {
+            CLOSE_RELEASED
+        };
+        let pred = if g.open > 0 {
             Err((MutavError::OpenClaims, ""))
+        } else if !g.active || !(g.exhausted || g.ended || unpaid) {
+            Err((MutavError::InvalidGuaranteeStatus, ""))
         } else {
             Ok(())
         };
-        let (id, pending) = (g.id, g.pending.is_some());
+        let ((k, s), pending) = (g.ks(), g.pending.is_some());
         let raws = self.raws();
-        let res = self.f.close_guarantee(id);
+        let res = self.f.close_guarantee(k, s, reason);
         self.expect("close", pred, res, raws)?;
         if pred.is_ok() && pending {
             self.stats.borrow_mut().hit("close_with_pending:ok".into());
@@ -1718,20 +1786,41 @@ impl<'a> H<'a> {
             self.m.total -= g.remaining();
             g.active = false;
             g.closed_at = now;
+            g.close_reason = reason;
             g.pending = None;
-            check!(self, self.f.guarantee(&id).pending_at == 0, "A9 close");
+            check!(self, self.no_pending(gi), "A9 close");
         }
         Ok(())
     }
 
+    /// A9: no `PendingAdjustment` and `PENDING_ADJ` clear.
+    fn no_pending(&self, gi: usize) -> bool {
+        let (k, s) = self.m.gs[gi].ks();
+        self.f.pending_adjustment(&k, s).is_none()
+            && self.f.record(&k, s).flags & G_FLAG_PENDING_ADJ == 0
+    }
+
     fn invariants(&self, before: &[(u64, u64)], finalized: Option<usize>) -> R {
         let (s, cfg, m) = (self.f.state(), self.f.config(), &self.m);
-        let chain: Vec<Guarantee> = m.gs.iter().map(|g| self.f.guarantee(&g.id)).collect();
+        let chain: Vec<Guarantee> =
+            m.gs.iter()
+                .map(|g| {
+                    let (k, s) = g.ks();
+                    self.f.record(&k, s)
+                })
+                .collect();
+        let pendings: Vec<Option<PendingAdjustment>> =
+            m.gs.iter()
+                .map(|g| {
+                    let (k, s) = g.ks();
+                    self.f.pending_adjustment(&k, s)
+                })
+                .collect();
         // A1.
         let sum: u64 = chain
             .iter()
-            .filter(|g| g.status == GUARANTEE_ACTIVE)
-            .map(remaining_cover)
+            .filter(|g| g.status != GUARANTEE_CLOSED)
+            .map(|g| g.remaining_cover().unwrap())
             .sum();
         check!(
             self,
@@ -1741,6 +1830,37 @@ impl<'a> H<'a> {
             sum,
             m.total
         );
+        // A1 per agency (T2a): each book holds its guarantees' remaining
+        // cover, count and provisions, and the books sum to `state`.
+        let mut keys: Vec<[u8; 16]> = m.gs.iter().map(|g| agency_key(&g.agency)).collect();
+        keys.sort();
+        keys.dedup();
+        for k in &keys {
+            let b = self.f.book(k);
+            let mine = || {
+                m.gs.iter()
+                    .zip(&chain)
+                    .filter(|(g, _)| agency_key(&g.agency) == *k)
+            };
+            let cover: u64 = mine()
+                .filter(|(_, r)| r.status != GUARANTEE_CLOSED)
+                .map(|(_, r)| r.remaining_cover().unwrap())
+                .sum();
+            let prov: u64 = mine()
+                .flat_map(|(_, r)| r.legs.iter().map(|l| l.provision))
+                .sum();
+            let count = mine().filter(|(g, _)| g.active).count() as u32;
+            check!(
+                self,
+                b.remaining_cover_sum == cover
+                    && b.provisions_sum == prov
+                    && b.guarantee_count == count,
+                "A1 book {k:?}: {} / {} / {} vs {cover} / {prov} / {count}",
+                b.remaining_cover_sum,
+                b.provisions_sum,
+                b.guarantee_count
+            );
+        }
         // A2.
         let want = cov(
             s.remaining_cover_total,
@@ -1771,25 +1891,40 @@ impl<'a> H<'a> {
                 (xs.clone().map(|x| x.amount).sum(), xs.count() as u16)
             };
             let ((pd, nd), (pe, ne)) = (on(LEG_DEFAULT), on(LEG_EXIT));
+            let (l0, l1) = (g.legs[0], g.legs[1]);
             check!(
                 self,
-                g.provision_default <= g.default_cover - g.default_paid
-                    && g.provision_exit <= g.exit_cover - g.exit_paid
-                    && g.provision_default == pd
-                    && g.provision_exit == pe
-                    && g.open_claims == nd + ne,
+                l0.provision <= l0.cover - l0.paid
+                    && l1.provision <= l1.cover - l1.paid
+                    && l0.provision == pd
+                    && l1.provision == pe
+                    && g.open_claims == nd + ne
+                    && g.legs[2..] == [Default::default(); 2],
                 "A3 leg: guarantee {gi} {:?}",
-                view(g)
+                view(g, pendings[gi].as_ref())
             );
-            // A4.
-            let (got, want) = (view(g), m.gs[gi].view());
+            // A4, and A9: the flag and the account agree, the account names
+            // its guarantee (audit #4 NEW-4) and its rent payer.
+            let p = pendings[gi].as_ref();
+            let (k, sq) = m.gs[gi].ks();
+            check!(
+                self,
+                (g.flags & G_FLAG_PENDING_ADJ != 0) == p.is_some()
+                    && p.is_none_or(|p| p.guarantee == record_pda(&self.f.pdas.config, &k, sq)
+                        && p.payer == self.f.payer.pubkey()
+                        && p.covers[2..] == [0, 0]),
+                "A9: guarantee {gi} flags {} pending {:?}",
+                g.flags,
+                view(g, p).pending
+            );
+            let (got, want) = (view(g, p), m.gs[gi].view());
             check!(
                 self,
                 got == want,
                 "A4 guarantee {gi}:\nchain {got:?}\nmodel {want:?}"
             );
             // A5.
-            let (old, now) = (before.get(gi).copied(), (g.default_cover, g.exit_cover));
+            let (old, now) = (before.get(gi).copied(), (g.legs[0].cover, g.legs[1].cover));
             if let Some((od, oe)) = old {
                 check!(self, now.0 >= od && now.1 >= oe, "A5: a cover fell");
                 if now != (od, oe) {
@@ -1824,14 +1959,14 @@ impl<'a> H<'a> {
         // The rest of the model.
         check!(
             self,
-            cfg.paused == m.paused
+            (self.f.protocol().paused != 0) == m.paused
                 && (s.mode == MODE_UNDER_COVERED) == m.under
                 && cfg.caps.max_cover_adjust_bps == m.cap
                 && cfg.coverage_ratio_bps == m.c
                 && cfg.caps.stress_buffer == m.stress
                 && cfg.caps.max_cover_per_guarantee == m.per_g_cap,
             "model scalars: paused {} mode {}",
-            cfg.paused,
+            self.f.protocol().paused,
             s.mode
         );
         Ok(())
@@ -1871,6 +2006,26 @@ impl<'a> H<'a> {
             let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
             self.pay(fi, 0)?;
             self.invariants(&before, None)?;
+        }
+        // A paid guarantee that is not exhausted closes only after a liability
+        // end and its claims tail (ADR 0012): end them all now, then let the
+        // tail run out.
+        let mut ended = false;
+        for gi in 0..self.m.gs.len() {
+            let g = &self.m.gs[gi];
+            if g.active && !g.exhausted && g.dp + g.ep > 0 {
+                let (k, s) = g.ks();
+                let raws = self.raws();
+                let res = self.f.record_liability_end(k, s, 1, self.m.now as u32);
+                self.expect("end", Ok(()), res, raws)?;
+                self.m.gs[gi].ended = true;
+                ended = true;
+            }
+        }
+        if ended {
+            // The tail starts the UTC day after the end is recorded (L-P1-1).
+            self.m.now += product_v1().claims_tail_secs + 86_400 + 1;
+            set_time(&mut self.f.svm, self.m.now);
         }
         for gi in 0..self.m.gs.len() {
             if self.m.gs[gi].active {
@@ -1994,7 +2149,7 @@ const REFUSALS: &[&str] = &[
     "finalize:AdjustmentNotReady(early)",
     "finalize:AdjustmentExpired",
     "cancel:Unauthorized",
-    "cancel:AdjustmentNotReady",
+    "cancel:AdjustmentNotReady(none)",
     "set_until:InvalidParameter",
     "set_cap:InvalidParameter",
     "pay:ClaimNeedsApproval",
@@ -2246,6 +2401,16 @@ fn t1_model_directed() {
 fn oracles_self_check() {
     assert_eq!(oracle(10_000, 450), 10_450);
     assert_eq!(oracle(999, 1), 999);
+    let p = product_v1();
+    assert_eq!(
+        (
+            p.adjust_interval_secs,
+            p.adjust_window_secs,
+            p.adjust_delay_secs
+        ),
+        (YEAR, WINDOW, DELAY)
+    );
+    assert_eq!(p.adjust_proposal_lifetime_secs, WINDOW);
     let a = T0;
     assert!(!naive_window(a, a, a + YEAR - 1));
     assert!(naive_window(a, a, a + YEAR));

@@ -3,7 +3,7 @@
 //! `register_guarantee` checks its rules. There is no per-agency cap
 //! (ADR 0019).
 
-use mutav::errors::MutavError;
+use mutav::{constants::LOCKED_MIN_SHARES, errors::MutavError};
 use mutav_tests::helpers::*;
 
 // Test caps (spec §8 proposed values): R$30k per guarantee.
@@ -40,7 +40,7 @@ fn one_agency_is_bounded_only_by_free_capital() {
     // together. Five at the per-guarantee cap (R$150k, above the former
     // R$60k per-agency test cap) all register while free capital lasts.
     let mut f = Fixture::new();
-    f.fund_reserve(5 * PER_GUARANTEE);
+    f.fund_reserve(5 * PER_GUARANTEE - LOCKED_MIN_SHARES);
     let ag = unique_hash();
     for _ in 0..5 {
         f.register(guarantee_args(ag, PER_GUARANTEE, 0)).unwrap();
@@ -55,7 +55,7 @@ fn one_agency_is_bounded_only_by_free_capital() {
 fn caps_follow_set_config() {
     let mut f = Fixture::new();
     f.fund_reserve(200_000 * BRL);
-    f.set_config(vec![mutav::ConfigParam::MaxCoverPerGuarantee(5_000 * BRL)])
+    f.set_config(vec![mutav::ReserveParam::MaxCoverPerGuarantee(5_000 * BRL)])
         .unwrap();
     let ag = unique_hash();
     assert_mutav_err(
@@ -72,7 +72,7 @@ fn rules_are_checked_in_spec_order() {
     // before rule 4 (coverage).
     let mut f = Fixture::new();
     let ag = unique_hash();
-    f.fund_reserve(2 * PER_GUARANTEE);
+    f.fund_reserve(2 * PER_GUARANTEE - LOCKED_MIN_SHARES);
     f.register(guarantee_args(ag, PER_GUARANTEE, 0)).unwrap();
     f.register(guarantee_args(ag, PER_GUARANTEE, 0)).unwrap();
     // No free capital left.
