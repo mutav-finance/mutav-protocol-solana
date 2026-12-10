@@ -1,33 +1,34 @@
 //! Layout stability (spec §14.2, §14.7; plan Task 2a; ADR 0019).
 //!
-//! - `v1`: frozen pilot structs and golden field-offset tables.
+//! - `v1`: the v1 baseline of the layout pass (ADR 0033 to 0036): offset
+//!   tables of the new deploy, size pins and R9 headroom.
+//! - `legacy_v1`: frozen pilot structs and golden field-offset tables, kept
+//!   while the pilot structs live (deleted in layout-pass step 4.7).
 //! - `fields`: the field list of each v1 account, for the tables.
 //! - `v2_carve`: a test-only phase-2 `VaultState` with `InstantExitState`
 //!   carved from `_reserved`.
 //! - `book`, `capital`: the per-record accounts.
 //!
-//! `main.rs` holds the shared machinery, the config and state tests, the
-//! planned-carve padding test and the committed fixtures in
-//! `tests/fixtures/layout/v1/`.
+//! `main.rs` holds the shared machinery, the pilot table and size checks
+//! against the frozen structs, the pilot planned-carve padding test and the
+//! committed pilot fixtures in `tests/fixtures/layout/v1/`. The pilot
+//! `VaultConfig` and `VaultState` structs are gone (ADR 0033, step 2.1): their
+//! layouts are checked through the frozen `legacy_v1` structs only, and the
+//! live accounts against the `v1` tables.
 
 #[macro_use]
 mod fields;
 mod book;
 mod capital;
+mod legacy_v1;
 mod v1;
 mod v2_carve;
 
 use std::path::PathBuf;
 
-use anchor_lang::{
-    prelude::Pubkey, AccountDeserialize, AnchorDeserialize, AnchorSerialize, Discriminator, Space,
-};
-use mutav::{
-    constants::*,
-    state::{Caps, ClaimFiling, Guarantee, RedeemRequest, VaultConfig, VaultState},
-};
-use mutav_tests::helpers::*;
-use v1::*;
+use anchor_lang::{prelude::Pubkey, AnchorDeserialize, AnchorSerialize, Discriminator};
+use legacy_v1::*;
+use mutav::state::{Caps, Leg, LegRules, RedeemRequest, VaultState};
 
 // ---------------------------------------------------------------------------
 // Machinery
@@ -62,7 +63,7 @@ macro_rules! sentinel_bytes {
         fn sentinel() -> Self { <$t>::deserialize(&mut &[0xffu8; 4096][..]).unwrap() }
     })*};
 }
-sentinel_bytes!(Caps, CapsV1);
+sentinel_bytes!(Caps, CapsV1, LegRules, Leg);
 
 pub fn ser<T: AnchorSerialize>(x: &T) -> Vec<u8> {
     let mut v = Vec::new();
@@ -148,43 +149,37 @@ fn fixtures_dir() -> PathBuf {
 
 /// Length of the trailing `_reserved` of an offset table.
 pub fn padding_of(t: OffsetTable) -> usize {
-    let (name, _, n) = *t.last().unwrap();
-    assert_eq!(name, "_reserved");
-    n
+    // Fields appended after `_reserved` (e.g. `ProtocolConfig`'s compliance
+    // account, audit #5 R5T-2) leave it as the padding.
+    t.iter()
+        .find(|(name, _, _)| *name == "_reserved")
+        .unwrap()
+        .2
 }
 
 // ---------------------------------------------------------------------------
 // Size pins (R7)
 // ---------------------------------------------------------------------------
 
-#[test]
-fn sizes_are_pinned() {
-    assert_eq!(8 + VaultConfig::INIT_SPACE, VAULT_CONFIG_SIZE);
-    assert_eq!(8 + VaultState::INIT_SPACE, VAULT_STATE_SIZE);
-    assert_eq!(VAULT_CONFIG_SIZE, 1_181);
-    assert_eq!(VAULT_STATE_SIZE, 688);
-    assert_eq!(VAULT_CONFIG_SIZE, 8 + VAULT_CONFIG_V1_LEN);
-    assert_eq!(VAULT_STATE_SIZE, 8 + VAULT_STATE_V1_LEN);
-    // Serialized length (current and v1) equals the allocation.
-    assert_eq!(8 + ser(&zeroed::<VaultConfig>()).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultState>()).len(), VAULT_STATE_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultConfigV1>()).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultStateV1>()).len(), VAULT_STATE_SIZE);
-    assert_eq!(ser(&zeroed::<Caps>()).len(), CAPS_V1_LEN);
-}
+/// Account sizes of the pilot `VaultConfig` and `VaultState` (the constants
+/// were deleted with the structs, ADR 0033).
+const PILOT_VAULT_CONFIG_SIZE: usize = 1_181;
+const PILOT_VAULT_STATE_SIZE: usize = 688;
 
 #[test]
-fn allocations_match_the_pins() {
-    let f = Fixture::new();
-    assert_eq!(f.raw(&f.pdas.config).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(f.raw(&f.pdas.state).len(), VAULT_STATE_SIZE);
-    // The decoded struct re-serializes to exactly the account bytes.
-    let mut c = VaultConfig::DISCRIMINATOR.to_vec();
-    c.extend(ser(&f.config()));
-    assert_eq!(c, f.raw(&f.pdas.config));
-    let mut s = VaultState::DISCRIMINATOR.to_vec();
-    s.extend(ser(&f.state()));
-    assert_eq!(s, f.raw(&f.pdas.state));
+fn legacy_sizes_are_pinned() {
+    assert_eq!(PILOT_VAULT_CONFIG_SIZE, 8 + VAULT_CONFIG_V1_LEN);
+    assert_eq!(PILOT_VAULT_STATE_SIZE, 8 + VAULT_STATE_V1_LEN);
+    // Serialized length of the frozen v1 structs equals the allocation.
+    assert_eq!(
+        8 + ser(&zeroed::<VaultConfigV1>()).len(),
+        PILOT_VAULT_CONFIG_SIZE
+    );
+    assert_eq!(
+        8 + ser(&zeroed::<VaultStateV1>()).len(),
+        PILOT_VAULT_STATE_SIZE
+    );
+    assert_eq!(ser(&zeroed::<Caps>()).len(), CAPS_V1_LEN);
 }
 
 // ---------------------------------------------------------------------------
@@ -199,56 +194,39 @@ fn v1_offset_tables_match_the_frozen_structs() {
 }
 
 #[test]
-fn current_structs_keep_every_v1_offset() {
-    assert_eq!(vault_state_fields!(VaultState), table(VAULT_STATE_V1));
-    // `max_cover_adjust_until` carved from the front of `_reserved`
-    // (ADR 0032 decision C).
-    assert_eq!(
-        vault_config_current_fields!(VaultConfig),
-        carved(VAULT_CONFIG_V1, "max_cover_adjust_until", 8)
-    );
-    // `max_cover_adjust_bps` carved from the front of `_reserved` (ADR 0032).
+fn current_caps_keep_every_v1_offset() {
+    // `Caps` lives on in `ReserveConfig`: `max_cover_adjust_bps` carved from
+    // the front of `_reserved` (ADR 0032), then the ADR 0038 d2 and d5 caps.
     assert_eq!(
         caps_current_fields!(Caps),
-        carved(CAPS_V1, "max_cover_adjust_bps", 2)
+        carved(
+            &carved(
+                &carved(CAPS_V1, "max_cover_adjust_bps", 2),
+                "max_new_cover_per_period",
+                8
+            ),
+            "max_open_provisions",
+            8
+        )
     );
 }
 
 #[test]
-fn v1_bytes_decode_under_the_current_structs() {
+fn v1_bytes_round_trip_through_the_frozen_structs() {
     // Every byte distinct-ish, so a shifted field would read different bytes.
-    let state = pattern(VAULT_STATE_SIZE - 8, &state_bools());
+    let state = pattern(PILOT_VAULT_STATE_SIZE - 8, &state_bools());
     let v1 = VaultStateV1::deserialize(&mut state.as_slice()).unwrap();
     assert_eq!(ser(&v1), state);
-    let mut account = VaultState::DISCRIMINATOR.to_vec();
-    account.extend(&state);
-    let cur = VaultState::try_deserialize(&mut account.as_slice()).unwrap();
-    assert_eq!(ser(&cur), state, "VaultState bytes moved");
-    assert_eq!(cur.inflow_nav, v1.inflow_nav);
-    assert_eq!(cur.claim_day_buckets, v1.claim_day_buckets);
-    assert_eq!(cur.last_refresh_slot, v1.last_refresh_slot);
-
-    let config = pattern(VAULT_CONFIG_SIZE - 8, &config_bools());
+    let config = pattern(PILOT_VAULT_CONFIG_SIZE - 8, &config_bools());
     let v1 = VaultConfigV1::deserialize(&mut config.as_slice()).unwrap();
     assert_eq!(ser(&v1), config);
-    let mut account = VaultConfig::DISCRIMINATOR.to_vec();
-    account.extend(&config);
-    let cur = VaultConfig::try_deserialize(&mut account.as_slice()).unwrap();
-    assert_eq!(ser(&cur), config, "VaultConfig bytes moved");
-    assert_eq!(cur.feature_flags, v1.feature_flags);
-    assert_eq!(cur.mutav_capital_wallet, v1.mutav_capital_wallet);
-    assert_eq!(cur.guardians, v1.guardians);
-    assert_eq!(cur.caps.max_nav_move_bps, v1.caps.max_nav_move_bps);
 }
 
 #[test]
-fn account_discriminators_are_frozen() {
+fn legacy_account_discriminators_are_frozen() {
     // Renaming an account struct changes its discriminator (R5):
-    // sha256("account:<Name>")[..8], committed.
-    assert_eq!(
-        VaultConfig::DISCRIMINATOR,
-        &[99, 86, 43, 216, 184, 102, 119, 77]
-    );
+    // sha256("account:<Name>")[..8], committed. `VaultState` keeps its name
+    // (and discriminator) in the layout pass.
     assert_eq!(
         VaultState::DISCRIMINATOR,
         &[228, 196, 82, 165, 98, 210, 235, 152]
@@ -263,7 +241,7 @@ fn account_discriminators_are_frozen() {
 /// features removed from v1 (or not built yet) return as carves, without a
 /// migration of live accounts.
 #[test]
-fn padding_holds_every_planned_carve() {
+fn legacy_padding_holds_every_planned_carve() {
     // Phase-2 `ExitParams` (spec §13.2) and the ADR 0012 config fields
     // (`claims_tail_secs`, `payment_term_secs`, `optional_categories`,
     // `backstop_amount`, `backstop_commitment_hash`).
@@ -292,36 +270,19 @@ fn padding_holds_every_planned_carve() {
     // The rest of the ADR 0010 partial fills: `assets_claimed`, `fill_count`,
     // `last_fill_at`. `shares_filled` is already a v1 field; the remainder
     // (`shares − shares_filled`) and the claimable amount are derived.
-    assert!(padding_of(REDEEM_REQUEST_V1) >= 8 + 2 + 8);
-    // The current structs carry the same padding as the tables.
-    // Less `max_cover_adjust_until` (8, ADR 0032); exit and ADR 0012 still fit.
+    assert!(padding_of(v1::REDEEM_REQUEST) >= 8 + 2 + 8);
+    // The pilot structs still live carry the same padding as the tables
+    // (the pilot config and state are checked in `v1.rs` now).
+    // Less the ADR 0032 carve `max_cover_adjust_bps` (2). The pilot
+    // guarantee struct is gone (layout pass 2.7).
+    // ... and the ADR 0038 carves (16).
     assert_eq!(
-        zeroed::<VaultConfig>()._reserved.len(),
-        padding_of(VAULT_CONFIG_V1) - 8
-    );
-    assert!(padding_of(VAULT_CONFIG_V1) - 8 >= 275 + 8 + 8 + 1 + 8 + 32);
-    assert_eq!(
-        zeroed::<VaultState>()._reserved.len(),
-        padding_of(VAULT_STATE_V1)
-    );
-    // Less the ADR 0032 carves: `max_cover_adjust_bps` (2), and
-    // `cover_adjusted_at`, `cover_anniversary_at` and the pending adjustment
-    // (8 + 8 + 56).
-    assert_eq!(zeroed::<Caps>()._reserved.len(), padding_of(CAPS_V1) - 2);
-    assert_eq!(
-        zeroed::<Guarantee>()._reserved.len(),
-        padding_of(GUARANTEE_V1) - 72
-    );
-    assert!(padding_of(CAPS_V1) - 2 >= 3 * 8);
-    assert!(padding_of(GUARANTEE_V1) - 72 >= 32 + 32 + 8 + 8 + 8);
-    // Less the `revision` carve (ADR 0021 decision 8).
-    assert_eq!(
-        zeroed::<ClaimFiling>()._reserved.len(),
-        padding_of(CLAIM_FILING_V1) - 2
+        zeroed::<Caps>()._reserved.len(),
+        padding_of(CAPS_V1) - 2 - 16
     );
     assert_eq!(
         zeroed::<RedeemRequest>()._reserved.len(),
-        padding_of(REDEEM_REQUEST_V1)
+        padding_of(v1::REDEEM_REQUEST)
     );
 }
 
@@ -329,30 +290,13 @@ fn padding_holds_every_planned_carve() {
 // Fixtures
 // ---------------------------------------------------------------------------
 
-/// Writes `tests/fixtures/layout/v1/{vault_config,vault_state}.bin` from a
-/// reserve built by the pilot instructions. Run by hand after a layout-neutral
-/// change to the fixture recipe:
-/// `cargo test -p mutav-tests --test layout -- --ignored write_fixtures`.
-/// Task 12 adds the live devnet dumps next to them.
-#[test]
-#[ignore]
-fn write_fixtures() {
-    let mut f = Fixture::new();
-    for (name, ix, signer) in f.pilot_instructions() {
-        f.send(ix, &signer)
-            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
-    }
-    std::fs::create_dir_all(fixtures_dir()).unwrap();
-    std::fs::write(
-        fixtures_dir().join("vault_config.bin"),
-        f.raw(&f.pdas.config),
-    )
-    .unwrap();
-    std::fs::write(fixtures_dir().join("vault_state.bin"), f.raw(&f.pdas.state)).unwrap();
-}
-
+/// The committed pilot fixtures (`vault_config.bin`, `vault_state.bin`,
+/// written by the pilot program) still decode under the frozen v1 structs.
+/// Their generator was removed with the pilot structs (ADR 0033): the new
+/// program cannot write pilot-layout accounts.
 #[test]
 fn committed_fixtures_decode() {
+    const PILOT_VAULT_CONFIG_DISC: [u8; 8] = [99, 86, 43, 216, 184, 102, 119, 77];
     let mut seen = 0;
     for entry in std::fs::read_dir(fixtures_dir()).expect("fixtures dir") {
         let path = entry.unwrap().path();
@@ -362,25 +306,15 @@ fn committed_fixtures_decode() {
         let bytes = std::fs::read(&path).unwrap();
         let name = path.display();
         let disc = &bytes[..8];
-        if disc == VaultConfig::DISCRIMINATOR {
-            assert_eq!(bytes.len(), VAULT_CONFIG_SIZE, "{name}");
-            let c = VaultConfig::try_deserialize(&mut bytes.as_slice()).expect("decode");
-            assert!(c.is_supported(), "{name}");
+        if disc == PILOT_VAULT_CONFIG_DISC {
+            assert_eq!(bytes.len(), PILOT_VAULT_CONFIG_SIZE, "{name}");
+            let c = VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
             assert_eq!(c.feature_flags, 0, "{name}");
-            // The ADR 0032 carves decode to "adjustments off" (audit #3 L-R2-4).
-            assert_eq!(
-                (c.max_cover_adjust_until, c.caps.max_cover_adjust_bps),
-                (0, 0),
-                "{name}"
-            );
             assert_eq!(ser(&c), bytes[8..], "{name}: round trip");
-            VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else if disc == VaultState::DISCRIMINATOR {
-            assert_eq!(bytes.len(), VAULT_STATE_SIZE, "{name}");
-            let s = VaultState::try_deserialize(&mut bytes.as_slice()).expect("decode");
-            assert!(s.is_supported(), "{name}");
+            assert_eq!(bytes.len(), PILOT_VAULT_STATE_SIZE, "{name}");
+            let s = VaultStateV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
             assert_eq!(ser(&s), bytes[8..], "{name}: round trip");
-            VaultStateV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else {
             panic!("{name}: unknown discriminator");
         }
@@ -437,6 +371,13 @@ fn accounts_use_fixed_size_types_only() {
     assert!(accounts.len() >= 2);
     for acc in accounts {
         let name = acc["name"].as_str().unwrap();
+        // ADR 0038 d7: the transient pending config change keeps its params as
+        // a Borsh `Vec<PendingParam>` in an allocation fixed at the maximum
+        // (8 × 66 bytes), so the guardians can read on-chain what they may
+        // veto. Transient: never migrated, closed on activate or cancel.
+        if name == "PendingConfigChange" {
+            continue;
+        }
         check(
             &serde_json::json!({ "defined": { "name": name } }),
             name,

@@ -41,6 +41,7 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
+import { findProtocolPda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const ACCEPT_ROLE_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -54,9 +55,7 @@ export function getAcceptRoleDiscriminatorBytes(): ReadonlyUint8Array {
 export type AcceptRoleInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountNewKey extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
-  TAccountTreasuryAccount extends string | AccountMeta<string> = string,
-  TAccountPaymentsAccount extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -68,15 +67,9 @@ export type AcceptRoleInstruction<
         ? ReadonlySignerAccount<TAccountNewKey> &
             AccountSignerMeta<TAccountNewKey>
         : TAccountNewKey,
-      TAccountConfig extends string
-        ? WritableAccount<TAccountConfig>
-        : TAccountConfig,
-      TAccountTreasuryAccount extends string
-        ? ReadonlyAccount<TAccountTreasuryAccount>
-        : TAccountTreasuryAccount,
-      TAccountPaymentsAccount extends string
-        ? ReadonlyAccount<TAccountPaymentsAccount>
-        : TAccountPaymentsAccount,
+      TAccountProtocol extends string
+        ? WritableAccount<TAccountProtocol>
+        : TAccountProtocol,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -121,28 +114,134 @@ export function getAcceptRoleInstructionDataCodec(): FixedSizeCodec<
   );
 }
 
-export type AcceptRoleInput<
+export type AcceptRoleAsyncInput<
   TAccountNewKey extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountTreasuryAccount extends InstructionAccountInput =
-    InstructionAccountInput,
-  TAccountPaymentsAccount extends InstructionAccountInput =
-    InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The proposed key. */
   newKey: TAccountNewKey;
-  config: TAccountConfig;
-  /**
-   * The money accounts, to check a new operator owns neither (ADR 0020).
-   * Required for `ROLE_OPERATOR`; omitted for `ROLE_PAUSER`, so a pauser
-   * handover never depends on the money accounts' state. Read leniently
-   * in the handler (`load_money_account`): a closed account is skipped.
-   */
-  treasuryAccount?: TAccountTreasuryAccount;
-  paymentsAccount?: TAccountPaymentsAccount;
+  protocol?: TAccountProtocol;
+  eventAuthority: TAccountEventAuthority;
+  program: TAccountProgram;
+  role: AcceptRoleInstructionDataArgs["role"];
+};
+
+export async function getAcceptRoleInstructionAsync<
+  TAccountNewKey extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountEventAuthority extends InstructionAccountInput,
+  TAccountProgram extends InstructionAccountInput,
+  TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
+>(
+  input: AcceptRoleAsyncInput<
+    TAccountNewKey,
+    TAccountProtocol,
+    TAccountEventAuthority,
+    TAccountProgram
+  >,
+  config?: { programAddress?: TProgramAddress },
+): Promise<
+  AcceptRoleInstruction<
+    TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountNewKey,
+      InstructionAccountInputAddress<TAccountNewKey>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountEventAuthority,
+      InstructionAccountInputAddress<TAccountEventAuthority>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProgram,
+      InstructionAccountInputAddress<TAccountProgram>
+    >
+  >
+> {
+  // Program address.
+  const programAddress = config?.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+
+  // Account meta helper.
+  const getAccountMeta = getAccountMetaFactory(programAddress, "programId");
+
+  // Original accounts.
+  const originalAccounts = {
+    newKey: { value: input.newKey ?? null, isSigner: true, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    eventAuthority: {
+      value: input.eventAuthority ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    program: {
+      value: input.program ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+  };
+  const accounts = originalAccounts as Record<
+    keyof typeof originalAccounts,
+    ResolvedInstructionAccount
+  >;
+
+  // Original args.
+  const args = { ...input };
+
+  // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
+
+  return Object.freeze({
+    accounts: [
+      getAccountMeta("newKey", accounts.newKey),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("eventAuthority", accounts.eventAuthority),
+      getAccountMeta("program", accounts.program),
+    ],
+    data: getAcceptRoleInstructionDataEncoder().encode(
+      args as AcceptRoleInstructionDataArgs,
+    ),
+    programAddress,
+  } as AcceptRoleInstruction<
+    TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountNewKey,
+      InstructionAccountInputAddress<TAccountNewKey>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountEventAuthority,
+      InstructionAccountInputAddress<TAccountEventAuthority>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProgram,
+      InstructionAccountInputAddress<TAccountProgram>
+    >
+  >);
+}
+
+export type AcceptRoleInput<
+  TAccountNewKey extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountEventAuthority extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
+> = {
+  newKey: TAccountNewKey;
+  protocol: TAccountProtocol;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   role: AcceptRoleInstructionDataArgs["role"];
@@ -150,18 +249,14 @@ export type AcceptRoleInput<
 
 export function getAcceptRoleInstruction<
   TAccountNewKey extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
-  TAccountTreasuryAccount extends InstructionAccountInput,
-  TAccountPaymentsAccount extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: AcceptRoleInput<
     TAccountNewKey,
-    TAccountConfig,
-    TAccountTreasuryAccount,
-    TAccountPaymentsAccount,
+    TAccountProtocol,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -173,16 +268,8 @@ export function getAcceptRoleInstruction<
     InstructionAccountInputAddress<TAccountNewKey>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
-  >,
-  ResolvedInstructionAccountMeta<
-    TAccountTreasuryAccount,
-    InstructionAccountInputAddress<TAccountTreasuryAccount>
-  >,
-  ResolvedInstructionAccountMeta<
-    TAccountPaymentsAccount,
-    InstructionAccountInputAddress<TAccountPaymentsAccount>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -202,16 +289,10 @@ export function getAcceptRoleInstruction<
   // Original accounts.
   const originalAccounts = {
     newKey: { value: input.newKey ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
-    treasuryAccount: {
-      value: input.treasuryAccount ?? null,
+    protocol: {
+      value: input.protocol ?? null,
       isSigner: false,
-      isWritable: false,
-    },
-    paymentsAccount: {
-      value: input.paymentsAccount ?? null,
-      isSigner: false,
-      isWritable: false,
+      isWritable: true,
     },
     eventAuthority: {
       value: input.eventAuthority ?? null,
@@ -235,9 +316,7 @@ export function getAcceptRoleInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("newKey", accounts.newKey),
-      getAccountMeta("config", accounts.config),
-      getAccountMeta("treasuryAccount", accounts.treasuryAccount),
-      getAccountMeta("paymentsAccount", accounts.paymentsAccount),
+      getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -252,16 +331,8 @@ export function getAcceptRoleInstruction<
       InstructionAccountInputAddress<TAccountNewKey>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountTreasuryAccount,
-      InstructionAccountInputAddress<TAccountTreasuryAccount>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPaymentsAccount,
-      InstructionAccountInputAddress<TAccountPaymentsAccount>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -280,19 +351,10 @@ export type ParsedAcceptRoleInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    /** The proposed key. */
     newKey: TAccountMetas[0];
-    config: TAccountMetas[1];
-    /**
-     * The money accounts, to check a new operator owns neither (ADR 0020).
-     * Required for `ROLE_OPERATOR`; omitted for `ROLE_PAUSER`, so a pauser
-     * handover never depends on the money accounts' state. Read leniently
-     * in the handler (`load_money_account`): a closed account is skipped.
-     */
-    treasuryAccount?: TAccountMetas[2] | undefined;
-    paymentsAccount?: TAccountMetas[3] | undefined;
-    eventAuthority: TAccountMetas[4];
-    program: TAccountMetas[5];
+    protocol: TAccountMetas[1];
+    eventAuthority: TAccountMetas[2];
+    program: TAccountMetas[3];
   };
   data: AcceptRoleInstructionData;
 };
@@ -305,12 +367,12 @@ export function parseAcceptRoleInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedAcceptRoleInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 6) {
+  if (instruction.accounts.length < 4) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 6,
+        expectedAccountMetas: 4,
       },
     );
   }
@@ -320,19 +382,11 @@ export function parseAcceptRoleInstruction<
     accountIndex += 1;
     return accountMeta;
   };
-  const getNextOptionalAccount = () => {
-    const accountMeta = getNextAccount();
-    return accountMeta.address === MUTAV_PROGRAM_ADDRESS
-      ? undefined
-      : accountMeta;
-  };
   return {
     programAddress: instruction.programAddress,
     accounts: {
       newKey: getNextAccount(),
-      config: getNextAccount(),
-      treasuryAccount: getNextOptionalAccount(),
-      paymentsAccount: getNextOptionalAccount(),
+      protocol: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

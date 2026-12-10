@@ -23,6 +23,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -40,13 +42,15 @@ export function getGuardiansUpdatedEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type GuardiansUpdatedEvent = {
-  config: Address;
+  protocol: Address;
+  configSeq: bigint;
   ts: bigint;
   guardians: Array<Address>;
 };
 
 export type GuardiansUpdatedEventArgs = {
-  config: Address;
+  protocol: Address;
+  configSeq: number | bigint;
   ts: number | bigint;
   guardians: Array<Address>;
 };
@@ -55,7 +59,8 @@ export type GuardiansUpdatedEventArgs = {
 export function getGuardiansUpdatedEventEncoder(): FixedSizeEncoder<GuardiansUpdatedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["protocol", getAddressEncoder()],
+      ["configSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["guardians", getArrayEncoder(getAddressEncoder(), { size: 3 })],
     ]),
@@ -67,7 +72,8 @@ export function getGuardiansUpdatedEventEncoder(): FixedSizeEncoder<GuardiansUpd
 export function getGuardiansUpdatedEventDecoder(): FixedSizeDecoder<GuardiansUpdatedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["protocol", getAddressDecoder()],
+      ["configSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["guardians", getArrayDecoder(getAddressDecoder(), { size: 3 })],
     ]),

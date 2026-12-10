@@ -40,7 +40,8 @@ export function getSharesClaimedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type SharesClaimedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
@@ -48,7 +49,8 @@ export type SharesClaimedEvent = {
 };
 
 export type SharesClaimedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
@@ -59,7 +61,8 @@ export type SharesClaimedEventArgs = {
 export function getSharesClaimedEventEncoder(): FixedSizeEncoder<SharesClaimedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
@@ -73,7 +76,8 @@ export function getSharesClaimedEventEncoder(): FixedSizeEncoder<SharesClaimedEv
 export function getSharesClaimedEventDecoder(): FixedSizeDecoder<SharesClaimedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],

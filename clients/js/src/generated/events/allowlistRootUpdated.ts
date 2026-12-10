@@ -23,6 +23,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -40,13 +42,15 @@ export function getAllowlistRootUpdatedEventDiscriminatorBytes(): ReadonlyUint8A
 }
 
 export type AllowlistRootUpdatedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   root: ReadonlyUint8Array;
 };
 
 export type AllowlistRootUpdatedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   root: ReadonlyUint8Array;
 };
@@ -55,7 +59,8 @@ export type AllowlistRootUpdatedEventArgs = {
 export function getAllowlistRootUpdatedEventEncoder(): FixedSizeEncoder<AllowlistRootUpdatedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["root", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
@@ -67,7 +72,8 @@ export function getAllowlistRootUpdatedEventEncoder(): FixedSizeEncoder<Allowlis
 export function getAllowlistRootUpdatedEventDecoder(): FixedSizeDecoder<AllowlistRootUpdatedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["root", fixDecoderSize(getBytesDecoder(), 32)],
     ]),

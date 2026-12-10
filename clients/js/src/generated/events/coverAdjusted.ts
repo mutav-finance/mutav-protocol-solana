@@ -13,6 +13,8 @@ import {
   fixEncoderSize,
   getAddressDecoder,
   getAddressEncoder,
+  getArrayDecoder,
+  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getConstantDecoder,
@@ -23,6 +25,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   type Address,
@@ -42,42 +46,44 @@ export function getCoverAdjustedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type CoverAdjustedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  id: ReadonlyUint8Array;
-  oldRefsHash: ReadonlyUint8Array;
-  refsHash: ReadonlyUint8Array;
-  oldDefaultCover: bigint;
-  oldExitCover: bigint;
-  defaultCover: bigint;
-  exitCover: bigint;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  oldRefsRoot: ReadonlyUint8Array;
+  refsRoot: ReadonlyUint8Array;
+  oldCovers: Array<bigint>;
+  covers: Array<bigint>;
   /** Running totals after the adjustment. */
   remainingCoverTotal: bigint;
   coverageRequired: bigint;
   /**
-   * The proposal time, which dates the window this step used (up to 30
-   * days before `ts`), and the anniversary anchor after the step.
+   * The proposal time, which dates the window this step used (up to the
+   * product's proposal lifetime before `ts`), and the anniversary anchor
+   * after the step.
    */
   coverAdjustedAt: bigint;
   coverAnniversaryAt: bigint;
 };
 
 export type CoverAdjustedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  id: ReadonlyUint8Array;
-  oldRefsHash: ReadonlyUint8Array;
-  refsHash: ReadonlyUint8Array;
-  oldDefaultCover: number | bigint;
-  oldExitCover: number | bigint;
-  defaultCover: number | bigint;
-  exitCover: number | bigint;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  oldRefsRoot: ReadonlyUint8Array;
+  refsRoot: ReadonlyUint8Array;
+  oldCovers: Array<number | bigint>;
+  covers: Array<number | bigint>;
   /** Running totals after the adjustment. */
   remainingCoverTotal: number | bigint;
   coverageRequired: number | bigint;
   /**
-   * The proposal time, which dates the window this step used (up to 30
-   * days before `ts`), and the anniversary anchor after the step.
+   * The proposal time, which dates the window this step used (up to the
+   * product's proposal lifetime before `ts`), and the anniversary anchor
+   * after the step.
    */
   coverAdjustedAt: number | bigint;
   coverAnniversaryAt: number | bigint;
@@ -87,15 +93,15 @@ export type CoverAdjustedEventArgs = {
 export function getCoverAdjustedEventEncoder(): FixedSizeEncoder<CoverAdjustedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
-      ["oldRefsHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["oldDefaultCover", getU64Encoder()],
-      ["oldExitCover", getU64Encoder()],
-      ["defaultCover", getU64Encoder()],
-      ["exitCover", getU64Encoder()],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
+      ["oldRefsRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["oldCovers", getArrayEncoder(getU64Encoder(), { size: 4 })],
+      ["covers", getArrayEncoder(getU64Encoder(), { size: 4 })],
       ["remainingCoverTotal", getU64Encoder()],
       ["coverageRequired", getU64Encoder()],
       ["coverAdjustedAt", getI64Encoder()],
@@ -109,15 +115,15 @@ export function getCoverAdjustedEventEncoder(): FixedSizeEncoder<CoverAdjustedEv
 export function getCoverAdjustedEventDecoder(): FixedSizeDecoder<CoverAdjustedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["id", fixDecoderSize(getBytesDecoder(), 32)],
-      ["oldRefsHash", fixDecoderSize(getBytesDecoder(), 32)],
-      ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
-      ["oldDefaultCover", getU64Decoder()],
-      ["oldExitCover", getU64Decoder()],
-      ["defaultCover", getU64Decoder()],
-      ["exitCover", getU64Decoder()],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
+      ["oldRefsRoot", fixDecoderSize(getBytesDecoder(), 32)],
+      ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
+      ["oldCovers", getArrayDecoder(getU64Decoder(), { size: 4 })],
+      ["covers", getArrayDecoder(getU64Decoder(), { size: 4 })],
       ["remainingCoverTotal", getU64Decoder()],
       ["coverageRequired", getU64Decoder()],
       ["coverAdjustedAt", getI64Decoder()],

@@ -143,7 +143,7 @@ async function up() {
         "",
       ].join("\n"),
     );
-    console.log(`\nSeeded. VaultConfig ${r.config}`);
+    console.log(`\nSeeded. Reserve 0 ReserveConfig ${r.config}`);
     console.log("Throwaway localnet keys (outside the repo; import into a wallet to act as each role):");
     for (const [role, v] of Object.entries(r.keys)) console.log(`  ${role.padEnd(14)} ${v.address}  ${v.path}`);
     const rel = STATE_DIR.slice(APP_ROOT.length + 1);

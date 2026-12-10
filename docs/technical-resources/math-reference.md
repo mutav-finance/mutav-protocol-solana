@@ -122,11 +122,11 @@ published_nav      = 0                                              if shares_ou
 
 ### Inflows with no shares outstanding
 
-Inflows that raise NAV without minting shares are `contribute_fees` and `sweep_income` (the later `book_unsolicited` joins them). Both are refused with `NoSharesOutstanding` while `shares_outstanding == 0`. The money waits (in the operator's account or the income inbox) until the first deposit is filled. So no inflow can be lost to share rounding, and the first deposit always mints at a meaningful price.
+Inflows that raise NAV without minting shares are `contribute_fees`, `sweep_income` and `book_unsolicited`. `contribute_fees`, `sweep_income` and a `book_unsolicited` of kind `UNSOLICITED` are refused with `NoSharesOutstanding` while `shares_outstanding == 0`; a `BACKSTOP` booking is not, so MUTAV can recapitalise a wound-down reserve. The money waits (in the operator's account or the income inbox) until the first deposit is filled. So no inflow can be lost to share rounding, and the first deposit always mints at a meaningful price.
 
 ### Underwater reserve
 
-The reserve is underwater when `shares_outstanding > 0` and `net_assets × 10^9 < shares_outstanding`: NAV per share is below the smallest published unit. An empty reserve (no shares) is not underwater. Both fills refuse with `ReserveUnderwater`; cancels stay open. The interim recovery is a MUTAV recapitalisation through `contribute_fees` with a fresh `invoice_ref_hash` recorded as a backstop: no shares are minted, and the fee take applies, so MUTAV sends `needed / (1 − fee_take_bps / 10_000)` ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)).
+The reserve is underwater when `shares_outstanding > 0` and `net_assets × 10^9 < shares_outstanding`: NAV per share is below the smallest published unit. An empty reserve (no shares) is not underwater. Both fills refuse with `ReserveUnderwater`; cancels stay open. Recovery is a MUTAV backstop booked with `book_unsolicited(kind = BACKSTOP)`: no shares are minted and there is no fee take, so MUTAV sends exactly the amount needed ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)).
 
 ## Fee take and income intake
 
@@ -136,7 +136,7 @@ guarantee fee:  take = floor(amount × fee_take_bps / 10_000)      → treasury_
 
 issuer income:  amount                                            → reserve   (receipt kind ISSUER_STATEMENT)
 
-later upgrade, unsolicited or backstop booking:  net = amount     → reserve   (receipt kind UNSOLICITED or BACKSTOP)
+unsolicited or backstop booking:  net = amount                    → reserve   (receipt kind UNSOLICITED or BACKSTOP)
 ```
 
 Devnet and pilot `fee_take_bps = 2_000` (20%); the program maximum is 3,000. There is no take on issuer income in v1; one returns as a carve only if it is decided ([spec §12 Q47](../spec.md#12-open-questions)).

@@ -1,21 +1,21 @@
 /**
- * Previews of the capital instructions, from decoded `VaultConfig` and
+ * Previews of the capital instructions, from decoded `ReserveConfig` and
  * `VaultState`. They replay the program's rules with the math mirror, so a
  * preview matches the program for the same state; the program is still the
  * authority, and state can move between the read and the transaction.
  *
  * Whole fills only, like the program (ADR 0019).
  */
-import type { VaultConfig } from './generated/accounts/vaultConfig';
+import type { ReserveConfig } from './generated/accounts/reserveConfig';
 import type { VaultState } from './generated/accounts/vaultState';
 import { assetsFor, computeCoverage, conversionNav, isUnderwater, sharesFor, U64_MAX, type Coverage } from './math';
 
 /**
  * The config fields the previews read. `caps.stressBuffer` enters
- * `coverage_required` (ADR 0022); pass the decoded `VaultConfig` and it is
+ * `coverage_required` (ADR 0022); pass the decoded `ReserveConfig` and it is
  * read from there.
  */
-type ConfigView = Pick<VaultConfig, 'coverageRatioBps'> & { caps: Pick<VaultConfig['caps'], 'stressBuffer'> };
+type ConfigView = Pick<ReserveConfig, 'coverageRatioBps'> & { caps: Pick<ReserveConfig['caps'], 'stressBuffer'> };
 type StateView = Pick<
   VaultState,
   'brsBalance' | 'remainingCoverTotal' | 'provisions' | 'sharesOutstanding' | 'fulfilHalted' | 'mode'

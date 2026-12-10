@@ -16,6 +16,8 @@
 #
 # '#' starts a comment. Keep each entry as narrow as it can be and say why.
 set -euo pipefail
+# Byte-wise matching: a UTF-8 locale drops lines holding an invalid byte (#149).
+export LC_ALL=C
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 allowlist=""
@@ -113,6 +115,8 @@ allowed() { # $1 = repo-relative path, $2 = line content
   [ "$matched" -eq 1 ] && ! grep -qiE -- "$regex" <<<"$rem"
 }
 
+# -a, never -I: -I skips any file holding a NUL byte, which Bun and Node still
+# run. Only source extensions are scanned, so no image or .so is read.
 hits=()
 for d in "${dirs[@]}"; do
   abs="$(cd "$d" && pwd)"
@@ -123,7 +127,7 @@ for d in "${dirs[@]}"; do
     content="${rest#*:}"
     rel="${path#"$repo"/}"
     allowed "$rel" "$content" || hits+=("$rel:${rest}")
-  done < <(grep -rnIiE "$regex" "$abs" \
+  done < <(grep -rnaiE "$regex" "$abs" \
     --include='*.ts' --include='*.tsx' --include='*.mts' --include='*.cts' \
     --include='*.js' --include='*.jsx' --include='*.mjs' --include='*.cjs' \
     --exclude-dir=node_modules --exclude-dir=.next --exclude-dir=dist || true)

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * A `set_config` proposal builder for one group of fields. Blank fields keep
+ * A `set_reserve_config` / `set_protocol_config` proposal builder for one group of fields. Blank fields keep
  * their on-chain value (the composer carries every unnamed field over); a
  * filled field must parse within its bound before anything is proposed.
  */
@@ -47,7 +47,7 @@ export const bpsField = (key: string, label: string, now: number, max: number, m
  * `build` turns the parsed, filled fields into a request, or a reason why the
  * program would refuse it (for bounds across fields).
  */
-export function ConfigCard({ title, mode, fields, build, bound, does }: { title: string; mode: Mode; fields: Field[]; build: (v: Record<string, bigint | number>) => Extract<AdminTx, { kind: "set_config" }> | string; bound: ReactNode; does: ReactNode }) {
+export function ConfigCard({ title, mode, fields, build, bound, does }: { title: string; mode: Mode; fields: Field[]; build: (v: Record<string, bigint | number>) => Extract<AdminTx, { kind: "set_reserve_config" | "set_protocol_config" }> | string; bound: ReactNode; does: ReactNode }) {
   const [input, setInput] = useState<Record<string, string>>({});
   const values: Record<string, bigint | number> = {};
   const errors: string[] = [];

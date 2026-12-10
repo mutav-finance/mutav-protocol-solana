@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { computeCoverage, coverageRequired } from "@mutav-finance/mutav-protocol-solana";
 import { previewRegisterGuarantee } from "../gate";
-import { BRL, config, state } from "./fixtures";
+import { BRL, config as reserveConfig, state } from "./fixtures";
+
+/** The reserve config with the protocol's pause flag, as `withPause` gives it. */
+const config = (over: Record<string, unknown> = {}) => ({ paused: false, ...reserveConfig(), ...over }) as ReturnType<typeof reserveConfig> & { paused: boolean };
 
 const g = (cover: bigint) => ({ defaultCover: cover, exitCover: 0n });
 
