@@ -181,7 +181,9 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
 
   # Spec §14.4: from the first tagged release, the IDL may only change in
-  # the allowed ways. Inactive (passes with a notice) until a `v*` tag exists.
+  # the allowed ways. The layout pass (ADRs 0033–0036, 0038) reset the layout
+  # once, so the baseline starts at the `v2.0.0-devnet` tag (spec §9, §14.2); `v1.*`
+  # tags are ignored. Inactive (passes with a notice) until a `v2+` tag exists.
   # The released IDL is the `mutav.json` asset that release.yml attaches to
   # the GitHub release of the tag.
   idl-compat:
@@ -195,10 +197,10 @@ jobs:
       - name: Last release tag
         id: tag
         run: |
-          tag="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          tag="$(git tag --list 'v[2-9]*' --sort=-v:refname | head -n1)"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           if [ -z "$tag" ]; then
-            echo "::notice::idl-compat inactive: no release tag yet (spec §14.4)"
+            echo "::notice::idl-compat inactive: no v2+ release tag yet (spec §14.4, layout reset)"
           fi
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
