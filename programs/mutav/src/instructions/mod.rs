@@ -17,7 +17,7 @@ use anchor_spl::token_interface::{transfer_checked, TransferChecked};
 use crate::constants::AUTHORITY_SEED;
 
 /// `transfer_checked` of `amount` out of a token account the vault authority
-/// owns (`from`), signed by the vault authority PDA of `config` with its
+/// owns (`from`), signed by the vault authority PDA of `reserve_config` with its
 /// stored bump. Each caller passes its own constraint-checked `from`, `mint`
 /// and `to`; this only builds the CPI.
 #[allow(clippy::too_many_arguments)]
@@ -27,12 +27,12 @@ pub(crate) fn vault_transfer<'info>(
     mint: AccountInfo<'info>,
     to: AccountInfo<'info>,
     vault_authority: AccountInfo<'info>,
-    config: &Pubkey,
+    reserve_config: &Pubkey,
     authority_bump: u8,
     amount: u64,
     decimals: u8,
 ) -> Result<()> {
-    let authority_seeds: &[&[u8]] = &[AUTHORITY_SEED, config.as_ref(), &[authority_bump]];
+    let authority_seeds: &[&[u8]] = &[AUTHORITY_SEED, reserve_config.as_ref(), &[authority_bump]];
     transfer_checked(
         CpiContext::new_with_signer(
             token_program,

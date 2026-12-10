@@ -42,7 +42,7 @@ export function protocolDir(): string {
   }
   throw new Error(
     `no protocol checkout with scripts/devnet/lib/local.ts and target/deploy/mutav.so; tried:\n  ${candidates.join("\n  ")}\n` +
-      "Run `anchor build` at the repo root (or set MUTAV_PROTOCOL_DIR to another checkout).",
+      "Run `anchor build --ignore-keys -p mutav -- --features short-delays` at the repo root (or set MUTAV_PROTOCOL_DIR to another checkout).",
   );
 }
 
@@ -61,9 +61,16 @@ export async function protocolLib() {
     send: local.send as (rpc: unknown, feePayer: KeyPairSigner, ixs: Instruction[]) => Promise<string>,
     confirm: local.confirm as (rpc: unknown, sig: string, resend?: { wire: string; lastValidBlockHeight: bigint }) => Promise<void>,
     assertNoProcess: local.assertNoProcess as (pattern: string) => void,
-    composeInitialize: compose.composeInitialize as (cfg: unknown, s: { upgradeAuthority: KeyPairSigner; payer: KeyPairSigner }) => Promise<Instruction>,
-    INITIALIZE_COMPUTE_UNIT_LIMIT: compute.INITIALIZE_COMPUTE_UNIT_LIMIT as number,
+    // The layout-pass init sequence (plan §7.2): protocol → product → reserve (sandbox) → promote.
+    composeInitializeProtocol: compose.composeInitializeProtocol as (cfg: unknown, s: { upgradeAuthority: KeyPairSigner; payer: KeyPairSigner }) => Promise<Instruction>,
+    composeCreateProduct: compose.composeCreateProduct as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
+    composeActivateProduct: compose.composeActivateProduct as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
+    composeInitReserve: compose.composeInitReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
+    composeSetNewCoverBudget: compose.composeSetNewCoverBudget as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction[]>,
+    composePromoteReserve: compose.composePromoteReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
+    INIT_RESERVE_COMPUTE_UNIT_LIMIT: compute.INIT_RESERVE_COMPUTE_UNIT_LIMIT as number,
     setComputeUnitLimitInstruction: compute.setComputeUnitLimitInstruction as (units: number) => Instruction,
+    composeActivateConfigChange: compose.composeActivateConfigChange as (cfg: unknown, chain: unknown, target: Address, payer: Address) => Promise<Instruction[]>,
     composeSetAllowlistRoot: compose.composeSetAllowlistRoot as (cfg: unknown, root: Uint8Array, admin: KeyPairSigner) => Promise<Instruction>,
     associatedTokenAddress: compose.associatedTokenAddress as (owner: Address, mint: Address) => Promise<Address>,
     TOKEN_PROGRAM: compose.TOKEN_PROGRAM as Address,

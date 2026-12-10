@@ -80,6 +80,7 @@
   * [Eviction and exit costs in South Brazil](research/brazil-eviction-and-exit-costs.md)
   * [Function-by-function vault comparison](research/vault-function-comparison.md)
   * [On-chain exposure and claims registries](research/onchain-exposure-and-claims-registries.md)
+  * [Coverage-gated reserve benchmarks](research/coverage-gate-benchmarks.md)
 
 ## Decisions and sources
 

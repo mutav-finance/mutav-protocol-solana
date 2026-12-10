@@ -23,6 +23,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -44,9 +46,11 @@ export function getClaimPaidEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type ClaimPaidEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   leg: number;
   amount: bigint;
   noticeRefHash: ReadonlyUint8Array;
@@ -64,9 +68,11 @@ export type ClaimPaidEvent = {
 };
 
 export type ClaimPaidEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   leg: number;
   amount: number | bigint;
   noticeRefHash: ReadonlyUint8Array;
@@ -87,9 +93,11 @@ export type ClaimPaidEventArgs = {
 export function getClaimPaidEventEncoder(): FixedSizeEncoder<ClaimPaidEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["guaranteeId", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["leg", getU8Encoder()],
       ["amount", getU64Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
@@ -108,9 +116,11 @@ export function getClaimPaidEventEncoder(): FixedSizeEncoder<ClaimPaidEventArgs>
 export function getClaimPaidEventDecoder(): FixedSizeDecoder<ClaimPaidEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["guaranteeId", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
       ["leg", getU8Decoder()],
       ["amount", getU64Decoder()],
       ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],

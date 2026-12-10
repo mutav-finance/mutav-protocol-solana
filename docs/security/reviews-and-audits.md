@@ -71,6 +71,7 @@ flowchart LR
 | Fix wave | Bounded pull requests, each with tests first, an ADR and spec update for every economic change, and a regenerated client for every IDL change. | In progress. |
 | Internal security audit #1 (2026-10-11) | A fresh review of the fixed code before deploy. | Done: the Wave 1 review (five finders plus verifiers). Every confirmed finding is fixed (#51, #52, #54, #58); the High finding is ADR 0030. |
 | Internal security audit #3 (2026-12-01) | A light review before merge of PR #129 (`feat/adjust-cover`, the yearly cover adjustment of ADR 0032) at `23d9ce4`, a PR branch and not the deployed bytes: new program logic, equivalence of touched code, app, scripts and CI. [Report](../reviews/2026-12-internal-audit-3.md). | Final; all 17 findings fixed in PR #129. |
+| Internal audit #5 (2026-12-09), the layout pass | The full review after the layout pass of ADRs 0033–0036 and 0038: PR #187 (`feat/layout-pass`) at `41c854d` against `main` `5ed7769`, a PR branch and not the deployed bytes. Four read-only finders: registry and claim money path; config, roles and capital; client and pilot app; scripts, governance, release and CI. Mediums verified by code trace; nothing built or run. An internal review, not an independent audit. [Report](../reviews/2026-12-internal-audit-5.md). | Draft; 30 findings open (4 Medium, 15 Low, 11 Informational). |
 | Review report | Published in this repository after its fixes land. | Pending. |
 
 The report is held back until the fixes are merged, so these pages describe the decided design, not the findings.

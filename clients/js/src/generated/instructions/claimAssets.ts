@@ -56,7 +56,7 @@ export function getClaimAssetsDiscriminatorBytes(): ReadonlyUint8Array {
 export type ClaimAssetsInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOwner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountRedeemRequest extends string | AccountMeta<string> = string,
   TAccountDestination extends string | AccountMeta<string> = string,
@@ -80,9 +80,9 @@ export type ClaimAssetsInstruction<
         ? WritableSignerAccount<TAccountOwner> &
             AccountSignerMeta<TAccountOwner>
         : TAccountOwner,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -149,7 +149,8 @@ export function getClaimAssetsInstructionDataCodec(): FixedSizeCodec<
 
 export type ClaimAssetsAsyncInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -170,7 +171,7 @@ export type ClaimAssetsAsyncInput<
 > = {
   /** The request's owner; receives the BRS (and the rent, on close). */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   redeemRequest: TAccountRedeemRequest;
   /**
@@ -190,7 +191,7 @@ export type ClaimAssetsAsyncInput<
 
 export async function getClaimAssetsInstructionAsync<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput,
   TAccountDestination extends InstructionAccountInput,
@@ -206,7 +207,7 @@ export async function getClaimAssetsInstructionAsync<
 >(
   input: ClaimAssetsAsyncInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountRedeemRequest,
     TAccountDestination,
@@ -228,8 +229,8 @@ export async function getClaimAssetsInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -286,7 +287,11 @@ export async function getClaimAssetsInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     redeemRequest: {
       value: input.redeemRequest ?? null,
@@ -344,9 +349,9 @@ export async function getClaimAssetsInstructionAsync<
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -355,9 +360,9 @@ export async function getClaimAssetsInstructionAsync<
   if (!accounts.claims.value) {
     accounts.claims.value = await findClaimsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -366,9 +371,9 @@ export async function getClaimAssetsInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -390,7 +395,7 @@ export async function getClaimAssetsInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("redeemRequest", accounts.redeemRequest),
       getAccountMeta("destination", accounts.destination),
@@ -412,8 +417,8 @@ export async function getClaimAssetsInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -464,7 +469,8 @@ export async function getClaimAssetsInstructionAsync<
 
 export type ClaimAssetsInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -485,7 +491,7 @@ export type ClaimAssetsInput<
 > = {
   /** The request's owner; receives the BRS (and the rent, on close). */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   redeemRequest: TAccountRedeemRequest;
   /**
@@ -505,7 +511,7 @@ export type ClaimAssetsInput<
 
 export function getClaimAssetsInstruction<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput,
   TAccountDestination extends InstructionAccountInput,
@@ -521,7 +527,7 @@ export function getClaimAssetsInstruction<
 >(
   input: ClaimAssetsInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
     TAccountRedeemRequest,
     TAccountDestination,
@@ -542,8 +548,8 @@ export function getClaimAssetsInstruction<
     InstructionAccountInputAddress<TAccountOwner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -599,7 +605,11 @@ export function getClaimAssetsInstruction<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     redeemRequest: {
       value: input.redeemRequest ?? null,
@@ -670,7 +680,7 @@ export function getClaimAssetsInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("redeemRequest", accounts.redeemRequest),
       getAccountMeta("destination", accounts.destination),
@@ -692,8 +702,8 @@ export function getClaimAssetsInstruction<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -750,7 +760,7 @@ export type ParsedClaimAssetsInstruction<
   accounts: {
     /** The request's owner; receives the BRS (and the rent, on close). */
     owner: TAccountMetas[0];
-    config: TAccountMetas[1];
+    reserveConfig: TAccountMetas[1];
     state: TAccountMetas[2];
     redeemRequest: TAccountMetas[3];
     /**
@@ -797,7 +807,7 @@ export function parseClaimAssetsInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       owner: getNextAccount(),
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       redeemRequest: getNextAccount(),
       destination: getNextAccount(),

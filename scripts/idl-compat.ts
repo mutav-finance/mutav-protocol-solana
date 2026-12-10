@@ -208,6 +208,9 @@ function carveSafe(idl: Idl, t: IdlType): boolean {
   return false;
 }
 
+/** Transient accounts with a Borsh `Vec` field (R2 exception): never migrated. */
+const TRANSIENT_VARIABLE = ['PendingConfigChange'];
+
 function checkStruct(a: Idl, b: Idl, nameA: string, nameB: string, out: string[]) {
   const named = (idl: Idl, name: string): Field[] => {
     const fs = lookup(idl, name).type.fields ?? [];
@@ -279,6 +282,13 @@ export function compareIdl(prev: Idl, next: Idl): string[] {
       continue;
     }
     if (!same(acc.discriminator, n.discriminator)) out.push(`account ${acc.name}: discriminator changed`);
+    if (TRANSIENT_VARIABLE.includes(acc.name)) {
+      // Transient, allocated at its maximum, closed after use (ADR 0038 d7):
+      // compared field for field like an event, not by fixed size.
+      const d = incompatibility(resolve(prev, { defined: { name: acc.name } }), resolve(next, { defined: { name: n.name } }), `account ${acc.name}`);
+      if (d) out.push(`account ${acc.name}: fields changed: ${d}`);
+      continue;
+    }
     checkStruct(prev, next, acc.name, n.name, out);
   }
 

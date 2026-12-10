@@ -43,6 +43,38 @@ fn assert_covered(name: &str, meta: &litesvm::types::TransactionMetadata, moves:
             assert!(only_transfers && moves.len() == 1, "{name}");
             assert_eq!(transfers(moves), e.amount, "{name}");
         }
+        "skim" => {
+            let ev = events::<UnsolicitedSkimmed>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
+        "classify_unsolicited" => {
+            let ev = events::<UnsolicitedClassified>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
+        "book_unsolicited" => {
+            let ev = events::<UnsolicitedBooked>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
+        "return_unsolicited" => {
+            let ev = events::<UnsolicitedReturned>(meta);
+            assert_eq!(
+                (ev.len(), moves),
+                (1, &[Transfer(ev[0].amount)][..]),
+                "{name}"
+            );
+        }
         "pay_claim" => {
             let ev = events::<ClaimPaid>(meta);
             assert_eq!(
@@ -135,6 +167,7 @@ fn every_token_movement_in_the_pilot_list_is_covered_by_an_event() {
     let mut f = Fixture::new();
     let mut moved = 0;
     for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
         let (res, keys) = f.send_traced(ix, &signer);
         let meta = res.unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
         let moves = token_moves(&meta, &keys);
@@ -171,4 +204,204 @@ fn a_multi_fill_batch_emits_one_event_per_fill() {
     let meta = res.unwrap();
     assert_eq!(events::<RedeemFilled>(&meta).len(), 3);
     assert_redeem_batch(&meta, &token_moves(&meta, &keys));
+}
+
+// ---------------------------------------------------------------------------
+// Layout pass (plan step 4.2): every new event decoded, and every
+// `GuaranteeState` hashes its record
+// ---------------------------------------------------------------------------
+
+/// `(discriminator, name, exact decode)` of every event.
+macro_rules! decoders {
+    ($($e:ident),* $(,)?) => {
+        vec![$((
+            <$e as anchor_lang::Discriminator>::DISCRIMINATOR,
+            stringify!($e),
+            (|b: &[u8]| <$e as anchor_lang::AnchorDeserialize>::try_from_slice(b).is_ok())
+                as fn(&[u8]) -> bool,
+        )),*]
+    };
+}
+
+/// The events plan §5 adds or ADR 0036 decision 14 and ADR 0034 add.
+const NEW_EVENTS: &[&str] = &[
+    "ProtocolInitialized",
+    "ReserveInitialized",
+    "ReservePromoted",
+    "ProductCreated",
+    "ProductStatusChanged",
+    "ProtocolConfigUpdated",
+    "ProtocolRoleProposed",
+    "ProtocolRoleAccepted",
+    "ProtocolHandoverCancelled",
+    "AgencyBookOpened",
+    "GuaranteeState",
+    "LiabilityEnded",
+    "RefsAmended",
+    "LateSettlementRecorded",
+    "ClaimFilingFinalized",
+    "GuaranteeFinalized",
+    "AgencyBookDrift",
+    "RentWithdrawn",
+    "DestinationProposed",
+    "DestinationActivated",
+    "DestinationCancelled",
+    "ProtocolDestinationProposed",
+    "ProtocolDestinationActivated",
+    "ProtocolDestinationCancelled",
+];
+
+/// Checks the `GuaranteeState` events of one transaction: `state_hash` is
+/// `hashing::state_hash` of `record`, and the last one per record equals the
+/// account's bytes after the transaction (when it still exists).
+fn check_guarantee_states(f: &Fixture, new: &[Vec<u8>], name: &str) -> usize {
+    use anchor_lang::{AnchorDeserialize, Discriminator};
+    use mutav::hashing::state_hash;
+    let mut last = std::collections::HashMap::new();
+    for d in new {
+        let Some(body) = d[8..].strip_prefix(GuaranteeState::DISCRIMINATOR) else {
+            continue;
+        };
+        let e = GuaranteeState::try_from_slice(body).expect("GuaranteeState");
+        assert_eq!(
+            e.state_hash,
+            state_hash(&e.reserve, &e.agency_key, e.agency_seq, &e.record),
+            "{name}: state_hash"
+        );
+        last.insert((e.agency_key, e.agency_seq), e);
+    }
+    for ((k, s), e) in &last {
+        if let Some(acc) = f.svm.get_account(&record_pda(&e.reserve, k, *s)) {
+            assert_eq!(&acc.data[8..], &e.record[..], "{name}: record = account");
+        }
+    }
+    last.len()
+}
+
+#[test]
+fn every_new_event_decodes_and_every_guarantee_state_hashes_its_record() {
+    record_events();
+    let mut states = 0;
+
+    // The pilot list, admin tail included (it hands the roles over last).
+    let mut f = Fixture::new();
+    for (name, ix, signer) in f.pilot_instructions() {
+        f.pilot_ready(name);
+        let n0 = recorded_events().len();
+        f.send(ix, &signer)
+            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
+        states += check_guarantee_states(&f, &recorded_events()[n0..], name);
+    }
+
+    // The layout lifecycle, then a payment on a drifted book.
+    let mut f = Fixture::new();
+    let mut lc = f.lifecycle();
+    for (name, build) in Fixture::layout_steps() {
+        let (ix, signer) = build(&mut f, &mut lc);
+        let n0 = recorded_events().len();
+        f.send(ix, &signer)
+            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
+        states += check_guarantee_states(&f, &recorded_events()[n0..], name);
+    }
+    let g = f.registered(guarantee_args(unique_hash(), 1_000 * BRL, 0));
+    let c = Claim::on(&g, 100 * BRL);
+    f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap();
+    let mut b = f.book(&g.k);
+    (b.remaining_cover_sum, b.provisions_sum) = (0, 0);
+    f.write_book(&b);
+    let n0 = recorded_events().len();
+    f.pay_claim(c).expect("pay on a drifted book");
+    states += check_guarantee_states(&f, &recorded_events()[n0..], "pay_claim (drift)");
+    assert!(states >= 10, "{states} GuaranteeState checked");
+
+    // Every recorded event decodes exactly, and every new one was seen.
+    let table = decoders!(
+        ProtocolInitialized,
+        ReserveInitialized,
+        ReservePromoted,
+        ProductCreated,
+        ProductStatusChanged,
+        ConfigUpdated,
+        ProtocolConfigUpdated,
+        RoleProposed,
+        ProtocolRoleProposed,
+        RoleAccepted,
+        ProtocolRoleAccepted,
+        HandoverCancelled,
+        ProtocolHandoverCancelled,
+        GuardiansUpdated,
+        OperatorRevoked,
+        PauserRevoked,
+        DestinationProposed,
+        DestinationActivated,
+        DestinationCancelled,
+        ProtocolDestinationProposed,
+        ProtocolDestinationActivated,
+        ProtocolDestinationCancelled,
+        AllowlistRootUpdated,
+        Paused,
+        Unpaused,
+        AgencyBookOpened,
+        GuaranteeRegistered,
+        GuaranteeState,
+        GuaranteeClosed,
+        LiabilityEnded,
+        RefsAmended,
+        CoverAdjusted,
+        CoverAdjustmentProposed,
+        CoverAdjustmentCancelled,
+        FeesContributed,
+        IncomeSwept,
+        UnsolicitedSkimmed,
+        UnsolicitedClassified,
+        UnsolicitedBooked,
+        UnsolicitedReturned,
+        ClaimFiled,
+        ClaimPaid,
+        AgencyBookDrift,
+        PayoutSettled,
+        LateSettlementRecorded,
+        ClaimFilingFinalized,
+        GuaranteeFinalized,
+        RentWithdrawn,
+        DepositRequested,
+        DepositCancelled,
+        SharesClaimed,
+        DepositsFulfilled,
+        DepositFilled,
+        RedeemRequested,
+        RedeemFilled,
+        RedeemsFulfilled,
+        RedeemCancelled,
+        AssetsClaimed,
+        QueueHeadsAdvanced,
+        StateRefreshed,
+        FulfilHaltRaised,
+        ModeChanged,
+        ReserveFrozenDetected,
+        FulfilHaltCleared,
+        DepositParked,
+        RedeemParked,
+        ClaimApproved,
+        ClaimWithdrawn,
+        AgencyExposureLimitSet,
+        ConfigChangeProposed,
+        ConfigChangeActivated,
+        ConfigChangeCancelled,
+        ProtocolConfigChangeProposed,
+        ProtocolConfigChangeActivated,
+        ProtocolConfigChangeCancelled,
+    );
+    let mut seen = std::collections::BTreeSet::new();
+    for d in recorded_events() {
+        let (_, name, decodes) = table
+            .iter()
+            .find(|(disc, _, _)| *disc == &d[8..16])
+            .unwrap_or_else(|| panic!("unknown event discriminator {:?}", &d[8..16]));
+        assert!(decodes(&d[16..]), "{name} does not decode exactly");
+        seen.insert(*name);
+    }
+    let missing: Vec<_> = NEW_EVENTS.iter().filter(|e| !seen.contains(*e)).collect();
+    assert!(missing.is_empty(), "never emitted: {missing:?}");
 }

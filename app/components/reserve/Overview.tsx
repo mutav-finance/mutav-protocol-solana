@@ -103,7 +103,7 @@ const ALL_OPS = ["guarantees", "deposits", "redemptions"] as const;
 function programLine(r: ReserveView): { text: string; fine: boolean } {
   const stopped = new Set<string>();
   const why: string[] = [];
-  if (r.config.paused) {
+  if (r.protocol.paused !== 0) {
     ALL_OPS.forEach((x) => stopped.add(x));
     why.push("paused");
   }

@@ -17,10 +17,10 @@ export async function GET(req: Request) {
     return readResponse(
       await cachedRead("squads", async () => {
         const reserve = await readReserveShared(env, { fresh: isFresh(req) });
-        if (!env.squadsMultisig) return { configured: false, admin: reserve.config.admin, cluster: env.cluster };
+        if (!env.squadsMultisig) return { configured: false, admin: reserve.protocol.admin, cluster: env.cluster };
         const vault = vaultAddress(env.squadsMultisig);
         const ms = await readMultisig(env, reserve.now, reserve);
-        return { configured: true, adminIsVault: reserve.config.admin === vault, multisig: ms, now: reserve.now };
+        return { configured: true, adminIsVault: reserve.protocol.admin === vault, multisig: ms, now: reserve.now };
       }, { fresh: isFresh(req) }),
     );
   } catch (e) {
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     const env = await guardedEnv();
     const member = address(body.member);
     // Execute re-reads the config for the stale-carry check (A3).
-    const config = body.action === "execute" ? (await readReserve(env)).config : undefined;
+    const config = body.action === "execute" ? await readReserve(env) : undefined;
     const tx = await composeProposalAction(env, member, body.index, body.action, config);
     return jsonResponse({ tx });
   } catch (e) {
