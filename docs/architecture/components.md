@@ -60,6 +60,7 @@ See [Roles and trust](roles-and-trust.md) for the full matrix and the pause scop
 - **Pure math, separate from accounts.** `coverage.rs` and `math.rs` take plain numbers. The client mirrors them exactly in bigint, and shared test vectors keep the two in step.
 - **Handlers grouped by signer.** A reviewer reads one folder to see everything one role can do.
 - **No adapters in the devnet release.** The reserve holds BRS only, and `adapter_count` and the adapter bitmap are 0. Adapters arrive by program upgrade, each described by its own `AdapterState` account. The adapter moves tokens; MUTAV values the position itself from a bounded price and checks every balance after the CPI ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), proposed).
+- **CPI depth budget: 3 top-level, 4 under Squads, of 5.** The runtime allows a stack height of 5 (SIMD-0268's 8 is not active). The deepest path, the owner's associated token account created in `initialize` and the capital claims (MUTAV → ATA program → System / Token), reaches 3 top-level and 4 from a Squads vault transaction; `tests/tests/cpi_depth.rs` pins it at 3. Any new nested CPI (an adapter into a protocol that CPIs, a Token-2022 hook) maps its depth under Squads first (#165).
 
 ## The TypeScript client
 
