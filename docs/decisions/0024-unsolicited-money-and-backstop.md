@@ -1,7 +1,7 @@
 # 0024 — Unsolicited money and backstop contributions
 
 - **Status:** Accepted (2026-10-10), decided by the founders. Amends ADR 0017 (the income inbox gets a second exit, and `IncomeReceipt` gains a kind) and settles its open item "admin recovery of untracked BRS". Uses ADR 0020's role split. The layout carves are in ADR 0019.
-- **Amended 2026-12-09 (timing and wind-down):** built in the layout pass (2026-12, plan step 2.13), not in a later upgrade, as the full set (option A, founders 2026-12-09). A `BACKSTOP` booking is exempt from the refusal at `shares_outstanding ≤ LOCKED_MIN_SHARES` (ADR 0038 d1), so MUTAV can pay a wound-down reserve's last claims; `UNSOLICITED` bookings, guarantee fees and issuer income stay refused there. Implementation choices: the receipts of both kinds use the `"income"` seed prefix; a burn of surplus shares is a `PendingRedemptionsSurplus` return with the default key as `destination`; a `Foreign` return fails closed on a reserve with adapters until adapter mints can be checked.
+- **Amended 2026-12-09 (timing and wind-down):** built in the layout pass (2026-12, plan step 2.13), not in a later upgrade, as the full set (option A, founders 2026-12-09). A `BACKSTOP` booking is exempt from the refusal at `shares_outstanding ≤ LOCKED_MIN_SHARES` (ADR 0038 d1), so MUTAV can pay a wound-down reserve's last claims; `UNSOLICITED` bookings, guarantee fees and issuer income stay refused there. Implementation choices: the receipts of both kinds use their own `"unasked"` seed (audit #5 R5P-7; first built under `"income"`); a burn of surplus shares is a `PendingRedemptionsSurplus` return with the default key as `destination`; a `Foreign` return fails closed on a reserve with adapters until adapter mints can be checked.
 
 ## Context
 

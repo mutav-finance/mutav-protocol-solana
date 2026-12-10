@@ -184,7 +184,7 @@ fn book_unsolicited_raises_nav_with_no_shares_and_no_take() {
     assert_eq!(f.nav(), NAV_SCALE + NAV_SCALE / 100);
     assert_eq!(f.balance(&f.pdas.reserve), s.brs_balance);
     assert_eq!(f.balance(&f.pdas.unsolicited), 0);
-    let rc = f.income_receipt(&r);
+    let rc = f.unsolicited_receipt(&r);
     assert_eq!(
         (rc.kind, rc.gross, rc.take, rc.net, rc.period),
         (INCOME_KIND_UNSOLICITED, 1_000 * BRL, 0, 1_000 * BRL, 0)
@@ -208,11 +208,20 @@ fn a_reference_books_once_whatever_its_kind() {
         let ix = f.book_unsolicited_ix(&a.pubkey(), 4 * BRL, r, kind);
         assert_already_in_use(f.send(ix, &a));
     }
-    // An issuer statement of the same reference is refused too.
+    // Audit #5 R5P-7: bookings have their own receipt namespace, so an
+    // issuer statement of the same reference still sweeps, and its receipt
+    // is a different account.
     f.pay_income(BRL);
     let ix = f.sweep_income_ix(f.income_accounts(), r, PERIOD, BRL);
     let op = f.operator.insecure_clone();
-    assert_already_in_use(f.send(ix, &op));
+    f.send(ix, &op)
+        .expect("a statement is not blocked by a booking");
+    assert_ne!(
+        income_receipt_pda(&f.pdas.config, &r),
+        unsolicited_receipt_pda(&f.pdas.config, &r)
+    );
+    assert_eq!(f.income_receipt(&r).kind, INCOME_KIND_ISSUER_STATEMENT);
+    assert_eq!(f.unsolicited_receipt(&r).kind, INCOME_KIND_BACKSTOP);
 }
 
 #[test]
@@ -224,7 +233,7 @@ fn a_large_backstop_is_a_verified_inflow_for_the_nav_guard() {
     res.expect("backstop");
     let s = f.state();
     assert_eq!((s.backstop_total, s.unsolicited_total), (50_000 * BRL, 0));
-    assert_eq!(f.income_receipt(&r).kind, INCOME_KIND_BACKSTOP);
+    assert_eq!(f.unsolicited_receipt(&r).kind, INCOME_KIND_BACKSTOP);
     f.refresh().expect("refresh");
     let s = f.state();
     assert!(!s.fulfil_halted, "a backstop never trips the guard");

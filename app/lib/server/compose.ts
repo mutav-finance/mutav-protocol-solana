@@ -94,6 +94,7 @@ import {
   findFeeReceiptPda,
   findIncomeInboxAddress,
   findIncomeReceiptPda,
+  unsolicitedReceiptPda,
   isValidIncomePeriod,
   findRedeemRequestPda,
   getClaimSharesInstruction,
@@ -381,7 +382,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       // ADR 0024: no shares, no take; a backstop is MUTAV's own money (ADR 0022).
       if (typeof req.amount !== "bigint" || req.amount <= 0n) throw new ComposeError("amount must be a positive base-unit amount");
       const refHash = bytes32(req.refHash, "refHash");
-      const [receipt] = await findIncomeReceiptPda({ reserveConfig: config, incomeRefHash: refHash }, o);
+      const receipt = await unsolicitedReceiptPda(config, refHash, o);
       return [
         getBookUnsolicitedInstruction(
           { ...both, admin: signer, receipt, unsolicited: a.unsolicited, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, payer: signer, systemProgram: SYSTEM_PROGRAM, amount: req.amount, refHash, kind: req.backstop ? 3 : 2 },

@@ -9,7 +9,7 @@ use mutav::{constants::*, UnsolicitedSource};
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-use super::{income_receipt_pda, unique_hash, Fixture, IX_SYSVAR, TOKEN_PROGRAM};
+use super::{unique_hash, unsolicited_receipt_pda, Fixture, IX_SYSVAR, TOKEN_PROGRAM};
 
 /// The accounts of `return_unsolicited` that vary by source.
 #[derive(Clone, Copy, Debug)]
@@ -105,7 +105,7 @@ impl Fixture {
                 protocol: self.pdas.protocol,
                 reserve_config: config,
                 state: self.pdas.state,
-                receipt: income_receipt_pda(&config, &ref_hash),
+                receipt: unsolicited_receipt_pda(&config, &ref_hash),
                 unsolicited: self.pdas.unsolicited,
                 reserve: self.pdas.reserve,
                 vault_authority: self.pdas.authority,

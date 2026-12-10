@@ -20,6 +20,12 @@ pub fn income_receipt_pda(config: &Pubkey, income_ref_hash: &[u8; 32]) -> Pubkey
     Pubkey::find_program_address(&[INCOME_SEED, config.as_ref(), income_ref_hash], &mutav::ID).0
 }
 
+/// `["unasked", config, ref_hash]`: the receipt of `book_unsolicited`
+/// (audit #5 R5P-7).
+pub fn unsolicited_receipt_pda(config: &Pubkey, ref_hash: &[u8; 32]) -> Pubkey {
+    Pubkey::find_program_address(&[UNASKED_SEED, config.as_ref(), ref_hash], &mutav::ID).0
+}
+
 /// Accounts of `sweep_income` that tests vary.
 #[derive(Clone, Copy, Debug)]
 pub struct IncomeAccounts {
@@ -118,6 +124,14 @@ impl Fixture {
             .get_account(&income_receipt_pda(&self.pdas.config, income_ref_hash))
             .expect("income receipt");
         IncomeReceipt::try_deserialize(&mut acc.data.as_slice()).expect("decode income receipt")
+    }
+
+    pub fn unsolicited_receipt(&self, ref_hash: &[u8; 32]) -> IncomeReceipt {
+        let acc = self
+            .svm
+            .get_account(&unsolicited_receipt_pda(&self.pdas.config, ref_hash))
+            .expect("unsolicited receipt");
+        IncomeReceipt::try_deserialize(&mut acc.data.as_slice()).expect("decode receipt")
     }
 
     /// The pilot-list entry for `sweep_income`: pays the inbox while the list

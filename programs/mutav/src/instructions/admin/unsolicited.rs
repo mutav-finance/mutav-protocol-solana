@@ -188,7 +188,7 @@ pub struct BookUnsolicited<'info> {
         init,
         payer = payer,
         space = INCOME_RECEIPT_SIZE,
-        seeds = [INCOME_SEED, reserve_config.key().as_ref(), ref_hash.as_ref()],
+        seeds = [UNASKED_SEED, reserve_config.key().as_ref(), ref_hash.as_ref()],
         bump,
     )]
     pub receipt: Box<Account<'info, IncomeReceipt>>,

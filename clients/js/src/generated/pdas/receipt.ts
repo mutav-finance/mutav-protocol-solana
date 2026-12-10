@@ -31,7 +31,9 @@ export async function findReceiptPda(
   return await getProgramDerivedAddress({
     programAddress,
     seeds: [
-      getBytesEncoder().encode(new Uint8Array([105, 110, 99, 111, 109, 101])),
+      getBytesEncoder().encode(
+        new Uint8Array([117, 110, 97, 115, 107, 101, 100]),
+      ),
       getAddressEncoder().encode(seeds.reserveConfig),
       fixEncoderSize(getBytesEncoder(), 32).encode(seeds.refHash),
     ],

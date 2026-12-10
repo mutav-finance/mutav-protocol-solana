@@ -24,6 +24,7 @@ import { findGuaranteePda } from './generated/pdas/guarantee';
 import { findPendingPda } from './generated/pdas/pending';
 import { findProductPda } from './generated/pdas/product';
 import { findProtocolPda } from './generated/pdas/protocol';
+import { findReceiptPda } from './generated/pdas/receipt';
 import { MUTAV_PROGRAM_ADDRESS } from './generated/programs/mutav';
 import { U64_MAX } from './math';
 
@@ -111,6 +112,14 @@ export const filingPda = (
 
 /** `PendingAdjustment` of a guarantee: `["adjustment", guarantee]`. */
 export const adjustmentPda = (guarantee: Address, o: ProgramOpt = {}) => first(findPendingPda({ guarantee }, o));
+
+/**
+ * `IncomeReceipt` of a `book_unsolicited` booking: `["unasked", config,
+ * ref_hash]` (audit #5 R5P-7), apart from the issuer statements'
+ * `["income", ..]` receipts.
+ */
+export const unsolicitedReceiptPda = (reserveConfig: Address, refHash: ReadonlyUint8Array, o: ProgramOpt = {}) =>
+  first(findReceiptPda({ reserveConfig, refHash }, o));
 
 /** A pending config change of `target` (a `ReserveConfig` or the `ProtocolConfig`): `["pending_config", target]` (ADR 0038 d7). */
 export const pendingConfigPda = (target: Address, o: ProgramOpt = {}) => first(pda(['pending_config', addr.encode(target)], o));

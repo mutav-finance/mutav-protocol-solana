@@ -62,6 +62,11 @@ pub const INCOME_SEED: &[u8] = b"income";
 /// `classify_unsolicited`, `book_unsolicited` and `return_unsolicited` move
 /// money in and out of it (layout pass 2.13).
 pub const UNSOLICITED_SEED: &[u8] = b"unsolicited";
+/// `IncomeReceipt` of a `book_unsolicited` booking: `["unasked", config,
+/// ref_hash]` (audit #5 R5P-7). Its own namespace, so a booking can never
+/// take an issuer statement's `["income", ..]` receipt address, nor the
+/// reverse. Not `"unsolicited…"`: seeds stay prefix-free (spec §14.7).
+pub const UNASKED_SEED: &[u8] = b"unasked";
 
 /// The locked minimum shares' token account: `["locked_shares",
 /// reserve_config]` (ADR 0038 d1). Its token authority is itself.
@@ -661,7 +666,7 @@ mod tests {
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
     /// deploy. The pilot's `"claim"` is not listed: it prefixes `"claims"`,
     /// which is why `FILING_SEED` replaced it.
-    const LIVE_SEEDS: [&[u8]; 21] = [
+    const LIVE_SEEDS: [&[u8]; 22] = [
         PROTOCOL_SEED,
         SEGMENT_SEED,
         STATE_SEED,
@@ -683,6 +688,7 @@ mod tests {
         ADJUSTMENT_SEED,
         LOCKED_SHARES_SEED,
         PENDING_CONFIG_SEED,
+        UNASKED_SEED,
     ];
 
     /// Spec §14.7 item 9: across every pair of live, reserved and retired
@@ -696,7 +702,7 @@ mod tests {
             .chain(RETIRED_SEEDS.iter())
             .copied()
             .collect();
-        assert_eq!(all.len(), 21 + 8 + 4);
+        assert_eq!(all.len(), 22 + 8 + 4);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(
@@ -741,6 +747,7 @@ mod tests {
                 "adjustment",
                 "locked_shares",
                 "pending_config",
+                "unasked",
             ]
         );
         assert_eq!(
