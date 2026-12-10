@@ -37,6 +37,118 @@ Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, roun
 
 A Compute Budget instruction must be top-level: it does nothing inside a vault transaction. So the Squads limit goes on the transaction that sends `vault_transaction_execute`, not into the proposal. The deploy scripts write proposals as payloads for members to create in the admin console or the Squads app. Each payload names `executeComputeUnitLimit`, and whoever executes it puts `SetComputeUnitLimit(executeComputeUnitLimit)` first in the execute transaction. The pilot app's relay already accepts Compute Budget instructions.
 
+## After the audit #5 program batch (2026-12-10)
+
+`compute_unit_table` at `opt-level = "z"` on `feat/layout-pass` after `8d7ecaf..9bdc985` (L-P1-1, L-P1-2, AV-P2-3, NEW-P2-2, R5P-7, R5T-2 B, AV-P2-2, F-P2-1), one run. These figures supersede the "Every instruction" and "Worst cases" tables below where they differ; the composer limits above still hold: `init_reserve` 285,000 (1.40 times 203,427), the fills 225,000 and 250,000 (1.48 and 1.47), the config bundle 345,000 (1.68), `pay_claim` 170,000 (1.82 times 93,450).
+
+**`claim_shares` (+9k between `82b9037` and `ee7f18c`).** Not a code cost: F-P2-1 adds one `checked_sub` on an account already loaded writable. `claim_shares` creates the owner's share token account idempotently through the Associated Token program, which searches the bump of an address derived from the fixture's random investor key, about 1,500 CU per extra iteration. Two runs of the same build gave 63,800 and 68,300, so the single-fixture "Every instruction" row moves by several thousand CU from run to run; the 58,339 below was one such draw.
+
+### Every instruction (pilot list, one fixture)
+
+| Instruction | opt-level z |
+|---|---:|
+| `accept_admin` | 30,372 |
+| `accept_operator` | 53,668 |
+| `activate_config_change` | 62,343 |
+| `activate_pending_destination` | 57,687 |
+| `advance_queue_head` | 38,948 |
+| `amend_refs` | 50,817 |
+| `approve_claim` | 49,083 |
+| `book_unsolicited` | 67,214 |
+| `cancel_config_change` | 44,899 |
+| `cancel_deposit` | 63,630 |
+| `cancel_pending` | 22,870 |
+| `cancel_pending_destination` | 50,582 |
+| `cancel_redeem` | 74,266 |
+| `claim_assets` | 61,184 |
+| `claim_shares` | 63,800 |
+| `classify_unsolicited` | 59,159 |
+| `close_guarantee` | 62,800 |
+| `contribute_fees` | 68,942 |
+| `file_claim` | 76,019 |
+| `fulfil_deposits` | 77,089 |
+| `fulfil_redeems` | 85,833 |
+| `pause` | 21,484 |
+| `pay_claim` | 77,809 |
+| `propose_admin` | 25,439 |
+| `propose_config_change` | 61,318 |
+| `propose_destination` | 54,882 |
+| `propose_operator` | 58,661 |
+| `propose_role` | 25,436 |
+| `record_late_settlement` | 35,112 |
+| `record_liability_end` | 55,369 |
+| `refresh` | 54,150 |
+| `register_guarantee` | 73,859 |
+| `request_deposit` | 64,884 |
+| `request_redeem` | 66,260 |
+| `return_unsolicited` | 52,362 |
+| `revoke_operator` | 46,352 |
+| `revoke_pauser` | 17,199 |
+| `set_agency_exposure_limit` | 44,543 |
+| `set_allowlist_root` | 48,105 |
+| `set_guardians` | 26,227 |
+| `set_protocol_config` | 18,113 |
+| `set_reserve_config` | 48,167 |
+| `settle_payout` | 42,376 |
+| `skim` | 49,916 |
+| `sweep_income` | 64,706 |
+| `unpause` | 23,197 |
+| `withdraw_filing` | 68,346 |
+
+### Layout lifecycle (worst of 12 fresh fixtures)
+
+| Instruction | opt-level z |
+|---|---:|
+| activate_pending_destination (rent collector) | 53,386 |
+| `activate_product` | 23,986 |
+| `adjust_cover` | 76,384–80,884 |
+| `amend_refs` | 50,817 |
+| `approve_claim` | 49,083 |
+| `cancel_cover_adjustment` | 60,066–60,081 |
+| cancel_pending_destination (rent collector) | 49,901 |
+| `close_claim_filing` | 62,449–62,464 |
+| `close_guarantee` | 62,766–62,781 |
+| `close_guarantee_account` | 46,206 |
+| `create_product` | 34,582 |
+| `file_claim` | 74,519–86,519 |
+| `finalize_cover_adjustment` | 74,890–74,905 |
+| `open_agency_book` | 42,136–45,136 |
+| `pay_claim` | 78,340–90,340 |
+| propose_destination (rent collector) | 50,858 |
+| `record_liability_end` | 55,585 |
+| `register_guarantee` | 74,350–80,350 |
+| `retire_product` | 24,099 |
+| `settle_payout` | 42,376 |
+| `withdraw_excess_rent` | 14,995 |
+| `accept_role` | 28,433–34,433 |
+| `cancel_pending_operator` | 47,672 |
+| `clear_fulfil_halt` | 42,034 |
+| `promote_reserve` | 47,565 |
+| return_unsolicited, burn surplus shares | 53,277 |
+| return_unsolicited, foreign | 50,907–50,977 |
+| return_unsolicited, lamports (program account) | 45,343 |
+| return_unsolicited, lamports (vault authority) | 47,370 |
+| return_unsolicited, surplus shares | 53,865 |
+
+### Worst cases (12 fresh fixtures each)
+
+| Call | opt-level z |
+|---|---:|
+| `initialize_protocol` | 23,256 |
+| `init_reserve` | 189,927–203,427 |
+| `open_agency_book` | 42,136–46,636 |
+| fulfil_deposits, 8 whole fills | 152,318 |
+| fulfil_redeems, 8 whole fills | 170,329 |
+| refresh (after the redeem fills) | 54,291 |
+| set_reserve_config, every field changed | 93,833 |
+| refresh + set_reserve_config (every field) + refresh, one transaction | 205,315 |
+| file_claim (creates the filing) | 74,519–79,019 |
+| approve_claim, above max_claim_per_call | 49,083 |
+| pay_claim, approved, exhausting, both book totals clamped | 88,950–93,450 |
+| pay_claim, book in step | 77,806–83,806 |
+| pay_claim, both book totals clamped | 88,962–91,962 |
+| one sequenced event (self-CPI + event_hash fold), from the two pay_claim rows | 2,578–7,078 |
+
 ## ADR 0038 figures (2026-12-08, layout pass step 2.12)
 
 Measured at `opt-level = "z"` after ADR 0038 (locked minimum shares, NAV-guard baseline, seeds on every `reserve_config`, new-cover ring, exposure limit, `withdraw_filing`, pending config changes). Worst of 12 fresh fixtures where a range is given.
@@ -56,7 +168,7 @@ Measured at `opt-level = "z"` after ADR 0038 (locked minimum shares, NAV-guard b
 | `refresh` + `set_reserve_config` (every field) + `refresh`, one transaction | 201,260 |
 | `withdraw_filing` | 67,033 |
 | `set_agency_exposure_limit` | 43,565 |
-| `propose_config_change` (one param, creates the 366-byte account) | 60,042 |
+| `propose_config_change` (one param, creates the 622-byte account) | 60,042 |
 | `activate_config_change` (protocol target, one param) | 56,052 |
 | `cancel_config_change` | 43,663 |
 
