@@ -10,10 +10,14 @@ import {
   combineCodec,
   fixDecoderSize,
   fixEncoderSize,
+  getArrayDecoder,
+  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
@@ -32,18 +36,23 @@ import {
   type ReadonlySignerAccount,
   type ReadonlyUint8Array,
   type WritableAccount,
+  type WritableSignerAccount,
 } from "@solana/kit";
 import {
   getAccountMetaFactory,
   getAddressFromResolvedInstructionAccount,
-  getNonNullResolvedInstructionInput,
   type InstructionAccountInput,
   type InstructionAccountInputAddress,
   type InstructionSignerInput,
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findGuaranteePda, findReservePda, findStatePda } from "../pdas";
+import {
+  findPendingPda,
+  findProtocolPda,
+  findReservePda,
+  findStatePda,
+} from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const ADJUST_COVER_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -59,10 +68,17 @@ export function getAdjustCoverDiscriminatorBytes(): ReadonlyUint8Array {
 export type AdjustCoverInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountPayer extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountBook extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
+  TAccountProduct extends string | AccountMeta<string> = string,
+  TAccountPending extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
+  TAccountSystemProgram extends string | AccountMeta<string> =
+    "11111111111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -74,18 +90,37 @@ export type AdjustCoverInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountPayer extends string
+        ? WritableSignerAccount<TAccountPayer> &
+            AccountSignerMeta<TAccountPayer>
+        : TAccountPayer,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
-        ? ReadonlyAccount<TAccountState>
+        ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountBook extends string
+        ? ReadonlyAccount<TAccountBook>
+        : TAccountBook,
       TAccountGuarantee extends string
         ? WritableAccount<TAccountGuarantee>
         : TAccountGuarantee,
+      TAccountProduct extends string
+        ? ReadonlyAccount<TAccountProduct>
+        : TAccountProduct,
+      TAccountPending extends string
+        ? WritableAccount<TAccountPending>
+        : TAccountPending,
       TAccountReserve extends string
         ? ReadonlyAccount<TAccountReserve>
         : TAccountReserve,
+      TAccountSystemProgram extends string
+        ? ReadonlyAccount<TAccountSystemProgram>
+        : TAccountSystemProgram,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -98,27 +133,29 @@ export type AdjustCoverInstruction<
 
 export type AdjustCoverInstructionData = {
   discriminator: ReadonlyUint8Array;
-  id: ReadonlyUint8Array;
-  defaultCover: bigint;
-  exitCover: bigint;
-  refsHash: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  /** Leg id `n` is `covers[n − 1]`. */
+  covers: Array<bigint>;
+  refsRoot: ReadonlyUint8Array;
 };
 
 export type AdjustCoverInstructionDataArgs = {
-  id: ReadonlyUint8Array;
-  defaultCover: number | bigint;
-  exitCover: number | bigint;
-  refsHash: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  /** Leg id `n` is `covers[n − 1]`. */
+  covers: Array<number | bigint>;
+  refsRoot: ReadonlyUint8Array;
 };
 
 export function getAdjustCoverInstructionDataEncoder(): FixedSizeEncoder<AdjustCoverInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
-      ["defaultCover", getU64Encoder()],
-      ["exitCover", getU64Encoder()],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
+      ["covers", getArrayEncoder(getU64Encoder(), { size: 4 })],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     (value) => ({ ...value, discriminator: ADJUST_COVER_DISCRIMINATOR }),
   );
@@ -127,10 +164,10 @@ export function getAdjustCoverInstructionDataEncoder(): FixedSizeEncoder<AdjustC
 export function getAdjustCoverInstructionDataDecoder(): FixedSizeDecoder<AdjustCoverInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["id", fixDecoderSize(getBytesDecoder(), 32)],
-    ["defaultCover", getU64Decoder()],
-    ["exitCover", getU64Decoder()],
-    ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
+    ["covers", getArrayDecoder(getU64Decoder(), { size: 4 })],
+    ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
   ]);
 }
 
@@ -146,45 +183,81 @@ export function getAdjustCoverInstructionDataCodec(): FixedSizeCodec<
 
 export type AdjustCoverAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
+  TAccountSystemProgram extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
-  /** Read for the coverage gate; written only by the finalize. */
+  /**
+   * Pays the pending adjustment's rent and gets it back; never the
+   * operator key (plan D28).
+   */
+  payer: TAccountPayer;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Read for the coverage gate; written for `mutation_seq` only. */
   state?: TAccountState;
-  guarantee?: TAccountGuarantee;
+  /** Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c). */
+  book: TAccountBook;
+  guarantee: TAccountGuarantee;
+  product: TAccountProduct;
+  /**
+   * Anchor creates it before any constraint is checked, so a second
+   * proposal fails "already in use" here (the `PENDING_ADJ` check in the
+   * handler stays as the stated rule).
+   */
+  pending?: TAccountPending;
   /** Read for its freeze state, as in `register_guarantee` (ADR 0020). */
   reserve?: TAccountReserve;
+  systemProgram?: TAccountSystemProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: AdjustCoverInstructionDataArgs["id"];
-  defaultCover: AdjustCoverInstructionDataArgs["defaultCover"];
-  exitCover: AdjustCoverInstructionDataArgs["exitCover"];
-  refsHash: AdjustCoverInstructionDataArgs["refsHash"];
+  agencyKey: AdjustCoverInstructionDataArgs["agencyKey"];
+  agencySeq: AdjustCoverInstructionDataArgs["agencySeq"];
+  covers: AdjustCoverInstructionDataArgs["covers"];
+  refsRoot: AdjustCoverInstructionDataArgs["refsRoot"];
 };
 
 export async function getAdjustCoverInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
+  TAccountSystemProgram extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: AdjustCoverAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountPayer,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
     TAccountGuarantee,
+    TAccountProduct,
+    TAccountPending,
     TAccountReserve,
+    TAccountSystemProgram,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -197,20 +270,44 @@ export async function getAdjustCoverInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountReserve,
       InstructionAccountInputAddress<TAccountReserve>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountSystemProgram,
+      InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -235,15 +332,41 @@ export async function getAdjustCoverInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
-    state: { value: input.state ?? null, isSigner: false, isWritable: false },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: false },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
     },
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    pending: {
+      value: input.pending ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
     reserve: {
       value: input.reserve ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    systemProgram: {
+      value: input.systemProgram ?? null,
       isSigner: false,
       isWritable: false,
     },
@@ -267,25 +390,27 @@ export async function getAdjustCoverInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
     );
   }
-  if (!accounts.guarantee.value) {
-    accounts.guarantee.value = await findGuaranteePda(
+  if (!accounts.pending.value) {
+    accounts.pending.value = await findPendingPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        guarantee: getAddressFromResolvedInstructionAccount(
+          "guarantee",
+          accounts.guarantee.value,
         ),
-        id: getNonNullResolvedInstructionInput("id", args.id),
       },
       { programAddress },
     );
@@ -293,22 +418,32 @@ export async function getAdjustCoverInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
     );
   }
+  if (!accounts.systemProgram.value) {
+    accounts.systemProgram.value =
+      "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("payer", accounts.payer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
+      getAccountMeta("product", accounts.product),
+      getAccountMeta("pending", accounts.pending),
       getAccountMeta("reserve", accounts.reserve),
+      getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -323,20 +458,44 @@ export async function getAdjustCoverInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountReserve,
       InstructionAccountInputAddress<TAccountReserve>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountSystemProgram,
+      InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -351,45 +510,81 @@ export async function getAdjustCoverInstructionAsync<
 
 export type AdjustCoverInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
+  TAccountSystemProgram extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
-  /** Read for the coverage gate; written only by the finalize. */
+  /**
+   * Pays the pending adjustment's rent and gets it back; never the
+   * operator key (plan D28).
+   */
+  payer: TAccountPayer;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Read for the coverage gate; written for `mutation_seq` only. */
   state: TAccountState;
+  /** Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c). */
+  book: TAccountBook;
   guarantee: TAccountGuarantee;
+  product: TAccountProduct;
+  /**
+   * Anchor creates it before any constraint is checked, so a second
+   * proposal fails "already in use" here (the `PENDING_ADJ` check in the
+   * handler stays as the stated rule).
+   */
+  pending: TAccountPending;
   /** Read for its freeze state, as in `register_guarantee` (ADR 0020). */
   reserve: TAccountReserve;
+  systemProgram?: TAccountSystemProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: AdjustCoverInstructionDataArgs["id"];
-  defaultCover: AdjustCoverInstructionDataArgs["defaultCover"];
-  exitCover: AdjustCoverInstructionDataArgs["exitCover"];
-  refsHash: AdjustCoverInstructionDataArgs["refsHash"];
+  agencyKey: AdjustCoverInstructionDataArgs["agencyKey"];
+  agencySeq: AdjustCoverInstructionDataArgs["agencySeq"];
+  covers: AdjustCoverInstructionDataArgs["covers"];
+  refsRoot: AdjustCoverInstructionDataArgs["refsRoot"];
 };
 
 export function getAdjustCoverInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
+  TAccountSystemProgram extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: AdjustCoverInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountPayer,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
     TAccountGuarantee,
+    TAccountProduct,
+    TAccountPending,
     TAccountReserve,
+    TAccountSystemProgram,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -401,20 +596,44 @@ export function getAdjustCoverInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountPayer,
+    InstructionAccountInputAddress<TAccountPayer>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountBook,
+    InstructionAccountInputAddress<TAccountBook>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountGuarantee,
     InstructionAccountInputAddress<TAccountGuarantee>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountProduct,
+    InstructionAccountInputAddress<TAccountProduct>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountPending,
+    InstructionAccountInputAddress<TAccountPending>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountReserve,
     InstructionAccountInputAddress<TAccountReserve>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountSystemProgram,
+    InstructionAccountInputAddress<TAccountSystemProgram>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -438,15 +657,41 @@ export function getAdjustCoverInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
-    state: { value: input.state ?? null, isSigner: false, isWritable: false },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: false },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
     },
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    pending: {
+      value: input.pending ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
     reserve: {
       value: input.reserve ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    systemProgram: {
+      value: input.systemProgram ?? null,
       isSigner: false,
       isWritable: false,
     },
@@ -469,13 +714,25 @@ export function getAdjustCoverInstruction<
   // Original args.
   const args = { ...input };
 
+  // Resolve default values.
+  if (!accounts.systemProgram.value) {
+    accounts.systemProgram.value =
+      "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
+  }
+
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("payer", accounts.payer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
+      getAccountMeta("product", accounts.product),
+      getAccountMeta("pending", accounts.pending),
       getAccountMeta("reserve", accounts.reserve),
+      getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -490,20 +747,44 @@ export function getAdjustCoverInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountReserve,
       InstructionAccountInputAddress<TAccountReserve>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountSystemProgram,
+      InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -523,14 +804,30 @@ export type ParsedAdjustCoverInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
-    /** Read for the coverage gate; written only by the finalize. */
-    state: TAccountMetas[2];
-    guarantee: TAccountMetas[3];
+    /**
+     * Pays the pending adjustment's rent and gets it back; never the
+     * operator key (plan D28).
+     */
+    payer: TAccountMetas[1];
+    protocol: TAccountMetas[2];
+    reserveConfig: TAccountMetas[3];
+    /** Read for the coverage gate; written for `mutation_seq` only. */
+    state: TAccountMetas[4];
+    /** Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c). */
+    book: TAccountMetas[5];
+    guarantee: TAccountMetas[6];
+    product: TAccountMetas[7];
+    /**
+     * Anchor creates it before any constraint is checked, so a second
+     * proposal fails "already in use" here (the `PENDING_ADJ` check in the
+     * handler stays as the stated rule).
+     */
+    pending: TAccountMetas[8];
     /** Read for its freeze state, as in `register_guarantee` (ADR 0020). */
-    reserve: TAccountMetas[4];
-    eventAuthority: TAccountMetas[5];
-    program: TAccountMetas[6];
+    reserve: TAccountMetas[9];
+    systemProgram: TAccountMetas[10];
+    eventAuthority: TAccountMetas[11];
+    program: TAccountMetas[12];
   };
   data: AdjustCoverInstructionData;
 };
@@ -543,12 +840,12 @@ export function parseAdjustCoverInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedAdjustCoverInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 7) {
+  if (instruction.accounts.length < 13) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 7,
+        expectedAccountMetas: 13,
       },
     );
   }
@@ -562,10 +859,16 @@ export function parseAdjustCoverInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      payer: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      book: getNextAccount(),
       guarantee: getNextAccount(),
+      product: getNextAccount(),
+      pending: getNextAccount(),
       reserve: getNextAccount(),
+      systemProgram: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

@@ -48,10 +48,10 @@ All are ordinary SPL Token accounts owned by the vault authority. Money is split
 | `pending_deposits` | `["pending_deposits", config]` | BRS | Escrowed deposit requests | `pending_deposits_total` |
 | `pending_redemptions` | `["pending_redemptions", config]` | Share | Escrowed redeem requests | `pending_redeem_shares` |
 | `claims` | `["claims", config]` | BRS | BRS owed to holders on filled redemptions | `claimable_assets_total` |
-| `unsolicited` | `["unsolicited", config]` | BRS | Created at `initialize` and empty in this release. A later upgrade adds the instructions that move untracked BRS into it and let the admin book or return it ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) | Not tracked |
+| `unsolicited` | `["unsolicited", config]` | BRS | Created at `initialize`. `skim` and `classify_unsolicited` move untracked BRS into it; the admin books it (`book_unsolicited`) or returns it (`return_unsolicited`) ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) | Not tracked |
 | Income inbox | Associated token account of the vault authority for BRS | BRS | The issuer's monthly revenue share, waiting for `sweep_income` | Not tracked |
 
-Untracked balances never count toward stable assets, NAV or coverage. `reserve` is a PDA, not the associated token account, so a mistaken send to the vault authority's "wallet" address lands in the income inbox, outside NAV. In this release the inbox's only exit is `reserve` (`sweep_income`); the route to `unsolicited` comes with the unsolicited-money upgrade. Nothing is ever returned from the inbox or from `reserve`.
+Untracked balances never count toward stable assets, NAV or coverage. `reserve` is a PDA, not the associated token account, so a mistaken send to the vault authority's "wallet" address lands in the income inbox, outside NAV. The inbox exits to `reserve` (`sweep_income`) or to `unsolicited` (`classify_unsolicited`, once every issuer statement of the period is swept). Nothing is ever returned straight from the inbox or from `reserve`; returns go out of `unsolicited` only.
 
 ## Record accounts
 
@@ -59,7 +59,7 @@ Untracked balances never count toward stable assets, NAV or coverage. `reserve` 
 |---|---|---|---|---|
 | `Guarantee` | `["guarantee", config, id]` | `register_guarantee` | Never | One per lease. Covers, paid and provisioned amounts per leg, status and close reason. A second registration of the same `id` fails at creation |
 | `ClaimFiling` | `["claim", guarantee, notice_ref_hash]` | `file_claim` | Never | One claim: its leg, provision, approval, payment and settlement, and status. Makes payment idempotent per notice. Withdrawal and re-filing under the same notice (`refile_claim`) are future work |
-| `IncomeReceipt` | `["fee", config, invoice_ref_hash]` for kind `FEE`; `["income", config, ref_hash]` for the other kinds | `contribute_fees` (`FEE`), `sweep_income` (`ISSUER_STATEMENT`). `UNSOLICITED` and `BACKSTOP` are reserved for the later `book_unsolicited` | Never | Each booked inflow counts once. The separate `fee` prefix keeps an invoice reference and a statement reference from ever colliding |
+| `IncomeReceipt` | `["fee", config, invoice_ref_hash]` for kind `FEE`; `["income", config, ref_hash]` for `ISSUER_STATEMENT`; `["unasked", config, ref_hash]` for `UNSOLICITED` and `BACKSTOP` (audit #5 R5P-7) | `contribute_fees` (`FEE`), `sweep_income` (`ISSUER_STATEMENT`), `book_unsolicited` (`UNSOLICITED`, `BACKSTOP`) | Never | Each booked inflow counts once. The separate `fee` prefix keeps an invoice reference and a statement reference from ever colliding |
 | `DepositRequest` | `["deposit", config, seq]`, `seq` as `u64` little-endian | `request_deposit` | On claim or the owner's cancel; rent to the owner. The admin's cancel parks it as `CANCELLED` and does not close it ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) | One FIFO deposit request |
 | `RedeemRequest` | `["redeem", config, seq]`, `seq` as `u64` little-endian | `request_redeem` | On claim or the owner's cancel; rent to the owner. The admin's cancel parks it as `CANCELLED` and does not close it | One FIFO redeem request. A head worth 0 BRS at fill time is never filled ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)) |
 
@@ -109,7 +109,7 @@ Every carved field reads zero as the safe default on an account written before t
 | `VaultState` | `claim_day_buckets`, `claim_day_anchor` | `[u64; 31]`, `i64` | Payment totals per day for the last 31 days, and the day of the last write | No payments in the window |
 | `ClaimFiling` | `approved_amount` | `u64` | Amount the admin approves with `approve_claim`, always the filing's provision. Zero until approved | No approval; the per-call cap applies |
 | `ClaimFiling` | `payments_account`, `paid_at`, `paid_amount`, `pix_e2e_hash`, `settled_at` | | Payment and settlement record, formerly on `Payout` | Not paid, not settled |
-| `IncomeReceipt` | `kind` | `u8` | `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2, reserved), `BACKSTOP` (3, reserved) | An issuer statement |
+| `IncomeReceipt` | `kind` | `u8` | `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2), `BACKSTOP` (3) | An issuer statement |
 
 Names, types and offsets are pinned by the layout test.
 

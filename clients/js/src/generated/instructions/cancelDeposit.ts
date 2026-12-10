@@ -41,8 +41,8 @@ import {
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
 import {
-  findConfigPda,
   findPendingDepositsPda,
+  findProtocolPda,
   findStatePda,
   findVaultAuthorityPda,
 } from "../pdas";
@@ -62,7 +62,8 @@ export type CancelDepositInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountSigner extends string | AccountMeta<string> = string,
   TAccountOwner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountDepositRequest extends string | AccountMeta<string> = string,
   TAccountDestination extends string | AccountMeta<string> = string,
@@ -75,6 +76,8 @@ export type CancelDepositInstruction<
     "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
   TAccountSystemProgram extends string | AccountMeta<string> =
     "11111111111111111111111111111111",
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -89,9 +92,12 @@ export type CancelDepositInstruction<
       TAccountOwner extends string
         ? WritableAccount<TAccountOwner>
         : TAccountOwner,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -119,6 +125,9 @@ export type CancelDepositInstruction<
       TAccountSystemProgram extends string
         ? ReadonlyAccount<TAccountSystemProgram>
         : TAccountSystemProgram,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -161,7 +170,9 @@ export function getCancelDepositInstructionDataCodec(): FixedSizeCodec<
 export type CancelDepositAsyncInput<
   TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput = InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -177,6 +188,8 @@ export type CancelDepositAsyncInput<
     InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
@@ -191,7 +204,8 @@ export type CancelDepositAsyncInput<
    * only.
    */
   owner: TAccountOwner;
-  config?: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   /**
    * Closed by the owner's cancel (rent to the owner); parked, not closed,
@@ -210,6 +224,8 @@ export type CancelDepositAsyncInput<
   tokenProgram?: TAccountTokenProgram;
   associatedTokenProgram?: TAccountAssociatedTokenProgram;
   systemProgram?: TAccountSystemProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
 };
@@ -217,7 +233,8 @@ export type CancelDepositAsyncInput<
 export async function getCancelDepositInstructionAsync<
   TAccountSigner extends InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput,
   TAccountDestination extends InstructionAccountInput,
@@ -227,6 +244,7 @@ export async function getCancelDepositInstructionAsync<
   TAccountTokenProgram extends InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
@@ -234,7 +252,8 @@ export async function getCancelDepositInstructionAsync<
   input: CancelDepositAsyncInput<
     TAccountSigner,
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountDepositRequest,
     TAccountDestination,
@@ -244,6 +263,7 @@ export async function getCancelDepositInstructionAsync<
     TAccountTokenProgram,
     TAccountAssociatedTokenProgram,
     TAccountSystemProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -260,8 +280,12 @@ export async function getCancelDepositInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -300,6 +324,10 @@ export async function getCancelDepositInstructionAsync<
       InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -319,7 +347,16 @@ export async function getCancelDepositInstructionAsync<
   const originalAccounts = {
     signer: { value: input.signer ?? null, isSigner: true, isWritable: true },
     owner: { value: input.owner ?? null, isSigner: false, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     depositRequest: {
       value: input.depositRequest ?? null,
@@ -361,6 +398,11 @@ export async function getCancelDepositInstructionAsync<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -378,23 +420,15 @@ export async function getCancelDepositInstructionAsync<
   >;
 
   // Resolve default values.
-  if (!accounts.config.value) {
-    accounts.config.value = await findConfigPda(
-      {
-        reserveMint: getAddressFromResolvedInstructionAccount(
-          "reserveMint",
-          accounts.reserveMint.value,
-        ),
-      },
-      { programAddress },
-    );
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
   }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -403,9 +437,9 @@ export async function getCancelDepositInstructionAsync<
   if (!accounts.pendingDeposits.value) {
     accounts.pendingDeposits.value = await findPendingDepositsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -414,9 +448,9 @@ export async function getCancelDepositInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -434,12 +468,17 @@ export async function getCancelDepositInstructionAsync<
     accounts.systemProgram.value =
       "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("signer", accounts.signer),
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("depositRequest", accounts.depositRequest),
       getAccountMeta("destination", accounts.destination),
@@ -449,6 +488,7 @@ export async function getCancelDepositInstructionAsync<
       getAccountMeta("tokenProgram", accounts.tokenProgram),
       getAccountMeta("associatedTokenProgram", accounts.associatedTokenProgram),
       getAccountMeta("systemProgram", accounts.systemProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -465,8 +505,12 @@ export async function getCancelDepositInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -505,6 +549,10 @@ export async function getCancelDepositInstructionAsync<
       InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -518,7 +566,9 @@ export async function getCancelDepositInstructionAsync<
 export type CancelDepositInput<
   TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput = InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -534,6 +584,8 @@ export type CancelDepositInput<
     InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
@@ -548,7 +600,8 @@ export type CancelDepositInput<
    * only.
    */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   /**
    * Closed by the owner's cancel (rent to the owner); parked, not closed,
@@ -567,6 +620,8 @@ export type CancelDepositInput<
   tokenProgram?: TAccountTokenProgram;
   associatedTokenProgram?: TAccountAssociatedTokenProgram;
   systemProgram?: TAccountSystemProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
 };
@@ -574,7 +629,8 @@ export type CancelDepositInput<
 export function getCancelDepositInstruction<
   TAccountSigner extends InstructionSignerInput,
   TAccountOwner extends InstructionAccountInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput,
   TAccountDestination extends InstructionAccountInput,
@@ -584,6 +640,7 @@ export function getCancelDepositInstruction<
   TAccountTokenProgram extends InstructionAccountInput,
   TAccountAssociatedTokenProgram extends InstructionAccountInput,
   TAccountSystemProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
@@ -591,7 +648,8 @@ export function getCancelDepositInstruction<
   input: CancelDepositInput<
     TAccountSigner,
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountDepositRequest,
     TAccountDestination,
@@ -601,6 +659,7 @@ export function getCancelDepositInstruction<
     TAccountTokenProgram,
     TAccountAssociatedTokenProgram,
     TAccountSystemProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -616,8 +675,12 @@ export function getCancelDepositInstruction<
     InstructionAccountInputAddress<TAccountOwner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -656,6 +719,10 @@ export function getCancelDepositInstruction<
     InstructionAccountInputAddress<TAccountSystemProgram>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
     InstructionAccountInputAddress<TAccountEventAuthority>
   >,
@@ -674,7 +741,16 @@ export function getCancelDepositInstruction<
   const originalAccounts = {
     signer: { value: input.signer ?? null, isSigner: true, isWritable: true },
     owner: { value: input.owner ?? null, isSigner: false, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     depositRequest: {
       value: input.depositRequest ?? null,
@@ -716,6 +792,11 @@ export function getCancelDepositInstruction<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -745,12 +826,17 @@ export function getCancelDepositInstruction<
     accounts.systemProgram.value =
       "11111111111111111111111111111111" as Address<"11111111111111111111111111111111">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("signer", accounts.signer),
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("depositRequest", accounts.depositRequest),
       getAccountMeta("destination", accounts.destination),
@@ -760,6 +846,7 @@ export function getCancelDepositInstruction<
       getAccountMeta("tokenProgram", accounts.tokenProgram),
       getAccountMeta("associatedTokenProgram", accounts.associatedTokenProgram),
       getAccountMeta("systemProgram", accounts.systemProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -776,8 +863,12 @@ export function getCancelDepositInstruction<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -816,6 +907,10 @@ export function getCancelDepositInstruction<
       InstructionAccountInputAddress<TAccountSystemProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -842,27 +937,30 @@ export type ParsedCancelDepositInstruction<
      * only.
      */
     owner: TAccountMetas[1];
-    config: TAccountMetas[2];
-    state: TAccountMetas[3];
+    protocol: TAccountMetas[2];
+    reserveConfig: TAccountMetas[3];
+    state: TAccountMetas[4];
     /**
      * Closed by the owner's cancel (rent to the owner); parked, not closed,
      * by the admin's (ADR 0030).
      */
-    depositRequest: TAccountMetas[4];
+    depositRequest: TAccountMetas[5];
     /**
      * The owner's associated token account for the reserve mint; created
      * idempotently in the handler on the owner's path. Not touched by the
      * admin's.
      */
-    destination: TAccountMetas[5];
-    pendingDeposits: TAccountMetas[6];
-    vaultAuthority: TAccountMetas[7];
-    reserveMint: TAccountMetas[8];
-    tokenProgram: TAccountMetas[9];
-    associatedTokenProgram: TAccountMetas[10];
-    systemProgram: TAccountMetas[11];
-    eventAuthority: TAccountMetas[12];
-    program: TAccountMetas[13];
+    destination: TAccountMetas[6];
+    pendingDeposits: TAccountMetas[7];
+    vaultAuthority: TAccountMetas[8];
+    reserveMint: TAccountMetas[9];
+    tokenProgram: TAccountMetas[10];
+    associatedTokenProgram: TAccountMetas[11];
+    systemProgram: TAccountMetas[12];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[13];
+    eventAuthority: TAccountMetas[14];
+    program: TAccountMetas[15];
   };
   data: CancelDepositInstructionData;
 };
@@ -875,12 +973,12 @@ export function parseCancelDepositInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedCancelDepositInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 14) {
+  if (instruction.accounts.length < 16) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 14,
+        expectedAccountMetas: 16,
       },
     );
   }
@@ -895,7 +993,8 @@ export function parseCancelDepositInstruction<
     accounts: {
       signer: getNextAccount(),
       owner: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       depositRequest: getNextAccount(),
       destination: getNextAccount(),
@@ -905,6 +1004,7 @@ export function parseCancelDepositInstruction<
       tokenProgram: getNextAccount(),
       associatedTokenProgram: getNextAccount(),
       systemProgram: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

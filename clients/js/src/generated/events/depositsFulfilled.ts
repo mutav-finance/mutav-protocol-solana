@@ -40,7 +40,8 @@ export function getDepositsFulfilledEventDiscriminatorBytes(): ReadonlyUint8Arra
 }
 
 export type DepositsFulfilledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   fromSeq: bigint;
   toSeq: bigint;
@@ -53,7 +54,8 @@ export type DepositsFulfilledEvent = {
 };
 
 export type DepositsFulfilledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   fromSeq: number | bigint;
   toSeq: number | bigint;
@@ -69,7 +71,8 @@ export type DepositsFulfilledEventArgs = {
 export function getDepositsFulfilledEventEncoder(): FixedSizeEncoder<DepositsFulfilledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["fromSeq", getU64Encoder()],
       ["toSeq", getU64Encoder()],
@@ -87,7 +90,8 @@ export function getDepositsFulfilledEventEncoder(): FixedSizeEncoder<DepositsFul
 export function getDepositsFulfilledEventDecoder(): FixedSizeDecoder<DepositsFulfilledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["fromSeq", getU64Decoder()],
       ["toSeq", getU64Decoder()],

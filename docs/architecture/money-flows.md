@@ -6,8 +6,8 @@ Every path by which money enters and leaves the reserve, who signs it, and what 
 
 - **Internal accounting.** The program tracks the amounts it moved, not raw token balances. Money that arrives outside a booking path changes nothing until an authorised instruction books it. A direct transfer cannot move NAV.
 - **Separate flows never mix.** Guarantee fees, MUTAV's take, MUTAV's own capital and issuer income each have their own instruction, account and counter.
-- **Fixed exits.** BRS leaves the reserve's accounts only to: MUTAV's payments account, the `claims` escrow and on to its owner, or the owner of a cancelled pending deposit. A later upgrade adds a return from `unsolicited` to the original sender. The guarantee-fee take goes from the operator's account straight to the treasury and never enters the reserve.
-- **No inflow while no shares exist.** `contribute_fees` and `sweep_income` are refused with `NoSharesOutstanding` while `shares_outstanding == 0` (the later `book_unsolicited` follows the same rule). Fees wait with the operator and income waits in the inbox until the first deposit is filled ([ADR 0023](../decisions/0023-capital-flows-and-exit-rights.md), [ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)).
+- **Fixed exits.** BRS leaves the reserve's accounts only to: MUTAV's payments account, the `claims` escrow and on to its owner, or the owner of a cancelled pending deposit. `return_unsolicited` sends money from `unsolicited` to MUTAV's compliance account only (audit #5 R5T-2); refunds to the sender happen off-chain. The guarantee-fee take goes from the operator's account straight to the treasury and never enters the reserve.
+- **No inflow while no shares exist.** `contribute_fees` and `sweep_income` are refused with `NoSharesOutstanding` while `shares_outstanding == 0`, and so is a `book_unsolicited` of kind `UNSOLICITED`. A `BACKSTOP` booking is the one inflow accepted with no shares outstanding, so MUTAV can recapitalise a wound-down reserve. Fees wait with the operator and income waits in the inbox until the first deposit is filled ([ADR 0023](../decisions/0023-capital-flows-and-exit-rights.md), [ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)).
 
 ## Overview
 
@@ -40,15 +40,16 @@ flowchart LR
   OPA -->|"contribute_fees: take"| TR
   ISS -->|"monthly revenue share"| IN
   IN -->|"sweep_income (operator)"| R
-  IN -.->|"later: classify_unsolicited (admin)"| UN
+  IN -->|"classify_unsolicited (admin)"| UN
   R -->|"pay_claim (operator)"| PAY
   PAY -->|"Pix"| AGY
   SND -.->|"direct transfer"| R
-  R -.->|"later: skim (anyone), untracked surplus"| UN
-  MB -.->|"later: sent in"| UN
-  MB -->|"contribute_fees as backstop (operator)"| R
-  UN -.->|"later: book_unsolicited, UNSOLICITED or BACKSTOP (admin)"| R
-  UN -.->|"later: return_unsolicited (admin), to the source only"| SND
+  R -->|"skim (anyone), untracked surplus"| UN
+  MB -->|"sent in"| UN
+  UN -->|"book_unsolicited, UNSOLICITED or BACKSTOP (admin)"| R
+  CA["MUTAV compliance account"]
+  UN -->|"return_unsolicited (admin)"| CA
+  CA -.->|"refund after screening (off-chain)"| SND
 ```
 
 Shares move separately: `claim_shares` mints shares to the owner, `request_redeem` escrows them in `pending_redemptions`, a redemption fill burns them, and `cancel_redeem` returns unfilled shares.
@@ -60,9 +61,8 @@ Shares move separately: `claim_shares` mints shares to the owner, `request_redee
 | Capital deposit | `request_deposit`, then `fulfil_deposits` | Investor, then admin | Investor's BRS account | `pending_deposits`, then `reserve` | Yes, at the fill's NAV |
 | Guarantee fee | `contribute_fees(invoice_ref_hash, amount)` | Operator | Operator's BRS account | Net to `reserve`, take to the treasury | Never |
 | Issuer income | `sweep_income(income_ref_hash, period, amount)` | Operator | Income inbox | The whole amount to `reserve`; no take | Never |
-| Unsolicited money (*later*) | `skim` or `classify_unsolicited`, then `book_unsolicited(kind = UNSOLICITED)` | Anyone or admin, then admin | `reserve`, `pending_deposits`, `claims` or the inbox | `unsolicited`, then `reserve` | Never |
-| Backstop (interim) | `contribute_fees` with a fresh `invoice_ref_hash` recorded as a backstop | Operator | MUTAV's BRS | Net to `reserve`, take to the treasury | Never |
-| Backstop (*later*) | MUTAV sends BRS to `unsolicited`, then `book_unsolicited(kind = BACKSTOP)` | Admin | MUTAV's BRS | `unsolicited`, then `reserve` | Never |
+| Unsolicited money | `skim` or `classify_unsolicited`, then `book_unsolicited(kind = UNSOLICITED)` | Anyone or admin, then admin | `reserve`, `pending_deposits`, `claims` or the inbox | `unsolicited`, then `reserve` | Never |
+| Backstop | MUTAV sends BRS to `unsolicited`, then `book_unsolicited(kind = BACKSTOP)` | Admin | MUTAV's BRS | `unsolicited`, then `reserve`; no take | Never |
 
 ## Outflows
 
@@ -73,7 +73,7 @@ Shares move separately: `claim_shares` mints shares to the owner, `request_redee
 | Fee take | `contribute_fees` | Operator | Operator's BRS account | Treasury | `fee_take_bps` (at most 30%) |
 | Deposit cancel | `cancel_deposit` | Owner (the admin's cancel parks the request and moves nothing) | `pending_deposits` | The owner's own BRS associated token account | The escrowed amount |
 | Redemption cancel (shares) | `cancel_redeem` | Owner (the admin's cancel parks the request and moves nothing) | `pending_redemptions` | The owner's share account | The escrowed shares |
-| Return to sender (*later*) | `return_unsolicited(source, amount, destination, ref_hash)` | Admin | `unsolicited` (BRS), surplus in `pending_redemptions` (shares), a foreign token account, or lamports above rent-exempt | The source of the original transfer | Screened; within the runbook window. Never from the income inbox or `reserve`. Foreign tokens: classic SPL Token mints only, never BRS, the share mint or an adapter mint |
+| Unsolicited return | `return_unsolicited(source, amount, destination, ref_hash)` | Admin | `unsolicited` (BRS), surplus in `pending_redemptions` (shares), a foreign token account, or lamports above rent-exempt | MUTAV's compliance account (`ProtocolConfig.compliance_account`), which refunds the sender off-chain after screening | Within the runbook window. Never from the income inbox or `reserve`. Foreign tokens: classic SPL Token mints only, never BRS, the share mint or an adapter mint |
 
 ## Capital: deposits and redemptions
 
@@ -167,19 +167,19 @@ sequenceDiagram
 
 ## Unsolicited money and backstop
 
-Money can arrive outside a booking path: BRS sent straight into a tracked account, or BRS in the income inbox that is not on an issuer statement. Such money changes nothing in this release. The instructions below are decided ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) and arrive in a later upgrade; only the `unsolicited` account exists today. Unsolicited money is the reserve admin's responsibility.
+Money can arrive outside a booking path: BRS sent straight into a tracked account, or BRS in the income inbox that is not on an issuer statement. Such money does not move NAV until it is booked. The instructions below are built ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)). Unsolicited money is the reserve admin's responsibility.
 
 | Step | Instruction | Signer | Effect |
 |---|---|---|---|
-| Sweep aside | `skim(account)` on `reserve`, `pending_deposits` or `claims` (*later*) | Anyone (run by a monitor) | Moves balance minus tracked total into `unsolicited`. Books nothing. Refuses frozen accounts |
-| Classify | `classify_unsolicited(amount)` | Admin | Moves non-statement money from the income inbox into `unsolicited`, after the operator has swept the statements |
-| Book | `book_unsolicited(amount, ref_hash, kind)` | Admin | Moves BRS from `unsolicited` into `reserve` as an inflow. `kind` is `UNSOLICITED` or `BACKSTOP`, written on an `IncomeReceipt`. NAV rises; no shares minted. Refused while no shares exist |
-| Return | `return_unsolicited(source, amount, destination, ref_hash)` | Admin | `Source` is `Unsolicited` (BRS from the PDA), `PendingRedemptionsSurplus` (shares above escrowed requests), `Foreign` (classic SPL Token mints other than BRS, the share mint or an adapter mint) or `Lamports` (SOL above rent-exempt). Only to the source of the original transfer, after screening; `ref_hash` commits to its transaction signature |
-| Burn surplus shares | Burn of surplus escrowed shares | Admin | Instead of returning them, burns shares in `pending_redemptions` above escrowed requests. NAV per share rises for every holder |
+| Sweep aside | `skim(account)` on `reserve`, `pending_deposits` or `claims` | Anyone (run by a monitor) | Moves balance minus tracked total into `unsolicited`. Books nothing. Refuses frozen accounts. Event `UnsolicitedSkimmed` |
+| Classify | `classify_unsolicited(amount)` | Admin | Moves non-statement money from the income inbox into `unsolicited`, only after every issuer statement of the period is swept. Event `UnsolicitedClassified` |
+| Book | `book_unsolicited(amount, ref_hash, kind)` | Admin | Moves BRS from `unsolicited` into `reserve` as an inflow. `kind` is `UNSOLICITED` or `BACKSTOP`, written on an `IncomeReceipt` at `["unasked", config, ref_hash]`. NAV rises; no shares minted; no fee take; not counted in `fees_in_total`. Adds to `unsolicited_total` or `backstop_total`. `UNSOLICITED` is refused while no shares exist; `BACKSTOP` is not. Event `UnsolicitedBooked` |
+| Return | `return_unsolicited(source, amount, destination, ref_hash)` | Admin | `Source` is `Unsolicited` (BRS from the PDA), `PendingRedemptionsSurplus` (shares above escrowed requests), `Foreign` (classic SPL Token mints other than BRS, the share mint or an adapter mint) or `Lamports` (SOL above rent-exempt). Pays only MUTAV's compliance account (set through `propose_destination(DEST_COMPLIANCE)`, 48 h delay, veto); refunds and screening happen off-chain; `ref_hash` commits to the original transaction signature. Event `UnsolicitedReturned` |
+| Burn surplus shares | Burn of surplus escrowed shares | Admin | Instead of returning them, burns shares in `pending_redemptions` above escrowed requests. NAV per share rises for every holder. Counted in `burned_surplus_shares_total` |
 
-None of these instructions is pause-gated. Runbook: screen the source. If the sender is identified and asks within 30 days, return it. Otherwise book it. Dust below R$10 is booked directly; the threshold lives in the runbook and the app, not on-chain. The app never lists foreign tokens.
+None of these instructions is pause-gated. Runbook: screen the source. If the sender is identified and asks within 30 days, return it through the compliance account. Otherwise book it. Dust below R$10 is booked directly; the threshold lives in the runbook and the app, not on-chain. The app never lists foreign tokens.
 
-**Backstop.** When the reserve is underwater (NAV per share below the smallest published unit with shares outstanding), both fills stop; `cancel_deposit` and `cancel_redeem` stay open. Until `book_unsolicited` ships, MUTAV recapitalises with `contribute_fees` (operator), under a fresh `invoice_ref_hash` recorded as a backstop. No shares are minted, so the money raises NAV for every holder. The fee take applies, so MUTAV sends `needed / (1 − take)`. Later the admin books it with `book_unsolicited(kind = BACKSTOP)`.
+**Backstop.** When the reserve is underwater (NAV per share below the smallest published unit with shares outstanding), both fills stop; `cancel_deposit` and `cancel_redeem` stay open. MUTAV recapitalises by sending its own BRS to `unsolicited`; the admin then books it with `book_unsolicited(kind = BACKSTOP)`. No shares are minted, so the money raises NAV for every holder. There is no fee take, so MUTAV sends exactly the amount needed. The booking counts as a verified inflow for the NAV-move guard, and it works with no shares outstanding, where `contribute_fees` is refused with `NoSharesOutstanding`. Runbook: [booking a backstop](../technical-resources/deployment-and-operations.md#booking-a-backstop).
 
 ## What moves the numbers
 
@@ -189,12 +189,12 @@ None of these instructions is pause-gated. Runbook: screen the source. If the se
 | Redemption fill | Falls by the assets | | Unchanged (priced at NAV) | Fall (burned) |
 | Guarantee fee | Rises by the net | | Rises | |
 | Issuer income | Rises by the net | | Rises | |
-| Booked unsolicited or backstop (*later*) | Rises | | Rises | |
+| Booked unsolicited or backstop | Rises | | Rises | |
 | `file_claim` | | Rise | Falls | |
 | `amend_claim` (*Wave 2*) | | Rise or fall | Moves the other way | |
 | `amend_claim` to 0, withdraw (*Wave 2*) | | Fall | Rises back | |
 | `pay_claim` | Falls by the payment | Fall by the same amount | Unchanged | |
-| Direct transfer, later `skim` | | | Unchanged | |
+| Direct transfer, `skim` | | | Unchanged | |
 
 Every fee, income and booking inflow is also counted in `inflow_nav`, so the NAV-move guard does not mistake a verified inflow for a price shock.
 

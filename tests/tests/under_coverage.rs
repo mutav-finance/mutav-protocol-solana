@@ -11,11 +11,11 @@ use mutav::{
     coverage::{nav_per_share, Coverage, CoverageInputs},
     errors::MutavError,
     events::{FulfilHaltCleared, ModeChanged, StateRefreshed},
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -33,7 +33,7 @@ struct Book {
     list: Allowlist,
     a: Investor,
     b: Investor,
-    g: mutav::RegisterGuaranteeArgs,
+    g: GuaranteeArgs,
     redeem: u64,
 }
 
@@ -43,9 +43,9 @@ fn book() -> Book {
     let a = f.investor(30_000 * BRL);
     let b = f.investor(40_000 * BRL);
     let list = f.allowlist(&[a.pubkey(), b.pubkey()]);
-    f.deposit(&a, &list, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 20_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    // 30,000 with the locked minimum (ADR 0038 d1).
+    f.deposit(&a, &list, 30_000 * BRL - LOCKED_MIN_SHARES);
+    let g = f.registered(guarantee_args(unique_hash(), 20_000 * BRL, 0));
     let (r, redeem) = f.request_redeem(&a, &list, 2_000 * BRL);
     r.unwrap();
     Book {
@@ -63,7 +63,7 @@ fn book() -> Book {
 /// have stored it.
 fn set_coverage_ratio(f: &mut Fixture, bps: u16) {
     if bps <= mutav::constants::MAX_COVERAGE_RATIO_BPS {
-        f.set_config(vec![mutav::ConfigParam::CoverageRatioBps(bps)])
+        f.set_config(vec![mutav::ReserveParam::CoverageRatioBps(bps)])
             .unwrap();
     } else {
         let mut c = f.config();
@@ -84,7 +84,7 @@ fn a_shortfall_switches_mode_and_freezes_the_gated_instructions() {
     } = book();
     // The filing below moves NAV by 10%; this test is about the mode, so the
     // NAV-move guard takes the devnet value before it.
-    f.set_config(vec![mutav::ConfigParam::MaxNavMoveBps(10_000)])
+    f.set_config(vec![mutav::ReserveParam::MaxNavMoveBps(10_000)])
         .unwrap();
     let c = Claim::on(&g, 3_000 * BRL);
     f.file_claim(c).unwrap();
@@ -111,6 +111,7 @@ fn a_shortfall_switches_mode_and_freezes_the_gated_instructions() {
     );
     // Never frozen: claim payments, fees, deposits (recapitalization), the
     // queues' own requests.
+    f.approve_claim(c).unwrap(); // the registration cooldown (ADR 0038 d6)
     f.pay_claim(c).expect("pay_claim is never blocked");
     f.contribute(500 * BRL).0.expect("contribute_fees");
     let (r, d) = f.request_deposit(&b, &list, 1_000 * BRL);
@@ -131,9 +132,8 @@ fn a_shortfall_switches_mode_and_freezes_the_gated_instructions() {
 fn below_one_a_claim_payment_tips_into_under_coverage_and_is_not_refused() {
     let mut f = Fixture::new();
     set_coverage_ratio(&mut f, MIN_COVERAGE_RATIO_BPS);
-    f.fund_reserve(10_000 * BRL);
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    f.fund_reserve_to(10_000 * BRL);
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     for _ in 0..2 {
         f.register(guarantee_args(unique_hash(), 30_000 * BRL, 0))
             .unwrap();
@@ -247,7 +247,7 @@ fn refresh_publishes_the_math_modules_values() {
         (ev.provisions, ev.nav_per_share, ev.mode),
         (1_500 * BRL, nav, MODE_NORMAL)
     );
-    assert_eq!((ev.config, ev.ts), (f.pdas.config, 1_760_000_500));
+    assert_eq!((ev.reserve, ev.ts), (f.pdas.config, 1_760_000_500));
     assert!(events::<ModeChanged>(&meta).is_empty());
 }
 
@@ -258,7 +258,7 @@ fn refresh_publishes_the_math_modules_values() {
 /// The `book()` reserve (30,000 at NAV 1.0), refreshed once (the guard's
 /// baseline), with a 5,000 guarantee to file claims on and a pending deposit
 /// and redemption.
-fn guarded() -> (Fixture, mutav::RegisterGuaranteeArgs, u64, u64) {
+fn guarded() -> (Fixture, GuaranteeArgs, u64, u64) {
     let Book {
         mut f,
         list,
@@ -266,8 +266,7 @@ fn guarded() -> (Fixture, mutav::RegisterGuaranteeArgs, u64, u64) {
         redeem,
         ..
     } = book();
-    let g = guarantee_args(unique_hash(), 5_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 5_000 * BRL, 0));
     let (r, d) = f.request_deposit(&b, &list, 1_000 * BRL);
     r.unwrap();
     // Baseline: the first refresh has no earlier NAV to compare with.
@@ -309,6 +308,7 @@ fn a_nav_move_beyond_the_bound_halts_fulfilment() {
     // Claims are never halted.
     let c = Claim::on(&g, 100 * BRL);
     f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap(); // the registration cooldown (ADR 0038 d6)
     f.pay_claim(c).expect("pay_claim");
 }
 
@@ -338,32 +338,31 @@ fn a_recovery_from_zero_nav_with_shares_outstanding_halts() {
     let (mut f, _, _, _) = guarded();
     collapse_net_assets(&mut f);
     f.refresh().unwrap();
-    // Un-halt by hand, keeping the collapsed baseline.
+    // `refresh` never moves the baseline (ADR 0038 d4): the collapse is
+    // measured against 1.0, and so is the recovery back to it.
+    assert_eq!(f.state().nav_guard_baseline, NAV_SCALE);
     let mut s = f.state();
     s.fulfil_halted = false;
     s.provisions = 0;
     f.write_state(&s);
     f.refresh().unwrap();
-    assert!(
-        f.state().fulfil_halted,
-        "a move up from a NAV-0 baseline must trip the guard"
-    );
+    assert!(!f.state().fulfil_halted, "back at the baseline: no move");
     assert_eq!(f.state().nav_per_share, NAV_SCALE);
 }
 
 #[test]
-fn with_no_shares_outstanding_the_guard_does_not_apply() {
-    // An empty reserve publishes NAV 0 and never trips; the first refresh
-    // with shares has no earlier NAV to compare with.
-    let mut f = Fixture::new();
-    f.fund_reserve(10_000 * BRL);
-    f.refresh().unwrap();
-    assert_eq!(f.state().nav_per_share, 0);
-    f.inject_shares(5_000 * BRL);
+fn refresh_never_moves_the_baseline() {
+    // ADR 0038 d4: the baseline starts at par and only fills and
+    // `clear_fulfil_halt` move it; `refresh` publishes NAV but leaves it.
+    let (mut f, g, _, _) = guarded();
+    let baseline = f.state().nav_guard_baseline;
+    assert_eq!(baseline, NAV_SCALE);
+    f.file_claim(Claim::on(&g, 200 * BRL)).unwrap();
     f.refresh().unwrap();
     let s = f.state();
+    assert!(s.nav_per_share < NAV_SCALE, "published");
+    assert_eq!(s.nav_guard_baseline, baseline, "never written by refresh");
     assert!(!s.fulfil_halted);
-    assert_eq!(s.nav_per_share, 2 * NAV_SCALE);
 }
 
 // ---------------------------------------------------------------------------
@@ -371,7 +370,7 @@ fn with_no_shares_outstanding_the_guard_does_not_apply() {
 // ---------------------------------------------------------------------------
 
 /// `guarded()` with a provision beyond the bound filed and refreshed: halted.
-fn halted() -> (Fixture, mutav::RegisterGuaranteeArgs, u64, u64) {
+fn halted() -> (Fixture, GuaranteeArgs, u64, u64) {
     let (mut f, g, d, redeem) = guarded();
     f.file_claim(Claim::on(&g, 300 * BRL + 1)).unwrap();
     f.refresh().unwrap();
@@ -405,7 +404,7 @@ fn admin_clears_the_halt_and_resets_the_baseline() {
     assert_eq!(s.nav_per_share, nav, "baseline reset to the current NAV");
     let ev = events::<FulfilHaltCleared>(&meta);
     assert_eq!(ev.len(), 1);
-    assert_eq!((ev[0].config, ev[0].nav_per_share), (f.pdas.config, nav));
+    assert_eq!((ev[0].reserve, ev[0].nav_per_share), (f.pdas.config, nav));
 
     // No move since the reset: a refresh keeps fulfilment open.
     f.refresh().unwrap();
@@ -457,7 +456,13 @@ fn a_large_fee_batch_above_the_bound_does_not_halt_fulfilment() {
         s.nav_per_share > nav_before,
         "the published NAV includes the fee"
     );
-    assert_eq!(s.inflow_nav, 0, "refresh starts a new window");
+    // The inflows count from the last re-anchor, not the last refresh
+    // (ADR 0038 d4).
+    assert_eq!(
+        s.inflow_nav,
+        mutav::pricing::inflow_nav(400 * BRL, 30_000 * BRL),
+        "refresh keeps the window"
+    );
     f.fulfil_deposits(1, &[d]).expect("not halted");
 }
 
@@ -518,7 +523,7 @@ fn fill_window() -> (Fixture, Allowlist, Investor, u64) {
     let a = f.investor(30_000 * BRL);
     let b = f.investor(60_000 * BRL);
     let list = f.allowlist(&[a.pubkey(), b.pubkey()]);
-    f.deposit(&a, &list, 30_000 * BRL);
+    f.deposit(&a, &list, 30_000 * BRL - LOCKED_MIN_SHARES);
     let (r, redeem) = f.request_redeem(&a, &list, 27_000 * BRL);
     r.unwrap();
     f.refresh().unwrap();
@@ -538,12 +543,16 @@ fn a_redemption_fill_between_an_inflow_and_refresh_does_not_halt() {
     f.fulfil_redeems(1, u64::MAX, &[redeem]).expect("fill");
     let s = f.state();
     assert_eq!(s.shares_outstanding, 3_000 * BRL);
-    assert_eq!(s.inflow_nav, added, "fills leave the per-share counter");
+    assert!(added > 0);
+    // The admin's fill re-anchors the guard at the NAV after it, fee
+    // included (ADR 0038 d4).
+    assert_eq!(s.inflow_nav, 0, "re-anchored by the fill");
+    assert!(s.nav_guard_baseline > NAV_SCALE);
     f.refresh().unwrap();
     let s = f.state();
     assert!(!s.fulfil_halted, "no false halt");
     assert!(s.nav_per_share > NAV_SCALE, "the published NAV has the fee");
-    assert_eq!(s.inflow_nav, 0);
+    assert_eq!(s.nav_guard_baseline, s.nav_per_share);
 }
 
 #[test]
@@ -552,9 +561,9 @@ fn a_deposit_fill_between_an_inflow_and_refresh_does_not_halt() {
     let (r, d) = f.request_deposit(&b, &list, 30_000 * BRL);
     r.unwrap();
     f.contribute(500 * BRL).0.unwrap();
-    let added = f.state().inflow_nav;
+    assert!(f.state().inflow_nav > 0);
     f.fulfil_deposits(1, &[d]).expect("fill");
-    assert_eq!(f.state().inflow_nav, added);
+    assert_eq!(f.state().inflow_nav, 0, "re-anchored by the fill");
     f.refresh().unwrap();
     assert!(!f.state().fulfil_halted);
 }
@@ -574,11 +583,10 @@ fn a_real_shock_after_an_inflow_and_a_fill_still_halts() {
 }
 
 #[test]
-fn an_inflow_with_no_shares_outstanding_is_refused_and_the_next_supply_starts_clean() {
-    // Every share redeemed: the guard's baseline is cleared with the supply,
-    // a fee is refused until shares exist again (ADR 0023), and the next
-    // first deposit seeds a fresh baseline instead of being measured against
-    // the old holders' NAV.
+fn an_inflow_after_a_full_wind_down_is_refused_and_the_next_supply_starts_clean() {
+    // Every holder leaves: the locked shares remain (ADR 0038 d1), the fill
+    // re-anchors the guard (d4), a fee is refused until holders exist again,
+    // and the next deposit converts at the NAV the locked shares keep.
     let mut f = Fixture::new();
     set_time(&mut f.svm, 1_760_000_000);
     let a = f.investor(1_000 * BRL);
@@ -592,16 +600,12 @@ fn an_inflow_with_no_shares_outstanding_is_refused_and_the_next_supply_starts_cl
     f.fulfil_redeems(1, u64::MAX, &[redeem]).expect("fill");
     let s = f.state();
     assert_eq!(
-        (s.shares_outstanding, s.nav_per_share, s.inflow_nav),
-        (0, 0, 0)
+        (s.shares_outstanding, s.nav_guard_baseline, s.inflow_nav),
+        (LOCKED_MIN_SHARES, NAV_SCALE, 0)
     );
     assert_mutav_err(f.contribute(500 * BRL).0, MutavError::NoSharesOutstanding);
     f.deposit(&b, &list, 1_000 * BRL);
-    assert_eq!(
-        f.state().nav_per_share,
-        NAV_SCALE,
-        "seeded by the new supply"
-    );
+    assert_eq!(f.state().nav_guard_baseline, NAV_SCALE, "at par");
     f.refresh().unwrap();
     assert!(!f.state().fulfil_halted);
 }

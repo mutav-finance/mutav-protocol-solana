@@ -1,6 +1,8 @@
 # 0024 — Unsolicited money and backstop contributions
 
 - **Status:** Accepted (2026-10-10), decided by the founders. Amends ADR 0017 (the income inbox gets a second exit, and `IncomeReceipt` gains a kind) and settles its open item "admin recovery of untracked BRS". Uses ADR 0020's role split. The layout carves are in ADR 0019.
+- **Amended 2026-12-09 (timing and wind-down):** built in the layout pass (2026-12, plan step 2.13), not in a later upgrade, as the full set (option A, founders 2026-12-09). A `BACKSTOP` booking is exempt from the refusal at `shares_outstanding ≤ LOCKED_MIN_SHARES` (ADR 0038 d1), so MUTAV can pay a wound-down reserve's last claims; `UNSOLICITED` bookings, guarantee fees and issuer income stay refused there. Implementation choices: the receipts of both kinds use their own `"unasked"` seed (audit #5 R5P-7; first built under `"income"`); a burn of surplus shares is a `PendingRedemptionsSurplus` return with the default key as `destination`; a `Foreign` return fails closed on a reserve with adapters until adapter mints can be checked.
+- **Amended 2026-12-09 (returns, audit #5 R5T-2, design B):** `return_unsolicited` pays only MUTAV's compliance account (`ProtocolConfig.compliance_account`, destination kind 4 under the 48 h delay with veto), never an admin-entered sender; MUTAV screens and refunds off-chain, and `ref_hash` keeps the link to the original transfer.
 
 ## Context
 
@@ -28,7 +30,7 @@ The program counts only BRS it moved itself (spec §1 principle 2). Anyone can s
 ### 3. Admin instructions (Squads)
 
 - **`classify_unsolicited(amount)`** moves BRS from the income inbox to `unsolicited`, once the operator has swept every Nora statement for the period.
-- **`book_unsolicited(amount, ref_hash, kind)`** moves BRS from `unsolicited` into `reserve` as an inflow. `kind` is `UNSOLICITED` or `BACKSTOP`; any other kind is refused. It writes an `IncomeReceipt` of that kind. The booked amount counts as an inflow for the NAV-move guard (ADR 0017 decision 4). Refused while the share supply is 0 (ADR 0023). MUTAV's backstop is booked this way, with no shares minted (ADR 0022).
+- **`book_unsolicited(amount, ref_hash, kind)`** moves BRS from `unsolicited` into `reserve` as an inflow. `kind` is `UNSOLICITED` or `BACKSTOP`; any other kind is refused. It writes an `IncomeReceipt` of that kind. The booked amount counts as an inflow for the NAV-move guard (ADR 0017 decision 4). Refused while the share supply is 0 (ADR 0023), and at the locked minimum shares (ADR 0038 d1), except a `BACKSTOP` (amendment above). MUTAV's backstop is booked this way, with no shares minted (ADR 0022).
 - **`return_unsolicited(source, amount, destination, ref_hash)`** with an explicit `Source` enum:
 
 | `Source` | What leaves | From |

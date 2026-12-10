@@ -21,6 +21,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -38,10 +40,16 @@ export function getUnpausedEventDiscriminatorBytes(): ReadonlyUint8Array {
   );
 }
 
-export type UnpausedEvent = { config: Address; ts: bigint; by: Address };
+export type UnpausedEvent = {
+  protocol: Address;
+  configSeq: bigint;
+  ts: bigint;
+  by: Address;
+};
 
 export type UnpausedEventArgs = {
-  config: Address;
+  protocol: Address;
+  configSeq: number | bigint;
   ts: number | bigint;
   by: Address;
 };
@@ -50,7 +58,8 @@ export type UnpausedEventArgs = {
 export function getUnpausedEventEncoder(): FixedSizeEncoder<UnpausedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["protocol", getAddressEncoder()],
+      ["configSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["by", getAddressEncoder()],
     ]),
@@ -62,7 +71,8 @@ export function getUnpausedEventEncoder(): FixedSizeEncoder<UnpausedEventArgs> {
 export function getUnpausedEventDecoder(): FixedSizeDecoder<UnpausedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["protocol", getAddressDecoder()],
+      ["configSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["by", getAddressDecoder()],
     ]),

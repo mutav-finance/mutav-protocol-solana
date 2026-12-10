@@ -23,6 +23,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -44,12 +46,18 @@ export function getClaimFiledEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type ClaimFiledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   leg: number;
+  category: number;
   amount: bigint;
   noticeRefHash: ReadonlyUint8Array;
+  accruedUntilTs: number;
+  requestCompleteTs: number;
+  debtCalcHash: ReadonlyUint8Array;
   /**
    * `VaultState.provisions` and the cached `coverage_required` after the
    * filing.
@@ -59,12 +67,18 @@ export type ClaimFiledEvent = {
 };
 
 export type ClaimFiledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   leg: number;
+  category: number;
   amount: number | bigint;
   noticeRefHash: ReadonlyUint8Array;
+  accruedUntilTs: number;
+  requestCompleteTs: number;
+  debtCalcHash: ReadonlyUint8Array;
   /**
    * `VaultState.provisions` and the cached `coverage_required` after the
    * filing.
@@ -77,12 +91,18 @@ export type ClaimFiledEventArgs = {
 export function getClaimFiledEventEncoder(): FixedSizeEncoder<ClaimFiledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["guaranteeId", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["leg", getU8Encoder()],
+      ["category", getU8Encoder()],
       ["amount", getU64Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["accruedUntilTs", getU32Encoder()],
+      ["requestCompleteTs", getU32Encoder()],
+      ["debtCalcHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["provisionsAfter", getU64Encoder()],
       ["coverageRequiredAfter", getU64Encoder()],
     ]),
@@ -94,12 +114,18 @@ export function getClaimFiledEventEncoder(): FixedSizeEncoder<ClaimFiledEventArg
 export function getClaimFiledEventDecoder(): FixedSizeDecoder<ClaimFiledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["guaranteeId", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
       ["leg", getU8Decoder()],
+      ["category", getU8Decoder()],
       ["amount", getU64Decoder()],
       ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
+      ["accruedUntilTs", getU32Decoder()],
+      ["requestCompleteTs", getU32Decoder()],
+      ["debtCalcHash", fixDecoderSize(getBytesDecoder(), 32)],
       ["provisionsAfter", getU64Decoder()],
       ["coverageRequiredAfter", getU64Decoder()],
     ]),

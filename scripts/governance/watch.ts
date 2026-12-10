@@ -18,7 +18,22 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { assertConfigCluster, guardCluster, opt, parseArgs, REPO_ROOT, type Args } from '../devnet/lib/cli';
-import { checkConfig, checkMultisig, checkNonces, checkOutflows, checkPendingAdjustments, checkProgram, checkProposals, type Finding } from './lib/checks';
+import {
+  checkMultisig,
+  checkNonces,
+  checkOutflows,
+  checkLimits,
+  checkUnsolicited,
+  checkUnsolicitedMoves,
+  checkImmediateLoosenings,
+  checkPendingAdjustments,
+  checkProduct,
+  checkProgram,
+  checkProposals,
+  checkProtocol,
+  checkReserveConfig,
+  type Finding,
+} from './lib/checks';
 import { parseExpectedState, type ExpectedState } from './lib/expected';
 import { kitSource, type WatchSource } from './lib/source';
 
@@ -52,8 +67,14 @@ export async function runChecks(
     else await run(`proposals ${label}`, () => checkProposals(src, e.cluster, label, m, at, o.intentExists));
   }
   await run('program', () => checkProgram(src, e.program));
-  await run('config', () => checkConfig(src, e));
+  await run('protocol', () => checkProtocol(src, e, o.nowSecs));
+  await run('reserve config', () => checkReserveConfig(src, e, o.nowSecs));
+  await run('product', () => checkProduct(src, e));
   await run('pending adjustments', () => checkPendingAdjustments(src, e, o.nowSecs));
+  await run('limits', () => checkLimits(src, e, o.nowSecs));
+  await run('unsolicited', () => checkUnsolicited(src, e, o.nowSecs));
+  await run('unsolicited moves', () => checkUnsolicitedMoves(src, e, o.nowSecs));
+  await run('immediate loosenings', () => checkImmediateLoosenings(src, e, o.nowSecs));
   const members = [...e.multisigs.admin.members, ...e.multisigs.upgrade.members].map((x) => x.key);
   await run('nonces', () => checkNonces(src, members));
   let summary = '';

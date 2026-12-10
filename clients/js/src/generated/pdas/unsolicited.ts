@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type UnsolicitedSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findUnsolicitedPda(
@@ -31,7 +31,7 @@ export async function findUnsolicitedPda(
       getBytesEncoder().encode(
         new Uint8Array([117, 110, 115, 111, 108, 105, 99, 105, 116, 101, 100]),
       ),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

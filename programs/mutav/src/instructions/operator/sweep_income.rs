@@ -18,7 +18,7 @@ use crate::{
     errors::MutavError,
     events::IncomeSwept,
     pricing::inflow_nav,
-    state::{IncomeReceipt, VaultConfig, VaultState},
+    state::{IncomeReceipt, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -30,25 +30,32 @@ pub struct SweepIncome<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
+
+    /// The reserve's share mint, read-only: its supply counts the shares
+    /// holders still hold (audit #5 F-P2-1).
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
 
     /// One per statement: a second sweep of the same reference fails here.
     #[account(
         init,
         payer = payer,
         space = INCOME_RECEIPT_SIZE,
-        seeds = [INCOME_SEED, config.key().as_ref(), income_ref_hash.as_ref()],
+        seeds = [INCOME_SEED, reserve_config.key().as_ref(), income_ref_hash.as_ref()],
         bump,
     )]
     pub income_receipt: Box<Account<'info, IncomeReceipt>>,
@@ -57,23 +64,23 @@ pub struct SweepIncome<'info> {
     /// token account for the reserve mint (checked in the handler).
     #[account(
         mut,
-        constraint = income_inbox.mint == config.reserve_mint @ MutavError::InvalidMint,
+        constraint = income_inbox.mint == reserve_config.reserve_mint @ MutavError::InvalidMint,
     )]
     pub income_inbox: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// The vault authority: owns the inbox and `reserve` and signs the
     /// transfers.
     /// CHECK: data-less PDA, seeds-checked.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     #[account(mut)]
@@ -98,18 +105,17 @@ pub fn handle_sweep_income(
     // (ADR 0017).
     require!(amount > 0, MutavError::InvalidParameter);
     require!(is_valid_period(period), MutavError::InvalidParameter);
-    // Inflows wait for the first shares (ADR 0023): the income stays in the
-    // inbox until the first deposit is filled.
-    require!(
-        ctx.accounts.state.shares_outstanding > 0,
-        MutavError::NoSharesOutstanding
-    );
+    // Inflows wait for shares beyond the locked minimum (ADR 0023, ADR 0038
+    // d1): the income stays in the inbox until a deposit is filled.
+    ctx.accounts
+        .state
+        .require_holders(ctx.accounts.share_mint.supply)?;
 
     let a = &ctx.accounts;
     let inbox = get_associated_token_address_with_program_id(
         &a.vault_authority.key(),
-        &a.config.reserve_mint,
-        &a.config.reserve_token_program,
+        &a.reserve_config.reserve_mint,
+        &a.reserve_config.reserve_token_program,
     );
     require_keys_eq!(a.income_inbox.key(), inbox, MutavError::InvalidIncomeSource);
     // The inbox holds nothing tracked, so its whole balance is untracked.
@@ -133,8 +139,8 @@ pub fn handle_sweep_income(
         a.reserve_mint.to_account_info(),
         a.reserve.to_account_info(),
         a.vault_authority.to_account_info(),
-        &a.config.key(),
-        a.config.authority_bump,
+        &a.reserve_config.key(),
+        a.reserve_config.authority_bump,
         amount,
         a.reserve_mint.decimals,
     )?;
@@ -171,6 +177,7 @@ pub fn handle_sweep_income(
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.income_receipt;
     r.kind = INCOME_KIND_ISSUER_STATEMENT;
+    r.reserve_config = ctx.accounts.reserve_config.key();
     r.ref_hash = income_ref_hash;
     r.period = period;
     r.gross = amount;
@@ -180,7 +187,7 @@ pub fn handle_sweep_income(
     emit_event!(
         ctx,
         IncomeSwept {
-            config: ctx.accounts.config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: clock.unix_timestamp,
             income_ref_hash,
             period,

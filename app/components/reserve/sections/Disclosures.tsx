@@ -137,7 +137,7 @@ const EMPTY_KEY = "11111111111111111111111111111111";
 function Authority({ r }: { r: ReserveView }) {
   const c = r.config;
   const rpc = r.explorerRpc;
-  const guardians = c.guardians.filter((g) => g !== EMPTY_KEY);
+  const guardians = r.protocol.guardians.filter((g) => g !== EMPTY_KEY);
   return (
     <section aria-labelledby="risk-authority-h" className="flex flex-col gap-4">
       <BlockHead
@@ -149,14 +149,14 @@ function Authority({ r }: { r: ReserveView }) {
       <div role="group" aria-label="Authority" className="grid grid-cols-1 gap-px border md:grid-cols-2" style={{ background: "var(--color-border)" }}>
         <div className="bg-(--color-surface) flex min-w-0 flex-col gap-3 px-6 py-4">
           <Label>Payments account</Label>
-          <Key address={c.paymentsAccount} rpc={rpc} who="fixed; set by the Reserve Admin" />
+          <Key address={c.paymentsAccount} rpc={rpc} who="set by the Reserve Admin, after a delay anyone can watch" />
           <span className="font-body text-(--color-text-2) text-xs leading-snug">Receives every claim payment. The operator cannot pay anywhere else.</span>
         </div>
         <div className="bg-(--color-surface) flex min-w-0 flex-col gap-3 px-6 py-4">
           <Label>Pause / guardian</Label>
           <span className="flex flex-col gap-1.5">
-            <Key address={c.pauser} rpc={rpc} who="pauser" />
-            <Key address={c.admin} rpc={rpc} who="Reserve Admin" />
+            <Key address={r.protocol.pauser} rpc={rpc} who="pauser" />
+            <Key address={r.protocol.admin} rpc={rpc} who="Reserve Admin" />
             {guardians.map((g) => (
               <Key key={g} address={g} rpc={rpc} who="guardian" />
             ))}

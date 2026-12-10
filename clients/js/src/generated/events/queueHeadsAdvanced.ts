@@ -40,14 +40,16 @@ export function getQueueHeadsAdvancedEventDiscriminatorBytes(): ReadonlyUint8Arr
 }
 
 export type QueueHeadsAdvancedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   redeemHead: bigint;
   depositHead: bigint;
 };
 
 export type QueueHeadsAdvancedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   redeemHead: number | bigint;
   depositHead: number | bigint;
@@ -57,7 +59,8 @@ export type QueueHeadsAdvancedEventArgs = {
 export function getQueueHeadsAdvancedEventEncoder(): FixedSizeEncoder<QueueHeadsAdvancedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["redeemHead", getU64Encoder()],
       ["depositHead", getU64Encoder()],
@@ -70,7 +73,8 @@ export function getQueueHeadsAdvancedEventEncoder(): FixedSizeEncoder<QueueHeads
 export function getQueueHeadsAdvancedEventDecoder(): FixedSizeDecoder<QueueHeadsAdvancedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["redeemHead", getU64Decoder()],
       ["depositHead", getU64Decoder()],
