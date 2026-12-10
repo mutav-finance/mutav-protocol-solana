@@ -188,8 +188,9 @@ export type ApproveClaimAsyncInput<
   state?: TAccountState;
   guarantee?: TAccountGuarantee;
   /**
-   * `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
-   * an approval never attaches to a withdrawn filing.
+   * `is_supported` accepts every known status (`CLAIM_WITHDRAWN` included);
+   * the handler's `status == CLAIM_FILED` check keeps an approval off a
+   * withdrawn, paid or settled filing (audit #5 E-P1-2).
    */
   claimFiling?: TAccountClaimFiling;
   /** reads it (ADR 0034 §3). */
@@ -463,8 +464,9 @@ export type ApproveClaimInput<
   state: TAccountState;
   guarantee: TAccountGuarantee;
   /**
-   * `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
-   * an approval never attaches to a withdrawn filing.
+   * `is_supported` accepts every known status (`CLAIM_WITHDRAWN` included);
+   * the handler's `status == CLAIM_FILED` check keeps an approval off a
+   * withdrawn, paid or settled filing (audit #5 E-P1-2).
    */
   claimFiling: TAccountClaimFiling;
   /** reads it (ADR 0034 §3). */
@@ -672,8 +674,9 @@ export type ParsedApproveClaimInstruction<
     state: TAccountMetas[3];
     guarantee: TAccountMetas[4];
     /**
-     * `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
-     * an approval never attaches to a withdrawn filing.
+     * `is_supported` accepts every known status (`CLAIM_WITHDRAWN` included);
+     * the handler's `status == CLAIM_FILED` check keeps an approval off a
+     * withdrawn, paid or settled filing (audit #5 E-P1-2).
      */
     claimFiling: TAccountMetas[5];
     /** reads it (ADR 0034 §3). */

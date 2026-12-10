@@ -242,7 +242,8 @@ pub fn handle_file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result
     x.category = args.category;
     x.status = CLAIM_FILED;
     // The first version of the filing (ADR 0021 decision 8): `0` is a real
-    // revision, not "unset". Amendments and re-files increment it.
+    // revision, not "unset". No instruction in this binary amends a filing,
+    // so it stays 0; the planned amend (Wave 2) increments it (audit #5 E-P1-2).
     x.revision = 0;
     x.provision = args.amount;
     x.filed_at = u32::try_from(now).map_err(|_| MutavError::MathOverflow)?;

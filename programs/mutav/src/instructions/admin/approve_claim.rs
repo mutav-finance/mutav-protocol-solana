@@ -62,8 +62,9 @@ pub struct ApproveClaim<'info> {
     )]
     pub guarantee: Box<Account<'info, Guarantee>>,
 
-    /// `is_supported` refuses `CLAIM_WITHDRAWN` in this binary (ADR 0019), so
-    /// an approval never attaches to a withdrawn filing.
+    /// `is_supported` accepts every known status (`CLAIM_WITHDRAWN` included);
+    /// the handler's `status == CLAIM_FILED` check keeps an approval off a
+    /// withdrawn, paid or settled filing (audit #5 E-P1-2).
     #[account(
         mut,
         seeds = [
@@ -103,7 +104,8 @@ pub fn handle_approve_claim(
     // (ADR 0021 decision 3).
     require!(amount == x.provision, MutavError::ExpectedAmountMismatch);
     // Rule 4: the version of the filing the proposal was composed against.
-    // An amendment X → Y → X restores the amount but not the revision, so an
+    // Always 0 in this binary (no amend yet, audit #5 E-P1-2). Once amendments
+    // exist, X → Y → X restores the amount but not the revision, so an
     // approval proposed for the first X cannot execute on the second.
     require!(
         expected_revision == x.revision,

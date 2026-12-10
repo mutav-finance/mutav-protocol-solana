@@ -25,7 +25,9 @@ pub struct ClaimFiling {
     pub status: u8,
     /// `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved.
     pub flags: u8,
-    /// Incremented by every amendment; `approve_claim` must name it.
+    /// `approve_claim` and `withdraw_filing` must name it. 0 in this binary:
+    /// the planned amend (Wave 2) increments it; kept in the frozen layout
+    /// for that (audit #5 E-P1-2).
     pub revision: u16,
     pub provision: u64,
     /// The exact amount the protocol admin approved. `0` = not approved.

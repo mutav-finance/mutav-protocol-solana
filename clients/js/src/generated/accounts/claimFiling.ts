@@ -68,7 +68,11 @@ export type ClaimFiling = {
   status: number;
   /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
   flags: number;
-  /** Incremented by every amendment; `approve_claim` must name it. */
+  /**
+   * `approve_claim` and `withdraw_filing` must name it. 0 in this binary:
+   * the planned amend (Wave 2) increments it; kept in the frozen layout
+   * for that (audit #5 E-P1-2).
+   */
   revision: number;
   provision: bigint;
   /** The exact amount the protocol admin approved. `0` = not approved. */
@@ -98,7 +102,11 @@ export type ClaimFilingArgs = {
   status: number;
   /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
   flags: number;
-  /** Incremented by every amendment; `approve_claim` must name it. */
+  /**
+   * `approve_claim` and `withdraw_filing` must name it. 0 in this binary:
+   * the planned amend (Wave 2) increments it; kept in the frozen layout
+   * for that (audit #5 E-P1-2).
+   */
   revision: number;
   provision: number | bigint;
   /** The exact amount the protocol admin approved. `0` = not approved. */
