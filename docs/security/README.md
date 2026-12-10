@@ -18,6 +18,7 @@ This section describes how the MUTAV reserve program protects the reserve, who h
 | [Reviews and audits](reviews-and-audits.md) | Test suites, layout fixtures, CI gates, the pre-devnet review cycle, the audit plan. |
 | [Known limitations](known-limitations.md) | Features deferred from this release and when they are planned. |
 | [Prior-audit checklist](prior-audit-checklist.md) | Findings from Ensuro, Nexus Mutual, Drift and OnRe audits and incidents, plus the classic Solana classes, mapped to MUTAV code paths with status and the check to run. |
+| [Audit package](audit-package/README.md) | For the external audit: scope, threat model, every known issue, and the reviews index. |
 
 ## The security model in one page
 
