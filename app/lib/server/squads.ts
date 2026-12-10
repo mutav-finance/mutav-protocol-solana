@@ -13,7 +13,6 @@ import {
   PublicKey,
   TransactionInstruction,
   TransactionMessage,
-  VersionedTransaction,
 } from "@solana/web3.js";
 import { AccountRole, getBase58Decoder, type Address, type Instruction } from "@solana/kit";
 import {
@@ -372,10 +371,13 @@ export function assertOnlyVaultSigns(ixs: Instruction[], vault: string) {
 }
 
 /**
- * The proposal as members import it into the Squads app: an unsigned
- * transaction whose fee payer and only signer is the vault, base58-encoded,
- * the same shape the release workflow exports "for the vault"
- * (`solana-verify export-pda-tx --uploader <vault> --encoding base58`).
+ * The proposal as members import it into the Squads app: the legacy
+ * MESSAGE alone (no signature count, no signature slots), base58-encoded,
+ * whose fee payer and only signer is the vault, with no lookup tables. That
+ * is what the Squads v4 TX Builder's "Import base58 encoded tx" reads
+ * (docs.squads.so transaction builder; smartcontractkit/ccip-solana-bs58-generator
+ * src/core/transaction-builder.ts). A serialized transaction would prepend a
+ * signature count and 64 zero bytes.
  * Nothing here signs; this app never asks a wallet to sign a proposal. The
  * index is the one the proposal takes if nobody creates another first.
  */
@@ -388,7 +390,7 @@ export async function composeVaultExport(env: ServerEnv, inner: Instruction[]): 
   const index = BigInt(ms.transactionIndex.toString()) + 1n;
   const { blockhash } = await c.getLatestBlockhash("confirmed");
   const msg = new TransactionMessage({ payerKey: pk(vault), recentBlockhash: blockhash, instructions: inner.map(toLegacyInstruction) }).compileToLegacyMessage();
-  return { tx: getBase58Decoder().decode(new VersionedTransaction(msg).serialize()), index, vault };
+  return { tx: getBase58Decoder().decode(msg.serialize()), index, vault };
 }
 
 /** A decoded value as verify-proposal reports it (scripts/release/lib/decode.ts `toJson`): bigints as strings, bytes as hex, options unwrapped. */

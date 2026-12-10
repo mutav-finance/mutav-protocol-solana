@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as multisig from "@sqds/multisig";
-import { Connection, PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { Connection, Message, PublicKey } from "@solana/web3.js";
 import { address, createNoopSigner, getBase58Encoder } from "@solana/kit";
 import { getSetReserveConfigInstruction } from "@mutav-finance/mutav-protocol-solana";
 import { composeVaultExport, plainConfigAction, proposalIntent, vaultAddress } from "../server/squads";
@@ -144,18 +144,22 @@ describe("the /admin export is a vault transaction for the Squads app, never a m
     { programAddress: address(env.programId) },
   );
 
-  it("is base58, unsigned, paid and signed by the vault alone, with no Squads instruction", async () => {
+  it("is the base58 legacy message alone (Squads TX Builder import), paid and signed by the vault alone, with no Squads instruction", async () => {
     vi.spyOn(multisig.accounts.Multisig, "fromAccountAddress").mockResolvedValue({ transactionIndex: 3 } as never);
     vi.spyOn(Connection.prototype, "getLatestBlockhash").mockResolvedValue({ blockhash: PublicKey.unique().toBase58(), lastValidBlockHeight: 1 });
     const { tx, index } = await composeVaultExport(env, [setConfig]);
     expect(index).toBe(4n);
-    const t = VersionedTransaction.deserialize(Uint8Array.from(getBase58Encoder().encode(tx)));
-    expect(t.version).toBe("legacy");
-    expect(t.signatures.every((sig) => sig.every((b) => b === 0))).toBe(true);
-    const keys = t.message.staticAccountKeys.map((k) => k.toBase58());
+    const bytes = Uint8Array.from(getBase58Encoder().encode(tx));
+    // Legacy (no version prefix bit), and the bytes are the message alone: it re-serializes to exactly them, with no signature slots.
+    expect(bytes[0]! & 0x80).toBe(0);
+    const m = Message.from(Buffer.from(bytes));
+    expect(Uint8Array.from(m.serialize())).toEqual(bytes);
+    expect(m.addressTableLookups).toEqual([]);
+    const keys = m.accountKeys.map((k) => k.toBase58());
     expect(keys[0]).toBe(vault);
-    expect(t.message.header.numRequiredSignatures).toBe(1);
-    expect(t.message.compiledInstructions.map((ix) => keys[ix.programIdIndex])).toEqual([env.programId]);
+    expect(m.header.numRequiredSignatures).toBe(1);
+    expect(keys.filter((_, i) => m.isAccountSigner(i))).toEqual([vault]);
+    expect(m.instructions.map((ix) => keys[ix.programIdIndex])).toEqual([env.programId]);
   });
 
   it("drafts the intent verify-proposal checks, as the documented example writes it", () => {

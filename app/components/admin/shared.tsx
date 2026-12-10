@@ -52,7 +52,7 @@ export function ExportView({ e }: { e: SquadsExport }) {
         vault transaction into the Squads app and creates the proposal, without approving it: {CREATE_PREVIEW_RULE} 3. Every member runs the command below on their own machine and approves in the Squads app only on MATCH.{" "}
         <a href={VERIFY_PROPOSAL_DOC_URL} target="_blank" rel="noopener noreferrer" className="ext-link">How to verify a proposal</a>
       </Note>
-      <Copyable label="Vault transaction (base58, unsigned, for the vault)" value={e.vaultTransaction} rows={3} />
+      <Copyable label="Vault transaction message (base58, legacy, for Squads TX Builder)" value={e.vaultTransaction} rows={3} />
       <Copyable label="Intent (draft for verify-proposal)" value={JSON.stringify(e.intent, null, 2)} rows={10} />
       <Copyable label="Check before approving" value={verifyCommand(e)} rows={2} />
     </div>

@@ -29,8 +29,10 @@ export async function GET(req: Request) {
 }
 
 /**
- * Export an admin action for the Squads app: the vault transaction members
- * import there (base58, unsigned, the vault as fee payer and only signer) and
+ * Export an admin action for the Squads app: the vault transaction message
+ * members paste into the Squads TX Builder ("Import base58 encoded tx": the
+ * legacy message bytes alone, base58, the vault as fee payer and only signer,
+ * no lookup tables) and
  * a draft intent for `bun run verify-proposal`. Nothing is signed and no
  * wallet is asked to sign: /admin is read-only (#152; founder decision
  * 2026-12-06). Members create, approve and execute in the Squads app.
