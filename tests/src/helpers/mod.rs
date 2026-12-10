@@ -1766,8 +1766,13 @@ impl Fixture {
         } else {
             vec![&payer, signer]
         };
-        let msg =
-            Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &self.svm.latest_blockhash());
+        // init_reserve's worst case (~203k, marker bump search) is over the
+        // 200k default; the composers give it the same limit.
+        let msg = Message::new_with_blockhash(
+            &[set_compute_unit_limit(INITIALIZE_COMPUTE_UNIT_LIMIT), ix],
+            Some(&payer.pubkey()),
+            &self.svm.latest_blockhash(),
+        );
         let keys = msg.account_keys.clone();
         let tx =
             VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &signers).expect("sign");
