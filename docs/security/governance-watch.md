@@ -1,6 +1,6 @@
 # Governance watch
 
-A time lock protects the reserve only if someone notices a proposal before it executes. The governance watcher is that someone for MUTAV's own channel: a stateless, read-only script that GitHub Actions runs every 6 hours. It compares the chain against a file in this repository and mails any difference, or any failure to check, through Resend.
+A time lock protects the reserve only if someone notices a proposal before it executes. The governance watcher is that someone for MUTAV's own channel: a stateless, read-only script that GitHub Actions runs every 6 hours (the schedule is off until the devnet redeploy fills the expected state, layout pass step 4.7; audit #5 S-R4-7: manual runs only until then). It compares the chain against a file in this repository and mails any difference, or any failure to check, through Resend.
 
 The watcher holds no keys and writes nothing on-chain. The repository is the source of truth: [`governance/expected-state.devnet.json`](../../governance/expected-state.devnet.json) says what the multisigs, the program and the MUTAV config must look like, and every executed proposal updates it in a reviewed PR.
 
