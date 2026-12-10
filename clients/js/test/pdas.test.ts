@@ -76,6 +76,10 @@ describe('PDA derivation matches the program', () => {
     expect((await findRedeemRequestPda({ config, seq }))[0]).toBe(expected.redeemRequest);
   });
 
+  test('operator-key marker (audit #5 AV-P2-2)', async () => {
+    expect(await operatorKeyPda(address(inputs.owner))).toBe(expected.operatorKey);
+  });
+
   test('income receipt and income inbox (ADR 0017)', async () => {
     const config = address(expected.config);
     expect(

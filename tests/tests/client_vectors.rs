@@ -411,6 +411,8 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "depositRequest": pda(&[DEPOSIT_SEED, c, &seq.to_le_bytes()]).to_string(),
             "redeemRequest": pda(&[REDEEM_SEED, c, &seq.to_le_bytes()]).to_string(),
             "incomeReceipt": pda(&[INCOME_SEED, c, &INCOME_REF_HASH]).to_string(),
+            // Audit #5 AV-P2-2: the permanent marker of a key ever used as an operator.
+            "operatorKey": pda(&[OPERATOR_KEY_SEED, owner.as_ref()]).to_string(),
             // ADR 0017: the vault authority's associated token account for
             // the reserve mint, under the classic SPL Token program.
             "incomeInbox": anchor_spl::associated_token::get_associated_token_address_with_program_id(
