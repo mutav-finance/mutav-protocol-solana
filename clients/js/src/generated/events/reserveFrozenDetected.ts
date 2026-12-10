@@ -21,6 +21,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -38,13 +40,15 @@ export function getReserveFrozenDetectedEventDiscriminatorBytes(): ReadonlyUint8
 }
 
 export type ReserveFrozenDetectedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   tokenAccount: Address;
 };
 
 export type ReserveFrozenDetectedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   tokenAccount: Address;
 };
@@ -53,7 +57,8 @@ export type ReserveFrozenDetectedEventArgs = {
 export function getReserveFrozenDetectedEventEncoder(): FixedSizeEncoder<ReserveFrozenDetectedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["tokenAccount", getAddressEncoder()],
     ]),
@@ -65,7 +70,8 @@ export function getReserveFrozenDetectedEventEncoder(): FixedSizeEncoder<Reserve
 export function getReserveFrozenDetectedEventDecoder(): FixedSizeDecoder<ReserveFrozenDetectedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["tokenAccount", getAddressDecoder()],
     ]),

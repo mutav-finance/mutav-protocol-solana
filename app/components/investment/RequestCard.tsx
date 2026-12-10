@@ -91,7 +91,7 @@ export function RequestCard({ inv, loading, connected }: { inv: InvestorView | n
   const { sharesOutstanding } = reserve.state;
   const { netAssets } = reserve.coverage;
   const state = inv?.allowlist.state ?? null;
-  const paused = reserve.config.paused;
+  const paused = reserve.protocol.paused !== 0;
   const listed = connected && state === "allowlisted";
   // The program skips the allowlist for an owner whose share account holds shares (request_redeem.rs).
   const holder = connected && (inv?.shares.amount ?? 0n) > 0n;

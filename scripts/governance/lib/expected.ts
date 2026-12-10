@@ -33,33 +33,84 @@ export type ExpectedCaps = {
   maxReinstateAge: bigint;
   /** Field 113 (ADR 0032): `0` = cover adjustments off; any change alerts. */
   maxCoverAdjustBps: number;
+  /** ADR 0038 d2: new cover per 31 days; `0` = off. */
+  maxNewCoverPerPeriod: bigint;
+  /** ADR 0038 d5: open claim provisions; `0` = off. */
+  maxOpenProvisions: bigint;
 };
 
 export type ExpectedState = {
   cluster: 'localnet' | 'devnet';
   multisigs: { admin: ExpectedMultisig; upgrade: ExpectedMultisig };
   program: { id: Address; upgradeAuthority: Address; executableHash: string };
-  config: {
+  /** `ProtocolConfig` (ADR 0033): roles and protocol-wide parameters. */
+  protocol: {
     address: Address;
-    reserveMint: Address;
     admin: Address;
-    operator: Address;
     pauser: Address;
     guardians: Address[];
+    paused: boolean;
+    feeTakeBps: number;
+    minCoverageRatioBps: number;
+    maxCoverAdjustBpsCeiling: number;
+    /** ADR 0038 d7: the delay of a loosening config change. */
+    configDelaySecs: bigint;
+    /** The default key = unset (reclaim off). */
+    rentCollector: Address;
+    /** Where every unsolicited return goes (audit #5 R5T-2, `DEST_COMPLIANCE`). */
+    complianceAccount: Address;
+    /** Reserves and products created so far (audit #5 S-R4-2). */
+    reserveCount: number;
+    productCount: number;
+  };
+  /** The watched reserve's `ReserveConfig` (reserve 0, the pilot). */
+  reserveConfig: {
+    address: Address;
+    reserveIndex: number;
+    /** ISO 3166-1 alpha-2. */
+    jurisdiction: string;
+    reserveMint: Address;
+    operator: Address;
     paymentsAccount: Address;
     treasuryAccount: Address;
-    paused: boolean;
+    /** `RESERVE_SANDBOX` still set (before `promote_reserve`). */
+    sandboxed: boolean;
     coverageRatioBps: number;
-    feeTakeBps: number;
     /** Field 114 (ADR 0032): the cover adjustment cap's date; `0` = off. Any change alerts. */
     maxCoverAdjustUntil: bigint;
+    productMask: bigint;
+    riskBandMin: number;
+    riskBandMax: number;
+    /** `0` = reclaim off (plan D7). */
+    closeDelaySecs: bigint;
+    settleGraceSecs: bigint;
+    disabledOps: number;
     caps: ExpectedCaps;
+    // Audit #5 S-R4-2. The share mint is checked against its PDA instead.
+    reserveAdmin: Address;
+    reserveTokenProgram: Address;
+    mutavCapitalWallet: Address;
+    featureFlags: bigint;
+    /** 64 hex characters. */
+    investorAllowlistRoot: string;
+    kycAttester: Address;
+    attestationProgram: Address;
+    /** 64 hex characters. */
+    requiredAttestationType: string;
+    attesterEpoch: number;
   };
+  /**
+   * The product the reserve sells (product 1 v1, plan D10): its status and
+   * the sha256 of its immutable bytes (the account data with `status` and
+   * `activated_at` zeroed; the watcher prints the live hash on a mismatch).
+   */
+  product: { productId: number; version: number; status: number; rulesSha256: string };
   reserve: { tokenAccount: Address; outflowAlertThreshold: bigint; outflowWindowSecs: number };
   /**
    * Pending cover adjustments (ADR 0032, audit #3 NEW-R3-6): each one is HIGH;
    * more than `alertCount` proposed within `windowSecs`, or more than
-   * `alertCount` at the full cap, is CRITICAL. Optional; defaults 3 in 24 h.
+   * `alertCount` proposed at the full cap within it, is CRITICAL (a rate, not
+   * an absolute count: audit #4 S-1). Optional; defaults 3 in 24 h.
    */
   pendingAdjustments: { alertCount: number; windowSecs: number };
 };
@@ -96,6 +147,12 @@ function u64(v: unknown, at: string): bigint {
   return b;
 }
 
+function hex32(v: unknown, at: string): string {
+  const h = typeof v === 'string' ? v.toLowerCase() : '';
+  if (!/^[0-9a-f]{64}$/.test(h)) throw new Error(`${at} must be 64 hex characters`);
+  return h;
+}
+
 function bool(v: unknown, at: string): boolean {
   if (typeof v !== 'boolean') throw new Error(`${at} must be true or false`);
   return v;
@@ -119,47 +176,113 @@ function multisig(v: unknown, at: string): ExpectedMultisig {
   };
 }
 
+/** Every `<FILL…>` placeholder left in the file (keys starting with `_` are comments). */
+function placeholders(v: unknown, path: string, out: string[]) {
+  if (typeof v === 'string' && v.startsWith('<FILL')) out.push(`${path}: ${v}`);
+  else if (Array.isArray(v)) v.forEach((x, i) => placeholders(x, `${path}[${i}]`, out));
+  else if (v && typeof v === 'object') {
+    for (const [k, x] of Object.entries(v)) if (!k.startsWith('_')) placeholders(x, path ? `${path}.${k}` : k, out);
+  }
+}
+
+function caps(v: unknown, at: string): ExpectedCaps {
+  const c = obj(v, at);
+  return {
+    maxTvl: u64(c.maxTvl, `${at}.maxTvl`),
+    maxCoverPerGuarantee: u64(c.maxCoverPerGuarantee, `${at}.maxCoverPerGuarantee`),
+    maxClaimPerCall: u64(c.maxClaimPerCall, `${at}.maxClaimPerCall`),
+    maxClaimPerPeriod: u64(c.maxClaimPerPeriod, `${at}.maxClaimPerPeriod`),
+    minRequest: u64(c.minRequest, `${at}.minRequest`),
+    maxRequest: u64(c.maxRequest, `${at}.maxRequest`),
+    maxNavMoveBps: int(c.maxNavMoveBps, `${at}.maxNavMoveBps`, 0xffff),
+    stressBuffer: u64(c.stressBuffer, `${at}.stressBuffer`),
+    maxQueueWaitSecs: u64(c.maxQueueWaitSecs, `${at}.maxQueueWaitSecs`),
+    maxReinstateAge: u64(c.maxReinstateAge, `${at}.maxReinstateAge`),
+    maxCoverAdjustBps: int(c.maxCoverAdjustBps, `${at}.maxCoverAdjustBps`, 0xffff),
+    maxNewCoverPerPeriod: u64(c.maxNewCoverPerPeriod, `${at}.maxNewCoverPerPeriod`),
+    maxOpenProvisions: u64(c.maxOpenProvisions, `${at}.maxOpenProvisions`),
+  };
+}
+
+const addrs = (v: unknown, at: string) => {
+  if (!Array.isArray(v)) throw new Error(`${at} must be an array`);
+  return v.map((g, i) => addr(g, `${at}[${i}]`));
+};
+
+/**
+ * Parses the file. A `<FILL…>` placeholder anywhere is a run error: the
+ * layout-pass schema is filled at the devnet redeploy (plan §7.3). The
+ * legacy `config` block of the pre-layout deployment is not read.
+ */
 export function parseExpectedState(raw: unknown): ExpectedState {
   const r = obj(raw, 'expected state');
+  const missing: string[] = [];
+  placeholders(r, '', missing);
+  if (missing.length) throw new Error(`expected state has unfilled placeholders (fill them at the devnet redeploy):\n  ${missing.join('\n  ')}`);
   if (r.cluster !== 'devnet' && r.cluster !== 'localnet') throw new Error('cluster must be "devnet" or "localnet" (mainnet is refused)');
   const ms = obj(r.multisigs, 'multisigs');
   const p = obj(r.program, 'program');
-  const c = obj(r.config, 'config');
-  const caps = obj(c.caps, 'config.caps');
+  const pc = obj(r.protocol, 'protocol');
+  const rc = obj(r.reserveConfig, 'reserveConfig');
+  const pr = obj(r.product, 'product');
   const res = obj(r.reserve, 'reserve');
   const hash = typeof p.executableHash === 'string' ? p.executableHash.toLowerCase() : '';
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error('program.executableHash must be 64 hex characters');
-  if (!Array.isArray(c.guardians)) throw new Error('config.guardians must be an array');
-  return {
+  const rules = typeof pr.rulesSha256 === 'string' ? pr.rulesSha256.toLowerCase() : '';
+  if (!/^[0-9a-f]{64}$/.test(rules)) throw new Error('product.rulesSha256 must be 64 hex characters');
+  if (typeof rc.jurisdiction !== 'string' || !/^[A-Z]{2}$/.test(rc.jurisdiction)) throw new Error('reserveConfig.jurisdiction must be two upper-case letters');
+  const e: ExpectedState = {
     cluster: r.cluster,
     multisigs: { admin: multisig(ms.admin, 'multisigs.admin'), upgrade: multisig(ms.upgrade, 'multisigs.upgrade') },
     program: { id: addr(p.id, 'program.id'), upgradeAuthority: addr(p.upgradeAuthority, 'program.upgradeAuthority'), executableHash: hash },
-    config: {
-      address: addr(c.address, 'config.address'),
-      reserveMint: addr(c.reserveMint, 'config.reserveMint'),
-      admin: addr(c.admin, 'config.admin'),
-      operator: addr(c.operator, 'config.operator'),
-      pauser: addr(c.pauser, 'config.pauser'),
-      guardians: c.guardians.map((g, i) => addr(g, `config.guardians[${i}]`)),
-      paymentsAccount: addr(c.paymentsAccount, 'config.paymentsAccount'),
-      treasuryAccount: addr(c.treasuryAccount, 'config.treasuryAccount'),
-      paused: bool(c.paused, 'config.paused'),
-      coverageRatioBps: int(c.coverageRatioBps, 'config.coverageRatioBps', 0xffff),
-      feeTakeBps: int(c.feeTakeBps, 'config.feeTakeBps', 0xffff),
-      maxCoverAdjustUntil: u64(c.maxCoverAdjustUntil, 'config.maxCoverAdjustUntil'),
-      caps: {
-        maxTvl: u64(caps.maxTvl, 'config.caps.maxTvl'),
-        maxCoverPerGuarantee: u64(caps.maxCoverPerGuarantee, 'config.caps.maxCoverPerGuarantee'),
-        maxClaimPerCall: u64(caps.maxClaimPerCall, 'config.caps.maxClaimPerCall'),
-        maxClaimPerPeriod: u64(caps.maxClaimPerPeriod, 'config.caps.maxClaimPerPeriod'),
-        minRequest: u64(caps.minRequest, 'config.caps.minRequest'),
-        maxRequest: u64(caps.maxRequest, 'config.caps.maxRequest'),
-        maxNavMoveBps: int(caps.maxNavMoveBps, 'config.caps.maxNavMoveBps', 0xffff),
-        stressBuffer: u64(caps.stressBuffer, 'config.caps.stressBuffer'),
-        maxQueueWaitSecs: u64(caps.maxQueueWaitSecs, 'config.caps.maxQueueWaitSecs'),
-        maxReinstateAge: u64(caps.maxReinstateAge, 'config.caps.maxReinstateAge'),
-        maxCoverAdjustBps: int(caps.maxCoverAdjustBps, 'config.caps.maxCoverAdjustBps', 0xffff),
-      },
+    protocol: {
+      address: addr(pc.address, 'protocol.address'),
+      admin: addr(pc.admin, 'protocol.admin'),
+      pauser: addr(pc.pauser, 'protocol.pauser'),
+      guardians: addrs(pc.guardians, 'protocol.guardians'),
+      paused: bool(pc.paused, 'protocol.paused'),
+      feeTakeBps: int(pc.feeTakeBps, 'protocol.feeTakeBps', 0xffff),
+      minCoverageRatioBps: int(pc.minCoverageRatioBps, 'protocol.minCoverageRatioBps', 0xffff),
+      maxCoverAdjustBpsCeiling: int(pc.maxCoverAdjustBpsCeiling, 'protocol.maxCoverAdjustBpsCeiling', 0xffff),
+      configDelaySecs: u64(pc.configDelaySecs, 'protocol.configDelaySecs'),
+      rentCollector: addr(pc.rentCollector, 'protocol.rentCollector'),
+      complianceAccount: addr(pc.complianceAccount, 'protocol.complianceAccount'),
+      reserveCount: int(pc.reserveCount, 'protocol.reserveCount', 0xffff_ffff),
+      productCount: int(pc.productCount, 'protocol.productCount', 0xffff),
+    },
+    reserveConfig: {
+      address: addr(rc.address, 'reserveConfig.address'),
+      reserveIndex: int(rc.reserveIndex, 'reserveConfig.reserveIndex', 0xffff_ffff),
+      jurisdiction: rc.jurisdiction,
+      reserveMint: addr(rc.reserveMint, 'reserveConfig.reserveMint'),
+      operator: addr(rc.operator, 'reserveConfig.operator'),
+      paymentsAccount: addr(rc.paymentsAccount, 'reserveConfig.paymentsAccount'),
+      treasuryAccount: addr(rc.treasuryAccount, 'reserveConfig.treasuryAccount'),
+      sandboxed: bool(rc.sandboxed, 'reserveConfig.sandboxed'),
+      coverageRatioBps: int(rc.coverageRatioBps, 'reserveConfig.coverageRatioBps', 0xffff),
+      maxCoverAdjustUntil: u64(rc.maxCoverAdjustUntil, 'reserveConfig.maxCoverAdjustUntil'),
+      productMask: u64(rc.productMask, 'reserveConfig.productMask'),
+      riskBandMin: int(rc.riskBandMin, 'reserveConfig.riskBandMin', 255),
+      riskBandMax: int(rc.riskBandMax, 'reserveConfig.riskBandMax', 255),
+      closeDelaySecs: u64(rc.closeDelaySecs, 'reserveConfig.closeDelaySecs'),
+      settleGraceSecs: u64(rc.settleGraceSecs, 'reserveConfig.settleGraceSecs'),
+      disabledOps: int(rc.disabledOps, 'reserveConfig.disabledOps', 255),
+      caps: caps(rc.caps, 'reserveConfig.caps'),
+      reserveAdmin: addr(rc.reserveAdmin, 'reserveConfig.reserveAdmin'),
+      reserveTokenProgram: addr(rc.reserveTokenProgram, 'reserveConfig.reserveTokenProgram'),
+      mutavCapitalWallet: addr(rc.mutavCapitalWallet, 'reserveConfig.mutavCapitalWallet'),
+      featureFlags: u64(rc.featureFlags, 'reserveConfig.featureFlags'),
+      investorAllowlistRoot: hex32(rc.investorAllowlistRoot, 'reserveConfig.investorAllowlistRoot'),
+      kycAttester: addr(rc.kycAttester, 'reserveConfig.kycAttester'),
+      attestationProgram: addr(rc.attestationProgram, 'reserveConfig.attestationProgram'),
+      requiredAttestationType: hex32(rc.requiredAttestationType, 'reserveConfig.requiredAttestationType'),
+      attesterEpoch: int(rc.attesterEpoch, 'reserveConfig.attesterEpoch', 0xffff_ffff),
+    },
+    product: {
+      productId: int(pr.productId, 'product.productId', 0xffff),
+      version: int(pr.version, 'product.version', 0xffff),
+      status: int(pr.status, 'product.status', 255),
+      rulesSha256: rules,
     },
     reserve: {
       tokenAccount: addr(res.tokenAccount, 'reserve.tokenAccount'),
@@ -168,7 +291,17 @@ export function parseExpectedState(raw: unknown): ExpectedState {
     },
     pendingAdjustments: pendingAdjustments(r.pendingAdjustments),
   };
+  // Audit #5 S-R4-2: the roles the watch trusts are the multisigs it checks.
+  const bind = (what: string, got: Address, want: Address, name: string) => {
+    if (got !== want) throw new Error(`${what} ${got} must be ${name} ${want}`);
+  };
+  bind('protocol.admin', e.protocol.admin, e.multisigs.admin.vault, 'multisigs.admin.vault');
+  bind('program.upgradeAuthority', e.program.upgradeAuthority, e.multisigs.upgrade.vault, 'multisigs.upgrade.vault');
+  for (const k of ['admin', 'upgrade'] as const) bind(`multisigs.${k}.configAuthority`, e.multisigs[k].configAuthority, DEFAULT_KEY, 'the default key (autonomous multisig)');
+  return e;
 }
+
+const DEFAULT_KEY = address('11111111111111111111111111111111');
 
 function pendingAdjustments(v: unknown): ExpectedState['pendingAdjustments'] {
   if (v === undefined) return { ...DEFAULT_PENDING_ADJUSTMENTS };

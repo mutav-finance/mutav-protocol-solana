@@ -94,7 +94,8 @@ describe('check-no-keys.sh allowlist', () => {
     const r = run(['--allowlist', ALLOWLIST, 'clients/js/src', 'app', 'scripts']);
     expect(r.out).not.toContain('forbidden');
     expect(r.code).toBe(0);
-  });
+    // The whole-repo scan takes ~5 s on a loaded machine; bun's default is 5 s.
+  }, 30_000);
 
   test('without the allowlist, the known exceptions are reported', () => {
     expect(run(['scripts']).code).toBe(1);

@@ -10,12 +10,20 @@ import {
   combineCodec,
   fixDecoderSize,
   fixEncoderSize,
+  getArrayDecoder,
+  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU16Decoder,
+  getU16Encoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
+  getU8Decoder,
+  getU8Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
   SolanaError,
   transformEncoder,
@@ -43,7 +51,7 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findReservePda, findStatePda } from "../pdas";
+import { findProtocolPda, findReservePda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const REGISTER_GUARANTEE_DISCRIMINATOR: ReadonlyUint8Array =
@@ -58,11 +66,14 @@ export function getRegisterGuaranteeDiscriminatorBytes(): ReadonlyUint8Array {
 export type RegisterGuaranteeInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountPayer extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountBook extends string | AccountMeta<string> = string,
+  TAccountProduct extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
-  TAccountPayer extends string | AccountMeta<string> = string,
   TAccountSystemProgram extends string | AccountMeta<string> =
     "11111111111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
@@ -76,22 +87,31 @@ export type RegisterGuaranteeInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountPayer extends string
+        ? WritableSignerAccount<TAccountPayer> &
+            AccountSignerMeta<TAccountPayer>
+        : TAccountPayer,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountBook extends string
+        ? WritableAccount<TAccountBook>
+        : TAccountBook,
+      TAccountProduct extends string
+        ? ReadonlyAccount<TAccountProduct>
+        : TAccountProduct,
       TAccountGuarantee extends string
         ? WritableAccount<TAccountGuarantee>
         : TAccountGuarantee,
       TAccountReserve extends string
         ? ReadonlyAccount<TAccountReserve>
         : TAccountReserve,
-      TAccountPayer extends string
-        ? WritableSignerAccount<TAccountPayer> &
-            AccountSignerMeta<TAccountPayer>
-        : TAccountPayer,
       TAccountSystemProgram extends string
         ? ReadonlyAccount<TAccountSystemProgram>
         : TAccountSystemProgram,
@@ -107,30 +127,49 @@ export type RegisterGuaranteeInstruction<
 
 export type RegisterGuaranteeInstructionData = {
   discriminator: ReadonlyUint8Array;
-  id: ReadonlyUint8Array;
-  agencyId: ReadonlyUint8Array;
-  refsHash: ReadonlyUint8Array;
-  defaultCover: bigint;
-  exitCover: bigint;
+  /** `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]`, computed off-chain. */
+  agencyKey: ReadonlyUint8Array;
+  /** Must equal the book's `next_agency_seq`. */
+  agencySeq: number;
+  /** The platform's opaque id; event only (not unique on-chain, plan D1). */
+  guaranteeId: ReadonlyUint8Array;
+  productId: number;
+  productVersion: number;
+  /** Event only. */
+  riskBand: number;
+  refsRoot: ReadonlyUint8Array;
+  /** Cover per leg; leg id `n` is `covers[n − 1]`. */
+  covers: Array<bigint>;
 };
 
 export type RegisterGuaranteeInstructionDataArgs = {
-  id: ReadonlyUint8Array;
-  agencyId: ReadonlyUint8Array;
-  refsHash: ReadonlyUint8Array;
-  defaultCover: number | bigint;
-  exitCover: number | bigint;
+  /** `sha256("mutav:agency_key:v1" ‖ agency_id)[..16]`, computed off-chain. */
+  agencyKey: ReadonlyUint8Array;
+  /** Must equal the book's `next_agency_seq`. */
+  agencySeq: number;
+  /** The platform's opaque id; event only (not unique on-chain, plan D1). */
+  guaranteeId: ReadonlyUint8Array;
+  productId: number;
+  productVersion: number;
+  /** Event only. */
+  riskBand: number;
+  refsRoot: ReadonlyUint8Array;
+  /** Cover per leg; leg id `n` is `covers[n − 1]`. */
+  covers: Array<number | bigint>;
 };
 
 export function getRegisterGuaranteeInstructionDataEncoder(): FixedSizeEncoder<RegisterGuaranteeInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
-      ["agencyId", fixEncoderSize(getBytesEncoder(), 32)],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["defaultCover", getU64Encoder()],
-      ["exitCover", getU64Encoder()],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
+      ["guaranteeId", fixEncoderSize(getBytesEncoder(), 32)],
+      ["productId", getU16Encoder()],
+      ["productVersion", getU16Encoder()],
+      ["riskBand", getU8Encoder()],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["covers", getArrayEncoder(getU64Encoder(), { size: 4 })],
     ]),
     (value) => ({ ...value, discriminator: REGISTER_GUARANTEE_DISCRIMINATOR }),
   );
@@ -139,11 +178,14 @@ export function getRegisterGuaranteeInstructionDataEncoder(): FixedSizeEncoder<R
 export function getRegisterGuaranteeInstructionDataDecoder(): FixedSizeDecoder<RegisterGuaranteeInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["id", fixDecoderSize(getBytesDecoder(), 32)],
-    ["agencyId", fixDecoderSize(getBytesDecoder(), 32)],
-    ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["defaultCover", getU64Decoder()],
-    ["exitCover", getU64Decoder()],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
+    ["guaranteeId", fixDecoderSize(getBytesDecoder(), 32)],
+    ["productId", getU16Decoder()],
+    ["productVersion", getU16Decoder()],
+    ["riskBand", getU8Decoder()],
+    ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
+    ["covers", getArrayDecoder(getU64Decoder(), { size: 4 })],
   ]);
 }
 
@@ -159,11 +201,15 @@ export function getRegisterGuaranteeInstructionDataCodec(): FixedSizeCodec<
 
 export type RegisterGuaranteeAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
-  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
   TAccountSystemProgram extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -171,32 +217,47 @@ export type RegisterGuaranteeAsyncInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  /** Pays the record's rent; never the operator key (plan D28). */
+  payer: TAccountPayer;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
+  /**
+   * The seq check is the first constraint checked (audit #4 NEW-1). Anchor
+   * creates `guarantee` (`init`) while deserializing, before any
+   * constraint, so a replayed seq fails "already in use" there.
+   */
+  book: TAccountBook;
+  product: TAccountProduct;
   guarantee: TAccountGuarantee;
   /**
    * Read for its freeze state (ADR 0020): a frozen reserve counts as 0
    * BRS, so no new cover is accepted against it.
    */
   reserve?: TAccountReserve;
-  payer: TAccountPayer;
   systemProgram?: TAccountSystemProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: RegisterGuaranteeInstructionDataArgs["id"];
-  agencyId: RegisterGuaranteeInstructionDataArgs["agencyId"];
-  refsHash: RegisterGuaranteeInstructionDataArgs["refsHash"];
-  defaultCover: RegisterGuaranteeInstructionDataArgs["defaultCover"];
-  exitCover: RegisterGuaranteeInstructionDataArgs["exitCover"];
+  agencyKey: RegisterGuaranteeInstructionDataArgs["agencyKey"];
+  agencySeq: RegisterGuaranteeInstructionDataArgs["agencySeq"];
+  guaranteeId: RegisterGuaranteeInstructionDataArgs["guaranteeId"];
+  productId: RegisterGuaranteeInstructionDataArgs["productId"];
+  productVersion: RegisterGuaranteeInstructionDataArgs["productVersion"];
+  riskBand: RegisterGuaranteeInstructionDataArgs["riskBand"];
+  refsRoot: RegisterGuaranteeInstructionDataArgs["refsRoot"];
+  covers: RegisterGuaranteeInstructionDataArgs["covers"];
 };
 
 export async function getRegisterGuaranteeInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
-  TAccountPayer extends InstructionSignerInput,
   TAccountSystemProgram extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
@@ -204,11 +265,14 @@ export async function getRegisterGuaranteeInstructionAsync<
 >(
   input: RegisterGuaranteeAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountPayer,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
+    TAccountProduct,
     TAccountGuarantee,
     TAccountReserve,
-    TAccountPayer,
     TAccountSystemProgram,
     TAccountEventAuthority,
     TAccountProgram
@@ -222,12 +286,28 @@ export async function getRegisterGuaranteeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -236,10 +316,6 @@ export async function getRegisterGuaranteeInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountReserve,
       InstructionAccountInputAddress<TAccountReserve>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPayer,
-      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSystemProgram,
@@ -268,8 +344,24 @@ export async function getRegisterGuaranteeInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -280,7 +372,6 @@ export async function getRegisterGuaranteeInstructionAsync<
       isSigner: false,
       isWritable: false,
     },
-    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
     systemProgram: {
       value: input.systemProgram ?? null,
       isSigner: false,
@@ -306,12 +397,15 @@ export async function getRegisterGuaranteeInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -320,9 +414,9 @@ export async function getRegisterGuaranteeInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -336,11 +430,14 @@ export async function getRegisterGuaranteeInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("payer", accounts.payer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
+      getAccountMeta("product", accounts.product),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("reserve", accounts.reserve),
-      getAccountMeta("payer", accounts.payer),
       getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -356,12 +453,28 @@ export async function getRegisterGuaranteeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -370,10 +483,6 @@ export async function getRegisterGuaranteeInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountReserve,
       InstructionAccountInputAddress<TAccountReserve>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPayer,
-      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSystemProgram,
@@ -392,11 +501,15 @@ export async function getRegisterGuaranteeInstructionAsync<
 
 export type RegisterGuaranteeInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
-  TAccountPayer extends InstructionSignerInput = InstructionSignerInput,
   TAccountSystemProgram extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -404,32 +517,47 @@ export type RegisterGuaranteeInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  /** Pays the record's rent; never the operator key (plan D28). */
+  payer: TAccountPayer;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
+  /**
+   * The seq check is the first constraint checked (audit #4 NEW-1). Anchor
+   * creates `guarantee` (`init`) while deserializing, before any
+   * constraint, so a replayed seq fails "already in use" there.
+   */
+  book: TAccountBook;
+  product: TAccountProduct;
   guarantee: TAccountGuarantee;
   /**
    * Read for its freeze state (ADR 0020): a frozen reserve counts as 0
    * BRS, so no new cover is accepted against it.
    */
   reserve: TAccountReserve;
-  payer: TAccountPayer;
   systemProgram?: TAccountSystemProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: RegisterGuaranteeInstructionDataArgs["id"];
-  agencyId: RegisterGuaranteeInstructionDataArgs["agencyId"];
-  refsHash: RegisterGuaranteeInstructionDataArgs["refsHash"];
-  defaultCover: RegisterGuaranteeInstructionDataArgs["defaultCover"];
-  exitCover: RegisterGuaranteeInstructionDataArgs["exitCover"];
+  agencyKey: RegisterGuaranteeInstructionDataArgs["agencyKey"];
+  agencySeq: RegisterGuaranteeInstructionDataArgs["agencySeq"];
+  guaranteeId: RegisterGuaranteeInstructionDataArgs["guaranteeId"];
+  productId: RegisterGuaranteeInstructionDataArgs["productId"];
+  productVersion: RegisterGuaranteeInstructionDataArgs["productVersion"];
+  riskBand: RegisterGuaranteeInstructionDataArgs["riskBand"];
+  refsRoot: RegisterGuaranteeInstructionDataArgs["refsRoot"];
+  covers: RegisterGuaranteeInstructionDataArgs["covers"];
 };
 
 export function getRegisterGuaranteeInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountPayer extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
-  TAccountPayer extends InstructionSignerInput,
   TAccountSystemProgram extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
@@ -437,11 +565,14 @@ export function getRegisterGuaranteeInstruction<
 >(
   input: RegisterGuaranteeInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountPayer,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
+    TAccountProduct,
     TAccountGuarantee,
     TAccountReserve,
-    TAccountPayer,
     TAccountSystemProgram,
     TAccountEventAuthority,
     TAccountProgram
@@ -454,12 +585,28 @@ export function getRegisterGuaranteeInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountPayer,
+    InstructionAccountInputAddress<TAccountPayer>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountBook,
+    InstructionAccountInputAddress<TAccountBook>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountProduct,
+    InstructionAccountInputAddress<TAccountProduct>
   >,
   ResolvedInstructionAccountMeta<
     TAccountGuarantee,
@@ -468,10 +615,6 @@ export function getRegisterGuaranteeInstruction<
   ResolvedInstructionAccountMeta<
     TAccountReserve,
     InstructionAccountInputAddress<TAccountReserve>
-  >,
-  ResolvedInstructionAccountMeta<
-    TAccountPayer,
-    InstructionAccountInputAddress<TAccountPayer>
   >,
   ResolvedInstructionAccountMeta<
     TAccountSystemProgram,
@@ -499,8 +642,24 @@ export function getRegisterGuaranteeInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -511,7 +670,6 @@ export function getRegisterGuaranteeInstruction<
       isSigner: false,
       isWritable: false,
     },
-    payer: { value: input.payer ?? null, isSigner: true, isWritable: true },
     systemProgram: {
       value: input.systemProgram ?? null,
       isSigner: false,
@@ -545,11 +703,14 @@ export function getRegisterGuaranteeInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("payer", accounts.payer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
+      getAccountMeta("product", accounts.product),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("reserve", accounts.reserve),
-      getAccountMeta("payer", accounts.payer),
       getAccountMeta("systemProgram", accounts.systemProgram),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
@@ -565,12 +726,28 @@ export function getRegisterGuaranteeInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -579,10 +756,6 @@ export function getRegisterGuaranteeInstruction<
     ResolvedInstructionAccountMeta<
       TAccountReserve,
       InstructionAccountInputAddress<TAccountReserve>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountPayer,
-      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSystemProgram,
@@ -606,18 +779,27 @@ export type ParsedRegisterGuaranteeInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    guarantee: TAccountMetas[3];
+    /** Pays the record's rent; never the operator key (plan D28). */
+    payer: TAccountMetas[1];
+    protocol: TAccountMetas[2];
+    reserveConfig: TAccountMetas[3];
+    state: TAccountMetas[4];
+    /**
+     * The seq check is the first constraint checked (audit #4 NEW-1). Anchor
+     * creates `guarantee` (`init`) while deserializing, before any
+     * constraint, so a replayed seq fails "already in use" there.
+     */
+    book: TAccountMetas[5];
+    product: TAccountMetas[6];
+    guarantee: TAccountMetas[7];
     /**
      * Read for its freeze state (ADR 0020): a frozen reserve counts as 0
      * BRS, so no new cover is accepted against it.
      */
-    reserve: TAccountMetas[4];
-    payer: TAccountMetas[5];
-    systemProgram: TAccountMetas[6];
-    eventAuthority: TAccountMetas[7];
-    program: TAccountMetas[8];
+    reserve: TAccountMetas[8];
+    systemProgram: TAccountMetas[9];
+    eventAuthority: TAccountMetas[10];
+    program: TAccountMetas[11];
   };
   data: RegisterGuaranteeInstructionData;
 };
@@ -630,12 +812,12 @@ export function parseRegisterGuaranteeInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedRegisterGuaranteeInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 9) {
+  if (instruction.accounts.length < 12) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 9,
+        expectedAccountMetas: 12,
       },
     );
   }
@@ -649,11 +831,14 @@ export function parseRegisterGuaranteeInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      payer: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      book: getNextAccount(),
+      product: getNextAccount(),
       guarantee: getNextAccount(),
       reserve: getNextAccount(),
-      payer: getNextAccount(),
       systemProgram: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),

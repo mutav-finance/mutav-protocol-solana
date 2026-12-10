@@ -14,6 +14,8 @@ import {
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
@@ -44,7 +46,10 @@ import {
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
 import {
+  findBookPda,
   findClaimFilingPda,
+  findGuaranteePda,
+  findProtocolPda,
   findReservePda,
   findStatePda,
   findVaultAuthorityPda,
@@ -62,8 +67,10 @@ export function getPayClaimDiscriminatorBytes(): ReadonlyUint8Array {
 export type PayClaimInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountBook extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
   TAccountClaimFiling extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
@@ -83,12 +90,18 @@ export type PayClaimInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountBook extends string
+        ? WritableAccount<TAccountBook>
+        : TAccountBook,
       TAccountGuarantee extends string
         ? WritableAccount<TAccountGuarantee>
         : TAccountGuarantee,
@@ -122,11 +135,15 @@ export type PayClaimInstruction<
 
 export type PayClaimInstructionData = {
   discriminator: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
   expectedAmount: bigint;
 };
 
 export type PayClaimInstructionDataArgs = {
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
   expectedAmount: number | bigint;
 };
@@ -135,6 +152,8 @@ export function getPayClaimInstructionDataEncoder(): FixedSizeEncoder<PayClaimIn
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["expectedAmount", getU64Encoder()],
     ]),
@@ -145,6 +164,8 @@ export function getPayClaimInstructionDataEncoder(): FixedSizeEncoder<PayClaimIn
 export function getPayClaimInstructionDataDecoder(): FixedSizeDecoder<PayClaimInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
     ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["expectedAmount", getU64Decoder()],
   ]);
@@ -162,8 +183,11 @@ export function getPayClaimInstructionDataCodec(): FixedSizeCodec<
 
 export type PayClaimAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
@@ -179,30 +203,41 @@ export type PayClaimAsyncInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
-  guarantee: TAccountGuarantee;
   /**
-   * Decoded in the handler, so a missing filing fails with
-   * `ClaimNotFiled` (spec §5.4 rule 1) rather than a framework error.
+   * Only constraints that hold by construction (seeds, key, version):
+   * the book never refuses a claim payment (plan R3).
+   */
+  book?: TAccountBook;
+  guarantee?: TAccountGuarantee;
+  /**
+   * agency_seq, notice_ref_hash]`. Decoded in the handler, so a missing
+   * filing fails with `ClaimNotFiled` (spec §5.4 rule 1) rather than a
+   * framework error.
    */
   claimFiling?: TAccountClaimFiling;
   reserve?: TAccountReserve;
-  /** Must be `config.payments_account` (spec §5.4 rule 5). */
+  /** Must be `reserve_config.payments_account` (spec §5.4 rule 5). */
   paymentsAccount: TAccountPaymentsAccount;
   vaultAuthority?: TAccountVaultAuthority;
   reserveMint: TAccountReserveMint;
   tokenProgram?: TAccountTokenProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: PayClaimInstructionDataArgs["agencyKey"];
+  agencySeq: PayClaimInstructionDataArgs["agencySeq"];
   noticeRefHash: PayClaimInstructionDataArgs["noticeRefHash"];
   expectedAmount: PayClaimInstructionDataArgs["expectedAmount"];
 };
 
 export async function getPayClaimInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -216,8 +251,10 @@ export async function getPayClaimInstructionAsync<
 >(
   input: PayClaimAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
     TAccountGuarantee,
     TAccountClaimFiling,
     TAccountReserve,
@@ -237,12 +274,20 @@ export async function getPayClaimInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -295,8 +340,18 @@ export async function getPayClaimInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -352,12 +407,49 @@ export async function getPayClaimInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.book.value) {
+    accounts.book.value = await findBookPda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.guarantee.value) {
+    accounts.guarantee.value = await findGuaranteePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
         ),
       },
       { programAddress },
@@ -366,9 +458,17 @@ export async function getPayClaimInstructionAsync<
   if (!accounts.claimFiling.value) {
     accounts.claimFiling.value = await findClaimFilingPda(
       {
-        guarantee: getAddressFromResolvedInstructionAccount(
-          "guarantee",
-          accounts.guarantee.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
         ),
         noticeRefHash: getNonNullResolvedInstructionInput(
           "noticeRefHash",
@@ -381,9 +481,9 @@ export async function getPayClaimInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -392,9 +492,9 @@ export async function getPayClaimInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -408,8 +508,10 @@ export async function getPayClaimInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("reserve", accounts.reserve),
@@ -431,12 +533,20 @@ export async function getPayClaimInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -479,8 +589,11 @@ export async function getPayClaimInstructionAsync<
 
 export type PayClaimInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
@@ -496,30 +609,41 @@ export type PayClaimInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
+  /**
+   * Only constraints that hold by construction (seeds, key, version):
+   * the book never refuses a claim payment (plan R3).
+   */
+  book: TAccountBook;
   guarantee: TAccountGuarantee;
   /**
-   * Decoded in the handler, so a missing filing fails with
-   * `ClaimNotFiled` (spec §5.4 rule 1) rather than a framework error.
+   * agency_seq, notice_ref_hash]`. Decoded in the handler, so a missing
+   * filing fails with `ClaimNotFiled` (spec §5.4 rule 1) rather than a
+   * framework error.
    */
   claimFiling: TAccountClaimFiling;
   reserve: TAccountReserve;
-  /** Must be `config.payments_account` (spec §5.4 rule 5). */
+  /** Must be `reserve_config.payments_account` (spec §5.4 rule 5). */
   paymentsAccount: TAccountPaymentsAccount;
   vaultAuthority: TAccountVaultAuthority;
   reserveMint: TAccountReserveMint;
   tokenProgram?: TAccountTokenProgram;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: PayClaimInstructionDataArgs["agencyKey"];
+  agencySeq: PayClaimInstructionDataArgs["agencySeq"];
   noticeRefHash: PayClaimInstructionDataArgs["noticeRefHash"];
   expectedAmount: PayClaimInstructionDataArgs["expectedAmount"];
 };
 
 export function getPayClaimInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -533,8 +657,10 @@ export function getPayClaimInstruction<
 >(
   input: PayClaimInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
     TAccountGuarantee,
     TAccountClaimFiling,
     TAccountReserve,
@@ -553,12 +679,20 @@ export function getPayClaimInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountBook,
+    InstructionAccountInputAddress<TAccountBook>
   >,
   ResolvedInstructionAccountMeta<
     TAccountGuarantee,
@@ -610,8 +744,18 @@ export function getPayClaimInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -675,8 +819,10 @@ export function getPayClaimInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("reserve", accounts.reserve),
@@ -698,12 +844,20 @@ export function getPayClaimInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -751,22 +905,29 @@ export type ParsedPayClaimInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    guarantee: TAccountMetas[3];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    state: TAccountMetas[3];
     /**
-     * Decoded in the handler, so a missing filing fails with
-     * `ClaimNotFiled` (spec §5.4 rule 1) rather than a framework error.
+     * Only constraints that hold by construction (seeds, key, version):
+     * the book never refuses a claim payment (plan R3).
      */
-    claimFiling: TAccountMetas[4];
-    reserve: TAccountMetas[5];
-    /** Must be `config.payments_account` (spec §5.4 rule 5). */
-    paymentsAccount: TAccountMetas[6];
-    vaultAuthority: TAccountMetas[7];
-    reserveMint: TAccountMetas[8];
-    tokenProgram: TAccountMetas[9];
-    eventAuthority: TAccountMetas[10];
-    program: TAccountMetas[11];
+    book: TAccountMetas[4];
+    guarantee: TAccountMetas[5];
+    /**
+     * agency_seq, notice_ref_hash]`. Decoded in the handler, so a missing
+     * filing fails with `ClaimNotFiled` (spec §5.4 rule 1) rather than a
+     * framework error.
+     */
+    claimFiling: TAccountMetas[6];
+    reserve: TAccountMetas[7];
+    /** Must be `reserve_config.payments_account` (spec §5.4 rule 5). */
+    paymentsAccount: TAccountMetas[8];
+    vaultAuthority: TAccountMetas[9];
+    reserveMint: TAccountMetas[10];
+    tokenProgram: TAccountMetas[11];
+    eventAuthority: TAccountMetas[12];
+    program: TAccountMetas[13];
   };
   data: PayClaimInstructionData;
 };
@@ -779,12 +940,12 @@ export function parsePayClaimInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedPayClaimInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 12) {
+  if (instruction.accounts.length < 14) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 12,
+        expectedAccountMetas: 14,
       },
     );
   }
@@ -798,8 +959,10 @@ export function parsePayClaimInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      book: getNextAccount(),
       guarantee: getNextAccount(),
       claimFiling: getNextAccount(),
       reserve: getNextAccount(),

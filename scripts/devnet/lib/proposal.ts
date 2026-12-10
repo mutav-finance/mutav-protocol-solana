@@ -13,7 +13,20 @@
  * 200,000-CU default (lib/compute.ts).
  */
 import { writeFileSync } from 'node:fs';
-import { AccountRole, getBase64Decoder, type Address, type Instruction } from '@solana/kit';
+import {
+  AccountRole,
+  appendTransactionMessageInstructions,
+  compileTransaction,
+  createTransactionMessage,
+  getBase64Decoder,
+  getBase64EncodedWireTransaction,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  type Address,
+  type Blockhash,
+  type Instruction,
+} from '@solana/kit';
 import { SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT } from './compute';
 
 export type ProposalPayload = {
@@ -35,13 +48,13 @@ export type ProposalPayload = {
 const b64 = getBase64Decoder();
 
 export function toPayload(
-  p: Omit<ProposalPayload, 'kind' | 'instructions' | 'executeComputeUnitLimit'>,
+  p: Omit<ProposalPayload, 'kind' | 'instructions' | 'executeComputeUnitLimit'> & { executeComputeUnitLimit?: number },
   ixs: Instruction[],
 ): ProposalPayload {
   return {
     kind: 'mutav-squads-proposal/v1',
     ...p,
-    executeComputeUnitLimit: SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT,
+    executeComputeUnitLimit: p.executeComputeUnitLimit ?? SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT,
     instructions: ixs.map((ix) => ({
       programAddress: ix.programAddress,
       accounts: (ix.accounts ?? []).map((m) => ({
@@ -71,5 +84,27 @@ export function writePayload(path: string, p: ProposalPayload) {
   console.log(
     `wrote unsigned proposal ${path} (${p.instructions.length} instruction(s), vault ${p.vault}); ` +
       `execute it with SetComputeUnitLimit(${p.executeComputeUnitLimit})`,
+  );
+}
+
+/**
+ * An unsigned transaction as base64 wire bytes, fee payer `feePayer`, with
+ * `lifetime` (a recent blockhash): for a key outside Squads (a Ledger) to
+ * sign and send within about a minute. Nothing here signs.
+ */
+export function unsignedTransaction(
+  feePayer: Address,
+  lifetime: { blockhash: Blockhash; lastValidBlockHeight: bigint },
+  ixs: Instruction[],
+): string {
+  return getBase64EncodedWireTransaction(
+    compileTransaction(
+      pipe(
+        createTransactionMessage({ version: 0 }),
+        (m) => setTransactionMessageFeePayer(feePayer, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(lifetime, m),
+        (m) => appendTransactionMessageInstructions(ixs, m),
+      ),
+    ),
   );
 }
