@@ -1,5 +1,5 @@
-//! `approve_claim(notice_ref_hash, amount)` (spec §5.4; ADR 0021 decisions 2
-//! and 8): the reserve admin approves the exact amount a filed claim above
+//! `approve_claim(agency_key, agency_seq, notice_ref_hash, amount,
+//! expected_revision)` (spec §5.4; ADR 0021 decisions 2 and 8; plan §3.4): the reserve admin approves the exact amount a filed claim above
 //! `max_claim_per_call` takes out of the reserve. Admin only, never paused,
 //! never coverage-gated; moves no funds; the period cap is applied at payment.
 //!
@@ -12,8 +12,8 @@ use mutav::{
     coverage::{Coverage, CoverageInputs},
     errors::MutavError,
     events::{ClaimApproved, ClaimPaid},
-    state::{VaultConfig, VaultState},
-    ConfigParam, RegisterGuaranteeArgs,
+    state::{ReserveConfig, VaultState},
+    ReserveParam,
 };
 use mutav_tests::helpers::*;
 use proptest::{prelude::*, test_runner::FileFailurePersistence};
@@ -22,7 +22,7 @@ use solana_signer::Signer;
 
 const OVER: u64 = 10_000 * BRL + 1;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -35,16 +35,15 @@ fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
 
 /// A reserve holding exactly `capital` with one guarantee of
 /// `default_cover` + `exit_cover` registered.
-fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, RegisterGuaranteeArgs) {
+fn book(capital: u64, default_cover: u64, exit_cover: u64) -> (Fixture, GuaranteeArgs) {
     let mut f = Fixture::new();
     f.fund_reserve(capital);
-    let args = guarantee_args(unique_hash(), default_cover, exit_cover);
-    f.register(args.clone()).expect("register");
+    let args = f.registered(guarantee_args(unique_hash(), default_cover, exit_cover));
     (f, args)
 }
 
 /// A filed claim of `amount` on a reserve and guarantee of R$30k.
-fn filed(amount: u64) -> (Fixture, RegisterGuaranteeArgs, Claim) {
+fn filed(amount: u64) -> (Fixture, GuaranteeArgs, Claim) {
     let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
     let c = Claim::on(&g, amount);
     f.file_claim(c).expect("file");
@@ -62,13 +61,14 @@ fn approve_as(f: &mut Fixture, k: &Keypair, c: Claim, amount: u64) -> Transactio
 
 #[test]
 fn approve_claim_records_the_exact_amount_and_unlocks_pay_claim() {
-    let (mut f, g, c) = filed(OVER);
+    let (mut f, _, c) = filed(OVER);
     set_time(&mut f.svm, 1_760_000_000);
     assert_mutav_err(f.pay_claim(c), MutavError::ClaimCallCapExceeded);
 
-    let state_before = f.raw(&f.pdas.state);
+    let state_before = f.raw_state_but_events();
     let config_before = f.raw(&f.pdas.config);
-    let guarantee_before = f.guarantee(&g.id);
+    let record_before = f.raw(&record_pda(&f.pdas.config, &c.k, c.s));
+    let book_before = f.raw(&book_pda(&f.pdas.config, &c.k));
     let filing_before = f.claim_filing(&c);
     let reserve_before = f.balance(&f.pdas.reserve);
 
@@ -80,32 +80,24 @@ fn approve_claim_records_the_exact_amount_and_unlocks_pay_claim() {
     let x = f.claim_filing(&c);
     assert_eq!(x.approved_amount, OVER);
     assert_eq!(
-        (
-            x.status,
-            x.provision,
-            x.filed_at,
-            x.paid_amount,
-            x._reserved
-        ),
+        (x.status, x.provision, x.filed_at, x.flags, x._reserved),
         (
             expected.status,
             expected.provision,
             expected.filed_at,
-            expected.paid_amount,
+            expected.flags,
             expected._reserved
         )
     );
-    // No funds, no book: state, config, guarantee and reserve are untouched.
-    assert_eq!(f.raw(&f.pdas.state), state_before);
+    // No funds, no book: state, config, guarantee, book and reserve are
+    // untouched.
+    assert_eq!(f.raw_state_but_events(), state_before);
     assert_eq!(f.raw(&f.pdas.config), config_before);
-    let gg = f.guarantee(&g.id);
+    assert_eq!(f.raw(&record_pda(&f.pdas.config, &c.k, c.s)), record_before);
     assert_eq!(
-        (gg.default_paid, gg.provision_default, gg.open_claims),
-        (
-            guarantee_before.default_paid,
-            guarantee_before.provision_default,
-            guarantee_before.open_claims
-        )
+        f.raw(&book_pda(&f.pdas.config, &c.k)),
+        book_before,
+        "not a book writer"
     );
     assert_eq!(f.balance(&f.pdas.reserve), reserve_before);
 
@@ -113,9 +105,10 @@ fn approve_claim_records_the_exact_amount_and_unlocks_pay_claim() {
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
     assert_eq!(
-        (e.config, e.ts, e.guarantee_id, e.leg, e.notice_ref_hash),
-        (f.pdas.config, 1_760_000_000, g.id, LEG_DEFAULT, c.notice)
+        (e.reserve, e.ts, e.agency_key, e.agency_seq),
+        (f.pdas.config, 1_760_000_000, c.k, c.s)
     );
+    assert_eq!((e.leg, e.notice_ref_hash), (LEG_DEFAULT, c.notice));
     assert_eq!(e.revision, 0);
     assert_eq!(
         (e.amount, e.previous_amount, e.max_claim_per_call),
@@ -129,8 +122,8 @@ fn approve_claim_records_the_exact_amount_and_unlocks_pay_claim() {
     assert_eq!(events::<ClaimPaid>(&meta)[0].amount, OVER);
     let x = f.claim_filing(&c);
     assert_eq!(
-        (x.status, x.paid_amount, x.approved_amount),
-        (CLAIM_PAID, OVER, OVER)
+        (x.status, x.provision, x.approved_amount, x.flags),
+        (CLAIM_PAID, OVER, OVER, PAYOUT_ADMIN_PATH)
     );
 }
 
@@ -142,7 +135,7 @@ fn approve_claim_on_the_exit_leg() {
     let meta = f.approve_claim(c).unwrap();
     assert_eq!(events::<ClaimApproved>(&meta)[0].leg, LEG_EXIT);
     f.pay_claim(c).expect("approved exit-leg claim");
-    assert_eq!(f.guarantee(&g.id).exit_paid, 12_000 * BRL);
+    assert_eq!(f.record(&g.k, g.seq()).legs[1].paid, 12_000 * BRL);
 }
 
 #[test]
@@ -189,7 +182,7 @@ fn an_approval_survives_a_lower_per_call_cap() {
     // `max_claim_per_call` afterwards and the approved filing still pays.
     let (mut f, _, c) = filed(OVER);
     f.approve_claim(c).unwrap();
-    f.set_config(vec![ConfigParam::MaxClaimPerCall(BRL)])
+    f.set_config(vec![ReserveParam::MaxClaimPerCall(BRL)])
         .unwrap();
     f.pay_claim(c).expect("approved exactly");
 }
@@ -233,6 +226,7 @@ fn a_replaced_admin_cannot_approve() {
     f.svm.airdrop(&new.pubkey(), 1_000_000_000).unwrap();
     let ix = f.propose_admin_ix(&old.pubkey(), new.pubkey());
     f.send(ix, &old).unwrap();
+    f.wait_for_admin_delay();
     let ix = f.accept_admin_ix(&new.pubkey());
     f.send(ix, &new).unwrap();
 
@@ -295,17 +289,18 @@ fn approve_claim_is_bound_to_the_filing_revision() {
 
 #[test]
 fn approve_claim_refuses_a_filing_of_another_guarantee() {
-    // Seeds: the filing must be `["claim", guarantee, notice]` of the
-    // guarantee passed, and the guarantee `["guarantee", config, id]` of this
-    // reserve's config.
+    // Seeds: the guarantee must be `["guarantee", reserve, k, s]` and the
+    // filing `["filing", reserve, k, s, notice]`, from the same arguments.
     let (mut f, _, c) = filed(OVER);
     let g2 = guarantee_args(unique_hash(), 1_000 * BRL, 0);
     f.fund_reserve(1_000 * BRL);
-    f.register(g2.clone()).unwrap();
+    let g2 = f.registered(g2);
     let admin = f.admin.insecure_clone();
     let mut ix = f.approve_claim_ix(&admin.pubkey(), c, OVER);
-    // accounts: admin, config, guarantee, claim_filing, ...
-    ix.accounts[2].pubkey = guarantee_pda(&f.pdas.config, &g2.id);
+    let own = record_pda(&f.pdas.config, &c.k, c.s);
+    let at = ix.accounts.iter().position(|m| m.pubkey == own).unwrap();
+    let (k2, s2) = (g2.k, g2.seq());
+    ix.accounts[at].pubkey = record_pda(&f.pdas.config, &k2, s2);
     assert_anchor_err(
         f.send(ix, &admin),
         anchor_lang::error::ErrorCode::ConstraintSeeds,
@@ -313,9 +308,9 @@ fn approve_claim_refuses_a_filing_of_another_guarantee() {
     // A guarantee address that is not this config's guarantee PDA (another
     // reserve's): the seeds check fails before the filing is read.
     let other_config = Pubkey::new_unique();
-    let foreign = guarantee_pda(&other_config, &c.id);
+    let foreign = record_pda(&other_config, &c.k, c.s);
     let mut ix = f.approve_claim_ix(&admin.pubkey(), c, OVER);
-    ix.accounts[2].pubkey = foreign;
+    ix.accounts[at].pubkey = foreign;
     assert!(f.send(ix, &admin).is_err(), "foreign guarantee accepted");
     assert_eq!(f.claim_filing(&c).approved_amount, 0);
 }
@@ -339,15 +334,12 @@ fn approve_claim_needs_a_filed_claim() {
 }
 
 #[test]
-fn approve_claim_refuses_a_withdrawn_filing_in_this_binary() {
-    // `CLAIM_WITHDRAWN` is written only by `amend_claim`, a later upgrade;
-    // this binary fails closed on it (ADR 0019), so an approval can never
-    // attach to a withdrawn filing that a re-file would revive (NEW-C).
+fn approve_claim_refuses_a_withdrawn_filing() {
+    // `CLAIM_WITHDRAWN` is written by `withdraw_filing` (ADR 0038 d5): an
+    // approval can never attach to a withdrawn filing (NEW-C).
     let (mut f, _, c) = filed(OVER);
-    let mut x = f.claim_filing(&c);
-    x.status = CLAIM_WITHDRAWN;
-    f.write_claim_filing(&c, &x);
-    assert_mutav_err(f.approve_claim(c), MutavError::UnsupportedVersion);
+    f.withdraw_filing(c).unwrap();
+    assert_mutav_err(f.approve_claim(c), MutavError::ClaimNotFiled);
 }
 
 #[test]
@@ -355,7 +347,8 @@ fn approve_claim_refuses_unknown_layouts() {
     // Filing: newer version, unknown leg, unknown status.
     for (version, leg, status) in [
         (PROGRAM_LAYOUT_VERSION + 1, LEG_DEFAULT, CLAIM_FILED),
-        (PROGRAM_LAYOUT_VERSION, LEG_EXIT + 1, CLAIM_FILED),
+        (PROGRAM_LAYOUT_VERSION, MAX_LEGS as u8 + 1, CLAIM_FILED),
+        (PROGRAM_LAYOUT_VERSION, 0, CLAIM_FILED),
         (PROGRAM_LAYOUT_VERSION, LEG_DEFAULT, CLAIM_SETTLED + 1),
     ] {
         let (mut f, _, c) = filed(OVER);
@@ -365,24 +358,25 @@ fn approve_claim_refuses_unknown_layouts() {
         assert_mutav_err(f.approve_claim(c), MutavError::UnsupportedVersion);
     }
     // Guarantee with an unknown status.
-    let (mut f, g, c) = filed(OVER);
-    let mut gg = f.guarantee(&g.id);
-    gg.status = GUARANTEE_CLOSED + 1;
-    f.write_guarantee(&gg);
+    let (mut f, _, c) = filed(OVER);
+    let mut r = f.record(&c.k, c.s);
+    r.status = GUARANTEE_EXHAUSTED + 1;
+    f.write_record(&c.k, c.s, &r);
     assert_mutav_err(f.approve_claim(c), MutavError::UnsupportedVersion);
     // A newer config is covered by `version_guard.rs` (pilot list).
 }
 
 #[test]
 fn approve_claim_preserves_padding() {
-    let (mut f, g, c) = filed(OVER);
+    let (mut f, _, c) = filed(OVER);
     let mut x = f.claim_filing(&c);
-    x._reserved = [0x3c; 190];
+    x._reserved = [0x3c; 24];
     f.write_claim_filing(&c, &x);
-    let gg_before = f.raw(&guarantee_pda(&f.pdas.config, &g.id));
+    let record = record_pda(&f.pdas.config, &c.k, c.s);
+    let gg_before = f.raw(&record);
     f.approve_claim(c).unwrap();
-    assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 190]);
-    assert_eq!(f.raw(&guarantee_pda(&f.pdas.config, &g.id)), gg_before);
+    assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 24]);
+    assert_eq!(f.raw(&record), gg_before);
 }
 
 // ---------------------------------------------------------------------------
@@ -440,8 +434,7 @@ fn an_approved_claim_still_counts_toward_the_period_cap() {
     // R$15k paid inside the window; an approved R$10k + 1 would take it to
     // R$25k + 1 > R$20k.
     let (mut f, g) = book(60_000 * BRL, 30_000 * BRL, 0);
-    let g2 = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g2.clone()).unwrap();
+    let g2 = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     for k in [10_000 * BRL, 5_000 * BRL] {
         let c = Claim::on(&g2, k);
         f.file_claim(c).unwrap();
@@ -462,6 +455,8 @@ fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
     f.approve_claim(c).unwrap();
     assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
 
+    // A raise of the period cap is a loosening (ADR 0038 d7): it cannot
+    // ride in the approval's proposal; it waits its delay first.
     let (mut f, _, c) = filed(25_000 * BRL);
     let admin = f.admin.insecure_clone();
     let payer = f.payer.insecure_clone();
@@ -469,11 +464,17 @@ fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
         f.refresh_ix(),
         f.set_config_ix(
             &admin.pubkey(),
-            vec![ConfigParam::MaxClaimPerPeriod(25_000 * BRL)],
+            vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)],
         ),
         f.approve_claim_ix(&admin.pubkey(), c, 25_000 * BRL),
     ];
-    send_ixs(&mut f.svm, &ixs, &[&payer, &admin]).expect("one proposal");
+    assert_mutav_err(
+        send_ixs(&mut f.svm, &ixs, &[&payer, &admin]),
+        MutavError::LooseningNeedsDelay,
+    );
+    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)])
+        .expect("raised after the delay");
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).expect("exactly the raised window");
     assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
 }
@@ -489,7 +490,7 @@ fn approval_boundary_at_the_per_call_cap() {
     let over = Claim::on(&g, OVER);
     f.file_claim(over).unwrap();
     // R$10k paid: the window still has R$10k; OVER needs it raised by 1.
-    f.set_config(vec![ConfigParam::MaxClaimPerPeriod(20_000 * BRL + 1)])
+    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(20_000 * BRL + 1)])
         .unwrap();
     assert_mutav_err(f.pay_claim(over), MutavError::ClaimCallCapExceeded);
     f.approve_claim(over).unwrap();
@@ -535,7 +536,8 @@ proptest! {
             f.write_state(&s);
         }
         f.approve_claim(c).unwrap();
-        f.stage_adjustment(&g.id, adjusted_bps, pending_proposal, stale_cap);
+        let (k, sq) = (g.k, g.seq());
+        f.stage_adjustment(k, sq, adjusted_bps, pending_proposal, stale_cap);
         let mut cfg = f.config();
         cfg.caps.stress_buffer = stress_buffer;
         f.write_config(&cfg);

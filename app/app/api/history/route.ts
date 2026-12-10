@@ -13,8 +13,8 @@ import type { LedgerHistory } from "@/lib/view";
 export async function GET(req: Request) {
   try {
     if (mockEnabled()) {
-      const { fees, income, capitalEvents } = (await mockLedger()).ledger;
-      return jsonResponse({ fees, income, capitalEvents } satisfies LedgerHistory);
+      const { fees, income, capitalEvents, claimPayments, registrations } = (await mockLedger()).ledger;
+      return jsonResponse({ fees, income, capitalEvents, claimPayments, registrations } satisfies LedgerHistory);
     }
     return readResponse(await readHistoryCached(await guardedEnv(), { fresh: isFresh(req) }));
   } catch (e) {

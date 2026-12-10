@@ -28,11 +28,17 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { address, createSolanaRpc, type Address, type KeyPairSigner } from "@solana/kit";
 import {
+  agencyKey,
   buildAllowlist,
-  findGuaranteePda,
+  fetchPendingConfigChange,
+  fetchProtocolConfig,
+  fetchReserveConfig,
+  filingPda,
+  pendingConfigPda,
   findIncomeInboxAddress,
   findReserveAddresses,
-  getProposeRoleInstruction,
+  getProposeOperatorInstruction,
+  operatorKeyPda,
   MUTAV_PROGRAM_ADDRESS,
   TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
@@ -40,7 +46,7 @@ import { readReserve } from "../lib/server/chain";
 import { composeInstructions, withComputeUnitLimit } from "../lib/server/compose";
 import { serverEnv } from "../lib/server/env";
 import { randomRef, REF } from "../lib/refs";
-import { fromHex } from "../lib/serde";
+import { bytesToHex, fromHex } from "../lib/serde";
 import type { TxRequest } from "../lib/tx-kinds";
 import { assertLocal, defaultKeysDir, localKeys, protocolLib, signAndSend, type Role } from "./lib/local";
 
@@ -71,11 +77,12 @@ export function appEnv(url: string, config?: string, allowlist: string[] = []) {
 }
 
 /** Compose with the app's composer, sign with a local key, send. */
-async function act(url: string, config: string, allowlist: string[], signer: KeyPairSigner, req: TxRequest, label: string) {
+/** `rentPayer`: the second signer that pays rent where the program refuses the operator (plan D28). */
+async function act(url: string, config: string, allowlist: string[], signer: KeyPairSigner, req: TxRequest, label: string, rentPayer?: KeyPairSigner) {
   const env = appEnv(url, config, allowlist);
   const reserve = await readReserve(env);
-  const ixs = withComputeUnitLimit(req, await composeInstructions(req, signer.address, { reserve, allowlist, env }));
-  const sig = await signAndSend(createSolanaRpc(url), signer.address, [signer], ixs);
+  const ixs = withComputeUnitLimit(req, await composeInstructions(req, signer.address, { reserve, allowlist, env, rentPayer: rentPayer?.address }));
+  const sig = await signAndSend(createSolanaRpc(url), signer.address, rentPayer && ixs.some((ix) => ix.accounts?.some((m) => m.address === rentPayer.address)) ? [signer, rentPayer] : [signer], ixs);
   log(`${label} (${sig.slice(0, 10)}…)`);
   return sig;
 }
@@ -103,6 +110,8 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   const payments = await ata(s("paymentsOwner").address);
   spl(["mint", mint, "10000", await ata(s("operator").address)]);
   spl(["mint", mint, "60000", await ata(s("capital").address)]);
+  // ADR 0038 d1: init_reserve takes the 10 BRS locked shares from the admin's account.
+  spl(["mint", mint, "10", await ata(s("admin").address)]);
   log(`BRS mint ${mint} (freeze authority: local deployer)`);
 
   console.log("\n== seed: initialize the reserve (protocol deploy composers)");
@@ -127,6 +136,15 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     // so localnet mirrors devnet.
     coverageRatioBps: 1_000,
     feeTakeBps: 2_000,
+    // The protocol floors (plan D12) and a rent collector (D29; reclaim stays off).
+    minCoverageRatioBps: 1_000,
+    maxCoverAdjustBpsCeiling: 5_000,
+    rentCollector: s("treasuryOwner").address,
+    // The short-delays build (checked below): initialize_protocol writes 60 s.
+    configDelaySecs: 60,
+    reserveIndex: 0,
+    jurisdiction: "BR",
+    settleGraceSecs: "2592000",
     caps: {
       maxTvl: "300000000000",
       maxCoverPerGuarantee: "40000000000",
@@ -135,20 +153,35 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
       minRequest: "1000000000",
       maxRequest: "100000000000",
       maxNavMoveBps: 10_000,
+      // ADR 0038 d2 (founder decision 2026-12-08): R$1.35M per 31 days; the demo registrations (~R$35k) sit far under it.
+      maxNewCoverPerPeriod: "1350000000000",
     },
     allowlist,
   });
-  await p.send(rpc, s("admin"), [
-    p.setComputeUnitLimitInstruction(p.INITIALIZE_COMPUTE_UNIT_LIMIT),
-    await p.composeInitialize(cfg, { upgradeAuthority: s("admin"), payer: s("admin") }),
-  ]);
+  // Localnet: the admin key is also the upgrade authority (localnet.ts deploys with it).
+  await p.send(rpc, s("admin"), [await p.composeInitializeProtocol(cfg, { upgradeAuthority: s("admin"), payer: s("admin") })]);
+  await p.send(rpc, s("admin"), await p.composeCreateProduct(cfg, s("admin")));
+  await p.send(rpc, s("admin"), [p.setComputeUnitLimitInstruction(p.INIT_RESERVE_COMPUTE_UNIT_LIMIT), await p.composeInitReserve(cfg, s("admin"))]);
+  await p.send(rpc, s("admin"), await p.composeSetNewCoverBudget(cfg, s("admin")));
+  await p.send(rpc, s("admin"), [await p.composePromoteReserve(cfg, s("admin"))]);
   const tree = await buildAllowlist(allowlist);
   await p.send(rpc, s("admin"), [await p.composeSetAllowlistRoot(cfg, tree.root, s("admin"))]);
-  const config = (await findReserveAddresses(mint)).config;
-  log(`VaultConfig ${config}`);
+  const reserveAddrs = await findReserveAddresses(0);
+  const config = reserveAddrs.config;
+  log(`ProtocolConfig ${reserveAddrs.protocol}, reserve 0 ReserveConfig ${config}, product 1 v1 created`);
+  const delay = (await fetchProtocolConfig(rpc, reserveAddrs.protocol)).data.configDelaySecs;
+  if (delay > SHORT_DELAY_SECS)
+    throw new Error(`config_delay_secs is ${delay} s: build the program with \`anchor build --ignore-keys -p mutav -- --features short-delays\` for localnet (ADR 0038 loosenings would wait ${delay} s)`);
 
   console.log("\n== seed: MUTAV capital in (request → fulfil → claim shares)");
-  const go = (who: Role, req: TxRequest, label: string) => act(url, config, allowlist, s(who), req, label);
+  // The local deployer pays the operator's rent (plan D28: never the operator key).
+  const go = (who: Role, req: TxRequest, label: string) => act(url, config, allowlist, s(who), req, label, who === "operator" ? s("deployer") : undefined);
+  // init_reserve starts in the sandbox (plan D6: max TVL R$10k, max request R$1k); raise them to the file's caps.
+  // Raising them is a loosening (ADR 0038 d7): proposed now, activated after config_delay_secs (60 s with short-delays).
+  await go("admin", { kind: "set_reserve_config", caps: { maxTvl: 300_000n * BRL, maxRequest: 100_000n * BRL } }, "set_reserve_config: propose the caps out of the sandbox");
+  await activatePending(url, config, s("pauser"));
+  // Product activation waits the config delay from its creation (audit #5 NEW-P2-2); activatePending just waited longer.
+  await p.send(rpc, s("admin"), await p.composeActivateProduct(cfg, s("admin")));
   await go("capital", { kind: "request_deposit", assets: 30_000n * BRL }, "request_deposit R$30,000 from the capital wallet");
   await go("admin", { kind: "fulfil_deposits", count: 1 }, "fulfil_deposits (admin)");
   await go("capital", { kind: "claim_shares", seq: 0n }, "claim_shares");
@@ -185,7 +218,6 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
 
   console.log("\n== seed: one month of issuer income (ADR 0017)");
   // Nora pays the income inbox (here: the local mint authority mints into it).
-  const reserveAddrs = await findReserveAddresses(mint);
   // The seeded reserve mint is classic SPL Token, so the inbox is derived under it.
   const inbox = await findIncomeInboxAddress({ vaultAuthority: reserveAddrs.vaultAuthority, reserveMint: mint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
   spl(["mint", mint, "1500", inbox]);
@@ -193,11 +225,15 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   await go("operator", { kind: "sweep_income", incomeRefHash: await REF.income("NORA-202609-01"), period: 202_609, amount: 1_200n * BRL }, "sweep_income R$1,200 (statement 2026-09); R$300 stays in the inbox");
 
   console.log("\n== seed: one settled claim (timeline history)");
-  const [guarantee] = await findGuaranteePda({ config, id: fromHex(await REF.guaranteeId("lease-sp-001")) });
+  // lease-sp-001 is seq 0 of its agency's book (ADR 0036).
+  const guarantee = { agencyKey: bytesToHex(await agencyKey(fromHex(agencyId("Imobiliária Paulista")))), agencySeq: 0 };
   const notice = await REF.notice("notice-sp-001-2026-09");
-  await go("operator", { kind: "file_claim", guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "file_claim R$2,500 (default leg)");
-  await go("operator", { kind: "pay_claim", guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "pay_claim R$2,500");
-  await go("operator", { kind: "settle_payout", guarantee, noticeRefHash: notice, pixE2eHash: await REF.pixE2e("E1234567820261006120000demo0001") }, "settle_payout (PIX E2E hash)");
+  await go("operator", { kind: "file_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice, debtCalcHash: await REF.debtCalc("calc-sp-001-2026-09", 2_500n * BRL), accruedUntilTs: Math.floor(Date.now() / 1000) - 86_400 }, "file_claim R$2,500 (default leg)");
+  // Filed within 60 days of registration (ADR 0032 rule 4b, plan 2.12c): the admin approves the exact amount first.
+  const filing = await filingPda({ reserveConfig: config, agencyKey: fromHex(guarantee.agencyKey), agencySeq: guarantee.agencySeq, noticeRefHash: fromHex(notice) });
+  await go("admin", { kind: "approve_claim", ...guarantee, filing }, "approve_claim R$2,500 (registration cooldown)");
+  await go("operator", { kind: "pay_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "pay_claim R$2,500");
+  await go("operator", { kind: "settle_payout", ...guarantee, noticeRefHash: notice, pixE2eHash: await REF.pixE2e("E1234567820261006120000demo0001") }, "settle_payout (PIX E2E hash)");
 
   const operator = s("operator").address as string;
   if (opts.operator) {
@@ -205,19 +241,43 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     const op = address(opts.operator);
     await p.airdrop(rpc, op, 10);
     spl(["mint", mint, "10000", await ata(op)]);
-    const a = await findReserveAddresses(mint);
-    // Two-step handover (ADR 0020): the admin proposes; the wallet accepts
-    // with `accept_role(1)` within 72 hours (it holds its own key).
+    const a = reserveAddrs;
+    // Two-step handover (ADR 0020, ADR 0033): the admin proposes; the wallet
+    // accepts with `accept_operator` within 72 hours (it holds its own key).
     await signAndSend(rpc, s("admin").address, [s("admin")], [
-      getProposeRoleInstruction({ admin: s("admin"), config, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, role: 1, key: op }),
+      getProposeOperatorInstruction({ admin: s("admin"), payer: s("admin"), operatorKey: await operatorKeyPda(op), protocol: a.protocol, reserveConfig: config, state: a.state, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, key: op }),
     ]);
-    log(`propose_role: operator = ${op} (funded with 10 SOL and R$10,000 BRS); sign accept_role(1) from that wallet to take the role`);
+    log(`propose_operator: operator = ${op} (funded with 10 SOL and R$10,000 BRS); sign accept_operator from that wallet to take the role`);
   }
 
   await go("pauser", { kind: "refresh" }, "refresh (publish NAV, coverage and mode)");
 
   const keys = Object.fromEntries(Object.entries(k).map(([r, v]) => [r, { path: v.path, address: v.signer.address }])) as unknown as SeedResult["keys"];
   return { url, programId: MUTAV_PROGRAM_ADDRESS, config, reserveMint: mint, allowlist, keysDir, keys, operator, operatorRefs: { agencyIds: Object.fromEntries(agencyIds), refsSalts: Object.fromEntries(refsSalts) } };
+}
+
+/** Localnet builds use `--features short-delays`: config loosenings wait 60 s. */
+const SHORT_DELAY_SECS = 60n;
+
+/** Wait until `target`'s pending config change is ready on the validator's clock, then `refresh` + `activate_config_change` it (permissionless: `signer` pays the fee; the rent goes back to the proposer). */
+export async function activatePending(url: string, target: Address, payer: KeyPairSigner) {
+  const p = await protocolLib();
+  const rpc = createSolanaRpc(url);
+  const reserve = (await fetchReserveConfig(rpc, (await findReserveAddresses(0)).config)).data;
+  const pending = await fetchPendingConfigChange(rpc, await pendingConfigPda(target));
+  const readyAt = BigInt(pending.data.readyAt);
+  log(`waiting for the pending config change to be ready at ${new Date(Number(readyAt) * 1000).toISOString()}`);
+  const deadline = Date.now() + 180_000;
+  for (;;) {
+    // The Clock sysvar's unix_timestamp (offset 32): what the program compares to ready_at.
+    const clock = (await rpc.getAccountInfo(address("SysvarC1ock11111111111111111111111111111111"), { encoding: "base64", commitment: "confirmed" }).send()).value;
+    const now = clock ? Buffer.from(clock.data[0], "base64").readBigInt64LE(32) : 0n;
+    if (now > readyAt) break;
+    if (Date.now() > deadline) throw new Error(`validator clock did not reach ready_at ${readyAt} in 180 s`);
+    await Bun.sleep(2_000);
+  }
+  await p.send(rpc, payer, await p.composeActivateConfigChange({ programId: MUTAV_PROGRAM_ADDRESS, reserveIndex: 0 }, { reserve }, target, pending.data.payer));
+  log("activate_config_change (permissionless; after refresh)");
 }
 
 /**
@@ -231,7 +291,9 @@ export async function setScenario(url: string, keysDir: string, scenario: "under
   const k = await localKeys(keysDir, p.run);
   // Restores the seeded c = 0.10 (ADR 0016).
   const ratio = scenario === "under-covered" ? 10_000 : 1_000;
-  await act(url, config, [], k.admin.signer, { kind: "set_config", coverageRatioBps: ratio }, `set_config coverage_ratio_bps = ${ratio}`);
+  await act(url, config, [], k.admin.signer, { kind: "set_reserve_config", coverageRatioBps: ratio }, `set_reserve_config coverage_ratio_bps = ${ratio}`);
+  // Lowering c is a loosening (ADR 0038 d7): it was proposed; activate it after the 60 s delay.
+  if (scenario === "normal") await activatePending(url, address(config), k.pauser.signer);
   await act(url, config, [], k.pauser.signer, { kind: "refresh" }, "refresh");
 }
 

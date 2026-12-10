@@ -1,7 +1,8 @@
 {
-  "_comment": "Devnet deploy config. Copy to a path outside the repo (it names real wallets), fill every <FILL: ...>, and pass it with --config. Never put a key in it: addresses only. Two Squads v4 multisigs (spec §12 Q15): `squads` is the admin multisig (its vault is VaultConfig.admin, time lock >= 5 min) and `upgradeSquads` holds the program upgrade authority (time lock >= 1 h). The scripts derive each vault from multisig + vaultIndex and require it to equal `admin` / `upgradeAuthority`; deploy.ts and verify.ts require each multisig to be owned by the Squads v4 program, autonomous, with exactly these members (each able to vote), exactly this threshold and a time lock at or above the floor. Values without <FILL> are the locked devnet values (c = 0.25 and the caps of ADR 0028; fee take 2000); verify.ts checks them on-chain.",
+  "_comment": "Devnet deploy config. Copy to a path outside the repo (it names real wallets), fill every <FILL: ...>, and pass it with --config. Never put a key in it: addresses only. Two Squads v4 multisigs (spec §12 Q15): `squads` is the admin multisig (its vault is ProtocolConfig.admin, time lock >= 5 min) and `upgradeSquads` holds the program upgrade authority (time lock >= 1 h). The scripts derive each vault from multisig + vaultIndex and require it to equal `admin` / `upgradeAuthority`; deploy.ts and verify.ts require each multisig to be owned by the Squads v4 program, autonomous, with exactly these members (each able to vote), exactly this threshold and a time lock at or above the floor. Values without <FILL> are the locked devnet values (c = 0.25 and the caps of ADR 0028; fee take 2000; protocol floor 1000 and cover-adjust ceiling 5000, plan D12; settle grace 30 days, plan D8); verify.ts checks them on-chain.",
   "cluster": "devnet",
   "programId": "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9",
+  "_programId": "For the devnet layout-pass redeploy (plan §7.1), the new throwaway program id.",
   "reserveMint": "BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4",
   "reserveTokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "squads": {
@@ -20,15 +21,25 @@
     "threshold": 2,
     "timeLockFloorSecs": 3600
   },
-  "admin": "<FILL: the admin multisig's vault (index above): VaultConfig.admin>",
+  "admin": "<FILL: the admin multisig's vault (index above): ProtocolConfig.admin>",
   "upgradeAuthority": "<FILL: the upgrade multisig's vault (index above): the program upgrade authority>",
   "operator": "<FILL: operator pubkey — the KMS key from mutav-app, or a devnet test key>",
   "pauser": "<FILL: pauser pubkey>",
   "mutavCapitalWallet": "<FILL: MUTAV capital wallet (owns neither money account)>",
   "treasuryAccount": "<FILL: BRS token account receiving MUTAV's fee take>",
   "paymentsAccount": "<FILL: BRS token account receiving claim payments>",
+  "reserveIndex": 0,
+  "jurisdiction": "BR",
   "coverageRatioBps": 2500,
   "feeTakeBps": 2000,
+  "minCoverageRatioBps": 1000,
+  "maxCoverAdjustBpsCeiling": 5000,
+  "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 to leave reclaim off>",
+  "_complianceAccount": "ProtocolConfig.compliance_account (audit #5 R5T-2): MUTAV's account where every unsolicited return goes. Not an account of the program. destinations.ts proposes it (48 h delay, veto), verify.ts and the governance watch compare it.",
+  "complianceAccount": "<FILL: MUTAV compliance account (audit #5 R5T-2)>",
+  "_configDelaySecs": "ProtocolConfig.config_delay_secs (ADR 0038 d7): devnet runs the short-delays build (audit #5 S-R4-6), where initialize_protocol sets 60 s; the default build (pilot, mainnet) sets 48 h, and a mainnet deploy must hold at least 86,400 s (D-P2-1). verify.ts compares it.",
+  "configDelaySecs": 60,
+  "settleGraceSecs": 2592000,
   "caps": {
     "_comment": "BRS base units (6 dp). The pilot parameters (ADR 0028, superseding the devnet caps of ADR 0016 / ADR 0022): c = 0.25, R$1M reserve (max_tvl), R$120k per guarantee, R$15k / R$20k claim payments per call / per 31 days (a 6x-rent eviction fits the per-call cap; the bounded loss from a compromised operator is R$20k per 31 days, about 2% of max_tvl), stress buffer R$19k, requests R$1k–R$100k. maxNavMoveBps is 10000 (100%) on devnet on purpose: the guard nets out guarantee fees and swept income per share (ADR 0017), but a claim provision or payment against a small demo reserve is a real NAV move and would trip it and halt fulfilment. If it trips, the admin clears it with clear_fulfil_halt (ADR 0015). Lower it for the real pilot.",
     "maxTvl": 1000000000000,
@@ -38,9 +49,11 @@
     "minRequest": 1000000000,
     "maxRequest": 100000000000,
     "maxNavMoveBps": 10000,
-    "stressBuffer": 19000000000
+    "stressBuffer": 19000000000,
+    "_maxNewCoverPerPeriod": "ADR 0038 d2 (founder decision 2026-12-08): R$1.35M of new cover per 31 days, required. init_reserve has no field for it; the reserve step of init.ts sets it with set_reserve_config in the same proposal (0 -> value is a tightening, applied at once). Lower it at once; raise it through propose_config_change (config_delay_secs). 0 = off.",
+    "maxNewCoverPerPeriod": 1350000000000
   },
-  "_guardians": "Optional pause-only guardian keys (set_guardians, at most 3, distinct, none an admin/operator/pauser key). Empty means none; verify.ts fails if the chain's guardians differ. roles.ts proposes set_guardians when they do.",
+  "_guardians": "Pause-only guardian keys (set_guardians, at most 3, distinct, none an admin/operator/pauser key). Off localnet verify.ts needs two vetoers besides the admin (the pauser plus at least one guardian; audit #5 NEW-P2-1) and fails if the chain's guardians differ. roles.ts proposes set_guardians when they do. Add at least one guardian before a devnet or mainnet verify.",
   "guardians": [],
   "allowlist": [
     "<FILL: MUTAV capital wallet, plus any devnet investor wallets>"

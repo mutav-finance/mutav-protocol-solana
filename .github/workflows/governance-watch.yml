@@ -14,8 +14,13 @@
 name: governance-watch
 
 on:
-  schedule:
-    - cron: "17 */6 * * *"
+  # Audit #5 S-R4-7: the schedule is off until the devnet redeploy (layout pass
+  # step 4.7) fills the <FILL> placeholders of the expected state; until then
+  # every run fails on them, and alerts nobody reads are worse than none.
+  # Restore these two lines in the fill commit. Manual runs still work (and
+  # still fail on the placeholders).
+  # schedule:
+  #   - cron: "17 */6 * * *"
   workflow_dispatch:
 
 concurrency:

@@ -8,6 +8,8 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
+use crate::instructions::admin::refuse_advance_nonce;
+use crate::instructions::capital::reanchor_guard;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
@@ -19,8 +21,7 @@ use crate::{
     },
     instructions::operator::coverage_snapshot,
     math::{conversion_nav, shares_for},
-    pricing::published_nav,
-    state::{DepositRequest, VaultConfig, VaultState},
+    state::{DepositRequest, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// Remaining accounts: the `DepositRequest` PDAs from `deposit_head`, in
@@ -31,36 +32,49 @@ pub struct FulfilDeposits<'info> {
     pub admin: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = admin.key() == config.admin @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = admin.key() == protocol.admin @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
 
-    #[account(mut, seeds = [PENDING_DEPOSITS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [PENDING_DEPOSITS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_deposits: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// CHECK: data-less PDA that owns both token accounts; signs the move.
-    #[account(seeds = [AUTHORITY_SEED, config.key().as_ref()], bump = config.authority_bump)]
+    #[account(seeds = [AUTHORITY_SEED, reserve_config.key().as_ref()], bump = reserve_config.authority_bump)]
     pub vault_authority: UncheckedAccount<'info>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
+
+    /// CHECK: the instructions sysvar, by address; `refuse_advance_nonce`
+    /// reads it (ADR 0034 §3).
+    #[account(address = solana_instructions_sysvar::ID)]
+    pub instructions_sysvar: UncheckedAccount<'info>,
 }
 
 pub fn handle_fulfil_deposits(
@@ -68,7 +82,8 @@ pub fn handle_fulfil_deposits(
     count: u8,
     nav_bounds: NavBounds,
 ) -> Result<()> {
-    let config = &ctx.accounts.config;
+    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
     require!(
@@ -77,13 +92,21 @@ pub fn handle_fulfil_deposits(
     );
 
     // Rules, in the spec's order. Under-coverage is allowed (ADR 0008).
-    require!(!config.paused, MutavError::Paused);
+    require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
+    require!(
+        ctx.accounts.reserve_config.disabled_ops & DISABLED_OP_DEPOSITS == 0,
+        MutavError::DepositsStopped
+    );
     require!(!state.fulfil_halted, MutavError::FulfilHalted);
-    let before = coverage_snapshot(config, state)?;
+    let before = coverage_snapshot(reserve_config, &ctx.accounts.protocol, state)?;
     require_not_underwater(state.shares_outstanding, before.net_assets)?;
-    require_nav_within_guard(state, before.net_assets, config.caps.max_nav_move_bps)?;
+    require_nav_within_guard(
+        state,
+        before.net_assets,
+        reserve_config.caps.max_nav_move_bps,
+    )?;
 
-    let config_key = config.key();
+    let config_key = reserve_config.key();
     let now = Clock::get()?.unix_timestamp;
     let next_seq = state.next_deposit_seq;
     let mut seq = state.deposit_head;
@@ -92,7 +115,7 @@ pub fn handle_fulfil_deposits(
     let (mut fills, mut total_assets, mut total_shares) = (0u8, 0u64, 0u64);
     let (mut from_seq, mut to_seq, mut batch_nav) = (0u64, 0u64, 0u64);
 
-    let requests = split_adapter_accounts(config, ctx.remaining_accounts)?;
+    let requests = split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     let mut filled: Vec<DepositFilled> = Vec::with_capacity(count as usize);
     let mut blocked: Option<MutavError> = None;
     for info in requests.iter() {
@@ -100,14 +123,28 @@ pub fn handle_fulfil_deposits(
             break;
         }
         let expected = deposit_request_address(&config_key, seq);
+        // Not the PDA of the current seq (ADR 0038 d8, #139): skipped, as
+        // `advance_queue_head` does; `seq` moves only on a match, so FIFO
+        // holds and a head cancel under the time lock cannot revert the batch.
+        if *info.key != expected {
+            continue;
+        }
         if let Slot::Open(mut r) = load_slot::<DepositRequest>(info, &expected)? {
             require!(r.is_supported(), MutavError::UnsupportedVersion);
-            require!(r.seq == seq, MutavError::QueueOrderViolation);
+            require!(
+                r.seq == seq && r.reserve_config == config_key,
+                MutavError::QueueOrderViolation
+            );
             if r.status == DEPOSIT_PENDING {
                 // Priced at the NAV at fulfil, after the earlier fills.
                 let nav = conversion_nav(shares_outstanding, net_assets)?;
                 nav_bounds.check(nav)?;
-                let shares = shares_for(r.assets, shares_outstanding, net_assets)?;
+                // A conversion that does not fit `u64` stops the batch at this
+                // request, like the zero-share case (ADR 0038 d9, #144).
+                let Ok(shares) = shares_for(r.assets, shares_outstanding, net_assets) else {
+                    blocked = Some(MutavError::MathOverflow);
+                    break;
+                };
                 if shares == 0 {
                     // Would mint nothing at this NAV: no fill, the BRS stays
                     // pending. The batch stops at this request.
@@ -145,7 +182,8 @@ pub fn handle_fulfil_deposits(
                     .checked_add(shares)
                     .ok_or(MutavError::MathOverflow)?;
                 filled.push(DepositFilled {
-                    config: config_key,
+                    reserve: config_key,
+                    event_seq: 0,
                     ts: now,
                     owner: r.owner,
                     seq,
@@ -175,7 +213,7 @@ pub fn handle_fulfil_deposits(
     // TVL cap on the whole batch.
     let tvl_after = (before.stable_assets as u128) + (total_assets as u128);
     require!(
-        tvl_after <= config.caps.max_tvl as u128,
+        tvl_after <= reserve_config.caps.max_tvl as u128,
         MutavError::TvlCapExceeded
     );
 
@@ -191,21 +229,13 @@ pub fn handle_fulfil_deposits(
             ctx.accounts.reserve.to_account_info(),
             ctx.accounts.vault_authority.to_account_info(),
             &config_key,
-            config.authority_bump,
+            reserve_config.authority_bump,
             total_assets,
             ctx.accounts.reserve_mint.decimals,
         )?;
     }
 
     let state = &mut ctx.accounts.state;
-    // The first shares seed the NAV-move guard's baseline (ADR 0023), so the
-    // window up to the next `refresh` is measured from the NAV the first
-    // depositors received. Inflows are refused at zero supply, so there is
-    // nothing to net out.
-    if state.shares_outstanding == 0 && shares_outstanding > 0 {
-        state.nav_per_share = published_nav(net_assets, shares_outstanding)?;
-        state.inflow_nav = 0;
-    }
     state.brs_balance = state
         .brs_balance
         .checked_add(total_assets)
@@ -224,6 +254,13 @@ pub fn handle_fulfil_deposits(
         .minted_shares_total
         .checked_add(total_shares)
         .ok_or(MutavError::MathOverflow)?;
+    state.unclaimed_shares = state
+        .unclaimed_shares
+        .checked_add(total_shares)
+        .ok_or(MutavError::MathOverflow)?;
+    if fills > 0 {
+        reanchor_guard(state, net_assets)?;
+    }
     let (deposited_assets_total, minted_shares_total) =
         (state.deposited_assets_total, state.minted_shares_total);
 
@@ -234,7 +271,7 @@ pub fn handle_fulfil_deposits(
         emit_event!(
             ctx,
             DepositsFulfilled {
-                config: config_key,
+                reserve: config_key,
                 ts: now,
                 from_seq,
                 to_seq,

@@ -22,12 +22,12 @@ Looks after the reserve's financial health and security through ceilings. It nev
 |---|---|
 | Set the limits: reserve cap, per-guarantee cap, claim caps per call and per window, request minimum and maximum, coverage ratio, stress buffer, NAV-move guard, fee take, queue wait and reinstatement age | Register or close guarantees, file or pay claims |
 | Propose a new operator, pauser or admin (two-step handover with an expiring pending key) and cancel a pending handover | Act without its time lock. Every admin action waits it out, the admin's own pause included |
-| Appoint the guardians in one step; remove the pauser at once | Move reserve money to any destination outside the program's fixed list |
+| Fill an empty guardian slot, or appoint a pauser into an empty seat, in one step; remove or replace a guardian or the pauser only after the config delay, vetoable by the other vetoers but not by the key being removed (audit #5 NEW-P2-1) | Move reserve money to any destination outside the program's fixed list |
 | Set the payments account, the treasury account and the capital-provider allowlist | Change program code. That is the upgrade authority |
 | Fill the deposit and redemption queues within NAV bounds it sets; park a pending request for its owner to collect; clear a NAV halt | Be held by a single key at L1 or above |
 | Pause and unpause; revoke the operator | Sign anything it has not decoded, or pre-sign a transaction that stays valid for later use (the Drift lesson, [litepaper §6](../litepaper.md#6-governance-and-separation-of-powers)) |
 | Approve the exact amount of a claim above the per-call cap | |
-| Later: book and return unsolicited money; move assets between the reserve and adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | |
+| Book and return unsolicited money and book MUTAV's backstop. Later: move assets between the reserve and adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | |
 
 ### Upgrade authority
 
@@ -108,7 +108,7 @@ Each level includes every requirement of the level below. L1 collects what the r
 - **Operator.** A separate key, stored outside the repository with owner-only permissions. Claim caps are set to the values planned for L1.
 - **Builds.** The deployed executable's hash is recorded with the commit and the build method.
 - **Review.** Internal review before each deploy.
-- **Pauser.** A separate pauser key and at least one guardian.
+- **Pauser.** A separate pauser key and at least one guardian: two vetoers besides the admin (audit #5 NEW-P2-1).
 - **Limits.** The reserve cap and claim caps are set to the L1 values.
 - **Keys.** No signing key in the program, the client or the app; tooling refuses mainnet.
 
@@ -128,7 +128,7 @@ Each level includes every requirement of the level below. L1 collects what the r
   - An internal security audit of the exact release commit.
   - An independent security review by reviewers outside MUTAV. Whether it is a full audit is open.
 - **Pauser.**
-  - A pauser key distinct from every other role, plus at least one guardian.
+  - A pauser key distinct from every other role, plus at least two guardians, so a rotation never drops below two vetoers besides the admin (audit #5 NEW-P2-1).
   - A published incident runbook covering operator, pauser and admin compromise, a frozen reserve and an upgrade rollback ([Incident response](incident-response.md)).
   - A drill of that runbook before capital goes in **(proposed)**.
 - **Limits.**

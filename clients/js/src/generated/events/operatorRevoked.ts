@@ -21,6 +21,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -37,10 +39,16 @@ export function getOperatorRevokedEventDiscriminatorBytes(): ReadonlyUint8Array 
   );
 }
 
-export type OperatorRevokedEvent = { config: Address; ts: bigint; by: Address };
+export type OperatorRevokedEvent = {
+  reserve: Address;
+  eventSeq: bigint;
+  ts: bigint;
+  by: Address;
+};
 
 export type OperatorRevokedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   by: Address;
 };
@@ -49,7 +57,8 @@ export type OperatorRevokedEventArgs = {
 export function getOperatorRevokedEventEncoder(): FixedSizeEncoder<OperatorRevokedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["by", getAddressEncoder()],
     ]),
@@ -61,7 +70,8 @@ export function getOperatorRevokedEventEncoder(): FixedSizeEncoder<OperatorRevok
 export function getOperatorRevokedEventDecoder(): FixedSizeDecoder<OperatorRevokedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["by", getAddressDecoder()],
     ]),

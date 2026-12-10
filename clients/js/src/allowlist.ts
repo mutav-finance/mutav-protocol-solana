@@ -9,21 +9,12 @@
  * so the root depends only on the set of owners. Hashing only; no keys.
  */
 import { getAddressEncoder, type Address } from '@solana/kit';
+import { sha256 } from './sha256';
 
 /** Deepest proof the program accepts (2^32 leaves). */
 export const MAX_ALLOWLIST_PROOF_LEN = 32;
 
 const addressBytes = getAddressEncoder();
-
-async function sha256(...parts: Uint8Array[]): Promise<Uint8Array> {
-  const buf = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) {
-    buf.set(p, o);
-    o += p.length;
-  }
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
-}
 
 function compare(a: Uint8Array, b: Uint8Array): number {
   for (let i = 0; i < 32; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;

@@ -14,6 +14,8 @@ import {
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
   SolanaError,
   transformEncoder,
@@ -41,7 +43,7 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findClaimFilingPda } from "../pdas";
+import { findClaimFilingPda, findGuaranteePda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const SETTLE_PAYOUT_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -57,7 +59,8 @@ export function getSettlePayoutDiscriminatorBytes(): ReadonlyUint8Array {
 export type SettlePayoutInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
+  TAccountState extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
   TAccountClaimFiling extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
@@ -71,9 +74,12 @@ export type SettlePayoutInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
+      TAccountState extends string
+        ? WritableAccount<TAccountState>
+        : TAccountState,
       TAccountGuarantee extends string
         ? ReadonlyAccount<TAccountGuarantee>
         : TAccountGuarantee,
@@ -92,21 +98,27 @@ export type SettlePayoutInstruction<
 
 export type SettlePayoutInstructionData = {
   discriminator: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
-  pixE2eHash: ReadonlyUint8Array;
+  settlementHash: ReadonlyUint8Array;
 };
 
 export type SettlePayoutInstructionDataArgs = {
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
-  pixE2eHash: ReadonlyUint8Array;
+  settlementHash: ReadonlyUint8Array;
 };
 
 export function getSettlePayoutInstructionDataEncoder(): FixedSizeEncoder<SettlePayoutInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["pixE2eHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["settlementHash", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     (value) => ({ ...value, discriminator: SETTLE_PAYOUT_DISCRIMINATOR }),
   );
@@ -115,8 +127,10 @@ export function getSettlePayoutInstructionDataEncoder(): FixedSizeEncoder<Settle
 export function getSettlePayoutInstructionDataDecoder(): FixedSizeDecoder<SettlePayoutInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
     ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["pixE2eHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["settlementHash", fixDecoderSize(getBytesDecoder(), 32)],
   ]);
 }
 
@@ -132,7 +146,9 @@ export function getSettlePayoutInstructionDataCodec(): FixedSizeCodec<
 
 export type SettlePayoutAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -140,18 +156,23 @@ export type SettlePayoutAsyncInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
-  guarantee: TAccountGuarantee;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state?: TAccountState;
+  guarantee?: TAccountGuarantee;
   claimFiling?: TAccountClaimFiling;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: SettlePayoutInstructionDataArgs["agencyKey"];
+  agencySeq: SettlePayoutInstructionDataArgs["agencySeq"];
   noticeRefHash: SettlePayoutInstructionDataArgs["noticeRefHash"];
-  pixE2eHash: SettlePayoutInstructionDataArgs["pixE2eHash"];
+  settlementHash: SettlePayoutInstructionDataArgs["settlementHash"];
 };
 
 export async function getSettlePayoutInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
@@ -160,7 +181,8 @@ export async function getSettlePayoutInstructionAsync<
 >(
   input: SettlePayoutAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountGuarantee,
     TAccountClaimFiling,
     TAccountEventAuthority,
@@ -175,8 +197,12 @@ export async function getSettlePayoutInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -209,7 +235,12 @@ export async function getSettlePayoutInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -240,12 +271,50 @@ export async function getSettlePayoutInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.state.value) {
+    accounts.state.value = await findStatePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.guarantee.value) {
+    accounts.guarantee.value = await findGuaranteePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
+        ),
+      },
+      { programAddress },
+    );
+  }
   if (!accounts.claimFiling.value) {
     accounts.claimFiling.value = await findClaimFilingPda(
       {
-        guarantee: getAddressFromResolvedInstructionAccount(
-          "guarantee",
-          accounts.guarantee.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
         ),
         noticeRefHash: getNonNullResolvedInstructionInput(
           "noticeRefHash",
@@ -259,7 +328,8 @@ export async function getSettlePayoutInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
@@ -276,8 +346,12 @@ export async function getSettlePayoutInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -300,7 +374,9 @@ export async function getSettlePayoutInstructionAsync<
 
 export type SettlePayoutInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
@@ -308,18 +384,23 @@ export type SettlePayoutInput<
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state: TAccountState;
   guarantee: TAccountGuarantee;
   claimFiling: TAccountClaimFiling;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
+  agencyKey: SettlePayoutInstructionDataArgs["agencyKey"];
+  agencySeq: SettlePayoutInstructionDataArgs["agencySeq"];
   noticeRefHash: SettlePayoutInstructionDataArgs["noticeRefHash"];
-  pixE2eHash: SettlePayoutInstructionDataArgs["pixE2eHash"];
+  settlementHash: SettlePayoutInstructionDataArgs["settlementHash"];
 };
 
 export function getSettlePayoutInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
   TAccountClaimFiling extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
@@ -328,7 +409,8 @@ export function getSettlePayoutInstruction<
 >(
   input: SettlePayoutInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountGuarantee,
     TAccountClaimFiling,
     TAccountEventAuthority,
@@ -342,8 +424,12 @@ export function getSettlePayoutInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountState,
+    InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
     TAccountGuarantee,
@@ -375,7 +461,12 @@ export function getSettlePayoutInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
@@ -408,7 +499,8 @@ export function getSettlePayoutInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("guarantee", accounts.guarantee),
       getAccountMeta("claimFiling", accounts.claimFiling),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
@@ -425,8 +517,12 @@ export function getSettlePayoutInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
@@ -454,11 +550,13 @@ export type ParsedSettlePayoutInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
-    guarantee: TAccountMetas[2];
-    claimFiling: TAccountMetas[3];
-    eventAuthority: TAccountMetas[4];
-    program: TAccountMetas[5];
+    reserveConfig: TAccountMetas[1];
+    /** Written for the event sequence only (ADR 0036 decision 14a). */
+    state: TAccountMetas[2];
+    guarantee: TAccountMetas[3];
+    claimFiling: TAccountMetas[4];
+    eventAuthority: TAccountMetas[5];
+    program: TAccountMetas[6];
   };
   data: SettlePayoutInstructionData;
 };
@@ -471,12 +569,12 @@ export function parseSettlePayoutInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedSettlePayoutInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 6) {
+  if (instruction.accounts.length < 7) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 6,
+        expectedAccountMetas: 7,
       },
     );
   }
@@ -490,7 +588,8 @@ export function parseSettlePayoutInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
+      state: getNextAccount(),
       guarantee: getNextAccount(),
       claimFiling: getNextAccount(),
       eventAuthority: getNextAccount(),

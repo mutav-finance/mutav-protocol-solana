@@ -14,6 +14,8 @@ import {
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
   SolanaError,
   transformEncoder,
@@ -41,7 +43,13 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findGuaranteePda } from "../pdas";
+import {
+  findBookPda,
+  findGuaranteePda,
+  findPendingPda,
+  findProtocolPda,
+  findStatePda,
+} from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const CANCEL_COVER_ADJUSTMENT_DISCRIMINATOR: ReadonlyUint8Array =
@@ -56,8 +64,13 @@ export function getCancelCoverAdjustmentDiscriminatorBytes(): ReadonlyUint8Array
 export type CancelCoverAdjustmentInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountAuthority extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
+  TAccountState extends string | AccountMeta<string> = string,
+  TAccountBook extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
+  TAccountPending extends string | AccountMeta<string> = string,
+  TAccountPayer extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -69,12 +82,27 @@ export type CancelCoverAdjustmentInstruction<
         ? ReadonlySignerAccount<TAccountAuthority> &
             AccountSignerMeta<TAccountAuthority>
         : TAccountAuthority,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
+      TAccountState extends string
+        ? WritableAccount<TAccountState>
+        : TAccountState,
+      TAccountBook extends string
+        ? ReadonlyAccount<TAccountBook>
+        : TAccountBook,
       TAccountGuarantee extends string
         ? WritableAccount<TAccountGuarantee>
         : TAccountGuarantee,
+      TAccountPending extends string
+        ? WritableAccount<TAccountPending>
+        : TAccountPending,
+      TAccountPayer extends string
+        ? WritableAccount<TAccountPayer>
+        : TAccountPayer,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -87,18 +115,21 @@ export type CancelCoverAdjustmentInstruction<
 
 export type CancelCoverAdjustmentInstructionData = {
   discriminator: ReadonlyUint8Array;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
 };
 
 export type CancelCoverAdjustmentInstructionDataArgs = {
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
 };
 
 export function getCancelCoverAdjustmentInstructionDataEncoder(): FixedSizeEncoder<CancelCoverAdjustmentInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
     ]),
     (value) => ({
       ...value,
@@ -110,7 +141,8 @@ export function getCancelCoverAdjustmentInstructionDataEncoder(): FixedSizeEncod
 export function getCancelCoverAdjustmentInstructionDataDecoder(): FixedSizeDecoder<CancelCoverAdjustmentInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["id", fixDecoderSize(getBytesDecoder(), 32)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
   ]);
 }
 
@@ -126,32 +158,57 @@ export function getCancelCoverAdjustmentInstructionDataCodec(): FixedSizeCodec<
 
 export type CancelCoverAdjustmentAsyncInput<
   TAccountAuthority extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   authority: TAccountAuthority;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for `mutation_seq` only. */
+  state?: TAccountState;
+  /** Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c). */
+  book?: TAccountBook;
   guarantee?: TAccountGuarantee;
+  pending?: TAccountPending;
+  /** stored (`has_one` above). */
+  payer: TAccountPayer;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: CancelCoverAdjustmentInstructionDataArgs["id"];
+  agencyKey: CancelCoverAdjustmentInstructionDataArgs["agencyKey"];
+  agencySeq: CancelCoverAdjustmentInstructionDataArgs["agencySeq"];
 };
 
 export async function getCancelCoverAdjustmentInstructionAsync<
   TAccountAuthority extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: CancelCoverAdjustmentAsyncInput<
     TAccountAuthority,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
+    TAccountBook,
     TAccountGuarantee,
+    TAccountPending,
+    TAccountPayer,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -164,12 +221,32 @@ export async function getCancelCoverAdjustmentInstructionAsync<
       InstructionAccountInputAddress<TAccountAuthority>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -194,12 +271,29 @@ export async function getCancelCoverAdjustmentInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: false },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
     },
+    pending: {
+      value: input.pending ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    payer: { value: input.payer ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -220,14 +314,61 @@ export async function getCancelCoverAdjustmentInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
+  if (!accounts.state.value) {
+    accounts.state.value = await findStatePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.book.value) {
+    accounts.book.value = await findBookPda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+      },
+      { programAddress },
+    );
+  }
   if (!accounts.guarantee.value) {
     accounts.guarantee.value = await findGuaranteePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
-        id: getNonNullResolvedInstructionInput("id", args.id),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.pending.value) {
+    accounts.pending.value = await findPendingPda(
+      {
+        guarantee: getAddressFromResolvedInstructionAccount(
+          "guarantee",
+          accounts.guarantee.value,
+        ),
       },
       { programAddress },
     );
@@ -236,8 +377,13 @@ export async function getCancelCoverAdjustmentInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("authority", accounts.authority),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
+      getAccountMeta("pending", accounts.pending),
+      getAccountMeta("payer", accounts.payer),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -252,12 +398,32 @@ export async function getCancelCoverAdjustmentInstructionAsync<
       InstructionAccountInputAddress<TAccountAuthority>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -272,32 +438,57 @@ export async function getCancelCoverAdjustmentInstructionAsync<
 
 export type CancelCoverAdjustmentInput<
   TAccountAuthority extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   authority: TAccountAuthority;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for `mutation_seq` only. */
+  state: TAccountState;
+  /** Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c). */
+  book: TAccountBook;
   guarantee: TAccountGuarantee;
+  pending: TAccountPending;
+  /** stored (`has_one` above). */
+  payer: TAccountPayer;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: CancelCoverAdjustmentInstructionDataArgs["id"];
+  agencyKey: CancelCoverAdjustmentInstructionDataArgs["agencyKey"];
+  agencySeq: CancelCoverAdjustmentInstructionDataArgs["agencySeq"];
 };
 
 export function getCancelCoverAdjustmentInstruction<
   TAccountAuthority extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: CancelCoverAdjustmentInput<
     TAccountAuthority,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
+    TAccountBook,
     TAccountGuarantee,
+    TAccountPending,
+    TAccountPayer,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -309,12 +500,32 @@ export function getCancelCoverAdjustmentInstruction<
     InstructionAccountInputAddress<TAccountAuthority>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountState,
+    InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountBook,
+    InstructionAccountInputAddress<TAccountBook>
   >,
   ResolvedInstructionAccountMeta<
     TAccountGuarantee,
     InstructionAccountInputAddress<TAccountGuarantee>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountPending,
+    InstructionAccountInputAddress<TAccountPending>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountPayer,
+    InstructionAccountInputAddress<TAccountPayer>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -338,12 +549,29 @@ export function getCancelCoverAdjustmentInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: false },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
     },
+    pending: {
+      value: input.pending ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    payer: { value: input.payer ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -366,8 +594,13 @@ export function getCancelCoverAdjustmentInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("authority", accounts.authority),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
+      getAccountMeta("pending", accounts.pending),
+      getAccountMeta("payer", accounts.payer),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -382,12 +615,32 @@ export function getCancelCoverAdjustmentInstruction<
       InstructionAccountInputAddress<TAccountAuthority>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
     >,
     ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -407,10 +660,18 @@ export type ParsedCancelCoverAdjustmentInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     authority: TAccountMetas[0];
-    config: TAccountMetas[1];
-    guarantee: TAccountMetas[2];
-    eventAuthority: TAccountMetas[3];
-    program: TAccountMetas[4];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    /** Written for `mutation_seq` only. */
+    state: TAccountMetas[3];
+    /** Read for its totals, carried by `GuaranteeState` (ADR 0036 decision 14c). */
+    book: TAccountMetas[4];
+    guarantee: TAccountMetas[5];
+    pending: TAccountMetas[6];
+    /** stored (`has_one` above). */
+    payer: TAccountMetas[7];
+    eventAuthority: TAccountMetas[8];
+    program: TAccountMetas[9];
   };
   data: CancelCoverAdjustmentInstructionData;
 };
@@ -423,12 +684,12 @@ export function parseCancelCoverAdjustmentInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedCancelCoverAdjustmentInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 5) {
+  if (instruction.accounts.length < 10) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 5,
+        expectedAccountMetas: 10,
       },
     );
   }
@@ -442,8 +703,13 @@ export function parseCancelCoverAdjustmentInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       authority: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
+      state: getNextAccount(),
+      book: getNextAccount(),
       guarantee: getNextAccount(),
+      pending: getNextAccount(),
+      payer: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

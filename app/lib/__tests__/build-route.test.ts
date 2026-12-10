@@ -7,7 +7,7 @@ const MULTISIG = "SysvarRent111111111111111111111111111111111";
 
 const { h, reserve, readReserve, readLedger, readDepositQueue } = vi.hoisted(() => {
   const h: { env: Record<string, unknown> } = { env: {} };
-  const reserve = { config: { admin: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T" }, state: {}, now: 0n };
+  const reserve = { protocol: { admin: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T" }, config: {}, state: {}, now: 0n };
   return { h, reserve, readReserve: vi.fn(async () => reserve), readLedger: vi.fn(async () => ({})), readDepositQueue: vi.fn(async () => []) };
 });
 vi.mock("@/lib/server/chain", async (orig) => ({
@@ -68,10 +68,10 @@ describe("/api/tx/build RPC budget (A2)", () => {
   });
   it("refuses a Squads fill from a non-member before reading the queue", async () => {
     h.env.squadsMultisig = MULTISIG;
-    const admin = reserve.config.admin;
-    reserve.config.admin = vaultAddress(MULTISIG);
+    const admin = reserve.protocol.admin;
+    reserve.protocol.admin = vaultAddress(MULTISIG);
     const res = await post({ kind: "fulfil_deposits", count: 1 });
-    reserve.config.admin = admin;
+    reserve.protocol.admin = admin;
     expect(res.status).toBe(400);
     expect(readDepositQueue).not.toHaveBeenCalled();
   });

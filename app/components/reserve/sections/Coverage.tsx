@@ -18,10 +18,11 @@ import { useState, type ReactNode } from "react";
 import { Mono } from "@/components/Mono";
 import { Explorer } from "@/components/Explorer";
 import { Button } from "@/components/ui/button";
-import { fmtBrs, fmtPct, fmtPctOf, fmtTime } from "@/lib/format";
+import { fmtBrs, fmtPct, fmtPctOf } from "@/lib/format";
 import { Money } from "@/components/MoneyProvider";
 import { capacityLeft, coverageCeilingOf, frac, type CoverageCeiling } from "@/lib/charts";
-import { activeRemainingCover, agencyRows, coverageRows, type AgencyRow, type CoverageRow, type Ledger, type ReserveView } from "@/lib/view";
+import { agencyRows, coverageRows, GUARANTEE_STATUS_LABEL, type AgencyRow, type CoverageRow, type Ledger, type ReserveView } from "@/lib/view";
+import { ProductRules } from "@/components/reserve/ProductRules";
 import { C } from "@/components/charts/Charts";
 import { coverageRequired, stressTerm } from "@mutav-finance/mutav-protocol-solana";
 import { TotalsStrip, type TotalsTerm } from "@/components/reserve/sections/Flows";
@@ -41,10 +42,10 @@ const LEG = { default: C.ink, exit: C.mid };
 /** `part` as a share of `whole`, for display only; an em dash when there is no whole. */
 const share = fmtPctOf;
 
-/** Active guarantees by remaining cover (largest first), then closed ones by registration. */
+/** Active guarantees by remaining cover (largest first), then by seq in their book. */
 function byRemaining(rows: CoverageRow[]): CoverageRow[] {
   return [...rows].sort(
-    (a, b) => Number(b.active) - Number(a.active) || (b.remaining > a.remaining ? 1 : b.remaining < a.remaining ? -1 : 0) || Number(a.registeredAt - b.registeredAt),
+    (a, b) => Number(b.active) - Number(a.active) || (b.remaining > a.remaining ? 1 : b.remaining < a.remaining ? -1 : 0) || a.agencySeq - b.agencySeq,
   );
 }
 
@@ -157,8 +158,24 @@ function GuaranteeRow({ g, axis, agency }: { g: CoverageRow; axis: bigint; agenc
               <Detail term="Open claims">
                 <Mono>{g.openClaims}</Mono>
               </Detail>
-              <Detail term="Registered">
-                <Mono>{fmtTime(g.registeredAt).slice(0, 10)}</Mono>
+              <Detail term="Product">
+                <Mono>
+                  {g.productId} v{g.productVersion}
+                </Mono>
+              </Detail>
+              <Detail term="Status · seq">
+                <Mono>
+                  {GUARANTEE_STATUS_LABEL[g.status] ?? g.status} · #{g.agencySeq}
+                </Mono>
+              </Detail>
+              <Detail term="Legs (cover / paid / set aside)">
+                <Mono>
+                  {g.legs
+                    .map((l, i) => [i + 1, l] as const)
+                    .filter(([, l]) => l.cover > 0n)
+                    .map(([i, l]) => `${i}: ${fmtBrs(l.cover)} / ${fmtBrs(l.paid)} / ${fmtBrs(l.provision)}`)
+                    .join(" · ")}
+                </Mono>
               </Detail>
               <Detail term="Account">
                 <Explorer value={g.address} label={`${g.address.slice(0, 4)}…${g.address.slice(-4)}`} />
@@ -245,8 +262,9 @@ function HowTheCeilingWorks({ r, k, byRatio, floor }: { r: ReserveView; k: Cover
 
 export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
   const rows = byRemaining(coverageRows(l.guarantees));
-  const agencies = agencyRows(l.guarantees);
-  const sum = activeRemainingCover(rows);
+  // Totals from the accounts the program keeps (audit #4 A-1): VaultState and the agency books.
+  const agencies = agencyRows(l.books);
+  const sum = r.state.remainingCoverTotal;
   const active = rows.filter((g) => g.active);
   const closed = rows.filter((g) => !g.active);
   const defaultLeft = active.reduce((s, g) => s + g.defaultRemaining, 0n);
@@ -254,8 +272,6 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
   const coverAxis = active.reduce((m, g) => (g.remaining > m ? g.remaining : m), 0n);
   // Agencies have no name on-chain: number them in table order; the hash stays beside.
   const agencyName = new Map(agencies.map((a, i) => [a.agencyId, `Agency ${i + 1}`]));
-  const registered = new Map<string, number>();
-  for (const g of rows) registered.set(g.agencyId, (registered.get(g.agencyId) ?? 0) + 1);
   const AgencyCell = ({ id }: { id: string }) => (
     <span className="inline-flex items-baseline gap-2">
       {agencyName.has(id) && <span className="font-body text-(--color-text) text-sm">{agencyName.get(id)}</span>}
@@ -289,7 +305,7 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
       { op: "−", label: "Coverage required", value: fmtBrs(s.coverageRequired) },
       { op: "=", label: "Free capital", value: fmtBrs(s.freeCapital), result: true },
     ]);
-  const agenciesActive = new Set(active.map((g) => g.agencyId)).size;
+  const agenciesActive = agencies.filter((a) => a.activeGuarantees > 0).length;
   // The hero: capacity left up to the ceiling, the inverse of the register_guarantee gate.
   const k = coverageCeilingOf(r);
   const axis = k.inUse > k.ceiling ? k.inUse : k.ceiling;
@@ -322,7 +338,7 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
               </span>
               <span>
                 <span className="whitespace-nowrap">{fmtBrs(k.inUse)}</span>
-                {` in use on ${plural(active.length, "active guarantee", "active guarantees")} at ${plural(agenciesActive, "agency", "agencies")}, after claims paid.`}
+                {` in use on ${plural(r.state.activeGuarantees, "active guarantee", "active guarantees")} at ${plural(agenciesActive, "agency", "agencies")}, after claims paid.`}
               </span>
             </span>
           </HeroPercent>
@@ -370,7 +386,12 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
       </div>
 
       <div className="flex flex-col gap-4">
-        <BlockHead title="By guarantee" note="Largest remaining cover first. Open a row for claims and the account." aside={<LegLegend />} />
+        <BlockHead title="By guarantee" note="Largest remaining cover first, the newest records of each agency book. Open a row for its product, legs and account." aside={<LegLegend />} />
+        {!l.listing.complete && (
+          <p role="status" className="font-body m-0 border px-4 py-3 text-sm" style={{ borderColor: "var(--color-warning)", color: "var(--color-text)" }}>
+            Incomplete list: the rows below do not add up to the on-chain totals, so some guarantees are not shown. The totals above come from the reserve and the agency books, not from this list. {l.listing.problems.join("; ")}.
+          </p>
+        )}
         {rows.length === 0 ? (
           <Empty>No guarantees registered yet. Each one appears here once the Operator registers it.</Empty>
         ) : (
@@ -419,7 +440,7 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
                 </td>
                 <td className="num">
                   <Mono>{a.activeGuarantees}</Mono>
-                  <Mono dim> / {registered.get(a.agencyId) ?? 0}</Mono>
+                  <Mono dim> / {a.registered}</Mono>
                 </td>
                 <Num>{fmtBrs(a.claimsPaidTotal)}</Num>
               </tr>
@@ -435,6 +456,22 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
       />
 
       <HowTheCeilingWorks r={r} k={k} byRatio={byRatio} floor={floor} />
+
+      <div className="flex flex-col gap-4">
+        <BlockHead title="Products" note="The rules each guarantee was registered under, read from its product account. Every guarantee names its product and version." />
+        {r.products.length === 0 ? (
+          <Empty>No product account read.</Empty>
+        ) : (
+          r.products.map(({ address, data: p }) => (
+            <div key={address} className="bg-(--color-surface) flex flex-col gap-3 border p-6">
+              <span className="font-body text-sm">
+                Product {p.productId} v{p.productVersion} · <Explorer value={address} label={`${address.slice(0, 4)}…${address.slice(-4)}`} />
+              </span>
+              <ProductRules p={p} />
+            </div>
+          ))
+        )}
+      </div>
     </div>
   );
 }
