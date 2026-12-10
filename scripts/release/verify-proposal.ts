@@ -27,7 +27,7 @@ import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compos
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
 import { decodeInstruction, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
-import { getProtocolConfigDecoder, operatorKeyPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
+import { getProtocolConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
   decodeConfigTransaction,
@@ -222,7 +222,7 @@ export async function verify(p: {
     if (fatal.some((d) => d.fatal === NONCE_FATAL)) out.push('!!!!!!!! DURABLE NONCE INSTRUCTION IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     if (fatal.some((d) => d.fatal !== NONCE_FATAL)) out.push('!!!!!!!! MALFORMED INSTRUCTION FOR A KNOWN PROGRAM IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
-    failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out)));
+    failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out, warnings)));
     failures.push(...(await checkReturns(decoded, p.transfer, out)));
     failures.push(...(await checkOperatorMarkers(decoded)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault));
@@ -262,13 +262,24 @@ export async function verify(p: {
 /**
  * `propose_config_change` (audit #5 R5P-1, R5T-5): at most one per message
  * (two would both create the pending account and fail after the vote), and
- * a role param may not take away the last vetoer other than the admin.
+ * a role param may not take away the last vetoer other than the admin. A
+ * change already pending on the target is a warning, not a failure: the
+ * slot may clear (activation is permissionless) before this executes.
  */
-async function checkConfigChanges(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[]): Promise<string[]> {
+async function checkConfigChanges(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[], warnings: string[]): Promise<string[]> {
   const proposals = decoded.filter((d) => d.family === 'mutav' && d.name === 'propose_config_change');
   const failures: string[] = [];
-  if (proposals.length > 1) failures.push(`${proposals.length} propose_config_change in one transaction: the second would fail on the pending account after the vote; one per proposal`);
+  if (proposals.length > 1) failures.push(`${proposals.length} propose_config_change in one transaction: each creates its target's pending account, so the program allows one per proposal`);
   for (const d of proposals) {
+    // Audit #5 R5T-5: the target's slot is taken unless this message cancels or activates it first.
+    const slot = await pendingConfigPda(d.args.target as Address, { programAddress: programId });
+    const held = await read(slot);
+    const clearedFirst = decoded
+      .slice(0, decoded.indexOf(d))
+      .some((x) => x.family === 'mutav' && (x.name === 'cancel_config_change' || x.name === 'activate_config_change') && x.accounts.some((a) => a.address === slot));
+    if (held && held.owner === programId && !clearedFirst) {
+      warnings.push(`a config change is already pending on ${d.args.target} (${slot}): this propose_config_change fails at execution unless that one is activated or cancelled first`);
+    }
     const params = d.args.params as RoleParam[];
     if (!params.some(isRoleParam)) continue;
     const at = d.accounts.find((a) => a.name === 'protocol')?.address;

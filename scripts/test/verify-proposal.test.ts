@@ -10,6 +10,7 @@ import {
   getReturnUnsolicitedInstruction,
   getSetReserveConfigInstruction,
   MUTAV_PROGRAM_ADDRESS,
+  pendingConfigPda,
   returnRefHash,
   UnsolicitedSource,
   type TransferTransaction,
@@ -620,6 +621,18 @@ describe('audit #5 follow-up checks', () => {
     // NEW-P2-1: one left is under the floor of two: appoint the replacement first.
     r = await run(intent, { tx: await vaultTx([remove]), extra: [await protocolAccount([G0, DEFAULT, DEFAULT], PAUSER)] });
     expect(r.out).toContain('leaves 1 vetoer besides the admin, under the floor of 2: appoint the replacement first');
+  });
+
+  test('a change already pending on the target is a warning, unless the message clears it first (R5T-5)', async () => {
+    const change = await propose([{ __kind: 'Protocol', fields: [{ __kind: 'FeeTakeBps', fields: [2_500] }] }] as never);
+    const slot = await pendingConfigPda(PROTO, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const held: [Address, Account] = [slot, { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(8) }];
+    let r = await run(intent, { tx: await vaultTx([change]), extra: [held] });
+    expect(r.out).toContain(`warning: a config change is already pending on ${PROTO} (${slot})`);
+    r = await run(intent, { tx: await vaultTx([change]) });
+    expect(r.out).not.toContain('already pending');
+    r = await run(intent, { tx: await vaultTx([change]), extra: [[slot, { owner: DEFAULT, data: new Uint8Array(0) }]] });
+    expect(r.out).not.toContain('already pending');
   });
 
   test("a role key's operator marker is computed, never trusted (AV-P2-2)", async () => {
