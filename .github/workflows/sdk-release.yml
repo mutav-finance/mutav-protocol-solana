@@ -81,4 +81,4 @@ jobs:
           tarball="$(npm pack --silent | tail -n1)"
           sha256sum "${tarball}" > "${tarball}.sha256"
           cat "${tarball}.sha256"
-          gh release create "${TAG}" "${tarball}" "${tarball}.sha256" --verify-tag --title "${TAG}" --notes "See clients/js/CHANGELOG.md."
+          gh release create "${TAG}" "${tarball}" "${tarball}.sha256" --repo "${GITHUB_REPOSITORY}" --verify-tag --title "${TAG}" --notes "See clients/js/CHANGELOG.md."
