@@ -2,9 +2,12 @@
 //! plan Task 2). Pure functions, no LiteSVM.
 
 use mutav::{
+    constants::NAV_SCALE,
     constants::VIRTUAL_OFFSET as V,
     coverage::is_underwater,
-    math::{assets_for, mul_div, shares_for, Rounding},
+    coverage::nav_per_share,
+    math::{assets_for, conversion_nav, mul_div, shares_for, Rounding},
+    pricing::inflow_nav,
 };
 use proptest::prelude::*;
 
@@ -254,4 +257,115 @@ fn deposit_into_a_zero_nav_reserve_is_refused_upstream() {
     let (s, n, x) = (453_558_799_475_303u64, 0u64, 40_671u64);
     assert!(is_underwater(n, s));
     assert_eq!(minted(x, s, n), None);
+}
+
+// ---------------------------------------------------------------------------
+// Oracles for the other registered rounding sites (`rounding_sites.rs`)
+// ---------------------------------------------------------------------------
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    /// `conversion_nav = floor((n + 1) × NAV_SCALE / (s + V))`, down.
+    #[test]
+    fn conversion_nav_is_the_floor_of_the_conversion_price((s, n) in reserve()) {
+        let exact = (n as u128 + 1) * NAV_SCALE as u128 / (s as u128 + V as u128);
+        match conversion_nav(s, n) {
+            Ok(q) => prop_assert_eq!(q as u128, exact),
+            Err(_) => prop_assert!(exact > u64::MAX as u128),
+        }
+    }
+
+    /// `nav_per_share = floor(n × NAV_SCALE / s)`, down (0 without shares).
+    #[test]
+    fn nav_per_share_is_the_floor((s, n) in reserve()) {
+        let expected = if s == 0 { 0 } else { n as u128 * NAV_SCALE as u128 / s as u128 };
+        match nav_per_share(n, s) {
+            Ok(q) => prop_assert_eq!(q as u128, expected),
+            Err(_) => prop_assert!(expected > u64::MAX as u128),
+        }
+    }
+
+    /// `inflow_nav = ceil(net × NAV_SCALE / s)`, up, saturating (0 without
+    /// shares).
+    #[test]
+    fn inflow_nav_is_the_ceiling(net: u64, s in 0u64..=1u64 << 50) {
+        let expected = if s == 0 {
+            0
+        } else {
+            (net as u128 * NAV_SCALE as u128).div_ceil(s as u128).min(u64::MAX as u128)
+        };
+        prop_assert_eq!(inflow_nav(net, s) as u128, expected);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// F-T3-1: the virtual-offset bias against the true pro-rata value
+// ---------------------------------------------------------------------------
+//
+// Verdict: not a rounding defect. Spec §4 defines the price itself,
+// `assets_for = floor(shares × (n + 1) / (s + V))`, with the offset `V = 1`
+// and the `+ 1` decided in §12 Q20, and the floor is applied to that price:
+// the rounding is in the reserve's favour. Invariant 12 ("a fill never lowers
+// NAV per share") holds at that conversion price (`conversions_never_dilute`).
+// Against the *true* pro-rata value `shares × n / s`, the offset price is
+// higher exactly when `n < s` (NAV < 1), because `(n + 1)/(s + 1) > n/s ⇔
+// s > n`. The excess per fill is `k (s − n) / (s (s + 1)) < k / (s + 1) < 1`
+// base unit for any `k ≤ s`: dust, the known virtual-offset bias. Removing it
+// means changing the spec's price formula (an ADR), not the rounding.
+
+/// The round-1 case, executed: `s = 100`, `n = 5` (NAV 0.05), burn 99.
+#[test]
+fn redemption_overpay_below_nav_one_is_reproduced() {
+    let (s, n, burn) = (100u64, 5u64, 99u64);
+    let paid = assets_for(burn, s, n).unwrap();
+    assert_eq!(paid, 5, "floor(99 × 6 / 101) = floor(5.88)");
+    // True pro-rata value is 99 × 5 / 100 = 4.95: 0.05 base units over.
+    assert!(paid as u128 * s as u128 > burn as u128 * n as u128);
+    assert!((paid as u128 * s as u128) < burn as u128 * n as u128 + s as u128);
+    // The last share is left with nothing: the published NAV falls ...
+    assert_eq!(nav_per_share(n, s).unwrap(), 50_000_000);
+    assert_eq!(nav_per_share(n - paid, s - burn).unwrap(), 0);
+    // ... while the conversion price the spec defines rises (invariant 12).
+    assert!(conversion_nav(s - burn, n - paid).unwrap() >= conversion_nav(s, n).unwrap());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 4_096, ..cfg() })]
+
+    /// Across NAV < 1 and NAV ≥ 1: a redemption never pays above the true
+    /// pro-rata value at NAV ≥ 1, and below NAV 1 pays above it by strictly
+    /// less than one base unit (`paid × s < k × n + s`).
+    #[test]
+    fn redemption_overpay_is_sub_unit(((s, n), k) in redeem_case(), below_one: bool) {
+        // Half the cases forced below NAV 1, where the bias lives.
+        let n = if below_one && s > 0 { n % s } else { n };
+        if s == 0 { return Ok(()) }
+        let paid = assets_for(k, s, n).unwrap() as u128;
+        let (s, n, k) = (s as u128, n as u128, k as u128);
+        if n >= s {
+            prop_assert!(paid * s <= k * n, "overpay at NAV ≥ 1");
+        } else {
+            prop_assert!(paid * s < k * n + s, "overpay of a full unit below NAV 1");
+        }
+    }
+
+    /// The deposit mirror: at NAV ≤ 1 a deposit never mints above the true
+    /// pro-rata shares; above NAV 1 the holders who stay lose strictly less
+    /// than one share's worth (`n/s` base units) per fill, the same bias.
+    #[test]
+    fn deposit_dilution_is_under_one_share_unit(
+        s in 1u64..=1u64 << 40,
+        n in 0u64..=1u64 << 40,
+        x in 0u64..=1u64 << 40,
+    ) {
+        let Some(m) = minted(x, s, n) else { return Ok(()) };
+        let (s, n, x, m) = (s as u128, n as u128, x as u128, m as u128);
+        if n <= s {
+            prop_assert!(m * n <= x * s, "overmint at NAV ≤ 1");
+        } else {
+            // n − s(n + x)/(s + m) < n/s, multiplied by s(s + m).
+            prop_assert!(n * s * m < s * s * x + n * (s + m), "dilution ≥ one share");
+        }
+    }
 }
