@@ -39,6 +39,7 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
+import { findProtocolPda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const PAUSE_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -52,7 +53,7 @@ export function getPauseDiscriminatorBytes(): ReadonlyUint8Array {
 export type PauseInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountSigner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -64,9 +65,9 @@ export type PauseInstruction<
         ? ReadonlySignerAccount<TAccountSigner> &
             AccountSignerMeta<TAccountSigner>
         : TAccountSigner,
-      TAccountConfig extends string
-        ? WritableAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? WritableAccount<TAccountProtocol>
+        : TAccountProtocol,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -104,30 +105,144 @@ export function getPauseInstructionDataCodec(): FixedSizeCodec<
   );
 }
 
-export type PauseInput<
+export type PauseAsyncInput<
   TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The pauser or the admin. No time lock. */
+  /** The pauser, the admin or a guardian (ADR 0020). No time lock. */
   signer: TAccountSigner;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  eventAuthority: TAccountEventAuthority;
+  program: TAccountProgram;
+};
+
+export async function getPauseInstructionAsync<
+  TAccountSigner extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountEventAuthority extends InstructionAccountInput,
+  TAccountProgram extends InstructionAccountInput,
+  TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
+>(
+  input: PauseAsyncInput<
+    TAccountSigner,
+    TAccountProtocol,
+    TAccountEventAuthority,
+    TAccountProgram
+  >,
+  config?: { programAddress?: TProgramAddress },
+): Promise<
+  PauseInstruction<
+    TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountSigner,
+      InstructionAccountInputAddress<TAccountSigner>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountEventAuthority,
+      InstructionAccountInputAddress<TAccountEventAuthority>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProgram,
+      InstructionAccountInputAddress<TAccountProgram>
+    >
+  >
+> {
+  // Program address.
+  const programAddress = config?.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+
+  // Account meta helper.
+  const getAccountMeta = getAccountMetaFactory(programAddress, "programId");
+
+  // Original accounts.
+  const originalAccounts = {
+    signer: { value: input.signer ?? null, isSigner: true, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    eventAuthority: {
+      value: input.eventAuthority ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    program: {
+      value: input.program ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+  };
+  const accounts = originalAccounts as Record<
+    keyof typeof originalAccounts,
+    ResolvedInstructionAccount
+  >;
+
+  // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
+
+  return Object.freeze({
+    accounts: [
+      getAccountMeta("signer", accounts.signer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("eventAuthority", accounts.eventAuthority),
+      getAccountMeta("program", accounts.program),
+    ],
+    data: getPauseInstructionDataEncoder().encode({}),
+    programAddress,
+  } as PauseInstruction<
+    TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountSigner,
+      InstructionAccountInputAddress<TAccountSigner>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountEventAuthority,
+      InstructionAccountInputAddress<TAccountEventAuthority>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProgram,
+      InstructionAccountInputAddress<TAccountProgram>
+    >
+  >);
+}
+
+export type PauseInput<
+  TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountEventAuthority extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
+> = {
+  /** The pauser, the admin or a guardian (ADR 0020). No time lock. */
+  signer: TAccountSigner;
+  protocol: TAccountProtocol;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
 };
 
 export function getPauseInstruction<
   TAccountSigner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: PauseInput<
     TAccountSigner,
-    TAccountConfig,
+    TAccountProtocol,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -139,8 +254,8 @@ export function getPauseInstruction<
     InstructionAccountInputAddress<TAccountSigner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -160,7 +275,11 @@ export function getPauseInstruction<
   // Original accounts.
   const originalAccounts = {
     signer: { value: input.signer ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -180,7 +299,7 @@ export function getPauseInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("signer", accounts.signer),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -193,8 +312,8 @@ export function getPauseInstruction<
       InstructionAccountInputAddress<TAccountSigner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -213,9 +332,9 @@ export type ParsedPauseInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    /** The pauser or the admin. No time lock. */
+    /** The pauser, the admin or a guardian (ADR 0020). No time lock. */
     signer: TAccountMetas[0];
-    config: TAccountMetas[1];
+    protocol: TAccountMetas[1];
     eventAuthority: TAccountMetas[2];
     program: TAccountMetas[3];
   };
@@ -249,7 +368,7 @@ export function parsePauseInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       signer: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

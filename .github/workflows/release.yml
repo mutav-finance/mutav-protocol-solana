@@ -6,7 +6,8 @@
 # Squads members review, approve and execute the proposal after the time lock.
 #
 # Secrets (not set in this repo; the founder adds them per environment):
-#   RELEASE_RPC_URL           RPC endpoint of the target cluster
+#   RELEASE_RPC_URL           Full http(s) RPC URL of the target cluster; the
+#                             cluster guard checks its genesis hash (devnet only)
 #   RELEASE_BUFFER_PAYER      JSON keypair that pays for the buffer (holds SOL
 #                             only; it never holds program or admin authority)
 name: release
@@ -22,6 +23,12 @@ on:
         required: true
         type: choice
         options: [devnet]
+      features:
+        description: "Cargo features of the build: default (pilot and mainnet) or short-delays (devnet only; a 60 s config delay). The executable hash is the gate: verify-proposal compares the buffer with the intent's expectedHash"
+        required: true
+        type: choice
+        options: [default, short-delays]
+        default: default
       multisig:
         description: "Squads multisig that holds the upgrade authority (spec §12 Q15)"
         required: true
@@ -43,8 +50,14 @@ permissions:
 
 env:
   SOLANA_VERSION: "4.1.2"
-  ANCHOR_VERSION: "1.2.0"
+  ANCHOR_VERSION: "1.2.2"
   SOLANA_VERIFY_VERSION: "0.5.2"
+  # Verified-build image for SOLANA_VERSION, pinned by digest (the same digest
+  # solana-verify 0.5.2 maps to 4.1.2). Without --base-image, solana-verify
+  # picks the image from the solana-program crate in Cargo.lock (3.0.x), whose
+  # Cargo predates edition 2024 and cannot parse cpufeatures 0.3.1 (#66).
+  # Anyone reproducing the hash must pass the same --base-image.
+  VERIFY_BASE_IMAGE: "solanafoundation/solana-verifiable-build:4.1.2@sha256:2e0b78f44ee76612e9260c7c988570c5e14de6fbd93e0ab07115ec7054473b4f"
   PROGRAM_ID: "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9"
   NO_DNA: "1"
 
@@ -72,17 +85,40 @@ jobs:
           cargo install solana-verify --version "${SOLANA_VERIFY_VERSION}" --locked
           cargo install --git https://github.com/solana-foundation/anchor --tag "v${ANCHOR_VERSION}" anchor-cli --locked
 
+      # Audit #5 S-R4-6: a short-delays binary never goes to mainnet. Only
+      # devnet is offered today; this guard keeps it so if mainnet is added.
+      - name: Build flavour guard
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          FEATURES: ${{ inputs.features }}
+        run: |
+          if [ "$FEATURES" != "default" ] && [ "$CLUSTER" != "devnet" ]; then
+            echo "::error::features '$FEATURES' is refused on '$CLUSTER': only devnet may run a short-delays build"
+            exit 1
+          fi
+
       # 1. Verified build (Docker) and executable hash.
       - name: solana-verify build
-        run: solana-verify build --library-name mutav
+        # The container writes target/ as root; hand it back to the runner
+        # user so the IDL build below can write target/debug.
+        env:
+          FEATURES: ${{ inputs.features }}
+        run: |
+          if [ "$FEATURES" = "default" ]; then
+            solana-verify build --library-name mutav --base-image "${VERIFY_BASE_IMAGE}"
+          else
+            solana-verify build --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" -- --features "$FEATURES"
+          fi
+          sudo chown -R "$(id -u):$(id -g)" target
 
       - name: Executable hash
         id: hash
         run: |
           hash="$(solana-verify get-executable-hash target/deploy/mutav.so)"
+          echo "Executable hash: ${hash}"
           echo "hash=${hash}" >> "$GITHUB_OUTPUT"
           echo "${hash}" > mutav.hash
-          printf '### Executable hash\n`%s` (ref `%s`, commit `%s`)\n' "${hash}" "${{ inputs.ref }}" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Executable hash\n`%s` (ref `%s`, commit `%s`, features `%s`)\n' "${hash}" "${{ inputs.ref }}" "$(git rev-parse HEAD)" "${{ inputs.features }}" >> "$GITHUB_STEP_SUMMARY"
 
       # The IDL for Program Metadata and for the idl-compat CI job.
       - name: IDL
@@ -145,11 +181,20 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: env.HAS_SECRETS == 'true'
         with:
-          bun-version: "1.3.1"
+          bun-version: "1.4.4"
 
       - name: Install JS deps
         if: env.HAS_SECRETS == 'true'
         run: bun install --frozen-lockfile
+
+      # Refuses a moniker, an empty or local URL and any genesis hash but
+      # devnet's; exports the normalised URL as RELEASE_RPC (masked) for every
+      # later step, which never reads the raw secret.
+      - name: Cluster guard
+        if: env.HAS_SECRETS == 'true'
+        env:
+          RPC: ${{ secrets.RELEASE_RPC_URL }}
+        run: bun scripts/release/guard-rpc.ts --confirm-cluster "${{ inputs.cluster }}"
 
       # The payer key exists only on the runner's disk for this job.
       - name: Buffer payer
@@ -163,8 +208,12 @@ jobs:
       - name: Upgrade vault
         if: env.HAS_SECRETS == 'true'
         id: vault
+        # Inputs reach the script as env values, never as interpolated code.
+        env:
+          MULTISIG: ${{ inputs.multisig }}
+          VAULT_INDEX: ${{ inputs.vault_index }}
         run: |
-          vault="$(bun -e "import { squadsVaultAddress } from './scripts/devnet/lib/squads'; console.log(await squadsVaultAddress('${{ inputs.multisig }}', ${{ inputs.vault_index }}))")"
+          vault="$(bun -e "import { address } from '@solana/kit'; import { parseVaultIndex, squadsVaultAddress } from './scripts/devnet/lib/squads'; console.log(await squadsVaultAddress(address(process.env.MULTISIG), parseVaultIndex(process.env.VAULT_INDEX)))")"
           echo "vault=${vault}" >> "$GITHUB_OUTPUT"
 
       # 2–4. Buffer with authority set to the upgrade vault; its hash must
@@ -172,12 +221,10 @@ jobs:
       - name: Write buffer
         if: env.HAS_SECRETS == 'true'
         id: buffer
-        env:
-          RPC: ${{ secrets.RELEASE_RPC_URL }}
         run: |
-          buffer="$(solana program write-buffer release/mutav.so --url "$RPC" --keypair "$RUNNER_TEMP/payer.json" --output json | jq -r .buffer)"
-          solana program set-buffer-authority "$buffer" --new-buffer-authority "${{ steps.vault.outputs.vault }}" --url "$RPC" --keypair "$RUNNER_TEMP/payer.json"
-          got="$(solana-verify get-buffer-hash "$buffer" --url "$RPC")"
+          buffer="$(solana program write-buffer release/mutav.so --url "$RELEASE_RPC" --keypair "$RUNNER_TEMP/payer.json" --output json | jq -r .buffer)"
+          solana program set-buffer-authority "$buffer" --new-buffer-authority "${{ steps.vault.outputs.vault }}" --url "$RELEASE_RPC" --keypair "$RUNNER_TEMP/payer.json"
+          got="$(solana-verify get-buffer-hash "$buffer" --url "$RELEASE_RPC")"
           if [ "$got" != "${{ needs.build.outputs.hash }}" ]; then
             echo "::error::buffer hash $got != executable hash ${{ needs.build.outputs.hash }}"
             exit 1
@@ -189,23 +236,23 @@ jobs:
       - name: Upgrade proposal payload
         if: env.HAS_SECRETS == 'true'
         env:
-          RPC: ${{ secrets.RELEASE_RPC_URL }}
+          MULTISIG: ${{ inputs.multisig }}
+          VAULT_INDEX: ${{ inputs.vault_index }}
         run: |
-          bun scripts/release/upgrade-proposal.ts --url "$RPC" --confirm-cluster "${{ inputs.cluster }}" \
+          bun scripts/release/upgrade-proposal.ts --url "$RELEASE_RPC" --confirm-cluster "${{ inputs.cluster }}" \
             --program "$PROGRAM_ID" --buffer "${{ steps.buffer.outputs.buffer }}" \
-            --multisig "${{ inputs.multisig }}" --vault-index "${{ inputs.vault_index }}" \
-            --so release/mutav.so --out upgrade-proposal.json
+            --multisig "$MULTISIG" --vault-index "$VAULT_INDEX" \
+            --expected-hash "${{ needs.build.outputs.hash }}" --out upgrade-proposal.json
 
       # 5. Verify-PDA write, exported for the same vault transaction.
       - name: Verify-PDA transaction
         if: env.HAS_SECRETS == 'true'
-        env:
-          RPC: ${{ secrets.RELEASE_RPC_URL }}
         run: |
           solana-verify export-pda-tx "https://github.com/${{ github.repository }}" \
             --program-id "$PROGRAM_ID" --uploader "${{ steps.vault.outputs.vault }}" \
-            --library-name mutav --commit-hash "$(git rev-parse HEAD)" --encoding base58 \
-            --url "$RPC" > verify-pda-tx.b58
+            --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" \
+            --commit-hash "$(git rev-parse HEAD)" --encoding base58 \
+            --url "$RELEASE_RPC" > verify-pda-tx.b58
 
       - name: Remove the payer key
         if: always() && env.HAS_SECRETS == 'true'

@@ -47,11 +47,18 @@ import {
 import {
   findClaimsPda,
   findPendingRedemptionsPda,
+  findProtocolPda,
   findReservePda,
   findStatePda,
   findVaultAuthorityPda,
 } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
+import {
+  getNavBoundsDecoder,
+  getNavBoundsEncoder,
+  type NavBounds,
+  type NavBoundsArgs,
+} from "../types";
 
 export const FULFIL_REDEEMS_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
   251, 45, 1, 253, 65, 153, 188, 203,
@@ -66,7 +73,8 @@ export function getFulfilRedeemsDiscriminatorBytes(): ReadonlyUint8Array {
 export type FulfilRedeemsInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountAdmin extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
   TAccountClaims extends string | AccountMeta<string> = string,
@@ -78,6 +86,8 @@ export type FulfilRedeemsInstruction<
     "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   TAccountShareTokenProgram extends string | AccountMeta<string> =
     "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+  TAccountInstructionsSysvar extends string | AccountMeta<string> =
+    "Sysvar1nstructions1111111111111111111111111",
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -89,9 +99,12 @@ export type FulfilRedeemsInstruction<
         ? ReadonlySignerAccount<TAccountAdmin> &
             AccountSignerMeta<TAccountAdmin>
         : TAccountAdmin,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -119,6 +132,9 @@ export type FulfilRedeemsInstruction<
       TAccountShareTokenProgram extends string
         ? ReadonlyAccount<TAccountShareTokenProgram>
         : TAccountShareTokenProgram,
+      TAccountInstructionsSysvar extends string
+        ? ReadonlyAccount<TAccountInstructionsSysvar>
+        : TAccountInstructionsSysvar,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -133,11 +149,13 @@ export type FulfilRedeemsInstructionData = {
   discriminator: ReadonlyUint8Array;
   count: number;
   maxAssets: bigint;
+  navBounds: NavBounds;
 };
 
 export type FulfilRedeemsInstructionDataArgs = {
   count: number;
   maxAssets: number | bigint;
+  navBounds: NavBoundsArgs;
 };
 
 export function getFulfilRedeemsInstructionDataEncoder(): FixedSizeEncoder<FulfilRedeemsInstructionDataArgs> {
@@ -146,6 +164,7 @@ export function getFulfilRedeemsInstructionDataEncoder(): FixedSizeEncoder<Fulfi
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["count", getU8Encoder()],
       ["maxAssets", getU64Encoder()],
+      ["navBounds", getNavBoundsEncoder()],
     ]),
     (value) => ({ ...value, discriminator: FULFIL_REDEEMS_DISCRIMINATOR }),
   );
@@ -156,6 +175,7 @@ export function getFulfilRedeemsInstructionDataDecoder(): FixedSizeDecoder<Fulfi
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["count", getU8Decoder()],
     ["maxAssets", getU64Decoder()],
+    ["navBounds", getNavBoundsDecoder()],
   ]);
 }
 
@@ -171,7 +191,9 @@ export function getFulfilRedeemsInstructionDataCodec(): FixedSizeCodec<
 
 export type FulfilRedeemsAsyncInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaims extends InstructionAccountInput = InstructionAccountInput,
@@ -185,12 +207,15 @@ export type FulfilRedeemsAsyncInput<
     InstructionAccountInput,
   TAccountShareTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   reserve?: TAccountReserve;
   claims?: TAccountClaims;
@@ -200,15 +225,19 @@ export type FulfilRedeemsAsyncInput<
   reserveMint: TAccountReserveMint;
   tokenProgram?: TAccountTokenProgram;
   shareTokenProgram?: TAccountShareTokenProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   count: FulfilRedeemsInstructionDataArgs["count"];
   maxAssets: FulfilRedeemsInstructionDataArgs["maxAssets"];
+  navBounds: FulfilRedeemsInstructionDataArgs["navBounds"];
 };
 
 export async function getFulfilRedeemsInstructionAsync<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
   TAccountClaims extends InstructionAccountInput,
@@ -218,13 +247,15 @@ export async function getFulfilRedeemsInstructionAsync<
   TAccountReserveMint extends InstructionAccountInput,
   TAccountTokenProgram extends InstructionAccountInput,
   TAccountShareTokenProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: FulfilRedeemsAsyncInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountReserve,
     TAccountClaims,
@@ -234,6 +265,7 @@ export async function getFulfilRedeemsInstructionAsync<
     TAccountReserveMint,
     TAccountTokenProgram,
     TAccountShareTokenProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -246,8 +278,12 @@ export async function getFulfilRedeemsInstructionAsync<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -286,6 +322,10 @@ export async function getFulfilRedeemsInstructionAsync<
       InstructionAccountInputAddress<TAccountShareTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -304,7 +344,16 @@ export async function getFulfilRedeemsInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     reserve: {
       value: input.reserve ?? null,
@@ -342,6 +391,11 @@ export async function getFulfilRedeemsInstructionAsync<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -362,12 +416,15 @@ export async function getFulfilRedeemsInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -376,9 +433,9 @@ export async function getFulfilRedeemsInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -387,9 +444,9 @@ export async function getFulfilRedeemsInstructionAsync<
   if (!accounts.claims.value) {
     accounts.claims.value = await findClaimsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -398,9 +455,9 @@ export async function getFulfilRedeemsInstructionAsync<
   if (!accounts.pendingRedemptions.value) {
     accounts.pendingRedemptions.value = await findPendingRedemptionsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -409,9 +466,9 @@ export async function getFulfilRedeemsInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -425,11 +482,16 @@ export async function getFulfilRedeemsInstructionAsync<
     accounts.shareTokenProgram.value =
       "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("reserve", accounts.reserve),
       getAccountMeta("claims", accounts.claims),
@@ -439,6 +501,7 @@ export async function getFulfilRedeemsInstructionAsync<
       getAccountMeta("reserveMint", accounts.reserveMint),
       getAccountMeta("tokenProgram", accounts.tokenProgram),
       getAccountMeta("shareTokenProgram", accounts.shareTokenProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -453,8 +516,12 @@ export async function getFulfilRedeemsInstructionAsync<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -493,6 +560,10 @@ export async function getFulfilRedeemsInstructionAsync<
       InstructionAccountInputAddress<TAccountShareTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -505,7 +576,9 @@ export async function getFulfilRedeemsInstructionAsync<
 
 export type FulfilRedeemsInput<
   TAccountAdmin extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput = InstructionAccountInput,
   TAccountClaims extends InstructionAccountInput = InstructionAccountInput,
@@ -519,12 +592,15 @@ export type FulfilRedeemsInput<
     InstructionAccountInput,
   TAccountShareTokenProgram extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   admin: TAccountAdmin;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   reserve: TAccountReserve;
   claims: TAccountClaims;
@@ -534,15 +610,19 @@ export type FulfilRedeemsInput<
   reserveMint: TAccountReserveMint;
   tokenProgram?: TAccountTokenProgram;
   shareTokenProgram?: TAccountShareTokenProgram;
+  /** reads it (ADR 0034 §3). */
+  instructionsSysvar?: TAccountInstructionsSysvar;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   count: FulfilRedeemsInstructionDataArgs["count"];
   maxAssets: FulfilRedeemsInstructionDataArgs["maxAssets"];
+  navBounds: FulfilRedeemsInstructionDataArgs["navBounds"];
 };
 
 export function getFulfilRedeemsInstruction<
   TAccountAdmin extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
   TAccountClaims extends InstructionAccountInput,
@@ -552,13 +632,15 @@ export function getFulfilRedeemsInstruction<
   TAccountReserveMint extends InstructionAccountInput,
   TAccountTokenProgram extends InstructionAccountInput,
   TAccountShareTokenProgram extends InstructionAccountInput,
+  TAccountInstructionsSysvar extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: FulfilRedeemsInput<
     TAccountAdmin,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountReserve,
     TAccountClaims,
@@ -568,6 +650,7 @@ export function getFulfilRedeemsInstruction<
     TAccountReserveMint,
     TAccountTokenProgram,
     TAccountShareTokenProgram,
+    TAccountInstructionsSysvar,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -579,8 +662,12 @@ export function getFulfilRedeemsInstruction<
     InstructionAccountInputAddress<TAccountAdmin>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -619,6 +706,10 @@ export function getFulfilRedeemsInstruction<
     InstructionAccountInputAddress<TAccountShareTokenProgram>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountInstructionsSysvar,
+    InstructionAccountInputAddress<TAccountInstructionsSysvar>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
     InstructionAccountInputAddress<TAccountEventAuthority>
   >,
@@ -636,7 +727,16 @@ export function getFulfilRedeemsInstruction<
   // Original accounts.
   const originalAccounts = {
     admin: { value: input.admin ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     reserve: {
       value: input.reserve ?? null,
@@ -674,6 +774,11 @@ export function getFulfilRedeemsInstruction<
       isSigner: false,
       isWritable: false,
     },
+    instructionsSysvar: {
+      value: input.instructionsSysvar ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -702,11 +807,16 @@ export function getFulfilRedeemsInstruction<
     accounts.shareTokenProgram.value =
       "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address<"TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA">;
   }
+  if (!accounts.instructionsSysvar.value) {
+    accounts.instructionsSysvar.value =
+      "Sysvar1nstructions1111111111111111111111111" as Address<"Sysvar1nstructions1111111111111111111111111">;
+  }
 
   return Object.freeze({
     accounts: [
       getAccountMeta("admin", accounts.admin),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("reserve", accounts.reserve),
       getAccountMeta("claims", accounts.claims),
@@ -716,6 +826,7 @@ export function getFulfilRedeemsInstruction<
       getAccountMeta("reserveMint", accounts.reserveMint),
       getAccountMeta("tokenProgram", accounts.tokenProgram),
       getAccountMeta("shareTokenProgram", accounts.shareTokenProgram),
+      getAccountMeta("instructionsSysvar", accounts.instructionsSysvar),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -730,8 +841,12 @@ export function getFulfilRedeemsInstruction<
       InstructionAccountInputAddress<TAccountAdmin>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -770,6 +885,10 @@ export function getFulfilRedeemsInstruction<
       InstructionAccountInputAddress<TAccountShareTokenProgram>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountInstructionsSysvar,
+      InstructionAccountInputAddress<TAccountInstructionsSysvar>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
       InstructionAccountInputAddress<TAccountEventAuthority>
     >,
@@ -787,18 +906,21 @@ export type ParsedFulfilRedeemsInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     admin: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    reserve: TAccountMetas[3];
-    claims: TAccountMetas[4];
-    pendingRedemptions: TAccountMetas[5];
-    shareMint: TAccountMetas[6];
-    vaultAuthority: TAccountMetas[7];
-    reserveMint: TAccountMetas[8];
-    tokenProgram: TAccountMetas[9];
-    shareTokenProgram: TAccountMetas[10];
-    eventAuthority: TAccountMetas[11];
-    program: TAccountMetas[12];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    state: TAccountMetas[3];
+    reserve: TAccountMetas[4];
+    claims: TAccountMetas[5];
+    pendingRedemptions: TAccountMetas[6];
+    shareMint: TAccountMetas[7];
+    vaultAuthority: TAccountMetas[8];
+    reserveMint: TAccountMetas[9];
+    tokenProgram: TAccountMetas[10];
+    shareTokenProgram: TAccountMetas[11];
+    /** reads it (ADR 0034 §3). */
+    instructionsSysvar: TAccountMetas[12];
+    eventAuthority: TAccountMetas[13];
+    program: TAccountMetas[14];
   };
   data: FulfilRedeemsInstructionData;
 };
@@ -811,12 +933,12 @@ export function parseFulfilRedeemsInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedFulfilRedeemsInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 13) {
+  if (instruction.accounts.length < 15) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 13,
+        expectedAccountMetas: 15,
       },
     );
   }
@@ -830,7 +952,8 @@ export function parseFulfilRedeemsInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       admin: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       reserve: getNextAccount(),
       claims: getNextAccount(),
@@ -840,6 +963,7 @@ export function parseFulfilRedeemsInstruction<
       reserveMint: getNextAccount(),
       tokenProgram: getNextAccount(),
       shareTokenProgram: getNextAccount(),
+      instructionsSysvar: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

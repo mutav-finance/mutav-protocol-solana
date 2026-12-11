@@ -6,17 +6,22 @@
  * @see https://github.com/codama-idl/codama
  */
 
+export * from "./book";
 export * from "./claimFiling";
 export * from "./claims";
-export * from "./config";
 export * from "./feeReceipt";
 export * from "./guarantee";
-export * from "./holderState";
 export * from "./incomeReceipt";
-export * from "./payout";
+export * from "./lockedShares";
+export * from "./pending";
+export * from "./pendingConfig";
 export * from "./pendingDeposits";
 export * from "./pendingRedemptions";
+export * from "./product";
+export * from "./protocol";
+export * from "./receipt";
 export * from "./reserve";
 export * from "./shareMint";
 export * from "./state";
+export * from "./unsolicited";
 export * from "./vaultAuthority";

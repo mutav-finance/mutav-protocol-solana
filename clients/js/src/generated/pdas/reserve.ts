@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type ReserveSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findReservePda(
@@ -31,7 +31,7 @@ export async function findReservePda(
       getBytesEncoder().encode(
         new Uint8Array([114, 101, 115, 101, 114, 118, 101]),
       ),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

@@ -42,33 +42,47 @@ export function getFeesContributedEventDiscriminatorBytes(): ReadonlyUint8Array 
 }
 
 export type FeesContributedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   invoiceRefHash: ReadonlyUint8Array;
   gross: bigint;
   take: bigint;
   net: bigint;
+  /** Running totals after the contribution. */
+  feesInTotal: bigint;
+  feeTakeTotal: bigint;
+  brsBalance: bigint;
 };
 
 export type FeesContributedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   invoiceRefHash: ReadonlyUint8Array;
   gross: number | bigint;
   take: number | bigint;
   net: number | bigint;
+  /** Running totals after the contribution. */
+  feesInTotal: number | bigint;
+  feeTakeTotal: number | bigint;
+  brsBalance: number | bigint;
 };
 
 /** Gets the encoder for {@link FeesContributedEventArgs} event data. */
 export function getFeesContributedEventEncoder(): FixedSizeEncoder<FeesContributedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["invoiceRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["gross", getU64Encoder()],
       ["take", getU64Encoder()],
       ["net", getU64Encoder()],
+      ["feesInTotal", getU64Encoder()],
+      ["feeTakeTotal", getU64Encoder()],
+      ["brsBalance", getU64Encoder()],
     ]),
     [getConstantEncoder(FEES_CONTRIBUTED_EVENT_DISCRIMINATOR)],
   );
@@ -78,12 +92,16 @@ export function getFeesContributedEventEncoder(): FixedSizeEncoder<FeesContribut
 export function getFeesContributedEventDecoder(): FixedSizeDecoder<FeesContributedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["invoiceRefHash", fixDecoderSize(getBytesDecoder(), 32)],
       ["gross", getU64Decoder()],
       ["take", getU64Decoder()],
       ["net", getU64Decoder()],
+      ["feesInTotal", getU64Decoder()],
+      ["feeTakeTotal", getU64Decoder()],
+      ["brsBalance", getU64Decoder()],
     ]),
     [getConstantDecoder(FEES_CONTRIBUTED_EVENT_DISCRIMINATOR)],
   );

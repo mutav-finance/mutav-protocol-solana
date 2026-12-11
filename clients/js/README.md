@@ -9,17 +9,20 @@ It **composes** instructions and **reads** accounts. It holds no keys and never 
 | Module | What |
 |---|---|
 | `generated/` | Codama output from the Anchor IDL: instruction builders, account decoders, events, errors, PDAs with IDL seeds. Do not edit; run `bun run generate:client` at the repo root after `anchor build`. |
-| `pdas.ts` | `findReserveAddresses(reserveMint)` (config, state, vault authority, share mint, the four token accounts, event authority), the PDAs the IDL cannot describe: `findDepositRequestPda`, `findRedeemRequestPda` (seeded by queue `seq`), `findAgencyExposurePda`, and `findIncomeInboxAddress` (the vault authority's associated token account for BRS, where Nora pays issuer income; ADR 0017; the token program is required, pass `config.reserveTokenProgram`). |
-| `config.ts` | The settlement floor (ADR 0018): `minSettlementBps(config)` reads the floor from the stored complement `caps.maxAllocatedBps`, and `capsInputFromConfig(caps, overrides)` builds the `CapsInput` that `initialize` / `set_config` take (`minSettlementBps`), carrying every other cap over. |
-| `math.ts` | Mirror of the program's `math.rs` and `solvency.rs` (spec §4) in `bigint`: `mulDiv`, `sharesFor`, `assetsFor`, `conversionNav`, `earmarkEff`, `freeCapital`, `liquidBudget`, `netAssets`, `navPerShare`, `computeSolvency`; the take split of `contribute_fees` / `sweep_income` (`takeSplit`), `isValidIncomePeriod` and `MAX_INCOME_TAKE_BPS`. Same rounding; throws `MathOverflowError` where the program fails with `MathOverflow`. |
-| `preview.ts` | `solvencyFromAccounts`, `previewDepositFulfil`, `previewRedeemFulfil` (whole fills, as the pilot program). |
-| `reads.ts` | `fetchReserve`, `fetchGuaranteesForReserve`, `fetchPayoutsForGuarantee`, `fetchClaimFilingsForGuarantee`, `getRedeemQueuePosition`, `getDepositQueuePosition`, `fetchIncomeInbox` (the untracked inbox balance, never in NAV; mint and token program from the reserve's `VaultConfig`) and `fetchIncomeReceiptsForReserve` (one per swept statement). |
+| `pdas.ts` | `findReserveAddresses(reserveIndex)` (config, state, vault authority, share mint, the four token accounts, event authority, protocol); short `Address` forms for the layout records: `protocolPda`, `reservePda(index)`, `productPda(id, version)`, `bookPda(reserve, agencyKey)`, `guaranteePda(reserve, agencyKey, agencySeq)`, `filingPda({…})`, `adjustmentPda(guarantee)`, `eventAuthorityPda`; the queue PDAs `findDepositRequestPda`, `findRedeemRequestPda`; `findIncomeInboxAddress` (the vault authority's associated token account for BRS, ADR 0017; the token program is required, pass `config.reserveTokenProgram`). |
+| `initialize.ts` | `getInitializeProtocolInstructionForProgramAsync(input, { programAddress })`: use it instead of the generated `getInitializeProtocolInstructionAsync`. It derives `programData` from the program it targets (the generated default is always the declared id's) and refuses a `programData` that doesn't match. `findProgramDataAddress` (in `pdas.ts`) gives the same account. |
+| `config.ts` | `capsInputFromConfig(caps, overrides)` builds the `CapsInput` that `init_reserve` takes from a read config; `configParamsDiff` gives the sparse `set_reserve_config` params between two `SettableConfig`s, in variant order, and throws naming the field when a value is not its on-chain type and range (#151); `configParamsNeedRefresh`; `navBoundsAround`. |
+| `math.ts` | Mirror of the program's `math.rs` and `coverage.rs` (spec §4) in `bigint`: `mulDiv`, `sharesFor`, `assetsFor`, `conversionNav`, `liquidBudget`, `netAssets`, `navPerShare`, `computeCoverage` (BRS only, ADR 0019); the 31-day claim window (`claimWindowPaid`); the fee take split of `contribute_fees` (`takeSplit`) and `isValidIncomePeriod`. Same rounding; throws `MathOverflowError` where the program fails with `MathOverflow`. |
+| `preview.ts` | `coverageFromAccounts`, `previewDepositFulfil`, `previewRedeemFulfil` (whole fills, as the pilot program). |
+| `reads.ts` | `fetchReserve(rpc, reserveIndex)`; the agency verifier `verifyAgencyBook` (ADR 0036 §5: book and records by seq in `getMultipleAccounts` chunks of 100, bracketed on the book's bytes with `minContextSlot` on every read after the first, `{ commitment, minContextSlot }` on every read helper (audit #5 C-R3-1, C-R3-2), the count and Σ assertions) and `listGuaranteesByBook(range)`; `fetchClaimFilingsForGuarantee`; `getRedeemQueuePosition`, `getDepositQueuePosition`; `fetchLiveDepositRequests` and `fetchLiveRedeemRequests` (request PDAs by address; a closed one, even if someone sent it lamports, reads `exists: false`; use these, not the generated `fetchAllMaybe*Request`, #150); `fetchIncomeInbox` (the untracked inbox balance, never in NAV). No helper scans every account of a type (audit #4 C-1): `fetchGuaranteesForReserve` and `fetchIncomeReceiptsForReserve` are removed; lists at scale come from an indexer checked with `decodeMutavEvents` and `foldEvent`. |
+| `records.ts` | Mirror of `hashing.rs`: `agencyKey(agencyId)`, `stateHash`, `filingHash`, `foldHistory`, `foldEvent` (decision 14b). |
+| `events.ts` | `decodeMutavEvents(tx)`: the MUTAV events of a `getTransaction` result (`json`, `maxSupportedTransactionVersion: 1`), keyed `(signature, outerIndex, innerIndex)`; none for a failed transaction; only self-CPIs to MUTAV signed by the event authority; lookup-table keys resolved. |
 
 Partial fills at the queue head (ADR 0010) are not built in the pilot program, so their sizing is not mirrored yet.
 
 ## Parity with the program
 
-`tests/tests/client_vectors.rs` (Rust) computes math, solvency, PDA, allowlist and instruction-encoding vectors from the program crate into `tests/fixtures/client/vectors.json` and fails if the committed file is stale. `test/*.test.ts` (Bun) checks this package against the same file.
+`tests/tests/client_vectors.rs` (Rust) computes math, coverage, PDA, allowlist, record-hash, event-fold and instruction-encoding vectors from the program crate into `tests/fixtures/client/vectors.json` and fails if the committed file is stale. `test/*.test.ts` (Bun) checks this package against the same file.
 
 ```sh
 bun test                       # in clients/js
@@ -30,14 +33,21 @@ MUTAV_WRITE_VECTORS=1 RUST_TEST_THREADS=4 cargo test -p mutav-tests --test clien
 ## Example
 
 ```ts
-import { createSolanaRpc, address } from '@solana/kit';
+import { address, createSolanaRpc } from '@solana/kit';
 import { fetchReserve, previewDepositFulfil } from '@mutav-finance/mutav-protocol-solana';
 
 const rpc = createSolanaRpc('https://api.devnet.solana.com');
-const r = await fetchReserve(rpc, address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4'));
-console.log(r.solvency.freeCapital, r.state.data.navPerShare);
+// programAddress is required on every hand-written helper (0.4.0, #151): there is no default deployment.
+const r = await fetchReserve(rpc, 0, { programAddress: address('<the deployment\'s program id>') }); // reserve_index 0
+console.log(r.coverage.freeCapital, r.state.data.navPerShare);
 const [fill] = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n]);
 ```
+
+## Compatibility notes
+
+- **0.4.0: `{ programAddress }` is required** on every hand-written PDA, read, event-decode and `initialize_protocol` helper (#151). A call without it throws `programAddress is required` instead of silently deriving under the declared id. The generated builders still default to `MUTAV_PROGRAM_ADDRESS`: pass `{ programAddress }` to them too. 32-byte hashes, roots and seeds are length-checked by the hand-written helpers (`<name> must be 32 bytes`); `expectBytes32` applies the check to an argument you pass straight to a generated builder.
+- **Generated enums are renumbered by new names.** Codama orders `MutavEvent`, `MutavInstruction` and `MutavAccount` alphabetically, so a newly appended event or instruction is inserted in the middle and every later member's numeric value shifts. #53 inserted `ApproveClaim` into `MutavInstruction`; #54 inserted `DepositParked` and `RedeemParked` into `MutavEvent`. On-chain discriminators never change. Compare these enums by member name, never by number; anyone who persisted the numbers (a database, an indexer cursor) must remap them.
+- **Request statuses** (ADR 0030): `DEPOSIT_CANCELLED` / `REDEEM_CANCELLED` (`2`) mark a request the admin parked. Only `isQueued` requests wait in the queue; `isParked` ones are collected by their owner with `cancel_deposit` / `cancel_redeem`.
 
 ## Publishing (not automated; needs approval)
 

@@ -12,8 +12,6 @@ import {
   fixEncoderSize,
   getAddressDecoder,
   getAddressEncoder,
-  getBooleanDecoder,
-  getBooleanEncoder,
   getBytesEncoder,
   getConstantDecoder,
   getConstantEncoder,
@@ -42,42 +40,50 @@ export function getRedeemsFulfilledEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type RedeemsFulfilledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   fromSeq: bigint;
   toSeq: bigint;
   shares: bigint;
   assets: bigint;
   nav: bigint;
-  headPartial: boolean;
   idleFreeCapital: bigint;
+  /** Lifetime counters after the batch. */
+  redeemedSharesTotal: bigint;
+  redeemedAssetsTotal: bigint;
 };
 
 export type RedeemsFulfilledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   fromSeq: number | bigint;
   toSeq: number | bigint;
   shares: number | bigint;
   assets: number | bigint;
   nav: number | bigint;
-  headPartial: boolean;
   idleFreeCapital: number | bigint;
+  /** Lifetime counters after the batch. */
+  redeemedSharesTotal: number | bigint;
+  redeemedAssetsTotal: number | bigint;
 };
 
 /** Gets the encoder for {@link RedeemsFulfilledEventArgs} event data. */
 export function getRedeemsFulfilledEventEncoder(): FixedSizeEncoder<RedeemsFulfilledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["fromSeq", getU64Encoder()],
       ["toSeq", getU64Encoder()],
       ["shares", getU64Encoder()],
       ["assets", getU64Encoder()],
       ["nav", getU64Encoder()],
-      ["headPartial", getBooleanEncoder()],
       ["idleFreeCapital", getU64Encoder()],
+      ["redeemedSharesTotal", getU64Encoder()],
+      ["redeemedAssetsTotal", getU64Encoder()],
     ]),
     [getConstantEncoder(REDEEMS_FULFILLED_EVENT_DISCRIMINATOR)],
   );
@@ -87,15 +93,17 @@ export function getRedeemsFulfilledEventEncoder(): FixedSizeEncoder<RedeemsFulfi
 export function getRedeemsFulfilledEventDecoder(): FixedSizeDecoder<RedeemsFulfilledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["fromSeq", getU64Decoder()],
       ["toSeq", getU64Decoder()],
       ["shares", getU64Decoder()],
       ["assets", getU64Decoder()],
       ["nav", getU64Decoder()],
-      ["headPartial", getBooleanDecoder()],
       ["idleFreeCapital", getU64Decoder()],
+      ["redeemedSharesTotal", getU64Decoder()],
+      ["redeemedAssetsTotal", getU64Decoder()],
     ]),
     [getConstantDecoder(REDEEMS_FULFILLED_EVENT_DISCRIMINATOR)],
   );

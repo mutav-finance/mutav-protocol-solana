@@ -40,30 +40,38 @@ export function getDepositRequestedEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type DepositRequestedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
   assets: bigint;
+  /** The owner's price limit: the fewest shares a fill may mint. */
+  minSharesOut: bigint;
 };
 
 export type DepositRequestedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
   assets: number | bigint;
+  /** The owner's price limit: the fewest shares a fill may mint. */
+  minSharesOut: number | bigint;
 };
 
 /** Gets the encoder for {@link DepositRequestedEventArgs} event data. */
 export function getDepositRequestedEventEncoder(): FixedSizeEncoder<DepositRequestedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["assets", getU64Encoder()],
+      ["minSharesOut", getU64Encoder()],
     ]),
     [getConstantEncoder(DEPOSIT_REQUESTED_EVENT_DISCRIMINATOR)],
   );
@@ -73,11 +81,13 @@ export function getDepositRequestedEventEncoder(): FixedSizeEncoder<DepositReque
 export function getDepositRequestedEventDecoder(): FixedSizeDecoder<DepositRequestedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],
       ["assets", getU64Decoder()],
+      ["minSharesOut", getU64Decoder()],
     ]),
     [getConstantDecoder(DEPOSIT_REQUESTED_EVENT_DISCRIMINATOR)],
   );

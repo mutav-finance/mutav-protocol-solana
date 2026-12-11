@@ -1,25 +1,53 @@
 /**
- * View models for /reserve and /demo: pure functions from decoded on-chain
+ * View models for /reserve and /operator: pure functions from decoded on-chain
  * accounts to rows the screens render. No numbers are invented here; each row
  * is a projection or a sum of account fields.
  */
+import { assetsFor, redeemSizeError } from "@mutav-finance/mutav-protocol-solana";
 import type {
-  AgencyExposure,
+  AgencyBook,
   ClaimFiling,
   DepositRequest,
-  FeeReceipt,
   Guarantee,
   IncomeReceipt,
-  Payout,
+  Leg,
+  PendingConfigChange,
+  Product,
+  ProtocolConfig,
   RedeemRequest,
-  Solvency,
-  VaultConfig,
+  ReserveConfig,
+  Coverage,
   VaultState,
 } from "@mutav-finance/mutav-protocol-solana";
+import { isParked, isQueued } from "@mutav-finance/mutav-protocol-solana";
 import { bytesToHex } from "./serde";
 import { fmtShares } from "./format";
 
 export type Row<T> = { address: string; data: T };
+
+/**
+ * A guarantee read through its agency book: the account holds no agency key
+ * (it is a PDA seed), so the row carries the book's (16 bytes, hex).
+ */
+export type GuaranteeRow = Row<Guarantee> & { agencyKey: string };
+
+/** A claim payment, from its `ClaimPaid` event (a paid filing stores no time). */
+export type ClaimPayment = {
+  signature: string;
+  ts: bigint;
+  agencyKey: string;
+  agencySeq: number;
+  leg: number;
+  amount: bigint;
+  noticeRefHash: string;
+};
+
+/**
+ * How far the lists can be trusted (audit #4 A-7): each list is reconciled
+ * with the on-chain totals (the agency books against `VaultState`, each
+ * book's listed records against its counters). `problems` empty = complete.
+ */
+export type ListCheck = { complete: boolean; problems: string[] };
 
 /** A `DepositsFulfilled` / `RedeemsFulfilled` event, read from transaction history. */
 export type CapitalEvent = {
@@ -37,16 +65,42 @@ export type CapitalEvent = {
 export type Ledger = {
   /** Fills of the capital queue, newest first (request accounts close when claimed). */
   capitalEvents: CapitalEvent[];
-  guarantees: Row<Guarantee>[];
+  /** Claim payments of the recent transactions on the reserve account, newest first. */
+  claimPayments: ClaimPayment[];
+  /** Registrations of the recent transactions (`GuaranteeRegistered`; the account stores no time). */
+  registrations: { signature: string; ts: bigint; cover: bigint }[];
+  /** The agency books of this reserve (ADR 0036): per-agency totals the program keeps. */
+  books: Row<AgencyBook>[];
+  /** The newest records of each book, at most a page per book and a hard cap in all. */
+  guarantees: GuaranteeRow[];
+  /** The guarantee and claim lists against the on-chain totals. */
+  listing: ListCheck;
+  /** Claim filings; a paid filing carries its payment and settlement (ADR 0019). */
   filings: Row<ClaimFiling>[];
-  payouts: Row<Payout>[];
-  exposures: Row<AgencyExposure>[];
-  fees: (Row<FeeReceipt> & { blockTime: bigint | null })[];
+  /** Guarantee-fee receipts (`IncomeReceipt` of kind FEE, ADR 0019). */
+  fees: (Row<IncomeReceipt> & { blockTime: bigint | null })[];
   /** Swept issuer income statements (ADR 0017), one IncomeReceipt each. */
   income: (Row<IncomeReceipt> & { blockTime: bigint | null })[];
   deposits: Row<DepositRequest>[];
   redeems: Row<RedeemRequest>[];
+  /**
+   * Set when the history read answered before decoding every recent fill
+   * (the RPC's transaction budget): `capitalEvents` lacks this many
+   * transactions, which the next reads fill in.
+   */
+  fillsMissing?: number;
+  /**
+   * Recent transactions whose events this app's client cannot decode (a
+   * program upgrade added an event): skipped and counted, never a failed
+   * read (audit #5 A-R3-4).
+   */
+  eventsUndecoded?: number;
 };
+
+/** The ledger's account reads (/api/accounts): what coverage, claims and the queue need. */
+export type LedgerAccounts = Pick<Ledger, "books" | "guarantees" | "filings" | "deposits" | "redeems" | "listing">;
+/** The ledger's history (/api/history): receipts, capital-queue fills and claim payments, the heavy read. */
+export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing" | "eventsUndecoded">;
 
 export type ReserveAddressesView = {
   config: string;
@@ -57,7 +111,11 @@ export type ReserveAddressesView = {
   pendingDeposits: string;
   pendingRedemptions: string;
   claims: string;
+  /** Money sent unasked, until the protocol admin books or returns it (ADR 0024). */
+  unsolicited: string;
   eventAuthority: string;
+  /** The `ProtocolConfig` every reserve belongs to. */
+  protocol: string;
 };
 
 /** BRS mint and reserve token-account facts, decoded from the SPL accounts. */
@@ -75,10 +133,15 @@ export type ReserveView = {
   programId: string;
   explorerRpc: string;
   addresses: ReserveAddressesView;
-  config: VaultConfig;
+  /** `ProtocolConfig`: admin, pauser, guardians, the fee take, pause and the protocol-level handovers. */
+  protocol: ProtocolConfig;
+  /** This reserve's `ReserveConfig` (reserve `reserveIndex` of the cluster config). */
+  config: ReserveConfig;
   state: VaultState;
+  /** The products this reserve accepts (`product_mask`), every version found. */
+  products: Row<Product>[];
   /** The §4 quantities recomputed from these accounts with the client's math mirror. */
-  solvency: Solvency;
+  coverage: Coverage;
   /** Cluster time (unix seconds) and slot of the read. */
   now: bigint;
   slot: bigint;
@@ -89,144 +152,326 @@ export type ReserveView = {
    * never counts toward NAV.
    */
   incomeInbox: { address: string; exists: boolean; amount: bigint };
+  /** ADR 0024: the `unsolicited` balance and what `skim` would move from each account. Absent in older fixtures. */
+  unsolicited?: { balance: bigint; surplus: { reserve: bigint; pendingDeposits: bigint; claims: bigint } };
+  /** The payments token account's SPL facts, for the watcher alert (absent in older reads and tests). */
+  payments?: PaymentsFacts;
+  /**
+   * Live pending config changes (ADR 0038 d7) of the protocol and of this
+   * reserve: at most one per target (absent in older reads and tests).
+   */
+  pendingConfigs?: PendingConfigRow[];
 };
 
-export const LEG = { default: 0, exit: 1 } as const;
+/** A pending config change and the config it applies to. */
+export type PendingConfigRow = Row<PendingConfigChange> & { scope: "protocol" | "reserve" };
+
+/** SPL facts of the payments token account (where pay_claim sends BRS). */
+export type PaymentsFacts = {
+  exists: boolean;
+  /** Token-account owner (the wallet that can move the BRS out). */
+  owner: string | null;
+  mint: string | null;
+  delegate: string | null;
+  closeAuthority: string | null;
+  frozen: boolean;
+  /** PAYMENTS_OWNER from the server env: the owner the admin expects, when set. */
+  expectedOwner: string | null;
+};
+
+/**
+ * Watcher alerts on the payments account (AV-3 follow-up): every claim
+ * payment lands there, so its owner changing, a delegate or close authority
+ * appearing, or the owner being the operator key, is worth a red flag.
+ */
+export function paymentsAlerts(p: PaymentsFacts | undefined, c: Pick<ReserveConfig, "operator" | "reserveMint">): string[] {
+  if (!p) return [];
+  if (!p.exists) return ["the payments account does not exist"];
+  const out: string[] = [];
+  if (p.expectedOwner && p.owner !== p.expectedOwner) out.push(`its owner is ${p.owner}, not the expected ${p.expectedOwner} (PAYMENTS_OWNER): the owner changed`);
+  if (p.owner === c.operator) out.push("it is owned by the operator key: a compromised operator could pay claims to itself");
+  if (p.mint !== null && p.mint !== c.reserveMint) out.push("it is not a BRS account");
+  if (p.delegate) out.push(`it has a delegate (${p.delegate}) who can move its BRS`);
+  if (p.closeAuthority) out.push(`it has a close authority (${p.closeAuthority})`);
+  if (p.frozen) out.push("it is frozen: pay_claim into it fails");
+  return out;
+}
+
+/** `ClaimFiling.leg` ids of the rental product (LEG_DEFAULT = 1, LEG_EXIT = 2; 0 names no leg). Leg `n` is `Guarantee.legs[n − 1]`. */
+export const LEG = { default: 1, exit: 2 } as const;
 export const legName = (leg: number) => (leg === LEG.exit ? "exit" : "default");
 
+/** A leg in reader words: the default leg is unpaid rent, the exit leg move-out debts. */
+export const LEG_LABEL: Record<"default" | "exit", string> = { default: "unpaid rent", exit: "move-out debts" };
+
+/** `Guarantee.status` (spec §3.5, ADR 0036). */
 export const GUARANTEE_ACTIVE = 0;
+export const GUARANTEE_CLOSED = 1;
+export const GUARANTEE_ENDING = 2;
+export const GUARANTEE_ENDED = 3;
+export const GUARANTEE_EXHAUSTED = 4;
+export const GUARANTEE_STATUS_LABEL: Record<number, string> = { 0: "active", 1: "closed", 2: "ending", 3: "ended", 4: "exhausted" };
+
 export const CLAIM_FILED = 0;
-export const PAYOUT_SETTLED = 1;
-export const DEPOSIT_PENDING = 0;
+export const CLAIM_PAID = 1;
+export const CLAIM_WITHDRAWN = 2;
+export const CLAIM_SETTLED = 3;
+/** `ClaimFiling.flags`: paid on the protocol admin's approval. */
+export const PAYOUT_ADMIN_PATH = 1;
 export const DEPOSIT_FULFILLED = 1;
 
+/** The reserve's config with the protocol's pause flag (the pause is protocol-wide, ADR 0033), for the checks that read both. */
+export const withPause = (r: Pick<ReserveView, "config" | "protocol">) => ({ ...r.config, paused: r.protocol.paused !== 0 });
+
 export const MODE_LABEL = (mode: number) => (mode === 0 ? "Normal" : "UnderCovered");
+
+/** A guarantee's short name: its agency key's first 4 bytes and its seq in that book. */
+export const guaranteeName = (agencyKey: string, agencySeq: number) => `${agencyKey.slice(0, 8)}#${agencySeq}`;
 
 // ── Coverage ────────────────────────────────────────────────────────────────
 
 export type CoverageRow = {
   address: string;
+  /** `guaranteeName`: the account stores no guarantee id (it is in `GuaranteeRegistered`). */
   id: string;
+  /** The agency key (hex), the book the record belongs to. */
   agencyId: string;
-  rent: bigint;
+  agencySeq: number;
+  productId: number;
+  productVersion: number;
+  /** The four legs as stored (cover, paid, provision); unused legs are zero. */
+  legs: Leg[];
   defaultRemaining: bigint;
   exitRemaining: bigint;
   remaining: bigint;
   provision: bigint;
   openClaims: number;
+  /** Counted by its book and in `remaining_cover_total`: every status but CLOSED. */
   active: boolean;
-  registeredAt: bigint;
+  status: number;
 };
 
-export function coverageRows(guarantees: Row<Guarantee>[]): CoverageRow[] {
+const legLeft = (l: Leg | undefined) => (l ? l.cover - l.paid : 0n);
+
+export function coverageRows(guarantees: GuaranteeRow[]): CoverageRow[] {
   return guarantees
-    .map(({ address, data: g }) => {
-      const defaultRemaining = g.defaultCover - g.defaultPaid;
-      const exitRemaining = g.exitCover - g.exitPaid;
-      return {
-        address,
-        id: bytesToHex(new Uint8Array(g.id)),
-        agencyId: bytesToHex(new Uint8Array(g.agencyId)),
-        rent: g.rent,
-        defaultRemaining,
-        exitRemaining,
-        remaining: defaultRemaining + exitRemaining,
-        provision: g.provisionDefault + g.provisionExit,
-        openClaims: g.openClaims,
-        active: g.status === GUARANTEE_ACTIVE,
-        registeredAt: g.registeredAt,
-      };
-    })
-    .sort((a, b) => Number(b.active) - Number(a.active) || Number(a.registeredAt - b.registeredAt));
+    .map(({ address, agencyKey, data: g }) => ({
+      address,
+      id: guaranteeName(agencyKey, g.agencySeq),
+      agencyId: agencyKey,
+      agencySeq: g.agencySeq,
+      productId: g.productId,
+      productVersion: g.productVersion,
+      legs: g.legs,
+      defaultRemaining: legLeft(g.legs[0]),
+      exitRemaining: legLeft(g.legs[1]),
+      remaining: g.legs.reduce((s, l) => s + legLeft(l), 0n),
+      provision: g.legs.reduce((s, l) => s + l.provision, 0n),
+      openClaims: g.openClaims,
+      active: g.status !== GUARANTEE_CLOSED,
+      status: g.status,
+    }))
+    .sort((a, b) => Number(b.active) - Number(a.active) || (a.agencyId < b.agencyId ? -1 : a.agencyId > b.agencyId ? 1 : a.agencySeq - b.agencySeq));
 }
 
-/** Sum of remaining cover over active guarantees: must equal `state.remaining_cover_total`. */
+/**
+ * Why `close_guarantee(reason)` would be refused now (D26, strict ADR 0012,
+ * `Guarantee::close_allowed`), or null: VOID only from ACTIVE with nothing
+ * paid and no open claim; RELEASED from EXHAUSTED, or from ENDING / ENDED
+ * once the claims tail has run out: `max(liability_end_ts, (end_recorded_day + 1)
+ * × 86_400) + claims_tail_secs` (audit #5 L-P1-1).
+ */
+export function closeRefusal(
+  g: { status: number; openClaims: number; legs: { paid: bigint }[]; liabilityEndTs: number; endRecordedDay: number },
+  reason: number,
+  product: Pick<Product, "claimsTailSecs"> | null,
+  now: bigint,
+): string | null {
+  if (g.openClaims > 0) return "the guarantee has an open claim: pay it first";
+  if (reason === 2) {
+    if (g.status !== GUARANTEE_ACTIVE) return "VOID only reverses an active registration";
+    if (g.legs.some((l) => l.paid > 0n)) return "VOID needs nothing paid on any leg";
+    return null;
+  }
+  if (reason !== 1) return "reason must be 1 (RELEASED) or 2 (VOID)";
+  if (g.status === GUARANTEE_EXHAUSTED) return null;
+  if (g.status === GUARANTEE_ACTIVE) return "an active guarantee is never released directly (D26): record its liability end first, then wait out the claims tail";
+  if (g.status !== GUARANTEE_ENDING && g.status !== GUARANTEE_ENDED) return "the guarantee is closed already";
+  if (!product) return "the guarantee's product is not read here";
+  const end = BigInt(g.liabilityEndTs);
+  const recorded = BigInt(g.endRecordedDay + 1) * 86_400n;
+  const tailEnd = (end > recorded ? end : recorded) + product.claimsTailSecs;
+  return now <= tailEnd ? `the claims tail runs until ${tailEnd} (now ${now})` : null;
+}
+
+/** Sum of remaining cover over live guarantees: must equal `state.remaining_cover_total` when the list is complete. */
 export const activeRemainingCover = (rows: CoverageRow[]) =>
   rows.filter((r) => r.active).reduce((s, r) => s + r.remaining, 0n);
 
 export type AgencyRow = {
-  address: string;
   agencyId: string;
+  /** `AgencyBook.remaining_cover_sum`: remaining cover of the agency's live guarantees. */
   outstandingCover: bigint;
   activeGuarantees: number;
   claimsPaidTotal: bigint;
-  /** Share of the per-agency cap in use, in bps. */
-  capUsedBps: bigint;
+  provisions: bigint;
+  /** Guarantees ever registered in the book (`next_agency_seq`). */
+  registered: number;
 };
 
-export function agencyRows(exposures: Row<AgencyExposure>[], maxCoverPerAgency: bigint): AgencyRow[] {
-  return exposures
-    .map(({ address, data: a }) => ({
-      address,
-      agencyId: bytesToHex(new Uint8Array(a.agencyId)),
-      outstandingCover: a.outstandingCover,
-      activeGuarantees: a.activeGuarantees,
-      claimsPaidTotal: a.claimsPaidTotal,
-      capUsedBps: maxCoverPerAgency === 0n ? 0n : (a.outstandingCover * 10_000n) / maxCoverPerAgency,
+/** Per-agency figures, straight from the agency books the program keeps (ADR 0036). */
+export function agencyRows(books: Row<AgencyBook>[]): AgencyRow[] {
+  return books
+    .map(({ data: b }) => ({
+      agencyId: bytesToHex(new Uint8Array(b.agencyKey)),
+      outstandingCover: b.remainingCoverSum,
+      activeGuarantees: b.guaranteeCount,
+      claimsPaidTotal: b.claimsPaidSum,
+      provisions: b.provisionsSum,
+      registered: b.nextAgencySeq,
     }))
     .sort((a, b) => (b.outstandingCover > a.outstandingCover ? 1 : b.outstandingCover < a.outstandingCover ? -1 : 0));
 }
 
+/**
+ * Audit #4 A-7: the books against `VaultState`, and each book's listed
+ * records against its counters. A provider may truncate a scan, and the app
+ * caps what it lists, so a short list must say so.
+ */
+export function reconcileListing(
+  state: Pick<VaultState, "activeGuarantees" | "remainingCoverTotal" | "provisions" | "booksOpened">,
+  books: Row<AgencyBook>[],
+  guarantees: GuaranteeRow[],
+  truncated: string[] = [],
+): ListCheck {
+  const problems = [...truncated];
+  if (books.length !== state.booksOpened) problems.push(`${books.length} agency books read, ${state.booksOpened} opened on-chain`);
+  const live = books.reduce((s, b) => s + b.data.guaranteeCount, 0);
+  const cover = books.reduce((s, b) => s + b.data.remainingCoverSum, 0n);
+  if (live !== state.activeGuarantees) problems.push(`the books count ${live} live guarantees, the reserve ${state.activeGuarantees}`);
+  if (cover !== state.remainingCoverTotal) problems.push(`the books sum ${cover} of remaining cover, the reserve ${state.remainingCoverTotal}`);
+  problems.push(...bookProblems(books, guarantees));
+  return { complete: problems.length === 0, problems };
+}
+
+/** Each book's listed live records against its count and remaining cover (A-7; the page of one book, audit #5 A-R3-3). */
+export function bookProblems(books: Row<AgencyBook>[], guarantees: GuaranteeRow[]): string[] {
+  const problems: string[] = [];
+  for (const { data: b } of books) {
+    const key = bytesToHex(new Uint8Array(b.agencyKey));
+    const mine = guarantees.filter((g) => g.agencyKey === key && g.data.status !== GUARANTEE_CLOSED);
+    const left = mine.reduce((s, g) => s + g.data.legs.reduce((t, l) => t + legLeft(l), 0n), 0n);
+    if (mine.length !== b.guaranteeCount || left !== b.remainingCoverSum) {
+      problems.push(`agency ${key.slice(0, 8)}: ${mine.length} of ${b.guaranteeCount} live guarantees listed`);
+    }
+  }
+  return problems;
+}
+
 // ── Claims timeline ─────────────────────────────────────────────────────────
 
-export type ClaimStage = "filed" | "paid" | "settled";
+/**
+ * - `filed`: within the operator's limit per payment; pay_claim pays it.
+ * - `needs_approval`: its provision is above `max_claim_per_call` and the
+ *   Reserve Admin has not approved it (ADR 0021).
+ * - `approved`: the admin approved exactly its provision; pay_claim pays it.
+ */
+export type ClaimStage = "filed" | "needs_approval" | "approved" | "paid" | "settled" | "withdrawn";
+
+export const CLAIM_STAGE_LABEL: Record<ClaimStage, string> = {
+  filed: "filed",
+  needs_approval: "needs approval",
+  approved: "approved",
+  paid: "paid",
+  settled: "settled",
+  withdrawn: "withdrawn",
+};
+
+/** Filed and not paid yet, whatever its approval. */
+export const isUnpaid = (s: ClaimStage) => s === "filed" || s === "needs_approval" || s === "approved";
+
+/**
+ * The stage of a filing. `maxClaimPerCall` unknown: an unapproved filing
+ * reads as `filed`.
+ */
+export function claimStage(f: Pick<ClaimFiling, "status" | "provision" | "approvedAmount">, maxClaimPerCall?: bigint): ClaimStage {
+  if (f.status === CLAIM_SETTLED) return "settled";
+  if (f.status === CLAIM_PAID) return "paid";
+  // ADR 0038 d5: the protocol admin withdrew it; its provision is released, nothing is paid.
+  if (f.status === CLAIM_WITHDRAWN) return "withdrawn";
+  // pay_claim checks `approved_amount == amount` above the cap, and the amount is the provision.
+  if (f.approvedAmount > 0n && f.approvedAmount === f.provision) return "approved";
+  if (maxClaimPerCall !== undefined && f.provision > maxClaimPerCall) return "needs_approval";
+  return "filed";
+}
 
 export type ClaimRow = {
   filing: string;
-  payout: string | null;
   guarantee: string;
+  /** `guaranteeName` of its guarantee, when the guarantee is listed. */
   guaranteeId: string;
+  agencyKey: string | null;
+  agencySeq: number | null;
   leg: "default" | "exit";
+  /** `ClaimFiling.category` (ADR 0035). */
+  category: number;
   noticeRefHash: string;
   provision: bigint;
+  /** `approve_claim`'s amount (ADR 0021); 0 = not approved. */
+  approvedAmount: bigint;
+  /** A paid filing paid exactly its provision. */
   amount: bigint | null;
   filedAt: bigint;
+  /** From the `ClaimPaid` event when it is in the recent history; the filing stores no payment time. */
   paidAt: bigint | null;
+  /** Not stored on the layout (the settlement hash is); always null. */
   settledAt: bigint | null;
+  /** The filing's `settlement_hash` once `settle_payout` ran. A `LateSettlementRecorded` (filing reclaimed) is not joined here: it is the mutav-app event indexer's (spec §5.4, audit #5 E-P1-1). */
   pixE2eHash: string | null;
   stage: ClaimStage;
-  /** Seconds from filing to payment, and from payment to PIX settlement. */
+  /** Paid on the protocol admin's approval (`PAYOUT_ADMIN_PATH`). */
+  adminPath: boolean;
+  /** Seconds from filing to payment, when the payment time is known. */
   fileToPay: bigint | null;
   payToSettle: bigint | null;
-  /** `Payout.late` as recorded on-chain (set by `settle_payout` or `refresh`). */
-  lateOnChain: boolean;
-  /** Pending and already past the SLA at `now`; `refresh` will record it as late. */
-  overdue: boolean;
 };
 
-const key = (guarantee: string, hash: ArrayLike<number>) =>
-  `${guarantee}:${bytesToHex(Uint8Array.from(hash))}`;
-
-export function claimsTimeline(
-  ledger: Pick<Ledger, "guarantees" | "filings" | "payouts">,
-  payoutSlaSecs: bigint,
-  now: bigint,
-): ClaimRow[] {
-  const ids = new Map(ledger.guarantees.map((g) => [g.address, bytesToHex(new Uint8Array(g.data.id))]));
-  const payouts = new Map(ledger.payouts.map((p) => [key(p.data.guarantee, p.data.noticeRefHash), p]));
+/**
+ * One row per claim filing. The filing records its payment and settlement
+ * (ADR 0019); the program sets no settlement deadline. Pass `max_claim_per_call` to tell the filings that
+ * need the Reserve Admin's approval (ADR 0021).
+ */
+export function claimsTimeline(ledger: Pick<Ledger, "guarantees" | "filings"> & Partial<Pick<Ledger, "claimPayments">>, maxClaimPerCall?: bigint): ClaimRow[] {
+  const byAddress = new Map(ledger.guarantees.map((g) => [g.address, g]));
+  const paidAt = new Map((ledger.claimPayments ?? []).map((p) => [`${p.agencyKey}:${p.agencySeq}:${p.noticeRefHash}`, p.ts]));
   return ledger.filings
     .map(({ address, data: f }): ClaimRow => {
-      const p = payouts.get(key(f.guarantee, f.noticeRefHash)) ?? null;
-      const settled = p !== null && p.data.status === PAYOUT_SETTLED;
-      const zeroHash = p ? p.data.pixE2eHash.every((x) => x === 0) : true;
+      const settled = f.status === CLAIM_SETTLED;
+      const paid = settled || f.status === CLAIM_PAID;
+      const g = byAddress.get(f.guarantee);
+      const notice = bytesToHex(new Uint8Array(f.noticeRefHash));
+      const at = paid && g ? (paidAt.get(`${g.agencyKey}:${g.data.agencySeq}:${notice}`) ?? null) : null;
+      const filedAt = BigInt(f.filedAt);
       return {
         filing: address,
-        payout: p?.address ?? null,
         guarantee: f.guarantee,
-        guaranteeId: ids.get(f.guarantee) ?? "",
+        guaranteeId: g ? guaranteeName(g.agencyKey, g.data.agencySeq) : "",
+        agencyKey: g?.agencyKey ?? null,
+        agencySeq: g?.data.agencySeq ?? null,
         leg: legName(f.leg),
-        noticeRefHash: bytesToHex(new Uint8Array(f.noticeRefHash)),
+        category: f.category,
+        noticeRefHash: notice,
         provision: f.provision,
-        amount: p?.data.amount ?? null,
-        filedAt: f.filedAt,
-        paidAt: p?.data.paidAt ?? null,
-        settledAt: settled ? p!.data.settledAt : null,
-        pixE2eHash: p && !zeroHash ? bytesToHex(new Uint8Array(p.data.pixE2eHash)) : null,
-        stage: settled ? "settled" : p ? "paid" : "filed",
-        fileToPay: p ? p.data.paidAt - f.filedAt : null,
-        payToSettle: settled ? p!.data.settledAt - p!.data.paidAt : null,
-        lateOnChain: p !== null && p.data.late !== 0,
-        overdue: p !== null && !settled && now > p.data.paidAt + payoutSlaSecs,
+        approvedAmount: f.approvedAmount,
+        amount: paid ? f.provision : null,
+        filedAt,
+        paidAt: at,
+        settledAt: null,
+        pixE2eHash: settled && !f.settlementHash.every((x) => x === 0) ? bytesToHex(new Uint8Array(f.settlementHash)) : null,
+        stage: claimStage(f, maxClaimPerCall),
+        adminPath: (f.flags & PAYOUT_ADMIN_PATH) !== 0,
+        fileToPay: at !== null ? at - filedAt : null,
+        payToSettle: null,
       };
     })
     .sort((a, b) => Number(b.filedAt - a.filedAt));
@@ -235,6 +480,9 @@ export function claimsTimeline(
 // ── Money flows ─────────────────────────────────────────────────────────────
 
 export type FlowKind = "fee" | "income" | "claim" | "deposit" | "redemption";
+
+/** A movement's name in the reserve's activity list and balance history. */
+export const FLOW_KIND_LABEL: Record<FlowKind, string> = { fee: "Guarantee fee", income: "Issuer income", claim: "Claim payment", deposit: "Capital in", redemption: "Capital out" };
 
 export type FlowRow = {
   kind: FlowKind;
@@ -253,17 +501,16 @@ export type FlowRow = {
 export type FlowTotals = {
   feesNetToReserve: bigint;
   feeTakeToTreasury: bigint;
-  /** Issuer income swept into the reserve, and its take (ADR 0017). */
+  /** Issuer income swept into the reserve (ADR 0017); there is no take on it (ADR 0019). */
   incomeNetToReserve: bigint;
-  incomeTakeToTreasury: bigint;
   claimsPaid: bigint;
   depositsIn: bigint;
   redemptionsOut: bigint;
 };
 
 export function moneyFlows(
-  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal" | "incomeTakeTotal">,
-  ledger: Pick<Ledger, "fees" | "income" | "payouts" | "capitalEvents">,
+  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal">,
+  ledger: Pick<Ledger, "fees" | "income" | "claimPayments" | "capitalEvents">,
 ): {
   totals: FlowTotals;
   rows: FlowRow[];
@@ -275,13 +522,14 @@ export function moneyFlows(
   for (const i of ledger.income) {
     rows.push({ kind: "income", account: i.address, at: i.blockTime, reserveDelta: i.data.net, treasury: i.data.take, detail: `statement ${fmtPeriod(i.data.period)}` });
   }
-  for (const p of ledger.payouts) {
-    rows.push({ kind: "claim", account: p.address, at: p.data.paidAt, reserveDelta: -p.data.amount, treasury: 0n, detail: legName(p.data.leg) });
+  for (const p of ledger.claimPayments) {
+    rows.push({ kind: "claim", account: p.signature, isTx: true, at: p.ts, reserveDelta: -p.amount, treasury: 0n, detail: LEG_LABEL[legName(p.leg)] });
   }
   let depositsIn = 0n;
   let redemptionsOut = 0n;
   for (const e of ledger.capitalEvents) {
-    const seqs = e.fromSeq === e.toSeq ? `seq ${e.fromSeq}` : `seqs ${e.fromSeq}–${e.toSeq}`;
+    const n = e.toSeq - e.fromSeq + 1n;
+    const requests = `${n} request${n === 1n ? "" : "s"}`;
     if (e.side === "deposit") depositsIn += e.assets;
     else redemptionsOut += e.assets;
     rows.push({
@@ -291,7 +539,7 @@ export function moneyFlows(
       at: e.ts,
       reserveDelta: e.side === "deposit" ? e.assets : -e.assets,
       treasury: 0n,
-      detail: `${seqs} · ${e.side === "deposit" ? "minted" : "burned"} ${fmtShares(e.shares)} shares`,
+      detail: `${requests} · ${fmtShares(e.shares)} shares`,
     });
   }
   rows.sort((a, b) => Number((b.at ?? 0n) - (a.at ?? 0n)));
@@ -300,7 +548,6 @@ export function moneyFlows(
       feesNetToReserve: state.feesInTotal,
       feeTakeToTreasury: state.feeTakeTotal,
       incomeNetToReserve: state.incomeTotal,
-      incomeTakeToTreasury: state.incomeTakeTotal,
       claimsPaid: state.claimsPaidTotal,
       depositsIn,
       redemptionsOut,
@@ -331,7 +578,7 @@ export function capitalQueue(
   ledger: Pick<Ledger, "deposits" | "redeems">,
 ): { deposits: QueueRow[]; redeems: QueueRow[] } {
   const deposits = ledger.deposits
-    .filter((d) => d.data.status === DEPOSIT_PENDING && d.data.seq >= state.depositHead)
+    .filter((d) => isQueued(d.data) && d.data.seq >= state.depositHead)
     .sort((a, b) => Number(a.data.seq - b.data.seq))
     .map((d, i): QueueRow => ({
       side: "deposit",
@@ -343,14 +590,14 @@ export function capitalQueue(
       position: i + 1,
     }));
   const redeems = ledger.redeems
-    .filter((r) => r.data.sharesRemaining > 0n && r.data.seq >= state.redeemHead)
+    .filter((r) => isQueued(r.data) && r.data.seq >= state.redeemHead)
     .sort((a, b) => Number(a.data.seq - b.data.seq))
     .map((r, i): QueueRow => ({
       side: "redeem",
       address: r.address,
       seq: r.data.seq,
       owner: r.data.owner,
-      waiting: r.data.sharesRemaining,
+      waiting: r.data.shares,
       requestedAt: r.data.requestedAt,
       position: i + 1,
     }));
@@ -358,26 +605,22 @@ export function capitalQueue(
 }
 
 /** Config fields shown on /admin, as label/value pairs (raw on-chain values). */
-export function configSummary(c: VaultConfig) {
+export function configSummary(p: ProtocolConfig, c: ReserveConfig) {
   return {
-    roles: { admin: c.admin, operator: c.operator, pauser: c.pauser, mutavCapitalWallet: c.mutavCapitalWallet },
+    roles: { admin: p.admin, operator: c.operator, pauser: p.pauser, mutavCapitalWallet: c.mutavCapitalWallet },
     accounts: { treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount, reserveMint: c.reserveMint, shareMint: c.shareMint },
     params: {
       coverageRatioBps: c.coverageRatioBps,
-      feeTakeBps: c.feeTakeBps,
-      payoutSlaSecs: c.payoutSlaSecs,
+      feeTakeBps: p.feeTakeBps,
       featureFlags: c.featureFlags,
-      paused: c.paused,
+      paused: p.paused !== 0,
     },
     caps: c.caps,
-    price: c.price,
     allowlistRoot: bytesToHex(new Uint8Array(c.investorAllowlistRoot)),
   };
 }
 
 // ── Investor ────────────────────────────────────────────────────────────────
-
-export const REDEEM_STATUS = ["pending", "partially filled", "filled", "cancelled"] as const;
 
 /** One of the connected investor's queue entries, with the actions the program would accept now. */
 export type InvestorRequest = {
@@ -396,6 +639,27 @@ export type InvestorRequest = {
   actions: ("cancel_deposit" | "claim_shares" | "cancel_redeem" | "claim_assets")[];
 };
 
+/**
+ * The `request_redeem` size rule (ADR 0029) as the program applies it, at
+ * NAV now (a PREVIEW): `value` and the `remainder` left in the share account
+ * are priced with `assetsFor`. Below `min_request` only a full exit of the
+ * canonical share associated token account passes (the app always debits
+ * that account, so `canonical` defaults to true). `balance` null: unknown,
+ * read as no balance left behind.
+ */
+export function redeemSizeCheck(
+  shares: bigint,
+  balance: bigint | null,
+  sharesOutstanding: bigint,
+  netAssets: bigint,
+  caps: Pick<ReserveConfig["caps"], "minRequest" | "maxRequest">,
+  canonical = true,
+): "RequestTooSmall" | "RequestTooLarge" | null {
+  const value = assetsFor(shares, sharesOutstanding, netAssets);
+  const left = balance !== null && balance > shares ? balance - shares : 0n;
+  return redeemSizeError(value, assetsFor(left, sharesOutstanding, netAssets), canonical, caps.minRequest, caps.maxRequest);
+}
+
 export function investorRequests(
   owner: string | null,
   state: Pick<VaultState, "depositHead" | "redeemHead">,
@@ -408,33 +672,37 @@ export function investorRequests(
   const deposits = ledger.deposits
     .filter((d) => d.data.owner === owner)
     .map((d): InvestorRequest => {
-      const pending = d.data.status === DEPOSIT_PENDING;
+      const pending = isQueued(d.data);
+      const parked = isParked(d.data);
       return {
         side: "deposit",
         address: d.address,
         seq: d.data.seq,
-        status: pending ? "pending" : "fulfilled",
+        status: pending ? "pending" : parked ? "parked" : "fulfilled",
         requestedAt: d.data.requestedAt,
-        waiting: pending ? d.data.assets : 0n,
-        claimable: pending ? 0n : d.data.sharesOut,
+        waiting: pending || parked ? d.data.assets : 0n,
+        claimable: pending || parked ? 0n : d.data.sharesOut,
         position: depPos.get(d.address) ?? null,
-        actions: pending ? ["cancel_deposit"] : ["claim_shares"],
+        actions: pending || parked ? ["cancel_deposit"] : ["claim_shares"],
       };
     });
   const redeems = ledger.redeems
     .filter((r) => r.data.owner === owner)
     .map((r): InvestorRequest => {
       const actions: InvestorRequest["actions"] = [];
-      if (r.data.sharesRemaining > 0n) actions.push("cancel_redeem");
-      if (r.data.assetsClaimable > 0n) actions.push("claim_assets");
+      const pending = isQueued(r.data);
+      // A parked request (ADR 0030) is out of the queue; its owner collects the shares.
+      const parked = isParked(r.data);
+      if (pending || parked) actions.push("cancel_redeem");
+      else actions.push("claim_assets");
       return {
         side: "redeem",
         address: r.address,
         seq: r.data.seq,
-        status: REDEEM_STATUS[r.data.status] ?? `status ${r.data.status}`,
+        status: pending ? "pending" : parked ? "parked" : "filled",
         requestedAt: r.data.requestedAt,
-        waiting: r.data.sharesRemaining,
-        claimable: r.data.assetsClaimable,
+        waiting: pending || parked ? r.data.shares : 0n,
+        claimable: pending || parked ? 0n : r.data.assetsOut,
         position: redPos.get(r.address) ?? null,
         actions,
       };

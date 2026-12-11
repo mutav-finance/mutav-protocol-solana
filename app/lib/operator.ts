@@ -1,16 +1,16 @@
 /**
  * Operator view models for /operator: the duties of the operator key, the
- * on-chain bounds on each one, and the live limits (claim-payment cap window,
- * payouts against the SLA). Pure functions over decoded accounts.
+ * on-chain bounds on each one, and the live limits (the claim-payment cap
+ * window). Pure functions over decoded accounts.
  *
  * Duties and bounds come from spec §5.2–5.4. "Later" says what triggers the
  * instruction once mutav-app's backend sends it with the KMS-held key; where
  * the spec does not document a trigger it says so instead of inventing one.
  */
-import type { VaultConfig, VaultState } from "@mutav-finance/mutav-protocol-solana";
-import type { ClaimRow } from "./view";
+import { CLAIM_WINDOW_DAYS, claimWindowPaid, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
+import { isUnpaid, type ClaimRow } from "./view";
 
-export type OperatorInstruction = "register_guarantee" | "close_guarantee" | "contribute_fees" | "sweep_income" | "file_claim" | "pay_claim" | "settle_payout";
+export type OperatorInstruction = "open_agency_book" | "register_guarantee" | "adjust_cover" | "cancel_cover_adjustment" | "record_liability_end" | "amend_refs" | "close_guarantee" | "contribute_fees" | "sweep_income" | "file_claim" | "pay_claim" | "settle_payout" | "record_late_settlement";
 
 export type Duty = {
   ix: OperatorInstruction;
@@ -24,16 +24,46 @@ export type Duty = {
 
 export const DUTIES: Duty[] = [
   {
+    ix: "open_agency_book",
+    today: "Opened with an agency's first registration, in the same transaction (the console does it for you).",
+    later: "Triggered by the MUTAV platform the first time an agency signs a lease (ADR 0036).",
+    bound: "One book per agency and reserve, keyed by the agency key (a hash of the agency id). Holds the agency's totals the program keeps.",
+  },
+  {
     ix: "register_guarantee",
-    today: "Register the lease an agency signed up in the platform, with its rent and its default and exit cover.",
+    today: "Register the lease an agency signed up in the platform, with its default and exit cover.",
     later: "Triggered by the MUTAV platform when a lease is registered.",
-    bound: "Not paused, mode Normal; cover ≤ max per guarantee; agency total ≤ max per agency; the new cover must fit in free capital (solvency gate).",
+    bound: "Not paused, mode Normal; the product active and allowed on this reserve; seq = the book's next; cover ≤ max per guarantee; the new cover must fit in free capital (gated by required coverage).",
+  },
+  {
+    ix: "adjust_cover",
+    today: "Not used in the pilot: the cover adjustment cap is 0 (off).",
+    later: "Triggered by the MUTAV platform when an agency reports the lease's yearly rent readjustment (ADR 0032). It only proposes: anyone finalizes it after 48 h, when every rule is checked again.",
+    bound: "Same gate as register; guarantee active, no open or paid claims, none pending; each leg up only, by at most the posted cap while its date holds; the first adjustment any time, then once per 30-day window after each anniversary of it; the increase must fit in free capital.",
+  },
+  {
+    ix: "cancel_cover_adjustment",
+    today: "Not used in the pilot: no adjustment can be proposed while the cap is 0.",
+    later: "Drops a pending adjustment before it is finalized: to correct it (cancel, then propose again in the same window), or as a veto by the pauser or a guardian.",
+    bound: "A pending adjustment must exist. Operator, pauser or a guardian. Never paused.",
+  },
+  {
+    ix: "record_liability_end",
+    today: "Record why and when a lease's liability ends: keys returned at a date, or MUTAV's notice as guarantor. The claims tail starts then.",
+    later: "Triggered by the MUTAV platform when the agency reports the end.",
+    bound: "Guarantee active, ending or ended; a reason the product defines; the end only moves earlier. Never paused, never gated: it only narrows liability.",
+  },
+  {
+    ix: "amend_refs",
+    today: "Replace a guarantee's document commitment when its documents change without a cover change: an addendum, a corrected document, a new beneficiary mandate.",
+    later: "Triggered by the MUTAV platform when an amended document is signed (ADR 0036 decision 15c).",
+    bound: "Guarantee not closed, no cover adjustment pending; the root must be the one the operator read (a stale root is refused); reason 1–4. Moves no money and changes no cover. Never paused. A beneficiary change raises a governance watch alert at an unusual rate per agency.",
   },
   {
     ix: "close_guarantee",
-    today: "Close a guarantee that has ended, releasing its remaining cover.",
+    today: "Close a guarantee whose liability ended and whose claims tail ran out, or one paid in full, releasing its remaining cover.",
     later: "Triggered by the MUTAV platform.",
-    bound: "Guarantee active and no open claims. Not solvency-gated: it only releases liability.",
+    bound: "No open claims; RELEASED only from exhausted, or ending / ended after the claims tail (never straight from active, D26); VOID only from active with nothing paid. Not gated by required coverage: it only releases liability.",
   },
   {
     ix: "contribute_fees",
@@ -51,19 +81,25 @@ export const DUTIES: Duty[] = [
     ix: "file_claim",
     today: "File a claim after MUTAV has verified and approved it in the platform.",
     later: "Triggered by claim approval in the platform (the agency's 15-day filing window is enforced there).",
-    bound: "Guarantee active; amount ≤ the leg's cover not yet paid or provisioned. Books a provision: NAV drops at once.",
+    bound: "Guarantee active; amount ≤ the leg's cover not yet paid or provisioned. Books a provision: the share price drops at once.",
   },
   {
     ix: "pay_claim",
     today: "Pay a filed claim from the reserve to the payments account.",
     later: "Triggered by the MUTAV platform after the filing.",
-    bound: "≤ max per call; ≤ what is left of the per-period cap; ≤ the filing's provision plus the leg's unprovisioned cover; liquid BRS only; destination fixed to the payments account. Never solvency-gated.",
+    bound: "≤ max per call; ≤ what is left of the cap over the last 31 days; ≤ the filing's provision plus the leg's unprovisioned cover; liquid BRS only; destination fixed to the payments account. Never gated by required coverage.",
   },
   {
     ix: "settle_payout",
     today: "Record the PIX settlement (hash of the end-to-end id) once the agency has been paid.",
-    later: "Triggered by the PIX confirmation after MUTAV offramps BRS → BRL and pays the agency.",
-    bound: "Payout pending; the PIX hash is non-zero. Settling after paid_at + payout SLA marks it late, on-chain and for good.",
+    later: "Triggered by the PIX confirmation after MUTAV offramps BRS → BRL and pays the agency by PIX; the agency then pays the landlord.",
+    bound: "Claim paid and not yet settled; the PIX hash is non-zero. The program sets no settlement deadline (ADR 0019).",
+  },
+  {
+    ix: "record_late_settlement",
+    today: "Not offered in the console: records a PIX settlement after the filing was closed.",
+    later: "Triggered by a PIX confirmation that arrives after reclaim closed the filing (ADR 0036).",
+    bound: "Operator only; a non-zero settlement hash. Event only, no account changes.",
   },
 ];
 
@@ -71,69 +107,51 @@ export const DUTIES: Duty[] = [
 
 export type ClaimCap = {
   perCall: bigint;
+  /** The cap over any 31 UTC days (ADR 0019). */
   perPeriod: bigint;
   periodSecs: bigint;
-  /** Window start as stored; null before the first payment. */
-  windowStart: bigint | null;
-  windowEnd: bigint | null;
-  /** Paid in the current window. Zero once the stored window has ended: the next pay_claim rolls it. */
+  /** Paid in the last 31 days, as the next pay_claim would count it. */
   paid: bigint;
   remaining: bigint;
-  /** The stored window has ended; the next pay_claim starts a new one. */
-  rolled: boolean;
   /** Largest single pay_claim the caps allow now. */
   maxNextPayment: bigint;
 };
 
-export function claimCap(c: Pick<VaultConfig, "caps">, s: Pick<VaultState, "claimPeriodStart" | "claimPeriodPaid">, now: bigint): ClaimCap {
-  const { maxClaimPerCall: perCall, maxClaimPerPeriod: perPeriod, claimPeriodSecs: periodSecs } = c.caps;
-  const started = s.claimPeriodStart > 0n;
-  const windowEnd = started ? s.claimPeriodStart + periodSecs : null;
-  // spec §5.4 pay_claim rule 4: roll the window if now ≥ start + period.
-  const rolled = !started || now >= windowEnd!;
-  const paid = rolled ? 0n : s.claimPeriodPaid;
+export function claimCap(
+  c: Pick<ReserveConfig, "caps">,
+  s: Pick<VaultState, "claimDayBuckets" | "claimDayAnchor">,
+  now: bigint,
+): ClaimCap {
+  const { maxClaimPerCall: perCall, maxClaimPerPeriod: perPeriod } = c.caps;
+  const paid = claimWindowPaid(s, now);
   const remaining = perPeriod > paid ? perPeriod - paid : 0n;
   return {
     perCall,
     perPeriod,
-    periodSecs,
-    windowStart: started ? s.claimPeriodStart : null,
-    windowEnd,
+    periodSecs: BigInt(CLAIM_WINDOW_DAYS) * 86_400n,
     paid,
     remaining,
-    rolled,
     maxNextPayment: remaining < perCall ? remaining : perCall,
   };
 }
 
-/** Why a pay_claim of `amount` would be refused by the caps, or null if they allow it. */
-export function claimCapRefusal(cap: ClaimCap, amount: bigint): "ClaimCallCapExceeded" | "ClaimPeriodCapExceeded" | null {
-  if (amount > cap.perCall) return "ClaimCallCapExceeded";
+/**
+ * Why a pay_claim of `amount` would be refused by the caps, or null if they
+ * allow it. Above the per-call cap only the exact amount the Reserve Admin
+ * approved passes (`approved`, ADR 0021); approved payments still count toward
+ * the period cap.
+ */
+export function claimCapRefusal(cap: ClaimCap, amount: bigint, approved = 0n): "ClaimCallCapExceeded" | "ClaimPeriodCapExceeded" | null {
+  if (amount > cap.perCall && approved !== amount) return "ClaimCallCapExceeded";
   if (amount > cap.remaining) return "ClaimPeriodCapExceeded";
   return null;
 }
 
-// ── Payouts against the SLA ─────────────────────────────────────────────────
-
-export type PayoutDue = { filing: string; guaranteeId: string; leg: string; amount: bigint; paidAt: bigint; dueAt: bigint; secondsLeft: bigint; late: boolean };
-
-/** Paid, unsettled claims: when each settlement is due (paid_at + SLA) and how long is left. Most urgent first. */
-export function payoutsDue(rows: ClaimRow[], slaSecs: bigint, now: bigint): PayoutDue[] {
-  return rows
-    .filter((c) => c.stage === "paid" && c.paidAt !== null)
-    .map((c) => {
-      const dueAt = c.paidAt! + slaSecs;
-      return { filing: c.filing, guaranteeId: c.guaranteeId, leg: c.leg, amount: c.amount ?? 0n, paidAt: c.paidAt!, dueAt, secondsLeft: dueAt - now, late: c.lateOnChain || now > dueAt };
-    })
-    .sort((a, b) => Number(a.dueAt - b.dueAt));
-}
-
-/** Claims the operator still has to act on: filed and unpaid, paid and unsettled, and late ones. */
+/** Claims the operator still has to act on: filed and unpaid, paid and unsettled. */
 export function claimWork(rows: ClaimRow[]) {
   return {
-    toPay: rows.filter((c) => c.stage === "filed").length,
+    toPay: rows.filter((c) => isUnpaid(c.stage)).length,
     toSettle: rows.filter((c) => c.stage === "paid").length,
-    late: rows.filter((c) => c.lateOnChain || c.overdue).length,
   };
 }
 
@@ -151,4 +169,63 @@ export type OperatorActivity = {
 export function instructionName(data: Uint8Array, table: readonly (readonly [string, ArrayLike<number>])[]): string {
   for (const [name, d] of table) if (d.length <= data.length && Array.from(d).every((x, i) => data[i] === x)) return name;
   return "unknown";
+}
+
+// ── Operator activity, last 24 h (early detection of a misused key) ─────────
+
+export type OperatorDay = {
+  since: bigint;
+  registered: { count: number; cover: bigint };
+  closed: { count: number };
+  filed: { count: number; amount: bigint };
+  paid: { count: number; amount: bigint };
+  fees: { count: number; amount: bigint };
+};
+
+type DayLedger = {
+  /** From `GuaranteeRegistered` events: the account stores no registration time. */
+  registrations: { ts: bigint; cover: bigint }[];
+  guarantees: { data: { closedAt: number } }[];
+  filings: { data: { filedAt: number; provision: bigint } }[];
+  /** From `ClaimPaid` events: a paid filing stores no payment time. */
+  claimPayments: { ts: bigint; amount: bigint }[];
+  fees: { data: { gross?: bigint; net: bigint; take: bigint }; blockTime: bigint | null }[];
+};
+
+/**
+ * What the operator key did in the last `window` seconds, from the accounts'
+ * own timestamps: registrations, closes, claim filings, claim payments and
+ * fee bookings. A burst here is the first sign of a compromised key; the
+ * pauser can revoke it at once.
+ */
+export function operatorDay(ledger: DayLedger, now: bigint, window = 86_400n): OperatorDay {
+  const since = now - window;
+  const inWin = (t: bigint | null) => t !== null && t > 0n && t >= since;
+  const out: OperatorDay = { since, registered: { count: 0, cover: 0n }, closed: { count: 0 }, filed: { count: 0, amount: 0n }, paid: { count: 0, amount: 0n }, fees: { count: 0, amount: 0n } };
+  for (const r of ledger.registrations) {
+    if (inWin(r.ts)) {
+      out.registered.count++;
+      out.registered.cover += r.cover;
+    }
+  }
+  for (const { data: g } of ledger.guarantees) if (inWin(BigInt(g.closedAt))) out.closed.count++;
+  for (const { data: f } of ledger.filings) {
+    if (inWin(BigInt(f.filedAt))) {
+      out.filed.count++;
+      out.filed.amount += f.provision;
+    }
+  }
+  for (const p of ledger.claimPayments) {
+    if (inWin(p.ts)) {
+      out.paid.count++;
+      out.paid.amount += p.amount;
+    }
+  }
+  for (const f of ledger.fees) {
+    if (inWin(f.blockTime)) {
+      out.fees.count++;
+      out.fees.amount += f.data.net + f.data.take;
+    }
+  }
+  return out;
 }

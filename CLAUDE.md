@@ -12,8 +12,9 @@ Rules for AI agents and humans working in this repo. `mutav-finance/mutav-protoc
 - **No signing-key code.** No keypair files committed, no `Keypair.fromSecretKey` / `createKeyPairSignerFromBytes` on secret material, no private-key or seed reads from env, no `signTransaction` in the client.
   - Clients **compose** instructions and transactions only. The caller signs.
   - This applies to `app/` too: the connected wallet signs; the server composes unsigned transactions and only relays fully signed ones. Only `app/scripts/` (localnet tooling that refuses non-local URLs) may sign, with throwaway keys kept outside the repo.
-  - The **operator key** lives in mutav-app, behind KMS-backed Convex actions.
-  - **Admin authority** is a Squads v4 multisig. Admins sign proposals from mutav-app's `apps/admin` with their own wallets.
+  - The **operator key** is planned to live in mutav-app behind KMS-backed Convex actions; on devnet it is a hand-operated key file (an L0 exception, see `docs/security/baseline.md`).
+  - **Protocol admin authority** is a Squads v4 multisig. Members sign proposals with their own wallets: proposals are created by importing the `/admin` export (the vault transaction, plus a draft intent) into the Squads app, and approved and executed there, after checking them locally with `bun run verify-proposal` ([`docs/security/verify-proposal.md`](docs/security/verify-proposal.md)); `/admin` is read-only and never asks a wallet to sign (#152, founder decision 2026-12-06), except on localnet builds, where a plain local admin key signs directly; mutav-app's `apps/admin` becomes the signing home later (tracked in the mutav repo). The admin app has no on-chain authority today.
+  - Authority terms (identity, MUTAV staff, admin app, protocol admin, operator, pauser, guardians) are defined chain-neutrally in [`docs/security/baseline.md`](docs/security/baseline.md) (proposed, ADR 0031), with the security levels L0/L1/L2 and the Solana conformance table; [`docs/introduction/glossary.md`](docs/introduction/glossary.md#authority) maps them on Solana and in mutav-app. Never write a bare "admin"; "operator" means only the protocol key.
   - Program and deploy keypairs live outside the repo (e.g. `~/.config/solana/mutav/`). `*.json` keypairs are gitignored.
 - **Never reverse the dependency direction.** mutav-app consumes `@mutav-finance/mutav-protocol-solana`. Nothing in this repo imports from mutav-app. Inside the repo, `app/` consumes `clients/js`; the program, client and root `scripts/` never import from `app/`.
 - **Never change economic behaviour without an ADR.** Business rules come from [`docs/spec.md`](docs/spec.md). Any change to who can move funds, how NAV, coverage or free capital are computed, what is gated, or what the caps mean needs a new ADR in [`docs/decisions/`](docs/decisions/) and a matching spec update in the same PR.
@@ -30,7 +31,7 @@ Rules for AI agents and humans working in this repo. `mutav-finance/mutav-protoc
 
 - [`docs/spec.md`](docs/spec.md) is the source of truth for accounts, instructions, invariants, caps and events. Implement against it; don't infer rules from other repos.
 - Where the spec says **TBD**, don't pick a value or behaviour in code. Ask, or leave a typed `TODO(spec: <open question>)` and fail closed.
-- The solvency gate never blocks a claim payment. Any change touching `pay_claim` must keep the property test that asserts this.
+- The coverage gate never blocks a claim payment. Any change touching `pay_claim` must keep the property test that asserts this.
 
 ## Testing
 
@@ -45,15 +46,17 @@ Rules for AI agents and humans working in this repo. `mutav-finance/mutav-protoc
 
 The pilot web app lives in [`app/`](app/) (Next.js 16, Bun). Its full rules are in [`app/CLAUDE.md`](app/CLAUDE.md); the essentials:
 
-- Routes: `/` landing, `/reserve`, `/operator`, `/investor`, `/admin` (General · Money in & out · Allocation), `/demo`, `/simulator` (static `public/simulator.html`). Spec: [`app/docs/spec.md`](app/docs/spec.md).
+- Routes: `/` redirects to `/reserve` (no app landing; MUTAV's landing is mutav.finance), `/reserve` (tabs Overview, Coverage, Claims, Capital, Risks, Verify at `/reserve/coverage`, `/reserve/claims`, `/reserve/capital`, `/reserve/risks`, `/reserve/verify`), `/operator`, `/admin` (General · Money in & out · Allocation), `/capital` (capital queue; `/investment` and `/investor` redirect), `/simulator` (static `public/simulator.html`). Spec: [`app/docs/spec.md`](app/docs/spec.md).
 - The pilot reserve is BRS-only and expands through adapters (ADR 0018).
 - **Read the chain, don't mirror it.** Every number on screen comes from on-chain accounts through `clients/js`. Previews use the client's math mirror and are labelled as previews.
 - **Cluster by env:** `NEXT_PUBLIC_CLUSTER` is `localnet` or `devnet`; mainnet is refused.
 - `app/` depends on `file:../clients/js`; its postinstall builds and copies the client (see [`app/README.md`](app/README.md)). Never edit `clients/js` from app work.
-- The same language rules apply in UI copy; a unit test greps the UI for forbidden words. The pilot runs on MUTAV's own capital and is not open to public investment; investor actions are gated by the on-chain allowlist.
-- Checks: `cd app && bun run typecheck && bun run test && bun run build`. The Playwright smoke (`bun run e2e`) needs `anchor build` and starts its own validator: it is a heavy process.
+- The same language rules apply in UI copy; a unit test greps the UI for forbidden words. The pilot runs on MUTAV's own capital and is not open to public investment; investor actions are gated by the on-chain allowlist. On `/capital`: demo: the request form is visible to every visitor; on-chain actions stay allowlist-gated (holders can always redeem, ADR 0023). Before launch, set `CAPITAL_FORMS_PUBLIC` false to show the form only to allowlisted wallets (holders get redeem only). Every page (and `public/simulator.html`) carries the demo banner (`components/DemoBanner.tsx`): pilot demo, **not open to public investment**, capital participation only through a regulated vehicle to eligible investors. That is the legal floor (founder decision, 2026-10-11); never remove or soften it until the regulated vehicle is live.
+- Checks: `cd app && bun run typecheck && bun run test && bun run build`. The Playwright smoke (`bun run e2e`) needs `anchor build --ignore-keys -p mutav -- --features short-delays` (rebuild without the feature before the Rust suite) and starts its own validator: it is a heavy process.
 
 ## Git
+
+- **Licence:** MIT, Copyright (c) 2026 MUTAV. Code copied from a third party keeps its original licence header and is listed in the README acknowledgements; patterns and design references need no header. The MUTAV name and brand are not MIT-licensed.
 
 - Work on a branch and open a PR to `main`. Never push to `main`.
 - Keep commits bounded: one concern per commit (e.g. one instruction plus its tests), conventional-commit messages (`feat(mutav): …`, `test: …`, `docs: …`).

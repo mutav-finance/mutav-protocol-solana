@@ -23,6 +23,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -44,36 +46,67 @@ export function getClaimPaidEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type ClaimPaidEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   leg: number;
   amount: bigint;
   noticeRefHash: ReadonlyUint8Array;
   paymentsAccount: Address;
+  /**
+   * After the payment: provisions, the cached `coverage_required`, the
+   * claim payments of the 31-day window (this one included), the tracked
+   * BRS in `reserve`, and lifetime claim payments.
+   */
+  provisionsAfter: bigint;
+  coverageRequiredAfter: bigint;
+  windowPaid: bigint;
+  brsBalanceAfter: bigint;
+  claimsPaidTotal: bigint;
 };
 
 export type ClaimPaidEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   leg: number;
   amount: number | bigint;
   noticeRefHash: ReadonlyUint8Array;
   paymentsAccount: Address;
+  /**
+   * After the payment: provisions, the cached `coverage_required`, the
+   * claim payments of the 31-day window (this one included), the tracked
+   * BRS in `reserve`, and lifetime claim payments.
+   */
+  provisionsAfter: number | bigint;
+  coverageRequiredAfter: number | bigint;
+  windowPaid: number | bigint;
+  brsBalanceAfter: number | bigint;
+  claimsPaidTotal: number | bigint;
 };
 
 /** Gets the encoder for {@link ClaimPaidEventArgs} event data. */
 export function getClaimPaidEventEncoder(): FixedSizeEncoder<ClaimPaidEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["guaranteeId", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["leg", getU8Encoder()],
       ["amount", getU64Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["paymentsAccount", getAddressEncoder()],
+      ["provisionsAfter", getU64Encoder()],
+      ["coverageRequiredAfter", getU64Encoder()],
+      ["windowPaid", getU64Encoder()],
+      ["brsBalanceAfter", getU64Encoder()],
+      ["claimsPaidTotal", getU64Encoder()],
     ]),
     [getConstantEncoder(CLAIM_PAID_EVENT_DISCRIMINATOR)],
   );
@@ -83,13 +116,20 @@ export function getClaimPaidEventEncoder(): FixedSizeEncoder<ClaimPaidEventArgs>
 export function getClaimPaidEventDecoder(): FixedSizeDecoder<ClaimPaidEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["guaranteeId", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
       ["leg", getU8Decoder()],
       ["amount", getU64Decoder()],
       ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
       ["paymentsAccount", getAddressDecoder()],
+      ["provisionsAfter", getU64Decoder()],
+      ["coverageRequiredAfter", getU64Decoder()],
+      ["windowPaid", getU64Decoder()],
+      ["brsBalanceAfter", getU64Decoder()],
+      ["claimsPaidTotal", getU64Decoder()],
     ]),
     [getConstantDecoder(CLAIM_PAID_EVENT_DISCRIMINATOR)],
   );

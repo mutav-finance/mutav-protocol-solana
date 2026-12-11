@@ -40,30 +40,38 @@ export function getRedeemRequestedEventDiscriminatorBytes(): ReadonlyUint8Array 
 }
 
 export type RedeemRequestedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
   shares: bigint;
+  /** The owner's price limit: the least BRS a fill may pay out. */
+  minAssetsOut: bigint;
 };
 
 export type RedeemRequestedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
   shares: number | bigint;
+  /** The owner's price limit: the least BRS a fill may pay out. */
+  minAssetsOut: number | bigint;
 };
 
 /** Gets the encoder for {@link RedeemRequestedEventArgs} event data. */
 export function getRedeemRequestedEventEncoder(): FixedSizeEncoder<RedeemRequestedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["shares", getU64Encoder()],
+      ["minAssetsOut", getU64Encoder()],
     ]),
     [getConstantEncoder(REDEEM_REQUESTED_EVENT_DISCRIMINATOR)],
   );
@@ -73,11 +81,13 @@ export function getRedeemRequestedEventEncoder(): FixedSizeEncoder<RedeemRequest
 export function getRedeemRequestedEventDecoder(): FixedSizeDecoder<RedeemRequestedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],
       ["shares", getU64Decoder()],
+      ["minAssetsOut", getU64Decoder()],
     ]),
     [getConstantDecoder(REDEEM_REQUESTED_EVENT_DISCRIMINATOR)],
   );

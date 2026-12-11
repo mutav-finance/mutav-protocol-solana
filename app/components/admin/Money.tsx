@@ -8,20 +8,23 @@
  */
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { MAX_INCOME_TAKE_BPS } from "@mutav-finance/mutav-protocol-solana";
 import { Section } from "@/components/Section";
 import { Explorer } from "@/components/Explorer";
 import { Mono } from "@/components/Mono";
 import { RoleLine, RoleTag } from "@/components/RoleTag";
-import { Grid, TextField, useLive } from "@/components/demo/shared";
-import { AdminAction, Cards, DataTable, ExternalTag, Facts, PLANNED, Sub, WhatThis, type Mode } from "@/components/admin/shared";
-import { ConfigCard, bpsField, brsField, secsField } from "@/components/admin/ConfigCard";
+import { Grid, Note, TextField, useLive } from "@/components/demo/shared";
+import { AdminAction, Cards, CrankAction, DataTable, ExternalTag, Facts, Sub, WhatThis, type Mode } from "@/components/admin/shared";
+import { ConfigCard, bpsField, brsField } from "@/components/admin/ConfigCard";
 import { capsError, MAX_FEE_TAKE_BPS } from "@/lib/admin";
-import { fmtBrs, fmtShares, fmtTime, parseBrs } from "@/lib/format";
-import { claimCap } from "@/lib/operator";
+import { ixLabel, MAX_APPROVALS_PER_PROPOSAL } from "@/lib/tx-kinds";
+import { WalletSign } from "@/components/admin/WalletSign";
+import { conversionNav, navBoundsAround } from "@mutav-finance/mutav-protocol-solana";
+import { fmtBrs, fmtPct, fmtShares, fmtSharePrice, fmtTime, parseBrs } from "@/lib/format";
+import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
+import { claimCap, claimCapRefusal } from "@/lib/operator";
 import { incomeSummary } from "@/lib/reserve-assets";
 import type { Role } from "@/lib/roles";
-import { capitalQueue, fmtPeriod } from "@/lib/view";
+import { capitalQueue, CLAIM_STAGE_LABEL, claimsTimeline, fmtPeriod, isUnpaid, withPause } from "@/lib/view";
 
 const m = (x: ReactNode) => <Mono style={{ fontSize: 12 }}>{x}</Mono>;
 
@@ -39,6 +42,69 @@ function Context({ who, children, figure, href, linkLabel }: { who: Role | "exte
 
 const Contexts = ({ children }: { children: ReactNode }) => <div style={{ borderBottom: "1px solid var(--color-border)" }}>{children}</div>;
 
+/**
+ * The NAV range a fill proposal accepts (ADR 0023): the conversion NAV now ±
+ * the tolerance. A proposal that executes after a larger move (the time lock
+ * runs in between) is refused with NavOutOfBounds instead of filling at a
+ * price the approvers never saw.
+ */
+function useNavBounds(id: string) {
+  const { reserve } = useLive();
+  const [tol, setTol] = useState("100");
+  const bps = Number(tol);
+  const ok = Number.isInteger(bps) && bps >= 0 && bps <= 10_000;
+  const nav = conversionNav(reserve.state.sharesOutstanding, reserve.coverage.netAssets);
+  const bounds = ok ? navBoundsAround(nav, bps) : null;
+  const field = (
+    <TextField
+      id={id}
+      label="Share-price tolerance (bps)"
+      value={tol}
+      onChange={setTol}
+      numeric
+      hint={bounds ? `fills only within ${fmtPct(bps)} of the share price now (${fmtSharePrice(nav)})` : "0–10000 bps"}
+    />
+  );
+  return { bounds, field };
+}
+
+/** Why the head of a queue would not fill now, or that it would (PREVIEW). */
+function HeadNote({ head }: { head: HeadStatus | null }) {
+  if (!head) return <Note>Queue empty.</Note>;
+  if (head.stuck.length === 0) return <Note tone="ok">Head seq {head.seq.toString()} would fill now (preview at the share price now; the program decides at execution).</Note>;
+  return (
+    <Note tone="warn">
+      Head seq {head.seq.toString()} would not fill now (preview): {head.stuck.join("; ")}. Fills are whole and FIFO, so every request behind it waits.
+    </Note>
+  );
+}
+
+/**
+ * The admin's park of the head request (ADR 0030: its cancel parks, nothing
+ * moves) and the permissionless crank that then moves the head over it.
+ */
+function ParkAndAdvance({ side, mode, head }: { side: "deposit" | "redeem"; mode: Mode; head: HeadStatus | null }) {
+  const { reserve, ledger } = useLive();
+  const dead = deadSeqsAtHead(reserve.state, ledger, side);
+  const escrow = side === "deposit" ? "BRS" : "shares";
+  const collect = side === "deposit" ? "cancel_deposit" : "cancel_redeem";
+  return (
+    <>
+      <AdminAction title="Set aside the first request" label={`park_${side}`} mode={mode} request={head ? { kind: side === "deposit" ? "park_deposit" : "park_redeem", seq: head.seq } : null}>
+        <Facts
+          now={m(head ? `head seq ${head.seq} · owner ${head.owner.slice(0, 8)}…` : "queue empty")}
+          bound={m("pending requests only · moves nothing")}
+          does={`${collect} signed by the admin parks the request (ADR 0030): it leaves the queue, its ${escrow} stay in escrow, owed to the owner, who alone collects them with ${collect}. For a head that cannot fill (a price limit, a de-listed owner).`}
+        />
+      </AdminAction>
+      <CrankAction title="Advance the queue head" note={`advance_queue_head moves the ${side} head over parked, filled or closed requests, up to the first pending one. Anyone may send it; it moves no funds.`}>
+        {m(`${dead} dead seq${dead === 1n ? "" : "s"} at the head (seq ${side === "deposit" ? reserve.state.depositHead : reserve.state.redeemHead})`)}
+        <WalletSign label={ixLabel("advance_queue_head")} ix="advance_queue_head" variant="outline" request={dead > 0n ? { kind: "advance_queue_head", queue: side } : null} />
+      </CrankAction>
+    </>
+  );
+}
+
 // ── In ──────────────────────────────────────────────────────────────────────
 
 function Deposits({ mode }: { mode: Mode }) {
@@ -46,22 +112,30 @@ function Deposits({ mode }: { mode: Mode }) {
   const q = capitalQueue(reserve.state, ledger);
   const c = reserve.config;
   const [count, setCount] = useState("8");
+  const nb = useNavBounds("adm-dep-nav");
+  const head = depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null);
   return (
     <Sub id="money-deposits" title="Capital deposits" badge={<RoleTag role="admin" prefix="filled by the" />}>
       <Contexts>
-        <Context who="investor" figure={m(`${q.deposits.length} waiting · ${fmtBrs(reserve.state.pendingDepositsTotal, 0)}`)} href="/investor">
-          request_deposit escrows BRS in the FIFO queue (allowlisted wallets; in the pilot, MUTAV&apos;s capital wallet).
+        <Context who="investor" figure={m(`${q.deposits.length} waiting · ${fmtBrs(reserve.state.pendingDepositsTotal)}`)} href="/capital">
+          request_deposit escrows BRS in the FIFO queue (allowlisted wallets).
         </Context>
       </Contexts>
       <Cards>
-        <AdminAction title="Fulfil deposits" label="fulfil_deposits" mode={mode} request={{ kind: "fulfil_deposits", count: Math.max(1, Number(count) || 1) }}>
+        <AdminAction title="Fulfil deposits" label="fulfil_deposits" mode={mode} request={nb.bounds ? { kind: "fulfil_deposits", count: Math.min(8, Math.max(1, Number(count) || 1)), navBounds: nb.bounds } : null}>
           <Facts
             now={m(`${q.deposits.length} waiting · head seq ${reserve.state.depositHead}`)}
-            bound={m(`max reserve ${fmtBrs(c.caps.maxTvl, 0)} · up to 8 per call`)}
-            does="Moves escrowed BRS into the reserve in FIFO order and mints shares at NAV. Allowed in under-coverage; refused while paused or while fulfilment is halted."
+            bound={m(`max reserve ${fmtBrs(c.caps.maxTvl)} · up to 8 per call`)}
+            does="Moves escrowed BRS into the reserve in FIFO order and mints shares at the share price. Allowed in under-coverage; refused while paused or while fulfilment is halted."
           />
-          <Grid><TextField id="adm-dep" label="Count" value={count} onChange={setCount} numeric /></Grid>
+          <Grid>
+            <TextField id="adm-dep" label="Count" value={count} onChange={setCount} numeric />
+            {nb.field}
+          </Grid>
+          <HeadNote head={head} />
+          <Note>The server fills only up to the first request whose owner is off the current allowlist, and refuses when that request is the head: park it first.</Note>
         </AdminAction>
+        <ParkAndAdvance side="deposit" mode={mode} head={head} />
         <ConfigCard
           title="Request sizes"
           mode={mode}
@@ -70,7 +144,7 @@ function Deposits({ mode }: { mode: Mode }) {
             const caps: Record<string, bigint> = {};
             for (const k of ["minRequest", "maxRequest"]) if (v[k] !== undefined) caps[k] = v[k] as bigint;
             const bad = capsError({ ...c.caps, ...caps });
-            return bad ?? { kind: "set_config", caps };
+            return bad ?? { kind: "set_reserve_config", caps };
           }}
           bound="min request ≤ max request"
           does="Bound every request_deposit and request_redeem."
@@ -86,25 +160,25 @@ function Fees({ mode }: { mode: Mode }) {
   return (
     <Sub id="money-fees" title="Guarantee fees" badge={<RoleTag role="operator" prefix="booked by the" />}>
       <Contexts>
-        <Context who="operator" figure={m(`+${fmtBrs(s.feesInTotal, 0)} · take ${fmtBrs(s.feeTakeTotal, 0)}`)} href="/operator">
-          contribute_fees books each fee invoice: the take goes to the treasury, the rest raises NAV (fees_in_total, fee_take_total).
+        <Context who="operator" figure={m(`+${fmtBrs(s.feesInTotal)} · take ${fmtBrs(s.feeTakeTotal)}`)} href="/operator">
+          contribute_fees books each fee invoice: the take goes to the treasury, the rest to the reserve, which raises the coverage ceiling (fees_in_total, fee_take_total).
         </Context>
       </Contexts>
       <Cards>
         <ConfigCard
           title="Fee take"
           mode={mode}
-          fields={[bpsField("feeTakeBps", "Fee take (bps)", reserve.config.feeTakeBps, MAX_FEE_TAKE_BPS)]}
-          build={(v) => ({ kind: "set_config", feeTakeBps: v.feeTakeBps as number })}
+          fields={[bpsField("feeTakeBps", "Fee take (bps)", reserve.protocol.feeTakeBps, MAX_FEE_TAKE_BPS)]}
+          build={(v) => ({ kind: "set_protocol_config", feeTakeBps: v.feeTakeBps as number })}
           bound={`≤ MAX_FEE_TAKE_BPS = ${MAX_FEE_TAKE_BPS} (30%)`}
-          does="MUTAV's share of each guarantee fee, sent to the treasury; the rest builds the reserve."
+          does="MUTAV's share of each guarantee fee. Issuer income goes 100% to the reserve."
         />
       </Cards>
     </Sub>
   );
 }
 
-function Income({ mode }: { mode: Mode }) {
+function Income() {
   const { reserve, ledger } = useLive();
   const s = incomeSummary(reserve, ledger.income, 3);
   return (
@@ -113,7 +187,7 @@ function Income({ mode }: { mode: Mode }) {
         <Context who="external" figure={m(`${fmtBrs(s.inbox, 2)} in the inbox`)}>
           Nora pays the monthly revenue share in BRS to the income inbox <Explorer value={s.inboxAddress} />. Not yet counted: it counts toward nothing until swept.
         </Context>
-        <Context who="operator" figure={m(`+${fmtBrs(s.sweptNet, 0)} · take ${fmtBrs(s.sweptTake, 0)}`)} href="/operator">
+        <Context who="operator" figure={m(`+${fmtBrs(s.sweptNet)} · take ${fmtBrs(s.sweptTake)}`)} href="/operator">
           sweep_income moves each statement from the inbox into the reserve, once per reference (income_total, income_take_total).
         </Context>
       </Contexts>
@@ -131,15 +205,80 @@ function Income({ mode }: { mode: Mode }) {
           ))}
         </DataTable>
       )}
+    </Sub>
+  );
+}
+
+const HEX32 = /^[0-9a-f]{64}$/;
+const SKIM_NAMES = ["reserve", "pending_deposits", "claims"] as const;
+
+/** A base58 transaction signature (64 bytes: at most 88 characters). */
+const SIG = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+
+/**
+ * Unsolicited money and backstops (ADR 0024): what `skim` would move, the
+ * `unsolicited` balance to book or return (30-day window, R$10 dust booked),
+ * and MUTAV's backstop booking (founders' written decision first).
+ */
+function Unsolicited({ mode }: { mode: Mode }) {
+  const { reserve } = useLive();
+  const u = reserve.unsolicited;
+  const [classify, setClassify] = useState("");
+  const [book, setBook] = useState("");
+  const [bookRef, setBookRef] = useState("");
+  const [backstop, setBackstop] = useState("");
+  const [backstopRef, setBackstopRef] = useState("");
+  const [ret, setRet] = useState("");
+  const [retSig, setRetSig] = useState("");
+  const amt = (x: string) => {
+    const v = parseBrs(x);
+    return v !== null && v > 0n ? v : null;
+  };
+  const ref = (x: string) => (HEX32.test(x.trim().toLowerCase()) ? x.trim().toLowerCase() : null);
+  const surplus = u ? [u.surplus.reserve, u.surplus.pendingDeposits, u.surplus.claims] : [0n, 0n, 0n];
+  const c = amt(classify);
+  const b = amt(book);
+  const bs = amt(backstop);
+  const r = amt(ret);
+  return (
+    <Sub id="money-unsolicited" title="Unsolicited money and backstops" badge={<RoleTag role="admin" prefix="booked or returned by the" />}>
+      <Note>
+        {m(`unsolicited: ${fmtBrs(u?.balance ?? 0n)} · inbox: ${fmtBrs(reserve.incomeInbox.amount)}`)} Outside NAV until booked. Return within 30 days to the original sender if asked (after screening); otherwise book it. Below R$10 is booked directly.
+      </Note>
       <Cards>
-        <ConfigCard
-          title="Income take"
+        {SKIM_NAMES.map((name, i) => (
+          <CrankAction key={name} title={`Skim ${name}`} note={`skim moves BRS sent straight to ${name} above its tracked total into unsolicited. Anyone may send it; it moves nothing out of the program.`}>
+            {m(`${fmtBrs(surplus[i]!)} untracked`)}
+            <WalletSign label={ixLabel("skim")} ix="skim" variant="outline" request={surplus[i]! > 0n ? { kind: "skim", account: i as 0 | 1 | 2 } : null} />
+          </CrankAction>
+        ))}
+        <AdminAction title="Classify inbox money" label="classify_unsolicited" mode={mode} request={c ? { kind: "classify_unsolicited", amount: c } : null} note="Only after the operator swept every issuer statement of the period: issuer income is never classified.">
+          <TextField id="adm-classify" label="Amount (BRS)" value={classify} onChange={setClassify} numeric />
+        </AdminAction>
+        <AdminAction title="Book unsolicited money" label="book_unsolicited" mode={mode} request={b && ref(bookRef) ? { kind: "book_unsolicited", amount: b, refHash: ref(bookRef)!, backstop: false } : null} note="Raises NAV for every holder; no shares, no fee take. Refused while only the locked minimum shares exist.">
+          <Grid>
+            <TextField id="adm-book-amount" label="Amount (BRS)" value={book} onChange={setBook} numeric />
+            <TextField id="adm-book-ref" label="Ref hash (hex): sha256(&quot;mutav:unsolicited:&quot; ‖ base58 transfer signature)" value={bookRef} onChange={setBookRef} hint={bookRef && !ref(bookRef) ? "64 hex characters" : undefined} />
+          </Grid>
+        </AdminAction>
+        <AdminAction title="Book a MUTAV backstop" label="book_unsolicited" mode={mode} request={bs && ref(backstopRef) ? { kind: "book_unsolicited", amount: bs, refHash: ref(backstopRef)!, backstop: true } : null} note="MUTAV money, no shares. Needs both founders' written decision first; the ref hash is sha256(&quot;mutav:backstop:&quot; ‖ hex sha256 of the record). Accepted during a wind-down too. Disclosed on the transparency page.">
+          <Grid>
+            <TextField id="adm-backstop-amount" label="Amount (BRS)" value={backstop} onChange={setBackstop} numeric />
+            <TextField id="adm-backstop-ref" label="Ref hash (hex): sha256(&quot;mutav:backstop:&quot; ‖ hex sha256 of the decision record)" value={backstopRef} onChange={setBackstopRef} hint={backstopRef && !ref(backstopRef) ? "64 hex characters" : undefined} />
+          </Grid>
+        </AdminAction>
+        <AdminAction
+          title="Return unsolicited BRS"
+          label="return_unsolicited"
           mode={mode}
-          fields={[bpsField("incomeTakeBps", "Income take (bps)", reserve.config.incomeTakeBps, MAX_INCOME_TAKE_BPS)]}
-          build={(v) => ({ kind: "set_config", incomeTakeBps: v.incomeTakeBps as number })}
-          bound={`≤ MAX_INCOME_TAKE_BPS = ${MAX_INCOME_TAKE_BPS} · fails closed`}
-          does="MUTAV's share of each swept Nora statement, sent to the treasury; the rest builds the reserve. The program cap is 0 until spec §12 Q47 decides it, so set_config refuses any non-zero take and every swept real goes to the reserve. Raising the cap is a program upgrade."
-        />
+          request={r && SIG.test(retSig.trim()) ? { kind: "return_unsolicited", source: "unsolicited", amount: r, transferSig: retSig.trim() } : null}
+          note="Sends it to MUTAV's compliance account (General · Destinations; the program accepts no other), which screens the sender and refunds off-chain within 30 days. The server reads the original transfer and checks it brought at least the amount in, at most 30 days ago; ref_hash is sha256 of the signature. Shares, foreign tokens and SOL go through the same instruction, composed by hand."
+        >
+          <Grid>
+            <TextField id="adm-ret-amount" label="Amount (BRS)" value={ret} onChange={setRet} numeric />
+            <TextField id="adm-ret-sig" label="Signature of the original transfer" value={retSig} onChange={setRetSig} hint={retSig && !SIG.test(retSig.trim()) ? "a base58 transaction signature" : undefined} />
+          </Grid>
+        </AdminAction>
       </Cards>
     </Sub>
   );
@@ -152,74 +291,127 @@ function Redemptions({ mode }: { mode: Mode }) {
   const q = capitalQueue(reserve.state, ledger);
   const [count, setCount] = useState("8");
   const [maxAssets, setMaxAssets] = useState("");
+  const nb = useNavBounds("adm-red-nav");
+  const max = parseBrs(maxAssets);
+  const head = redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger, max);
   return (
     <Sub id="money-redemptions" title="Redemptions" badge={<RoleTag role="admin" prefix="filled by the" />}>
       <Contexts>
-        <Context who="investor" figure={m(`${q.redeems.length} waiting · ${fmtShares(reserve.state.pendingRedeemShares)} shares`)} href="/investor">
+        <Context who="investor" figure={m(`${q.redeems.length} waiting · ${fmtShares(reserve.state.pendingRedeemShares)} shares`)} href="/capital">
           request_redeem escrows shares in the FIFO queue; the owner later claims the BRS with claim_assets.
         </Context>
       </Contexts>
       <Cards>
-        <AdminAction title="Fulfil redemptions" label="fulfil_redeems" mode={mode} request={{ kind: "fulfil_redeems", count: Math.max(1, Number(count) || 1), maxAssets: parseBrs(maxAssets) ?? (1n << 64n) - 1n }}>
+        <AdminAction title="Fulfil redemptions" label="fulfil_redeems" mode={mode} request={nb.bounds ? { kind: "fulfil_redeems", count: Math.min(8, Math.max(1, Number(count) || 1)), maxAssets: max ?? (1n << 64n) - 1n, navBounds: nb.bounds } : null}>
           <Facts
-            now={m(`${q.redeems.length} waiting · free capital ${fmtBrs(reserve.solvency.freeCapital, 0)}`)}
-            bound={m(`each fill ≤ free capital · partial fills ≥ ${fmtBrs(reserve.config.caps.minFillAssets, 0)} · up to 8 per call`)}
-            does="Pays redemptions in FIFO order at NAV, from free capital only (the solvency gate). Frozen in under-coverage and while paused or halted; the head may be filled partially."
+            now={m(`${q.redeems.length} waiting · free capital ${fmtBrs(reserve.coverage.freeCapital)}`)}
+            bound={m("each fill ≤ free capital · whole requests only · up to 8 per call")}
+            does="Pays redemptions in FIFO order at the share price, from free capital only (the coverage gate). Frozen in under-coverage and while paused or halted; a head that does not fit stops the batch."
           />
           <Grid>
             <TextField id="adm-red" label="Count" value={count} onChange={setCount} numeric />
             <TextField id="adm-max" label="Max BRS (blank = no limit)" value={maxAssets} onChange={setMaxAssets} numeric />
+            {nb.field}
           </Grid>
+          <HeadNote head={head} />
         </AdminAction>
-        <ConfigCard
-          title="Partial-fill floor"
-          mode={mode}
-          fields={[brsField("minFillAssets", "Partial-fill floor (BRS)", reserve.config.caps.minFillAssets)]}
-          build={(v) => ({ kind: "set_config", caps: { minFillAssets: v.minFillAssets as bigint } })}
-          bound="BRS amount"
-          does="The smallest piece fulfil_redeems may fill at the head of the queue when free capital cannot pay it whole (ADR 0010)."
-        />
+        <ParkAndAdvance side="redeem" mode={mode} head={head} />
       </Cards>
     </Sub>
   );
 }
 
 function Claims({ mode }: { mode: Mode }) {
-  const { reserve } = useLive();
+  const { reserve, ledger } = useLive();
   const c = reserve.config;
   const cap = claimCap(c, reserve.state, reserve.now);
+  const overCap = claimsTimeline(ledger, c.caps.maxClaimPerCall).filter((x) => x.stage === "needs_approval" || x.stage === "approved");
+  const waiting = overCap.filter((x) => x.stage === "needs_approval" && x.agencyKey !== null && x.agencySeq !== null).sort((a, b) => (a.filedAt < b.filedAt ? -1 : a.filedAt > b.filedAt ? 1 : 0));
+  const batch = waiting.slice(0, MAX_APPROVALS_PER_PROPOSAL);
+  const unpaid = claimsTimeline(ledger, c.caps.maxClaimPerCall).filter((x) => isUnpaid(x.stage));
   return (
     <Sub id="money-claims" title="Claim payments" badge={<RoleTag role="operator" prefix="paid by the" />}>
       <Contexts>
-        <Context who="operator" figure={m(`−${fmtBrs(reserve.state.claimsPaidTotal, 0)} · ${fmtBrs(cap.paid, 0)} this window`)} href="/operator">
-          pay_claim sends BRS to the payments account within the claim caps (claims_paid_total); never blocked by solvency or pause.
+        <Context who="operator" figure={m(`−${fmtBrs(reserve.state.claimsPaidTotal)} · ${fmtBrs(cap.paid)} this window`)} href="/operator">
+          pay_claim sends BRS to the payments account within the claim caps (claims_paid_total); never blocked by required coverage or pause.
         </Context>
-        <Context who="anyone" href="/reserve#claims" linkLabel="/reserve">
+        <Context who="anyone" href="/reserve/claims" linkLabel="/reserve/claims">
           The claims timeline (filed → paid → settled) is public.
         </Context>
       </Contexts>
       <Cards>
         <ConfigCard
-          title="Claim-payment caps and payout SLA"
+          title="Claim-payment caps"
           mode={mode}
-          fields={[brsField("maxClaimPerCall", "Max per call (BRS)", c.caps.maxClaimPerCall), brsField("maxClaimPerPeriod", "Max per period (BRS)", c.caps.maxClaimPerPeriod), secsField("claimPeriodSecs", "Period (seconds)", c.caps.claimPeriodSecs, 1n), secsField("payoutSlaSecs", "Payout SLA (seconds)", c.payoutSlaSecs)]}
+          fields={[brsField("maxClaimPerCall", "Max per call (BRS)", c.caps.maxClaimPerCall), brsField("maxClaimPerPeriod", "Max per 31 days (BRS)", c.caps.maxClaimPerPeriod)]}
           build={(v) => {
             const caps: Record<string, bigint> = {};
-            for (const k of ["maxClaimPerCall", "maxClaimPerPeriod", "claimPeriodSecs"]) if (v[k] !== undefined) caps[k] = v[k] as bigint;
-            return { kind: "set_config", caps, payoutSlaSecs: v.payoutSlaSecs as bigint | undefined };
+            for (const k of ["maxClaimPerCall", "maxClaimPerPeriod"]) if (v[k] !== undefined) caps[k] = v[k] as bigint;
+            return { kind: "set_reserve_config", caps };
           }}
-          bound="period > 0 · SLA ≥ 0"
-          does="Bound what the operator key can pay: per pay_claim and per rolling window. They bound a compromised key, not MUTAV's liability; a payment above them is the admin path below. The payout SLA is how long a paid claim may wait for its PIX settlement before refresh records it late."
+          bound="BRS amounts"
+          does="Bound what the operator key can pay: per pay_claim and over any 31 days (a sliding window, ADR 0019). They bound a compromised key, not MUTAV's liability; a payment above the per-call one needs the admin's approve_claim below."
         />
       </Cards>
-      <DataTable label="Planned claim path" head={["Instruction", "Signer", "What it will do", "Status"]}>
-        <tr aria-disabled="true" style={{ opacity: 0.6 }}>
-          <td>{m("pay_claim_admin")}</td>
-          <td><RoleTag role="admin" /></td>
-          <td style={{ whiteSpace: "normal" }}><span className="font-body" style={{ fontSize: 12 }}>Pays a claim above the operator&apos;s caps through a time-locked proposal (ADR 0012). Until it ships, MUTAV advances such a payment from its own funds.</span></td>
-          <td>{PLANNED}</td>
-        </tr>
-      </DataTable>
+      {unpaid.length > 0 && (
+        <Cards>
+          {unpaid.map((x) => (
+            <AdminAction
+              key={`w-${x.filing}`}
+              title={`Withdraw claim ${x.guaranteeId.slice(0, 8)}… · ${x.leg}`}
+              label="withdraw_filing"
+              mode={mode}
+              request={x.agencyKey !== null && x.agencySeq !== null ? { kind: "withdraw_filing", agencyKey: x.agencyKey, agencySeq: x.agencySeq, filing: x.filing } : null}
+            >
+              <Facts
+                now={m(`${CLAIM_STAGE_LABEL[x.stage]} · provision ${fmtBrs(x.provision)} · filed ${fmtTime(x.filedAt)}`)}
+                bound={m("a filed, unpaid claim; at its provision and revision")}
+                does="The reverse gear (ADR 0038 d5): releases exactly this claim's provision from the guarantee, its agency book and the reserve, and pays nothing. For a notice filed in error or withdrawn by the agency."
+              />
+            </AdminAction>
+          ))}
+        </Cards>
+      )}
+      {overCap.length === 0 ? (
+        <Note>No filed claim above the operator&apos;s limit per payment ({fmtBrs(c.caps.maxClaimPerCall)}).</Note>
+      ) : (
+        <Cards>
+          {batch.length > 1 && (
+            <AdminAction
+              title={`Approve the day's claims (${batch.length}${waiting.length > batch.length ? ` of ${waiting.length}` : ""})`}
+              label="approve_claims"
+              mode={mode}
+              request={{ kind: "approve_claims", claims: batch.map((x) => ({ agencyKey: x.agencyKey!, agencySeq: x.agencySeq!, filing: x.filing })) }}
+            >
+              <Facts
+                now={m(`${waiting.length} claim(s) wait for an approval · ${fmtBrs(batch.reduce((t, x) => t + x.provision, 0n))} in this proposal`)}
+                bound={m(`at most ${MAX_APPROVALS_PER_PROPOSAL} approve_claim per proposal (the create transaction's size); each at its provision and revision`)}
+                does="One Squads proposal with an approve_claim for each claim below, oldest first: the daily batch. verify-proposal lists every approval and the total. Propose again for the rest."
+              />
+            </AdminAction>
+          )}
+          {overCap.map((x) => {
+            const refusal = claimCapRefusal(cap, x.provision, x.provision);
+            return (
+              <AdminAction
+                key={x.filing}
+                title={`Approve claim ${x.guaranteeId.slice(0, 8)}… · ${x.leg}`}
+                label="approve_claim"
+                mode={mode}
+                request={x.stage === "needs_approval" && x.agencyKey !== null && x.agencySeq !== null ? { kind: "approve_claim", agencyKey: x.agencyKey, agencySeq: x.agencySeq, filing: x.filing } : null}
+              >
+                <Facts
+                  now={m(`${CLAIM_STAGE_LABEL[x.stage]} · provision ${fmtBrs(x.provision)} · filed ${fmtTime(x.filedAt)}`)}
+                  bound={m(`amount = the provision · its revision · ${fmtBrs(cap.remaining)} left of ${fmtBrs(cap.perPeriod)} in the last 31 days`)}
+                  does="Approves the exact amount this claim pays above the operator's limit per payment (ADR 0021); the operator then sends pay_claim. The admin approves the amount, not the merits. Approved payments still count toward the 31-day cap."
+                />
+                {refusal && <Note tone="warn">The 31-day cap has {fmtBrs(cap.remaining)} left: pay_claim stays refused ({refusal}) until room frees up.</Note>}
+                <Note><Explorer value={x.filing} /></Note>
+              </AdminAction>
+            );
+          })}
+        </Cards>
+      )}
     </Sub>
   );
 }
@@ -238,11 +430,12 @@ export function Money({ mode }: { mode: Mode }) {
       title="Money in & out"
       roles={<RoleLine items={[{ role: "admin", prefix: "queue filled and settings set by the" }, { role: "operator", prefix: "fees, income and claims by the" }, { role: "investor", prefix: "requests by the" }]} />}
     >
-      <WhatThis>Each flow into and out of the reserve, with the settings that govern it. Steps signed by the Operator or an Investor are context, linked to where they happen; full charts are on <Link href="/reserve#flows" className="ext-link">/reserve</Link>.</WhatThis>
+      <WhatThis>Each flow into and out of the reserve, with the settings that govern it. Steps signed by the Operator or a capital provider are context, linked to where they happen; full charts are on <Link href="/reserve/capital" className="ext-link">/reserve/capital</Link>.</WhatThis>
       <Divider>In</Divider>
       <Deposits mode={mode} />
       <Fees mode={mode} />
-      <Income mode={mode} />
+      <Income />
+      <Unsolicited mode={mode} />
       <Divider>Out</Divider>
       <Redemptions mode={mode} />
       <Claims mode={mode} />

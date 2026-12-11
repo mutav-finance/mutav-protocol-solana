@@ -7,7 +7,11 @@ test-ledger/
 
 # Keys: never commit any keypair
 **/*-keypair.json
+**/*keypair*.json
 keys/*.json
+# Fee payers and the default CLI keypair (audit #5 S-R4-8)
+**/payer*.json
+**/id.json
 
 # JS
 node_modules/
@@ -21,3 +25,7 @@ dist/
 
 # Cargo.lock and bun.lock are intentionally tracked.
 .claude/worktrees/
+
+# Copied from the repo root by clients/js prepack
+clients/js/LICENSE
+docs/demo/production/vo/

@@ -1,19 +1,23 @@
 import { describe, expect, test } from 'bun:test';
-import { address } from '@solana/kit';
+import { AccountRole, address, getAddressEncoder, getProgramDerivedAddress, type Address } from '@solana/kit';
 import {
-  findAgencyExposurePda,
-  findClaimFilingPda,
+  adjustmentPda,
+  bookPda,
+  filingPda,
   findDepositRequestPda,
   findFeeReceiptPda,
-  findGuaranteePda,
-  findHolderStatePda,
   findIncomeInboxAddress,
   findIncomeReceiptPda,
-  findPayoutPda,
   findRedeemRequestPda,
   findReserveAddresses,
+  guaranteePda,
   MUTAV_PROGRAM_ADDRESS,
+  productPda,
+  protocolPda,
+  reservePda,
   TOKEN_PROGRAM_ADDRESS,
+  operatorKeyPda,
+  withOperatorKeyMarkers,
 } from '../src';
 import { unhex, vectors } from './vectors';
 
@@ -25,7 +29,7 @@ describe('PDA derivation matches the program', () => {
   });
 
   test('reserve-level addresses', async () => {
-    const a = await findReserveAddresses(address(inputs.reserveMint));
+    const a = await findReserveAddresses(inputs.reserveIndex, { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(a).toEqual({
       config: expected.config,
       state: expected.state,
@@ -35,38 +39,52 @@ describe('PDA derivation matches the program', () => {
       pendingDeposits: expected.pendingDeposits,
       pendingRedemptions: expected.pendingRedemptions,
       claims: expected.claims,
+      unsolicited: expected.unsolicited,
+      lockedShares: expected.lockedShares,
       eventAuthority: expected.eventAuthority,
+      protocol: expected.protocol,
     });
+    expect(await reservePda(inputs.reserveIndex, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.config);
+    expect(await protocolPda({ programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.protocol);
   });
 
-  test('per-record addresses', async () => {
-    const config = address(expected.config);
-    const guarantee = address(expected.guarantee);
-    const seq = BigInt(inputs.seq);
-    const notice = unhex(inputs.noticeRefHash);
-    expect((await findGuaranteePda({ config, id: unhex(inputs.guaranteeId) }))[0]).toBe(guarantee);
-    expect((await findAgencyExposurePda({ config, agencyId: unhex(inputs.agencyId) }))[0]).toBe(
-      expected.agencyExposure,
-    );
+  test('layout records (ADR 0036)', async () => {
+    const reserve = address(expected.config);
+    const k = unhex(inputs.agencyKey);
+    const g = await guaranteePda(reserve, k, inputs.agencySeq, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    expect(g).toBe(expected.guarantee);
+    expect(await bookPda(reserve, k, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.book);
+    expect(await productPda(inputs.productId, inputs.productVersion, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.product);
+    expect(await adjustmentPda(g, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.adjustment);
     expect(
-      (await findFeeReceiptPda({ config, invoiceRefHash: unhex(inputs.invoiceRefHash) }))[0],
+      await filingPda({
+        reserveConfig: reserve,
+        agencyKey: k,
+        agencySeq: inputs.agencySeq,
+        noticeRefHash: unhex(inputs.noticeRefHash),
+      }, { programAddress: MUTAV_PROGRAM_ADDRESS }),
+    ).toBe(expected.claimFiling);
+  });
+
+  test('per-reserve records', async () => {
+    const config = address(expected.config);
+    const seq = BigInt(inputs.seq);
+    expect(
+      (await findFeeReceiptPda({ reserveConfig: config, invoiceRefHash: unhex(inputs.invoiceRefHash) }))[0],
     ).toBe(expected.feeReceipt);
-    expect((await findClaimFilingPda({ guarantee, noticeRefHash: notice }))[0]).toBe(
-      expected.claimFiling,
-    );
-    expect((await findPayoutPda({ guarantee, noticeRefHash: notice }))[0]).toBe(expected.payout);
-    expect((await findDepositRequestPda({ config, seq }))[0]).toBe(expected.depositRequest);
-    expect((await findRedeemRequestPda({ config, seq }))[0]).toBe(expected.redeemRequest);
-    expect((await findHolderStatePda({ config, owner: address(inputs.owner) }))[0]).toBe(
-      expected.holderState,
-    );
+    expect((await findDepositRequestPda({ config, seq }, { programAddress: MUTAV_PROGRAM_ADDRESS }))[0]).toBe(expected.depositRequest);
+    expect((await findRedeemRequestPda({ config, seq }, { programAddress: MUTAV_PROGRAM_ADDRESS }))[0]).toBe(expected.redeemRequest);
+  });
+
+  test('operator-key marker (audit #5 AV-P2-2)', async () => {
+    expect(await operatorKeyPda(address(inputs.owner), { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.operatorKey);
   });
 
   test('income receipt and income inbox (ADR 0017)', async () => {
     const config = address(expected.config);
-    expect((await findIncomeReceiptPda({ config, incomeRefHash: unhex(inputs.incomeRefHash) }))[0]).toBe(
-      expected.incomeReceipt,
-    );
+    expect(
+      (await findIncomeReceiptPda({ reserveConfig: config, incomeRefHash: unhex(inputs.incomeRefHash) }))[0],
+    ).toBe(expected.incomeReceipt);
     expect(
       await findIncomeInboxAddress({
         vaultAuthority: address(expected.vaultAuthority),
@@ -76,8 +94,25 @@ describe('PDA derivation matches the program', () => {
     ).toBe(expected.incomeInbox);
   });
 
-  test('seq must be a u64', async () => {
+  test('argument ranges', async () => {
     const config = address(expected.config);
-    expect(findRedeemRequestPda({ config, seq: -1n })).rejects.toThrow(RangeError);
+    expect(findRedeemRequestPda({ config, seq: -1n }, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(reservePda(-1, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(reservePda(2 ** 32, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(bookPda(config, new Uint8Array(15), { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(guaranteePda(config, new Uint8Array(16), 1.5, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+  });
+});
+
+describe('withOperatorKeyMarkers (audit #5 AV-P2-2)', () => {
+  test("appends each set key's marker read-only, in order; skips empty slots", async () => {
+    const head: { address: Address; role: AccountRole } = { address: address('11111111111111111111111111111112'), role: AccountRole.WRITABLE };
+    const ix = { programAddress: MUTAV_PROGRAM_ADDRESS, accounts: [head] as { address: Address; role: AccountRole }[], data: new Uint8Array([1]) };
+    const [k1, k2] = [address('Stake11111111111111111111111111111111111111'), address('Vote111111111111111111111111111111111111111')];
+    const out = await withOperatorKeyMarkers(ix, [k1, address('11111111111111111111111111111111'), k2], { programAddress: MUTAV_PROGRAM_ADDRESS });
+    expect(out.accounts).toEqual([head, ...(await Promise.all([k1, k2].map((k) => operatorKeyPda(k, { programAddress: MUTAV_PROGRAM_ADDRESS })))).map((a) => ({ address: a, role: AccountRole.READONLY }))]);
+    expect(out.data).toBe(ix.data);
+    const [want] = await getProgramDerivedAddress({ programAddress: MUTAV_PROGRAM_ADDRESS, seeds: [new TextEncoder().encode('operator_key'), getAddressEncoder().encode(k1)] });
+    expect(await operatorKeyPda(k1, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(want);
   });
 });

@@ -40,30 +40,36 @@ export function getDepositCancelledEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type DepositCancelledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
   assets: bigint;
+  by: Address;
 };
 
 export type DepositCancelledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
   assets: number | bigint;
+  by: Address;
 };
 
 /** Gets the encoder for {@link DepositCancelledEventArgs} event data. */
 export function getDepositCancelledEventEncoder(): FixedSizeEncoder<DepositCancelledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["assets", getU64Encoder()],
+      ["by", getAddressEncoder()],
     ]),
     [getConstantEncoder(DEPOSIT_CANCELLED_EVENT_DISCRIMINATOR)],
   );
@@ -73,11 +79,13 @@ export function getDepositCancelledEventEncoder(): FixedSizeEncoder<DepositCance
 export function getDepositCancelledEventDecoder(): FixedSizeDecoder<DepositCancelledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],
       ["assets", getU64Decoder()],
+      ["by", getAddressDecoder()],
     ]),
     [getConstantDecoder(DEPOSIT_CANCELLED_EVENT_DISCRIMINATOR)],
   );

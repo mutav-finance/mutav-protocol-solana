@@ -14,6 +14,10 @@ import {
   getBytesEncoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
+  getU8Decoder,
+  getU8Encoder,
   SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
   SolanaError,
   transformEncoder,
@@ -41,7 +45,13 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findGuaranteePda, findStatePda } from "../pdas";
+import {
+  findBookPda,
+  findGuaranteePda,
+  findPendingPda,
+  findProtocolPda,
+  findStatePda,
+} from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const CLOSE_GUARANTEE_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array(
@@ -57,10 +67,14 @@ export function getCloseGuaranteeDiscriminatorBytes(): ReadonlyUint8Array {
 export type CloseGuaranteeInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountBook extends string | AccountMeta<string> = string,
   TAccountGuarantee extends string | AccountMeta<string> = string,
-  TAccountAgencyExposure extends string | AccountMeta<string> = string,
+  TAccountProduct extends string | AccountMeta<string> = string,
+  TAccountPending extends string | AccountMeta<string> = string,
+  TAccountPayer extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -72,18 +86,30 @@ export type CloseGuaranteeInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountBook extends string
+        ? WritableAccount<TAccountBook>
+        : TAccountBook,
       TAccountGuarantee extends string
         ? WritableAccount<TAccountGuarantee>
         : TAccountGuarantee,
-      TAccountAgencyExposure extends string
-        ? WritableAccount<TAccountAgencyExposure>
-        : TAccountAgencyExposure,
+      TAccountProduct extends string
+        ? ReadonlyAccount<TAccountProduct>
+        : TAccountProduct,
+      TAccountPending extends string
+        ? WritableAccount<TAccountPending>
+        : TAccountPending,
+      TAccountPayer extends string
+        ? WritableAccount<TAccountPayer>
+        : TAccountPayer,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -96,16 +122,24 @@ export type CloseGuaranteeInstruction<
 
 export type CloseGuaranteeInstructionData = {
   discriminator: ReadonlyUint8Array;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  reason: number;
 };
 
-export type CloseGuaranteeInstructionDataArgs = { id: ReadonlyUint8Array };
+export type CloseGuaranteeInstructionDataArgs = {
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  reason: number;
+};
 
 export function getCloseGuaranteeInstructionDataEncoder(): FixedSizeEncoder<CloseGuaranteeInstructionDataArgs> {
   return transformEncoder(
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
+      ["reason", getU8Encoder()],
     ]),
     (value) => ({ ...value, discriminator: CLOSE_GUARANTEE_DISCRIMINATOR }),
   );
@@ -114,7 +148,9 @@ export function getCloseGuaranteeInstructionDataEncoder(): FixedSizeEncoder<Clos
 export function getCloseGuaranteeInstructionDataDecoder(): FixedSizeDecoder<CloseGuaranteeInstructionData> {
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
-    ["id", fixDecoderSize(getBytesDecoder(), 32)],
+    ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+    ["agencySeq", getU32Decoder()],
+    ["reason", getU8Decoder()],
   ]);
 }
 
@@ -130,41 +166,66 @@ export function getCloseGuaranteeInstructionDataCodec(): FixedSizeCodec<
 
 export type CloseGuaranteeAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountState extends InstructionAccountInput = InstructionAccountInput,
-  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
-  TAccountAgencyExposure extends InstructionAccountInput =
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
+  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
+  book?: TAccountBook;
   guarantee?: TAccountGuarantee;
-  agencyExposure: TAccountAgencyExposure;
+  product: TAccountProduct;
+  /**
+   * Required iff the guarantee has a pending adjustment
+   * (`AdjustmentPending` otherwise); closed to its stored payer in the
+   * handler (Anchor's `close = payer` demands `payer` even when `pending`
+   * is absent).
+   */
+  pending?: TAccountPending;
+  /** stored (checked in the handler). Only read when `pending` is passed. */
+  payer?: TAccountPayer;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: CloseGuaranteeInstructionDataArgs["id"];
+  agencyKey: CloseGuaranteeInstructionDataArgs["agencyKey"];
+  agencySeq: CloseGuaranteeInstructionDataArgs["agencySeq"];
+  reason: CloseGuaranteeInstructionDataArgs["reason"];
 };
 
 export async function getCloseGuaranteeInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
-  TAccountAgencyExposure extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: CloseGuaranteeAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
     TAccountGuarantee,
-    TAccountAgencyExposure,
+    TAccountProduct,
+    TAccountPending,
+    TAccountPayer,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -177,20 +238,36 @@ export async function getCloseGuaranteeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountAgencyExposure,
-      InstructionAccountInputAddress<TAccountAgencyExposure>
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -215,18 +292,34 @@ export async function getCloseGuaranteeInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
     },
-    agencyExposure: {
-      value: input.agencyExposure ?? null,
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    pending: {
+      value: input.pending ?? null,
       isSigner: false,
       isWritable: true,
     },
+    payer: { value: input.payer ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -247,12 +340,30 @@ export async function getCloseGuaranteeInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.book.value) {
+    accounts.book.value = await findBookPda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
         ),
       },
       { programAddress },
@@ -261,11 +372,29 @@ export async function getCloseGuaranteeInstructionAsync<
   if (!accounts.guarantee.value) {
     accounts.guarantee.value = await findGuaranteePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
-        id: getNonNullResolvedInstructionInput("id", args.id),
+        agencyKey: getNonNullResolvedInstructionInput(
+          "agencyKey",
+          args.agencyKey,
+        ),
+        agencySeq: getNonNullResolvedInstructionInput(
+          "agencySeq",
+          args.agencySeq,
+        ),
+      },
+      { programAddress },
+    );
+  }
+  if (!accounts.pending.value) {
+    accounts.pending.value = await findPendingPda(
+      {
+        guarantee: getAddressFromResolvedInstructionAccount(
+          "guarantee",
+          accounts.guarantee.value,
+        ),
       },
       { programAddress },
     );
@@ -274,10 +403,14 @@ export async function getCloseGuaranteeInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
-      getAccountMeta("agencyExposure", accounts.agencyExposure),
+      getAccountMeta("product", accounts.product),
+      getAccountMeta("pending", accounts.pending),
+      getAccountMeta("payer", accounts.payer),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -292,20 +425,36 @@ export async function getCloseGuaranteeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountAgencyExposure,
-      InstructionAccountInputAddress<TAccountAgencyExposure>
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -320,41 +469,66 @@ export async function getCloseGuaranteeInstructionAsync<
 
 export type CloseGuaranteeInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
-  TAccountState extends InstructionAccountInput = InstructionAccountInput,
-  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
-  TAccountAgencyExposure extends InstructionAccountInput =
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
     InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput = InstructionAccountInput,
+  TAccountGuarantee extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput = InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   operator: TAccountOperator;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
+  book: TAccountBook;
   guarantee: TAccountGuarantee;
-  agencyExposure: TAccountAgencyExposure;
+  product: TAccountProduct;
+  /**
+   * Required iff the guarantee has a pending adjustment
+   * (`AdjustmentPending` otherwise); closed to its stored payer in the
+   * handler (Anchor's `close = payer` demands `payer` even when `pending`
+   * is absent).
+   */
+  pending?: TAccountPending;
+  /** stored (checked in the handler). Only read when `pending` is passed. */
+  payer?: TAccountPayer;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
-  id: CloseGuaranteeInstructionDataArgs["id"];
+  agencyKey: CloseGuaranteeInstructionDataArgs["agencyKey"];
+  agencySeq: CloseGuaranteeInstructionDataArgs["agencySeq"];
+  reason: CloseGuaranteeInstructionDataArgs["reason"];
 };
 
 export function getCloseGuaranteeInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountBook extends InstructionAccountInput,
   TAccountGuarantee extends InstructionAccountInput,
-  TAccountAgencyExposure extends InstructionAccountInput,
+  TAccountProduct extends InstructionAccountInput,
+  TAccountPending extends InstructionAccountInput,
+  TAccountPayer extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: CloseGuaranteeInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountBook,
     TAccountGuarantee,
-    TAccountAgencyExposure,
+    TAccountProduct,
+    TAccountPending,
+    TAccountPayer,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -366,20 +540,36 @@ export function getCloseGuaranteeInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
+    TAccountBook,
+    InstructionAccountInputAddress<TAccountBook>
+  >,
+  ResolvedInstructionAccountMeta<
     TAccountGuarantee,
     InstructionAccountInputAddress<TAccountGuarantee>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountAgencyExposure,
-    InstructionAccountInputAddress<TAccountAgencyExposure>
+    TAccountProduct,
+    InstructionAccountInputAddress<TAccountProduct>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountPending,
+    InstructionAccountInputAddress<TAccountPending>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountPayer,
+    InstructionAccountInputAddress<TAccountPayer>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -403,18 +593,34 @@ export function getCloseGuaranteeInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    book: { value: input.book ?? null, isSigner: false, isWritable: true },
     guarantee: {
       value: input.guarantee ?? null,
       isSigner: false,
       isWritable: true,
     },
-    agencyExposure: {
-      value: input.agencyExposure ?? null,
+    product: {
+      value: input.product ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    pending: {
+      value: input.pending ?? null,
       isSigner: false,
       isWritable: true,
     },
+    payer: { value: input.payer ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -437,10 +643,14 @@ export function getCloseGuaranteeInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("book", accounts.book),
       getAccountMeta("guarantee", accounts.guarantee),
-      getAccountMeta("agencyExposure", accounts.agencyExposure),
+      getAccountMeta("product", accounts.product),
+      getAccountMeta("pending", accounts.pending),
+      getAccountMeta("payer", accounts.payer),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -455,20 +665,36 @@ export function getCloseGuaranteeInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
+      TAccountBook,
+      InstructionAccountInputAddress<TAccountBook>
+    >,
+    ResolvedInstructionAccountMeta<
       TAccountGuarantee,
       InstructionAccountInputAddress<TAccountGuarantee>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountAgencyExposure,
-      InstructionAccountInputAddress<TAccountAgencyExposure>
+      TAccountProduct,
+      InstructionAccountInputAddress<TAccountProduct>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPending,
+      InstructionAccountInputAddress<TAccountPending>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountPayer,
+      InstructionAccountInputAddress<TAccountPayer>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -488,12 +714,23 @@ export type ParsedCloseGuaranteeInstruction<
   programAddress: Address<TProgram>;
   accounts: {
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    guarantee: TAccountMetas[3];
-    agencyExposure: TAccountMetas[4];
-    eventAuthority: TAccountMetas[5];
-    program: TAccountMetas[6];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    state: TAccountMetas[3];
+    book: TAccountMetas[4];
+    guarantee: TAccountMetas[5];
+    product: TAccountMetas[6];
+    /**
+     * Required iff the guarantee has a pending adjustment
+     * (`AdjustmentPending` otherwise); closed to its stored payer in the
+     * handler (Anchor's `close = payer` demands `payer` even when `pending`
+     * is absent).
+     */
+    pending?: TAccountMetas[7] | undefined;
+    /** stored (checked in the handler). Only read when `pending` is passed. */
+    payer?: TAccountMetas[8] | undefined;
+    eventAuthority: TAccountMetas[9];
+    program: TAccountMetas[10];
   };
   data: CloseGuaranteeInstructionData;
 };
@@ -506,12 +743,12 @@ export function parseCloseGuaranteeInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedCloseGuaranteeInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 7) {
+  if (instruction.accounts.length < 11) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 7,
+        expectedAccountMetas: 11,
       },
     );
   }
@@ -521,14 +758,24 @@ export function parseCloseGuaranteeInstruction<
     accountIndex += 1;
     return accountMeta;
   };
+  const getNextOptionalAccount = () => {
+    const accountMeta = getNextAccount();
+    return accountMeta.address === MUTAV_PROGRAM_ADDRESS
+      ? undefined
+      : accountMeta;
+  };
   return {
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      book: getNextAccount(),
       guarantee: getNextAccount(),
-      agencyExposure: getNextAccount(),
+      product: getNextAccount(),
+      pending: getNextOptionalAccount(),
+      payer: getNextOptionalAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

@@ -12,8 +12,6 @@ import {
   fixEncoderSize,
   getAddressDecoder,
   getAddressEncoder,
-  getBooleanDecoder,
-  getBooleanEncoder,
   getBytesEncoder,
   getConstantDecoder,
   getConstantEncoder,
@@ -42,33 +40,33 @@ export function getAssetsClaimedEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type AssetsClaimedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
   assets: bigint;
-  closed: boolean;
 };
 
 export type AssetsClaimedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
   assets: number | bigint;
-  closed: boolean;
 };
 
 /** Gets the encoder for {@link AssetsClaimedEventArgs} event data. */
 export function getAssetsClaimedEventEncoder(): FixedSizeEncoder<AssetsClaimedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["assets", getU64Encoder()],
-      ["closed", getBooleanEncoder()],
     ]),
     [getConstantEncoder(ASSETS_CLAIMED_EVENT_DISCRIMINATOR)],
   );
@@ -78,12 +76,12 @@ export function getAssetsClaimedEventEncoder(): FixedSizeEncoder<AssetsClaimedEv
 export function getAssetsClaimedEventDecoder(): FixedSizeDecoder<AssetsClaimedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],
       ["assets", getU64Decoder()],
-      ["closed", getBooleanDecoder()],
     ]),
     [getConstantDecoder(ASSETS_CLAIMED_EVENT_DISCRIMINATOR)],
   );

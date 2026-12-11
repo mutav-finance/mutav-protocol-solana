@@ -44,39 +44,44 @@ export function getIncomeSweptEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type IncomeSweptEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   incomeRefHash: ReadonlyUint8Array;
   period: number;
-  gross: bigint;
-  take: bigint;
-  net: bigint;
+  amount: bigint;
   inboxAfter: bigint;
+  /** Running totals after the sweep. */
+  incomeTotal: bigint;
+  brsBalance: bigint;
 };
 
 export type IncomeSweptEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   incomeRefHash: ReadonlyUint8Array;
   period: number;
-  gross: number | bigint;
-  take: number | bigint;
-  net: number | bigint;
+  amount: number | bigint;
   inboxAfter: number | bigint;
+  /** Running totals after the sweep. */
+  incomeTotal: number | bigint;
+  brsBalance: number | bigint;
 };
 
 /** Gets the encoder for {@link IncomeSweptEventArgs} event data. */
 export function getIncomeSweptEventEncoder(): FixedSizeEncoder<IncomeSweptEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["incomeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["period", getU32Encoder()],
-      ["gross", getU64Encoder()],
-      ["take", getU64Encoder()],
-      ["net", getU64Encoder()],
+      ["amount", getU64Encoder()],
       ["inboxAfter", getU64Encoder()],
+      ["incomeTotal", getU64Encoder()],
+      ["brsBalance", getU64Encoder()],
     ]),
     [getConstantEncoder(INCOME_SWEPT_EVENT_DISCRIMINATOR)],
   );
@@ -86,14 +91,15 @@ export function getIncomeSweptEventEncoder(): FixedSizeEncoder<IncomeSweptEventA
 export function getIncomeSweptEventDecoder(): FixedSizeDecoder<IncomeSweptEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["incomeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
       ["period", getU32Decoder()],
-      ["gross", getU64Decoder()],
-      ["take", getU64Decoder()],
-      ["net", getU64Decoder()],
+      ["amount", getU64Decoder()],
       ["inboxAfter", getU64Decoder()],
+      ["incomeTotal", getU64Decoder()],
+      ["brsBalance", getU64Decoder()],
     ]),
     [getConstantDecoder(INCOME_SWEPT_EVENT_DISCRIMINATOR)],
   );

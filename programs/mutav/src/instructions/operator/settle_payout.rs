@@ -1,4 +1,6 @@
-//! `settle_payout` (spec §5.4): records the PIX settlement of a payout.
+//! `settle_payout` (spec §5.4; plan §3.4): commits the settlement of a paid
+//! claim (`settlement_hash`) on its `ClaimFiling`. The program sets no settlement deadline: the payout SLA
+//! belongs to the operator platform (ADR 0019).
 
 use anchor_lang::prelude::*;
 
@@ -6,23 +8,39 @@ use crate::{
     constants::*,
     errors::MutavError,
     events::PayoutSettled,
-    state::{Guarantee, Payout, VaultConfig},
+    state::{ClaimFiling, Guarantee, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
 #[derive(Accounts)]
-#[instruction(notice_ref_hash: [u8; 32])]
+#[instruction(agency_key: [u8; 16], agency_seq: u32, notice_ref_hash: [u8; 32])]
 pub struct SettlePayout<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
+
+    /// Written for the event sequence only (ADR 0036 decision 14a).
+    #[account(
+        mut,
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
+        bump = state.bump,
+        constraint = state.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub state: Box<Account<'info, VaultState>>,
 
     #[account(
-        seeds = [GUARANTEE_SEED, config.key().as_ref(), guarantee.id.as_ref()],
+        seeds = [
+            GUARANTEE_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+        ],
         bump = guarantee.bump,
         constraint = guarantee.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -30,39 +48,44 @@ pub struct SettlePayout<'info> {
 
     #[account(
         mut,
-        seeds = [PAYOUT_SEED, guarantee.key().as_ref(), notice_ref_hash.as_ref()],
-        bump = payout.bump,
-        constraint = payout.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [
+            FILING_SEED,
+            reserve_config.key().as_ref(),
+            agency_key.as_ref(),
+            &agency_seq.to_le_bytes(),
+            notice_ref_hash.as_ref(),
+        ],
+        bump = claim_filing.bump,
+        constraint = claim_filing.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub payout: Box<Account<'info, Payout>>,
+    pub claim_filing: Box<Account<'info, ClaimFiling>>,
 }
 
 pub fn handle_settle_payout(
     ctx: Context<SettlePayout>,
+    agency_key: [u8; 16],
+    agency_seq: u32,
     notice_ref_hash: [u8; 32],
-    pix_e2e_hash: [u8; 32],
+    settlement_hash: [u8; 32],
 ) -> Result<()> {
-    let p = &mut ctx.accounts.payout;
-    require!(p.status == PAYOUT_PENDING, MutavError::PayoutAlreadySettled);
-    require!(pix_e2e_hash != [0; 32], MutavError::InvalidParameter);
+    let x = &mut ctx.accounts.claim_filing;
+    require!(x.status != CLAIM_SETTLED, MutavError::PayoutAlreadySettled);
+    require!(x.status == CLAIM_PAID, MutavError::ClaimNotPaid);
+    require!(settlement_hash != [0; 32], MutavError::InvalidParameter);
 
-    let now = Clock::get()?.unix_timestamp;
-    let deadline = p
-        .paid_at
-        .saturating_add(ctx.accounts.config.payout_sla_secs);
-    let late = now > deadline;
-    p.status = PAYOUT_SETTLED;
-    p.pix_e2e_hash = pix_e2e_hash;
-    p.settled_at = now;
-    p.late = late as u8;
+    x.status = CLAIM_SETTLED;
+    x.settlement_hash = settlement_hash;
 
-    emit_cpi!(PayoutSettled {
-        config: ctx.accounts.config.key(),
-        ts: now,
-        guarantee_id: ctx.accounts.guarantee.id,
-        notice_ref_hash,
-        pix_e2e_hash,
-        late,
-    });
+    emit_event!(
+        ctx,
+        PayoutSettled {
+            reserve: ctx.accounts.reserve_config.key(),
+            ts: Clock::get()?.unix_timestamp,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+            settlement_hash,
+        }
+    );
     Ok(())
 }

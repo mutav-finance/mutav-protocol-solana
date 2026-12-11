@@ -1,29 +1,34 @@
-//! Layout stability (spec §14.2, §14.7; plan Task 2a).
+//! Layout stability (spec §14.2, §14.7; plan Task 2a; ADR 0019).
 //!
-//! - `v1`: frozen pilot structs and golden field-offset tables.
+//! - `v1`: the v1 baseline of the layout pass (ADR 0033 to 0036): offset
+//!   tables of the new deploy, size pins and R9 headroom.
+//! - `legacy_v1`: frozen pilot structs and golden field-offset tables, kept
+//!   while the pilot structs live (deleted in layout-pass step 4.7).
+//! - `fields`: the field list of each v1 account, for the tables.
 //! - `v2_carve`: a test-only phase-2 `VaultState` with `InstantExitState`
 //!   carved from `_reserved`.
+//! - `book`, `capital`: the per-record accounts.
 //!
-//! `main.rs` holds the shared machinery and the tests that compare the
-//! current program structs with the frozen v1 copies and the committed
-//! fixtures in `tests/fixtures/layout/v1/`.
+//! `main.rs` holds the shared machinery, the pilot table and size checks
+//! against the frozen structs, the pilot planned-carve padding test and the
+//! committed pilot fixtures in `tests/fixtures/layout/v1/`. The pilot
+//! `VaultConfig` and `VaultState` structs are gone (ADR 0033, step 2.1): their
+//! layouts are checked through the frozen `legacy_v1` structs only, and the
+//! live accounts against the `v1` tables.
 
+#[macro_use]
+mod fields;
 mod book;
 mod capital;
+mod legacy_v1;
 mod v1;
 mod v2_carve;
 
 use std::path::PathBuf;
 
-use anchor_lang::{
-    prelude::Pubkey, AccountDeserialize, AnchorDeserialize, AnchorSerialize, Discriminator, Space,
-};
-use mutav::{
-    constants::*,
-    state::{AdapterEntry, Caps, ExitParams, PriceParams, VaultConfig, VaultState},
-};
-use mutav_tests::helpers::*;
-use v1::*;
+use anchor_lang::{prelude::Pubkey, AnchorDeserialize, AnchorSerialize, Discriminator};
+use legacy_v1::*;
+use mutav::state::{Caps, Leg, LegRules, RedeemRequest, VaultState};
 
 // ---------------------------------------------------------------------------
 // Machinery
@@ -52,6 +57,13 @@ impl<T: Sentinel + Copy, const N: usize> Sentinel for [T; N] {
         [T::sentinel(); N]
     }
 }
+/// Nested structs without `bool`s: every byte `0xff`.
+macro_rules! sentinel_bytes {
+    ($($t:ty),*) => {$(impl Sentinel for $t {
+        fn sentinel() -> Self { <$t>::deserialize(&mut &[0xffu8; 4096][..]).unwrap() }
+    })*};
+}
+sentinel_bytes!(Caps, CapsV1, LegRules, Leg);
 
 pub fn ser<T: AnchorSerialize>(x: &T) -> Vec<u8> {
     let mut v = Vec::new();
@@ -89,120 +101,23 @@ macro_rules! spans {
     };
 }
 
-macro_rules! vault_state_fields {
-    ($t:ty) => {
-        spans!($t;
-            "version" => version, "bump" => bump, "mode" => mode,
-            "brs_balance" => brs_balance, "tesouro_units" => tesouro_units,
-            "tesouro_price" => tesouro_price, "tesouro_price_ts" => tesouro_price_ts,
-            "stable_assets" => stable_assets,
-            "remaining_cover_total" => remaining_cover_total,
-            "coverage_required" => coverage_required, "provisions" => provisions,
-            "shares_outstanding" => shares_outstanding, "nav_per_share" => nav_per_share,
-            "pending_deposits_total" => pending_deposits_total,
-            "pending_redeem_shares" => pending_redeem_shares,
-            "claimable_assets_total" => claimable_assets_total,
-            "buffer_earmark" => buffer_earmark, "pending_notices" => pending_notices,
-            "active_guarantees" => active_guarantees,
-            "next_deposit_seq" => next_deposit_seq, "deposit_head" => deposit_head,
-            "next_redeem_seq" => next_redeem_seq, "redeem_head" => redeem_head,
-            "claim_period_start" => claim_period_start,
-            "claim_period_paid" => claim_period_paid, "fees_in_total" => fees_in_total,
-            "fee_take_total" => fee_take_total, "claims_paid_total" => claims_paid_total,
-            "late_payouts" => late_payouts, "fulfil_halted" => fulfil_halted,
-            "last_refresh_ts" => last_refresh_ts, "last_refresh_slot" => last_refresh_slot,
-            "income_total" => income_total, "income_take_total" => income_take_total,
-            "inflow_nav" => inflow_nav,
-        )
-    };
-}
-pub(crate) use vault_state_fields;
-
-macro_rules! vault_config_fields {
-    ($t:ty) => {
-        spans!($t;
-            "version" => version, "bump" => bump, "authority_bump" => authority_bump,
-            "admin" => admin, "operator" => operator, "pauser" => pauser,
-            "reserve_mint" => reserve_mint, "reserve_token_program" => reserve_token_program,
-            "reserve_decimals" => reserve_decimals, "share_mint" => share_mint,
-            "coverage_ratio_bps" => coverage_ratio_bps, "fee_take_bps" => fee_take_bps,
-            "payments_account" => payments_account, "treasury_account" => treasury_account,
-            "investor_allowlist_root" => investor_allowlist_root,
-            "adapters[0].program_id" => adapters[0].program_id,
-            "adapters[7].max_share_bps" => adapters[7].max_share_bps,
-            "adapters[7]._reserved" => adapters[7]._reserved,
-            "caps.max_tvl" => caps.max_tvl, "caps._reserved" => caps._reserved,
-            "price.tesouro_price_account" => price.tesouro_price_account,
-            "price._reserved" => price._reserved,
-            "payout_sla_secs" => payout_sla_secs, "paused" => paused,
-            "feature_flags" => feature_flags, "mutav_capital_wallet" => mutav_capital_wallet,
-            "exit.buffer_target_bps" => exit.buffer_target_bps,
-            "exit._reserved" => exit._reserved,
-            "income_take_bps" => income_take_bps,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
-macro_rules! caps_fields {
-    ($t:ty) => {
-        spans!($t;
-            "max_tvl" => max_tvl, "max_cover_per_guarantee" => max_cover_per_guarantee,
-            "max_cover_per_agency" => max_cover_per_agency,
-            "max_claim_per_call" => max_claim_per_call,
-            "max_claim_per_period" => max_claim_per_period,
-            "claim_period_secs" => claim_period_secs,
-            "max_allocated_bps" => max_allocated_bps,
-            "min_request" => min_request, "max_request" => max_request,
-            "min_fill_assets" => min_fill_assets, "_reserved" => _reserved,
-        )
-    };
-}
-
-macro_rules! price_fields {
-    ($t:ty) => {
-        spans!($t;
-            "tesouro_price_account" => tesouro_price_account, "p0" => p0, "t0" => t0,
-            "y_max_bps" => y_max_bps, "max_staleness_secs" => max_staleness_secs,
-            "max_deviation_bps" => max_deviation_bps, "max_nav_move_bps" => max_nav_move_bps,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
-macro_rules! exit_fields {
-    ($t:ty) => {
-        spans!($t;
-            "buffer_target_bps" => buffer_target_bps,
-            "buffer_headroom_bps" => buffer_headroom_bps,
-            "buffer_release_after_secs" => buffer_release_after_secs,
-            "curve_version" => curve_version, "h_min_bps" => h_min_bps,
-            "h_peg_bps" => h_peg_bps, "h_max_bps" => h_max_bps,
-            "pressure_epoch_secs" => pressure_epoch_secs,
-            "min_instant_assets" => min_instant_assets,
-            "max_instant_per_tx" => max_instant_per_tx,
-            "max_instant_per_wallet" => max_instant_per_wallet,
-            "max_instant_per_period" => max_instant_per_period,
-            "instant_period_secs" => instant_period_secs, "min_hold_secs" => min_hold_secs,
-            "max_price_age_secs" => max_price_age_secs, "allowlist_root" => allowlist_root,
-            "barred" => barred, "_reserved" => _reserved,
-        )
-    };
-}
-
-macro_rules! adapter_fields {
-    ($t:ty) => {
-        spans!($t;
-            "program_id" => program_id, "sub_authority" => sub_authority,
-            "asset_mint" => asset_mint, "cap" => cap, "allocated" => allocated,
-            "enabled" => enabled, "max_share_bps" => max_share_bps,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
 fn table(t: OffsetTable) -> Vec<(&'static str, usize, usize)> {
     t.to_vec()
+}
+
+/// `t` with a field of `n` bytes carved from the front of its trailing
+/// `_reserved`: every earlier offset and the total size unchanged.
+pub fn carved(
+    t: &[(&'static str, usize, usize)],
+    name: &'static str,
+    n: usize,
+) -> Vec<(&'static str, usize, usize)> {
+    let mut v = t.to_vec();
+    let (last, at, len) = v.pop().unwrap();
+    assert_eq!(last, "_reserved");
+    v.push((name, at, n));
+    v.push(("_reserved", at + n, len - n));
+    v
 }
 
 /// Deterministic bytes where every byte differs from its neighbours; the
@@ -215,52 +130,56 @@ pub fn pattern(len: usize, bools: &[usize]) -> Vec<u8> {
     v
 }
 
-fn config_bools() -> Vec<usize> {
-    let mut b: Vec<usize> = (0..MAX_ADAPTERS).map(|i| 296 + i * 177 + 112).collect();
-    b.push(1920); // paused
-    b
+/// Offset of the one `bool` in each singleton (`paused`, `fulfil_halted`).
+fn bool_at(t: OffsetTable, name: &str) -> usize {
+    t.iter().find(|(n, _, _)| *n == name).unwrap().1
 }
 
-const STATE_BOOLS: &[usize] = &[199]; // fulfil_halted
+fn config_bools() -> Vec<usize> {
+    vec![bool_at(VAULT_CONFIG_V1, "paused")]
+}
+
+pub fn state_bools() -> Vec<usize> {
+    vec![bool_at(VAULT_STATE_V1, "fulfil_halted")]
+}
 
 fn fixtures_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/layout/v1")
+}
+
+/// Length of the trailing `_reserved` of an offset table.
+pub fn padding_of(t: OffsetTable) -> usize {
+    // Fields appended after `_reserved` (e.g. `ProtocolConfig`'s compliance
+    // account, audit #5 R5T-2) leave it as the padding.
+    t.iter()
+        .find(|(name, _, _)| *name == "_reserved")
+        .unwrap()
+        .2
 }
 
 // ---------------------------------------------------------------------------
 // Size pins (R7)
 // ---------------------------------------------------------------------------
 
-#[test]
-fn sizes_are_pinned() {
-    assert_eq!(8 + VaultConfig::INIT_SPACE, VAULT_CONFIG_SIZE);
-    assert_eq!(8 + VaultState::INIT_SPACE, VAULT_STATE_SIZE);
-    assert_eq!(VAULT_CONFIG_SIZE, 2_756);
-    assert_eq!(VAULT_STATE_SIZE, 480);
-    // Serialized length (current and v1) equals the allocation.
-    assert_eq!(8 + ser(&zeroed::<VaultConfig>()).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultState>()).len(), VAULT_STATE_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultConfigV1>()).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(8 + ser(&zeroed::<VaultStateV1>()).len(), VAULT_STATE_SIZE);
-    // Nested structs.
-    assert_eq!(ser(&zeroed::<Caps>()).len(), 106);
-    assert_eq!(ser(&zeroed::<PriceParams>()).len(), 94);
-    assert_eq!(ser(&zeroed::<ExitParams>()).len(), 275);
-    assert_eq!(ser(&zeroed::<AdapterEntry>()).len(), 177);
-}
+/// Account sizes of the pilot `VaultConfig` and `VaultState` (the constants
+/// were deleted with the structs, ADR 0033).
+const PILOT_VAULT_CONFIG_SIZE: usize = 1_181;
+const PILOT_VAULT_STATE_SIZE: usize = 688;
 
 #[test]
-fn allocations_match_the_pins() {
-    let f = Fixture::new();
-    assert_eq!(f.raw(&f.pdas.config).len(), VAULT_CONFIG_SIZE);
-    assert_eq!(f.raw(&f.pdas.state).len(), VAULT_STATE_SIZE);
-    // The decoded struct re-serializes to exactly the account bytes.
-    let mut c = VaultConfig::DISCRIMINATOR.to_vec();
-    c.extend(ser(&f.config()));
-    assert_eq!(c, f.raw(&f.pdas.config));
-    let mut s = VaultState::DISCRIMINATOR.to_vec();
-    s.extend(ser(&f.state()));
-    assert_eq!(s, f.raw(&f.pdas.state));
+fn legacy_sizes_are_pinned() {
+    assert_eq!(PILOT_VAULT_CONFIG_SIZE, 8 + VAULT_CONFIG_V1_LEN);
+    assert_eq!(PILOT_VAULT_STATE_SIZE, 8 + VAULT_STATE_V1_LEN);
+    // Serialized length of the frozen v1 structs equals the allocation.
+    assert_eq!(
+        8 + ser(&zeroed::<VaultConfigV1>()).len(),
+        PILOT_VAULT_CONFIG_SIZE
+    );
+    assert_eq!(
+        8 + ser(&zeroed::<VaultStateV1>()).len(),
+        PILOT_VAULT_STATE_SIZE
+    );
+    assert_eq!(ser(&zeroed::<Caps>()).len(), CAPS_V1_LEN);
 }
 
 // ---------------------------------------------------------------------------
@@ -269,69 +188,45 @@ fn allocations_match_the_pins() {
 
 #[test]
 fn v1_offset_tables_match_the_frozen_structs() {
-    assert_eq!(vault_state_fields!(VaultStateV1), {
-        let mut t = table(VAULT_STATE_V1);
-        t.pop(); // `_reserved` is checked below
-        t
-    });
-    assert_eq!(
-        spans!(VaultStateV1; "_reserved" => _reserved),
-        vec![*VAULT_STATE_V1.last().unwrap()]
-    );
+    assert_eq!(vault_state_fields!(VaultStateV1), table(VAULT_STATE_V1));
     assert_eq!(vault_config_fields!(VaultConfigV1), table(VAULT_CONFIG_V1));
     assert_eq!(caps_fields!(CapsV1), table(CAPS_V1));
-    assert_eq!(price_fields!(PriceParamsV1), table(PRICE_PARAMS_V1));
-    assert_eq!(exit_fields!(ExitParamsV1), table(EXIT_PARAMS_V1));
-    assert_eq!(adapter_fields!(AdapterEntryV1), table(ADAPTER_ENTRY_V1));
 }
 
 #[test]
-fn current_structs_keep_every_v1_offset() {
-    let mut state = vault_state_fields!(VaultState);
-    state.extend(spans!(VaultState; "_reserved" => _reserved));
-    assert_eq!(state, table(VAULT_STATE_V1));
-    assert_eq!(vault_config_fields!(VaultConfig), table(VAULT_CONFIG_V1));
-    assert_eq!(caps_fields!(Caps), table(CAPS_V1));
-    assert_eq!(price_fields!(PriceParams), table(PRICE_PARAMS_V1));
-    assert_eq!(exit_fields!(ExitParams), table(EXIT_PARAMS_V1));
-    assert_eq!(adapter_fields!(AdapterEntry), table(ADAPTER_ENTRY_V1));
+fn current_caps_keep_every_v1_offset() {
+    // `Caps` lives on in `ReserveConfig`: `max_cover_adjust_bps` carved from
+    // the front of `_reserved` (ADR 0032), then the ADR 0038 d2 and d5 caps.
+    assert_eq!(
+        caps_current_fields!(Caps),
+        carved(
+            &carved(
+                &carved(CAPS_V1, "max_cover_adjust_bps", 2),
+                "max_new_cover_per_period",
+                8
+            ),
+            "max_open_provisions",
+            8
+        )
+    );
 }
 
 #[test]
-fn v1_bytes_decode_under_the_current_structs() {
+fn v1_bytes_round_trip_through_the_frozen_structs() {
     // Every byte distinct-ish, so a shifted field would read different bytes.
-    let state = pattern(VAULT_STATE_SIZE - 8, STATE_BOOLS);
+    let state = pattern(PILOT_VAULT_STATE_SIZE - 8, &state_bools());
     let v1 = VaultStateV1::deserialize(&mut state.as_slice()).unwrap();
     assert_eq!(ser(&v1), state);
-    let mut account = VaultState::DISCRIMINATOR.to_vec();
-    account.extend(&state);
-    let cur = VaultState::try_deserialize(&mut account.as_slice()).unwrap();
-    assert_eq!(ser(&cur), state, "VaultState bytes moved");
-    assert_eq!(cur.buffer_earmark, v1.buffer_earmark);
-    assert_eq!(cur.pending_notices, v1.pending_notices);
-    assert_eq!(cur.last_refresh_slot, v1.last_refresh_slot);
-
-    let config = pattern(VAULT_CONFIG_SIZE - 8, &config_bools());
+    let config = pattern(PILOT_VAULT_CONFIG_SIZE - 8, &config_bools());
     let v1 = VaultConfigV1::deserialize(&mut config.as_slice()).unwrap();
     assert_eq!(ser(&v1), config);
-    let mut account = VaultConfig::DISCRIMINATOR.to_vec();
-    account.extend(&config);
-    let cur = VaultConfig::try_deserialize(&mut account.as_slice()).unwrap();
-    assert_eq!(ser(&cur), config, "VaultConfig bytes moved");
-    assert_eq!(cur.feature_flags, v1.feature_flags);
-    assert_eq!(cur.mutav_capital_wallet, v1.mutav_capital_wallet);
-    assert_eq!(cur.exit.barred, v1.exit.barred);
-    assert_eq!(cur.adapters[7].cap, v1.adapters[7].cap);
 }
 
 #[test]
-fn account_discriminators_are_frozen() {
+fn legacy_account_discriminators_are_frozen() {
     // Renaming an account struct changes its discriminator (R5):
-    // sha256("account:<Name>")[..8], committed.
-    assert_eq!(
-        VaultConfig::DISCRIMINATOR,
-        &[99, 86, 43, 216, 184, 102, 119, 77]
-    );
+    // sha256("account:<Name>")[..8], committed. `VaultState` keeps its name
+    // (and discriminator) in the layout pass.
     assert_eq!(
         VaultState::DISCRIMINATOR,
         &[228, 196, 82, 165, 98, 210, 235, 152]
@@ -339,33 +234,69 @@ fn account_discriminators_are_frozen() {
 }
 
 // ---------------------------------------------------------------------------
+// Planned carves (ADR 0019): removed and later features still fit
+// ---------------------------------------------------------------------------
+
+/// Each account's padding holds every carve already planned for it, so the
+/// features removed from v1 (or not built yet) return as carves, without a
+/// migration of live accounts.
+#[test]
+fn legacy_padding_holds_every_planned_carve() {
+    // Phase-2 `ExitParams` (spec §13.2) and the ADR 0012 config fields
+    // (`claims_tail_secs`, `payment_term_secs`, `optional_categories`,
+    // `backstop_amount`, `backstop_commitment_hash`).
+    const EXIT_PARAMS: usize = 275;
+    const ADR_0012_CONFIG: usize = 8 + 8 + 1 + 8 + 32;
+    assert!(padding_of(VAULT_CONFIG_V1) >= EXIT_PARAMS + ADR_0012_CONFIG);
+    // Later caps (PC-43: `max_guarantees`, a concentration limit, new cover
+    // per period).
+    assert!(padding_of(CAPS_V1) >= 3 * 8);
+    // Phase-2 `InstantExitState` (88), the buffer earmark (8), the
+    // claim-notice counter (4) and the ADR 0012 counters (16).
+    assert!(padding_of(VAULT_STATE_V1) >= 88 + 8 + 4 + 16);
+    // ADR 0012 lifecycle fields.
+    assert!(padding_of(GUARANTEE_V1) >= 32 + 32 + 8 + 8 + 8);
+    // ADR 0012 claim fields (`category`, `accrued_until_ts`,
+    // `request_complete_ts`, `debt_calc_hash`: 49) and the settlement fields
+    // of the former `Payout` that the filing does not already carry
+    // (`flags`, `landlord_mandate_hash`, `quitacao_hash`: 65), with at least
+    // 64 bytes to spare after the freeze.
+    const ADR_0012_CLAIM: usize = (1 + 8 + 8 + 32) + (1 + 32 + 32);
+    assert_eq!(ADR_0012_CLAIM, 114);
+    assert!(padding_of(CLAIM_FILING_V1) >= ADR_0012_CLAIM + 64);
+    // After the `revision` carve (2 bytes, ADR 0021 decision 8) the
+    // ADR 0012 fields and the 64 spare bytes still fit.
+    assert!(padding_of(CLAIM_FILING_V1) - 2 >= ADR_0012_CLAIM + 64);
+    // The rest of the ADR 0010 partial fills: `assets_claimed`, `fill_count`,
+    // `last_fill_at`. `shares_filled` is already a v1 field; the remainder
+    // (`shares − shares_filled`) and the claimable amount are derived.
+    assert!(padding_of(v1::REDEEM_REQUEST) >= 8 + 2 + 8);
+    // The pilot structs still live carry the same padding as the tables
+    // (the pilot config and state are checked in `v1.rs` now).
+    // Less the ADR 0032 carve `max_cover_adjust_bps` (2). The pilot
+    // guarantee struct is gone (layout pass 2.7).
+    // ... and the ADR 0038 carves (16).
+    assert_eq!(
+        zeroed::<Caps>()._reserved.len(),
+        padding_of(CAPS_V1) - 2 - 16
+    );
+    assert_eq!(
+        zeroed::<RedeemRequest>()._reserved.len(),
+        padding_of(v1::REDEEM_REQUEST)
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
 
-/// Writes `tests/fixtures/layout/v1/{vault_config,vault_state}.bin` from a
-/// reserve built by the pilot instructions. Run by hand after a layout-neutral
-/// change to the fixture recipe:
-/// `cargo test -p mutav-tests --test layout -- --ignored write_fixtures`.
-/// Task 12 adds the live devnet dumps next to them.
-#[test]
-#[ignore]
-fn write_fixtures() {
-    let mut f = Fixture::new();
-    for (name, ix, signer) in f.pilot_instructions() {
-        f.send(ix, &signer)
-            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
-    }
-    std::fs::create_dir_all(fixtures_dir()).unwrap();
-    std::fs::write(
-        fixtures_dir().join("vault_config.bin"),
-        f.raw(&f.pdas.config),
-    )
-    .unwrap();
-    std::fs::write(fixtures_dir().join("vault_state.bin"), f.raw(&f.pdas.state)).unwrap();
-}
-
+/// The committed pilot fixtures (`vault_config.bin`, `vault_state.bin`,
+/// written by the pilot program) still decode under the frozen v1 structs.
+/// Their generator was removed with the pilot structs (ADR 0033): the new
+/// program cannot write pilot-layout accounts.
 #[test]
 fn committed_fixtures_decode() {
+    const PILOT_VAULT_CONFIG_DISC: [u8; 8] = [99, 86, 43, 216, 184, 102, 119, 77];
     let mut seen = 0;
     for entry in std::fs::read_dir(fixtures_dir()).expect("fixtures dir") {
         let path = entry.unwrap().path();
@@ -375,20 +306,15 @@ fn committed_fixtures_decode() {
         let bytes = std::fs::read(&path).unwrap();
         let name = path.display();
         let disc = &bytes[..8];
-        if disc == VaultConfig::DISCRIMINATOR {
-            assert_eq!(bytes.len(), VAULT_CONFIG_SIZE, "{name}");
-            let c = VaultConfig::try_deserialize(&mut bytes.as_slice()).expect("decode");
-            assert!(c.is_supported(), "{name}");
+        if disc == PILOT_VAULT_CONFIG_DISC {
+            assert_eq!(bytes.len(), PILOT_VAULT_CONFIG_SIZE, "{name}");
+            let c = VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
             assert_eq!(c.feature_flags, 0, "{name}");
             assert_eq!(ser(&c), bytes[8..], "{name}: round trip");
-            VaultConfigV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else if disc == VaultState::DISCRIMINATOR {
-            assert_eq!(bytes.len(), VAULT_STATE_SIZE, "{name}");
-            let s = VaultState::try_deserialize(&mut bytes.as_slice()).expect("decode");
-            assert!(s.is_supported(), "{name}");
-            assert_eq!(s.buffer_earmark, 0, "{name}");
+            assert_eq!(bytes.len(), PILOT_VAULT_STATE_SIZE, "{name}");
+            let s = VaultStateV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
             assert_eq!(ser(&s), bytes[8..], "{name}: round trip");
-            VaultStateV1::deserialize(&mut &bytes[8..]).expect("v1 decode");
         } else {
             panic!("{name}: unknown discriminator");
         }
@@ -445,6 +371,13 @@ fn accounts_use_fixed_size_types_only() {
     assert!(accounts.len() >= 2);
     for acc in accounts {
         let name = acc["name"].as_str().unwrap();
+        // ADR 0038 d7: the transient pending config change keeps its params as
+        // a Borsh `Vec<PendingParam>` in an allocation fixed at the maximum
+        // (8 × 66 bytes), so the guardians can read on-chain what they may
+        // veto. Transient: never migrated, closed on activate or cancel.
+        if name == "PendingConfigChange" {
+            continue;
+        }
         check(
             &serde_json::json!({ "defined": { "name": name } }),
             name,

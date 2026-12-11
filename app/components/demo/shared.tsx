@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Building blocks shared by the guided demo and the free-form operator panel:
+ * Building blocks shared by the operator console, /admin and /capital:
  * the connected wallet's role, the "how the numbers moved" table, field
  * wrappers and the action button with its inline transaction status.
  */
@@ -14,7 +14,10 @@ import { Mono } from "@/components/Mono";
 import { TxStatus } from "@/components/TxStatus";
 import { useWallet } from "@/components/WalletProvider";
 import { useTx } from "@/lib/client/use-tx";
-import { fmtBrs, fmtNav, fmtShares } from "@/lib/format";
+import { CLUSTER } from "@/lib/client/env";
+import { explorerUrl } from "@/lib/cluster";
+import { fmtBrs, fmtNav, fmtShares, shortAddr } from "@/lib/format";
+import type { RefusalContext } from "@/lib/tx-error";
 import { expectedSigner, type TxRequest } from "@/lib/tx-kinds";
 import { MODE_LABEL, type Ledger, type ReserveView } from "@/lib/view";
 
@@ -30,7 +33,7 @@ export function useLive(): Live {
 
 /**
  * Optional gate over every Action below it: /operator disables actions
- * unless the connected wallet is the configured operator. /demo sets none.
+ * unless the connected wallet is the configured operator.
  */
 const GateCtx = createContext<{ locked: boolean } | null>(null);
 export const ActionGate = GateCtx.Provider;
@@ -45,8 +48,8 @@ export function rolesOf(address: string | null, r: ReserveView): Role[] {
   return (
     [
       [c.operator, "operator"],
-      [c.admin, "admin"],
-      [c.pauser, "pauser"],
+      [r.protocol.admin, "admin"],
+      [r.protocol.pauser, "pauser"],
       [c.mutavCapitalWallet, "capital"],
     ] as const
   )
@@ -54,7 +57,7 @@ export function rolesOf(address: string | null, r: ReserveView): Role[] {
     .map(([, role]) => role);
 }
 
-const ROLE_LABEL: Record<Role, string> = { operator: "Operator", admin: "Reserve Admin", pauser: "pauser", capital: "Investor (MUTAV capital wallet)" };
+const ROLE_LABEL: Record<Role, string> = { operator: "Operator", admin: "Reserve Admin", pauser: "pauser", capital: "capital provider (MUTAV capital wallet)" };
 
 /** The program checks signers; the UI only warns when the wallet isn't the configured role. */
 export function RoleWarning({ need }: { need: Role }) {
@@ -86,13 +89,13 @@ type Snap = Record<string, { v: bigint | number | string; fmt: (x: never) => str
 
 export function snapshot(r: ReserveView): Snap {
   const s = r.state;
-  const sol = r.solvency;
+  const sol = r.coverage;
   return {
-    "Stable assets": { v: sol.stableAssets, fmt: fmtBrs as never },
+    "Reserve balance": { v: sol.stableAssets, fmt: fmtBrs as never },
     "Coverage required": { v: sol.coverageRequired, fmt: fmtBrs as never },
     "Free capital": { v: sol.freeCapital, fmt: fmtBrs as never },
-    "Open provisions": { v: s.provisions, fmt: fmtBrs as never },
-    "NAV per share (from accounts)": { v: navPerShare(sol.netAssets, s.sharesOutstanding), fmt: fmtNav as never },
+    "Set aside for claims": { v: s.provisions, fmt: fmtBrs as never },
+    "Share price (live, from accounts)": { v: navPerShare(sol.netAssets, s.sharesOutstanding), fmt: fmtNav as never },
     "Shares outstanding": { v: s.sharesOutstanding, fmt: fmtShares as never },
     "Active guarantees": { v: s.activeGuarantees, fmt: String as never },
     "Fee take to treasury (total)": { v: s.feeTakeTotal, fmt: fmtBrs as never },
@@ -146,18 +149,34 @@ export function Moves({ before, after }: { before: Snap; after: Snap }) {
  */
 export function Action({
   label,
+  ix,
+  confirmedTitle,
   request,
   disabled,
-  via,
   variant = "default",
   onDone,
+  onConfirmed,
+  next,
+  refusal,
+  predicted,
 }: {
   label: string;
+  /** The instruction name, shown as a small mono sub-label on the button. */
+  ix?: string;
+  /** Once confirmed: a prominent result heading ("Confirmed · MTV-PF-0100") with the signature, the before/after, then `next` below it. */
+  confirmedTitle?: string;
   request: TxRequest | null | (() => Promise<TxRequest | null>);
   disabled?: boolean;
-  via?: "squads" | "direct";
-  variant?: "default" | "outline" | "destructive";
+  variant?: "default" | "outline" | "destructive-outline";
   onDone?: () => void;
+  /** Called as soon as the transaction confirms, before the post-confirmation read, with the numbers read before the send. */
+  onConfirmed?: (signature: string, before: Snap | null) => void;
+  /** Shown in place of the send button once confirmed: the result holds until the user starts the next one. */
+  next?: ReactNode;
+  /** Preview numbers for the plain-English refusal line. */
+  refusal?: RefusalContext;
+  /** The refusal the preview predicts: shown when the wallet's simulation rejects the send without a decodable program error. */
+  predicted?: string | null;
 }) {
   const live = useLive();
   const gate = useContext(GateCtx);
@@ -166,7 +185,10 @@ export function Action({
   // Bumped once the post-confirmation read has landed, so "after" is fresh.
   const [tick, setTick] = useState(0);
   const handled = useRef(0);
-  const { state, run } = useTx(async () => {
+  // The confirm callback closes over the render that started the send, so it reads "before" from a ref.
+  const beforeRef = useRef<Snap | null>(null);
+  const { state, run } = useTx(async (signature) => {
+    onConfirmed?.(signature, beforeRef.current);
     await live.refresh();
     setTick((t) => t + 1);
     onDone?.();
@@ -181,24 +203,100 @@ export function Action({
 
   const busy = !["idle", "confirmed", "failed"].includes(state.phase);
   const kind = typeof request === "function" ? null : request?.kind;
+  const off = !!disabled || !!gate?.locked || busy || request === null;
+  const moves = state.phase === "confirmed" && before && after ? <Moves before={before} after={after} /> : null;
+  if (state.phase === "confirmed" && confirmedTitle && state.signature) {
+    return (
+      <div>
+        <Confirmed title={confirmedTitle} signature={state.signature} />
+        {moves ?? <Note>Reading the new state…</Note>}
+        {next && <div style={{ marginTop: 16 }}>{next}</div>}
+      </div>
+    );
+  }
   return (
     <div>
+      {state.phase === "confirmed" && next ? next : (
       <Button
-        variant={variant}
-        disabled={disabled || gate?.locked || busy || request === null}
+        // A disabled primary CTA reads as the outline variant (amber at low opacity turns brown).
+        variant={off && variant === "default" ? "outline" : variant}
+        disabled={off}
         onClick={async () => {
           const req = typeof request === "function" ? await request() : request;
           if (!req) return;
-          setBefore(snapshot(live.reserve));
+          beforeRef.current = snapshot(live.reserve);
+          setBefore(beforeRef.current);
           setAfter(null);
-          await run(req, via);
+          await run(req, predicted);
         }}
         title={kind ? `Signer the program checks: ${expectedSigner(kind)}` : undefined}
       >
-        {busy ? "Working…" : label}
+        {busy ? "Working…" : <IxText label={label} ix={ix} />}
       </Button>
-      <TxStatus state={state} />
-      {state.phase === "confirmed" && before && after && <Moves before={before} after={after} />}
+      )}
+      <TxStatus state={state} refusal={refusal} />
+      {moves}
+    </div>
+  );
+}
+
+/** A button or tab label: the human name, with the instruction name as a small mono sub-label. */
+export function IxText({ label, ix, stacked = false }: { label: string; ix?: string; stacked?: boolean }) {
+  if (!ix) return <>{label}</>;
+  return (
+    <span style={{ display: "inline-flex", flexDirection: stacked ? "column" : "row", alignItems: stacked ? "flex-start" : "baseline", gap: stacked ? 1 : 8 }}>
+      <span>{label}</span>
+      <span className="font-mono" style={{ fontSize: 10, fontWeight: 400, letterSpacing: 0, opacity: 0.7 }}>{ix}</span>
+    </span>
+  );
+}
+
+/** A confirmed send, as a heading that reads on a recording: the result, the short signature, Explorer. */
+export function Confirmed({ title, signature }: { title: string; signature: string }) {
+  return (
+    <div role="status" aria-live="polite" style={{ display: "flex", alignItems: "center", gap: "8px 14px", flexWrap: "wrap", marginTop: 4 }}>
+      <span aria-hidden="true" style={{ width: 10, height: 10, background: "var(--color-success)", flexShrink: 0 }} />
+      <h3 className="font-display" style={{ fontSize: 26, fontWeight: 800, margin: 0, letterSpacing: "-0.01em", color: "var(--color-text)" }}>
+        {title}
+      </h3>
+      <a href={explorerUrl("tx", signature, CLUSTER)} target="_blank" rel="noopener noreferrer" className="font-mono ext-link" style={{ fontSize: 14 }} title={signature}>
+        {shortAddr(signature, 8)} · Explorer ↗
+      </a>
+    </div>
+  );
+}
+
+// ── Last action ─────────────────────────────────────────────────────────────
+
+type LastResult = { label: string; signature: string; before: Snap | null; after: Snap | null; refreshed: boolean };
+
+/**
+ * Keeps the result of a send whose row leaves its list once confirmed (a
+ * paid claim leaves the pay list, a settled one the settle list), so the
+ * confirmation, the signature and the before/after stay on the tab. Pass
+ * `confirmed(label)` to the row's Action as `onConfirmed` and `done` as its
+ * `onDone`.
+ */
+export function useLastAction() {
+  const live = useLive();
+  const [last, setLast] = useState<LastResult | null>(null);
+  // "after" is the first read once the post-confirmation refresh has landed
+  // (set during render, React's pattern for state derived from a new prop).
+  if (last && last.refreshed && !last.after) setLast({ ...last, after: snapshot(live.reserve) });
+  return {
+    last,
+    confirmed: (label: string) => (signature: string, before: Snap | null) => setLast({ label, signature, before, after: null, refreshed: false }),
+    done: () => setLast((l) => (l ? { ...l, refreshed: true } : l)),
+  };
+}
+
+export function LastAction({ last }: { last: LastResult | null }) {
+  if (!last) return null;
+  return (
+    <div style={{ border: "1px solid var(--color-success)", background: "var(--color-surface)", padding: "16px 20px", margin: "12px 0 16px" }}>
+      <span className="font-mono" style={{ fontSize: 10, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--color-text-3)" }}>Last action</span>
+      <Confirmed title={last.label} signature={last.signature} />
+      {last.before && last.after ? <Moves before={last.before} after={last.after} /> : <Note>Reading the new state…</Note>}
     </div>
   );
 }
@@ -225,6 +323,7 @@ export function TextField({ id, label, value, onChange, hint, numeric }: { id: s
   );
 }
 
-export const Grid = ({ children }: { children: ReactNode }) => (
-  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, margin: "12px 0" }}>{children}</div>
+/** `flush`: no top margin, for a grid that opens its column. */
+export const Grid = ({ children, flush = false }: { children: ReactNode; flush?: boolean }) => (
+  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, margin: flush ? "0 0 12px" : "12px 0" }}>{children}</div>
 );

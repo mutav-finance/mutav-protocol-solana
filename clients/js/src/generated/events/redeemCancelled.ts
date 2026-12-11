@@ -40,33 +40,38 @@ export function getRedeemCancelledEventDiscriminatorBytes(): ReadonlyUint8Array 
 }
 
 export type RedeemCancelledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
   sharesReturned: bigint;
-  assetsClaimable: bigint;
+  /** The signer: the owner, or the admin removing the request (ADR 0023). */
+  by: Address;
 };
 
 export type RedeemCancelledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
   sharesReturned: number | bigint;
-  assetsClaimable: number | bigint;
+  /** The signer: the owner, or the admin removing the request (ADR 0023). */
+  by: Address;
 };
 
 /** Gets the encoder for {@link RedeemCancelledEventArgs} event data. */
 export function getRedeemCancelledEventEncoder(): FixedSizeEncoder<RedeemCancelledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["sharesReturned", getU64Encoder()],
-      ["assetsClaimable", getU64Encoder()],
+      ["by", getAddressEncoder()],
     ]),
     [getConstantEncoder(REDEEM_CANCELLED_EVENT_DISCRIMINATOR)],
   );
@@ -76,12 +81,13 @@ export function getRedeemCancelledEventEncoder(): FixedSizeEncoder<RedeemCancell
 export function getRedeemCancelledEventDecoder(): FixedSizeDecoder<RedeemCancelledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],
       ["sharesReturned", getU64Decoder()],
-      ["assetsClaimable", getU64Decoder()],
+      ["by", getAddressDecoder()],
     ]),
     [getConstantDecoder(REDEEM_CANCELLED_EVENT_DISCRIMINATOR)],
   );

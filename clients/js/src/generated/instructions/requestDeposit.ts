@@ -10,8 +10,6 @@ import {
   combineCodec,
   fixDecoderSize,
   fixEncoderSize,
-  getArrayDecoder,
-  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getStructDecoder,
@@ -44,12 +42,14 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import {
-  findHolderStatePda,
-  findPendingDepositsPda,
-  findStatePda,
-} from "../pdas";
+import { findPendingDepositsPda, findProtocolPda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
+import {
+  getEligibilityDecoder,
+  getEligibilityEncoder,
+  type Eligibility,
+  type EligibilityArgs,
+} from "../types";
 
 export const REQUEST_DEPOSIT_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array(
   [243, 202, 197, 215, 135, 97, 213, 109],
@@ -64,10 +64,10 @@ export function getRequestDepositDiscriminatorBytes(): ReadonlyUint8Array {
 export type RequestDepositInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOwner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountDepositRequest extends string | AccountMeta<string> = string,
-  TAccountHolderState extends string | AccountMeta<string> = string,
   TAccountSource extends string | AccountMeta<string> = string,
   TAccountPendingDeposits extends string | AccountMeta<string> = string,
   TAccountReserveMint extends string | AccountMeta<string> = string,
@@ -86,18 +86,18 @@ export type RequestDepositInstruction<
         ? WritableSignerAccount<TAccountOwner> &
             AccountSignerMeta<TAccountOwner>
         : TAccountOwner,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
       TAccountDepositRequest extends string
         ? WritableAccount<TAccountDepositRequest>
         : TAccountDepositRequest,
-      TAccountHolderState extends string
-        ? WritableAccount<TAccountHolderState>
-        : TAccountHolderState,
       TAccountSource extends string
         ? WritableAccount<TAccountSource>
         : TAccountSource,
@@ -126,12 +126,14 @@ export type RequestDepositInstruction<
 export type RequestDepositInstructionData = {
   discriminator: ReadonlyUint8Array;
   assets: bigint;
-  proof: Array<ReadonlyUint8Array>;
+  minSharesOut: bigint;
+  eligibility: Eligibility;
 };
 
 export type RequestDepositInstructionDataArgs = {
   assets: number | bigint;
-  proof: Array<ReadonlyUint8Array>;
+  minSharesOut: number | bigint;
+  eligibility: EligibilityArgs;
 };
 
 export function getRequestDepositInstructionDataEncoder(): Encoder<RequestDepositInstructionDataArgs> {
@@ -139,7 +141,8 @@ export function getRequestDepositInstructionDataEncoder(): Encoder<RequestDeposi
     getStructEncoder([
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["assets", getU64Encoder()],
-      ["proof", getArrayEncoder(fixEncoderSize(getBytesEncoder(), 32))],
+      ["minSharesOut", getU64Encoder()],
+      ["eligibility", getEligibilityEncoder()],
     ]),
     (value) => ({ ...value, discriminator: REQUEST_DEPOSIT_DISCRIMINATOR }),
   );
@@ -149,7 +152,8 @@ export function getRequestDepositInstructionDataDecoder(): Decoder<RequestDeposi
   return getStructDecoder([
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["assets", getU64Decoder()],
-    ["proof", getArrayDecoder(fixDecoderSize(getBytesDecoder(), 32))],
+    ["minSharesOut", getU64Decoder()],
+    ["eligibility", getEligibilityDecoder()],
   ]);
 }
 
@@ -165,11 +169,12 @@ export function getRequestDepositInstructionDataCodec(): Codec<
 
 export type RequestDepositAsyncInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput =
     InstructionAccountInput,
-  TAccountHolderState extends InstructionAccountInput = InstructionAccountInput,
   TAccountSource extends InstructionAccountInput = InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput =
     InstructionAccountInput,
@@ -182,12 +187,12 @@ export type RequestDepositAsyncInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The investor. Pays the request's and `HolderState`'s rent. */
+  /** The investor. Pays the request's rent. */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   depositRequest: TAccountDepositRequest;
-  holderState?: TAccountHolderState;
   /** The owner's BRS account. Owner, never delegate (spec §5). */
   source: TAccountSource;
   pendingDeposits?: TAccountPendingDeposits;
@@ -197,15 +202,16 @@ export type RequestDepositAsyncInput<
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   assets: RequestDepositInstructionDataArgs["assets"];
-  proof: RequestDepositInstructionDataArgs["proof"];
+  minSharesOut: RequestDepositInstructionDataArgs["minSharesOut"];
+  eligibility: RequestDepositInstructionDataArgs["eligibility"];
 };
 
 export async function getRequestDepositInstructionAsync<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput,
-  TAccountHolderState extends InstructionAccountInput,
   TAccountSource extends InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput,
@@ -217,10 +223,10 @@ export async function getRequestDepositInstructionAsync<
 >(
   input: RequestDepositAsyncInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountDepositRequest,
-    TAccountHolderState,
     TAccountSource,
     TAccountPendingDeposits,
     TAccountReserveMint,
@@ -238,8 +244,12 @@ export async function getRequestDepositInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -248,10 +258,6 @@ export async function getRequestDepositInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountDepositRequest,
       InstructionAccountInputAddress<TAccountDepositRequest>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountHolderState,
-      InstructionAccountInputAddress<TAccountHolderState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSource,
@@ -292,15 +298,19 @@ export async function getRequestDepositInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     depositRequest: {
       value: input.depositRequest ?? null,
-      isSigner: false,
-      isWritable: true,
-    },
-    holderState: {
-      value: input.holderState ?? null,
       isSigner: false,
       isWritable: true,
     },
@@ -345,27 +355,15 @@ export async function getRequestDepositInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
-        ),
-      },
-      { programAddress },
-    );
-  }
-  if (!accounts.holderState.value) {
-    accounts.holderState.value = await findHolderStatePda(
-      {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
-        ),
-        owner: getAddressFromResolvedInstructionAccount(
-          "owner",
-          accounts.owner.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -374,9 +372,9 @@ export async function getRequestDepositInstructionAsync<
   if (!accounts.pendingDeposits.value) {
     accounts.pendingDeposits.value = await findPendingDepositsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -394,10 +392,10 @@ export async function getRequestDepositInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("depositRequest", accounts.depositRequest),
-      getAccountMeta("holderState", accounts.holderState),
       getAccountMeta("source", accounts.source),
       getAccountMeta("pendingDeposits", accounts.pendingDeposits),
       getAccountMeta("reserveMint", accounts.reserveMint),
@@ -417,8 +415,12 @@ export async function getRequestDepositInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -427,10 +429,6 @@ export async function getRequestDepositInstructionAsync<
     ResolvedInstructionAccountMeta<
       TAccountDepositRequest,
       InstructionAccountInputAddress<TAccountDepositRequest>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountHolderState,
-      InstructionAccountInputAddress<TAccountHolderState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSource,
@@ -465,11 +463,12 @@ export async function getRequestDepositInstructionAsync<
 
 export type RequestDepositInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput =
     InstructionAccountInput,
-  TAccountHolderState extends InstructionAccountInput = InstructionAccountInput,
   TAccountSource extends InstructionAccountInput = InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput =
     InstructionAccountInput,
@@ -482,12 +481,12 @@ export type RequestDepositInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The investor. Pays the request's and `HolderState`'s rent. */
+  /** The investor. Pays the request's rent. */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   depositRequest: TAccountDepositRequest;
-  holderState: TAccountHolderState;
   /** The owner's BRS account. Owner, never delegate (spec §5). */
   source: TAccountSource;
   pendingDeposits: TAccountPendingDeposits;
@@ -497,15 +496,16 @@ export type RequestDepositInput<
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
   assets: RequestDepositInstructionDataArgs["assets"];
-  proof: RequestDepositInstructionDataArgs["proof"];
+  minSharesOut: RequestDepositInstructionDataArgs["minSharesOut"];
+  eligibility: RequestDepositInstructionDataArgs["eligibility"];
 };
 
 export function getRequestDepositInstruction<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput,
-  TAccountHolderState extends InstructionAccountInput,
   TAccountSource extends InstructionAccountInput,
   TAccountPendingDeposits extends InstructionAccountInput,
   TAccountReserveMint extends InstructionAccountInput,
@@ -517,10 +517,10 @@ export function getRequestDepositInstruction<
 >(
   input: RequestDepositInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountDepositRequest,
-    TAccountHolderState,
     TAccountSource,
     TAccountPendingDeposits,
     TAccountReserveMint,
@@ -537,8 +537,12 @@ export function getRequestDepositInstruction<
     InstructionAccountInputAddress<TAccountOwner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -547,10 +551,6 @@ export function getRequestDepositInstruction<
   ResolvedInstructionAccountMeta<
     TAccountDepositRequest,
     InstructionAccountInputAddress<TAccountDepositRequest>
-  >,
-  ResolvedInstructionAccountMeta<
-    TAccountHolderState,
-    InstructionAccountInputAddress<TAccountHolderState>
   >,
   ResolvedInstructionAccountMeta<
     TAccountSource,
@@ -590,15 +590,19 @@ export function getRequestDepositInstruction<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     depositRequest: {
       value: input.depositRequest ?? null,
-      isSigner: false,
-      isWritable: true,
-    },
-    holderState: {
-      value: input.holderState ?? null,
       isSigner: false,
       isWritable: true,
     },
@@ -655,10 +659,10 @@ export function getRequestDepositInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("depositRequest", accounts.depositRequest),
-      getAccountMeta("holderState", accounts.holderState),
       getAccountMeta("source", accounts.source),
       getAccountMeta("pendingDeposits", accounts.pendingDeposits),
       getAccountMeta("reserveMint", accounts.reserveMint),
@@ -678,8 +682,12 @@ export function getRequestDepositInstruction<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -688,10 +696,6 @@ export function getRequestDepositInstruction<
     ResolvedInstructionAccountMeta<
       TAccountDepositRequest,
       InstructionAccountInputAddress<TAccountDepositRequest>
-    >,
-    ResolvedInstructionAccountMeta<
-      TAccountHolderState,
-      InstructionAccountInputAddress<TAccountHolderState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountSource,
@@ -730,12 +734,12 @@ export type ParsedRequestDepositInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    /** The investor. Pays the request's and `HolderState`'s rent. */
+    /** The investor. Pays the request's rent. */
     owner: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    depositRequest: TAccountMetas[3];
-    holderState: TAccountMetas[4];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    state: TAccountMetas[3];
+    depositRequest: TAccountMetas[4];
     /** The owner's BRS account. Owner, never delegate (spec §5). */
     source: TAccountMetas[5];
     pendingDeposits: TAccountMetas[6];
@@ -775,10 +779,10 @@ export function parseRequestDepositInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       owner: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       depositRequest: getNextAccount(),
-      holderState: getNextAccount(),
       source: getNextAccount(),
       pendingDeposits: getNextAccount(),
       reserveMint: getNextAccount(),

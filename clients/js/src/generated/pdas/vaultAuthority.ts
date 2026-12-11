@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type VaultAuthoritySeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findVaultAuthorityPda(
@@ -31,7 +31,7 @@ export async function findVaultAuthorityPda(
       getBytesEncoder().encode(
         new Uint8Array([97, 117, 116, 104, 111, 114, 105, 116, 121]),
       ),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

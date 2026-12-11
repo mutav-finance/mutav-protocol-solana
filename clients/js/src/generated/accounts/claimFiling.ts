@@ -19,10 +19,12 @@ import {
   getAddressEncoder,
   getBytesDecoder,
   getBytesEncoder,
-  getI64Decoder,
-  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU16Decoder,
+  getU16Encoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -55,14 +57,33 @@ export type ClaimFiling = {
   discriminator: ReadonlyUint8Array;
   version: number;
   bump: number;
-  guarantee: Address;
-  /** `LEG_DEFAULT` / `LEG_EXIT`. */
+  /** Leg id, `1..=MAX_LEGS`. */
   leg: number;
-  noticeRefHash: ReadonlyUint8Array;
-  provision: bigint;
-  filedAt: bigint;
-  /** `CLAIM_FILED` / `CLAIM_PAID`. */
+  /** Category code, a bit of the leg's `category_mask`. */
+  category: number;
+  /**
+   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` (ADR 0038 d5) /
+   * `CLAIM_SETTLED`.
+   */
   status: number;
+  /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
+  flags: number;
+  /**
+   * `approve_claim` and `withdraw_filing` must name it. 0 in this binary:
+   * the planned amend (Wave 2) increments it; kept in the frozen layout
+   * for that (audit #5 E-P1-2).
+   */
+  revision: number;
+  provision: bigint;
+  /** The exact amount the protocol admin approved. `0` = not approved. */
+  approvedAmount: bigint;
+  filedAt: number;
+  accruedUntilTs: number;
+  /** The guarantee's address. */
+  guarantee: Address;
+  noticeRefHash: ReadonlyUint8Array;
+  /** Commitment to the settlement. Zero until settled. */
+  settlementHash: ReadonlyUint8Array;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -70,14 +91,33 @@ export type ClaimFiling = {
 export type ClaimFilingArgs = {
   version: number;
   bump: number;
-  guarantee: Address;
-  /** `LEG_DEFAULT` / `LEG_EXIT`. */
+  /** Leg id, `1..=MAX_LEGS`. */
   leg: number;
-  noticeRefHash: ReadonlyUint8Array;
-  provision: number | bigint;
-  filedAt: number | bigint;
-  /** `CLAIM_FILED` / `CLAIM_PAID`. */
+  /** Category code, a bit of the leg's `category_mask`. */
+  category: number;
+  /**
+   * `CLAIM_FILED` / `CLAIM_PAID` / `CLAIM_WITHDRAWN` (ADR 0038 d5) /
+   * `CLAIM_SETTLED`.
+   */
   status: number;
+  /** `PAYOUT_ADMIN_PATH`; `PAYOUT_BACKSTOP_REIMBURSEMENT` reserved. */
+  flags: number;
+  /**
+   * `approve_claim` and `withdraw_filing` must name it. 0 in this binary:
+   * the planned amend (Wave 2) increments it; kept in the frozen layout
+   * for that (audit #5 E-P1-2).
+   */
+  revision: number;
+  provision: number | bigint;
+  /** The exact amount the protocol admin approved. `0` = not approved. */
+  approvedAmount: number | bigint;
+  filedAt: number;
+  accruedUntilTs: number;
+  /** The guarantee's address. */
+  guarantee: Address;
+  noticeRefHash: ReadonlyUint8Array;
+  /** Commitment to the settlement. Zero until settled. */
+  settlementHash: ReadonlyUint8Array;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -89,13 +129,19 @@ export function getClaimFilingEncoder(): FixedSizeEncoder<ClaimFilingArgs> {
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
-      ["guarantee", getAddressEncoder()],
       ["leg", getU8Encoder()],
-      ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["provision", getU64Encoder()],
-      ["filedAt", getI64Encoder()],
+      ["category", getU8Encoder()],
       ["status", getU8Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 64)],
+      ["flags", getU8Encoder()],
+      ["revision", getU16Encoder()],
+      ["provision", getU64Encoder()],
+      ["approvedAmount", getU64Encoder()],
+      ["filedAt", getU32Encoder()],
+      ["accruedUntilTs", getU32Encoder()],
+      ["guarantee", getAddressEncoder()],
+      ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["settlementHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 24)],
     ]),
     (value) => ({ ...value, discriminator: CLAIM_FILING_DISCRIMINATOR }),
   );
@@ -107,13 +153,19 @@ export function getClaimFilingDecoder(): FixedSizeDecoder<ClaimFiling> {
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
-    ["guarantee", getAddressDecoder()],
     ["leg", getU8Decoder()],
-    ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["provision", getU64Decoder()],
-    ["filedAt", getI64Decoder()],
+    ["category", getU8Decoder()],
     ["status", getU8Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 64)],
+    ["flags", getU8Decoder()],
+    ["revision", getU16Decoder()],
+    ["provision", getU64Decoder()],
+    ["approvedAmount", getU64Decoder()],
+    ["filedAt", getU32Decoder()],
+    ["accruedUntilTs", getU32Decoder()],
+    ["guarantee", getAddressDecoder()],
+    ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["settlementHash", fixDecoderSize(getBytesDecoder(), 32)],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 24)],
   ]);
 }
 
@@ -179,5 +231,5 @@ export async function fetchAllMaybeClaimFiling(
 }
 
 export function getClaimFilingSize(): number {
-  return 156;
+  return 160;
 }

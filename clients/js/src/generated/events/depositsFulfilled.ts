@@ -40,36 +40,47 @@ export function getDepositsFulfilledEventDiscriminatorBytes(): ReadonlyUint8Arra
 }
 
 export type DepositsFulfilledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   fromSeq: bigint;
   toSeq: bigint;
   assets: bigint;
   shares: bigint;
   nav: bigint;
+  /** Lifetime counters after the batch. */
+  depositedAssetsTotal: bigint;
+  mintedSharesTotal: bigint;
 };
 
 export type DepositsFulfilledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   fromSeq: number | bigint;
   toSeq: number | bigint;
   assets: number | bigint;
   shares: number | bigint;
   nav: number | bigint;
+  /** Lifetime counters after the batch. */
+  depositedAssetsTotal: number | bigint;
+  mintedSharesTotal: number | bigint;
 };
 
 /** Gets the encoder for {@link DepositsFulfilledEventArgs} event data. */
 export function getDepositsFulfilledEventEncoder(): FixedSizeEncoder<DepositsFulfilledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["fromSeq", getU64Encoder()],
       ["toSeq", getU64Encoder()],
       ["assets", getU64Encoder()],
       ["shares", getU64Encoder()],
       ["nav", getU64Encoder()],
+      ["depositedAssetsTotal", getU64Encoder()],
+      ["mintedSharesTotal", getU64Encoder()],
     ]),
     [getConstantEncoder(DEPOSITS_FULFILLED_EVENT_DISCRIMINATOR)],
   );
@@ -79,13 +90,16 @@ export function getDepositsFulfilledEventEncoder(): FixedSizeEncoder<DepositsFul
 export function getDepositsFulfilledEventDecoder(): FixedSizeDecoder<DepositsFulfilledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["fromSeq", getU64Decoder()],
       ["toSeq", getU64Decoder()],
       ["assets", getU64Decoder()],
       ["shares", getU64Decoder()],
       ["nav", getU64Decoder()],
+      ["depositedAssetsTotal", getU64Decoder()],
+      ["mintedSharesTotal", getU64Decoder()],
     ]),
     [getConstantDecoder(DEPOSITS_FULFILLED_EVENT_DISCRIMINATOR)],
   );

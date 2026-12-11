@@ -11,7 +11,7 @@ use crate::{
     events::FeesContributed,
     math::{mul_div, Rounding},
     pricing::inflow_nav,
-    state::{FeeReceipt, VaultConfig, VaultState},
+    state::{IncomeReceipt, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -22,49 +22,66 @@ pub struct ContributeFees<'info> {
     pub operator: Signer<'info>,
 
     #[account(
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        has_one = protocol,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+        constraint = reserve_config.is_operator(&operator.key()) @ MutavError::Unauthorized,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
     pub state: Box<Account<'info, VaultState>>,
 
+    /// The reserve's share mint, read-only: its supply counts the shares
+    /// holders still hold (audit #5 F-P2-1).
+    #[account(address = reserve_config.share_mint @ MutavError::InvalidMint)]
+    pub share_mint: Box<InterfaceAccount<'info, Mint>>,
+
+    /// The fee's `IncomeReceipt` (kind `FEE`): one per invoice, so a second
+    /// contribution of the same invoice fails here.
     #[account(
         init,
         payer = payer,
-        space = FEE_RECEIPT_SIZE,
-        seeds = [FEE_SEED, config.key().as_ref(), invoice_ref_hash.as_ref()],
+        space = INCOME_RECEIPT_SIZE,
+        seeds = [FEE_SEED, reserve_config.key().as_ref(), invoice_ref_hash.as_ref()],
         bump,
     )]
-    pub fee_receipt: Box<Account<'info, FeeReceipt>>,
+    pub fee_receipt: Box<Account<'info, IncomeReceipt>>,
 
     /// The operator's own BRS token account (fees reach it via PIX → BRS).
     /// Must be owned by the operator: spending through a delegate is refused
     /// (spec §5.3).
     #[account(
         mut,
-        constraint = source.mint == config.reserve_mint @ MutavError::InvalidMint,
+        constraint = source.mint == reserve_config.reserve_mint @ MutavError::InvalidMint,
         constraint = source.owner == operator.key() @ MutavError::InvalidParameter,
     )]
     pub source: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [RESERVE_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [RESERVE_SEED, reserve_config.key().as_ref()], bump)]
     pub reserve: Box<InterfaceAccount<'info, TokenAccount>>,
 
     /// The whitelisted MUTAV treasury: receives the take directly.
-    #[account(mut, address = config.treasury_account @ MutavError::InvalidTreasuryAccount)]
+    #[account(mut, address = reserve_config.treasury_account @ MutavError::InvalidTreasuryAccount)]
     pub treasury_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     #[account(mut)]
@@ -78,13 +95,18 @@ pub fn handle_contribute_fees(
     invoice_ref_hash: [u8; 32],
     amount: u64,
 ) -> Result<()> {
-    // Never paused, never solvency-gated (ADR 0009). Reads neither the price
-    // nor `buffer_earmark` (spec §4 ratchet scope).
+    // Never paused, never coverage-gated (ADR 0009).
     require!(amount > 0, MutavError::InvalidParameter);
+    // Inflows wait for shares beyond the locked minimum (ADR 0023, ADR 0038
+    // d1): otherwise the fee would sit behind shares nobody can redeem. The
+    // fee waits with the operator.
+    ctx.accounts
+        .state
+        .require_holders(ctx.accounts.share_mint.supply)?;
 
     let take = mul_div(
         amount,
-        ctx.accounts.config.fee_take_bps as u64,
+        ctx.accounts.protocol.fee_take_bps as u64,
         BPS_DENOMINATOR as u64,
         Rounding::Down,
     )?;
@@ -124,20 +146,28 @@ pub fn handle_contribute_fees(
     let r = &mut ctx.accounts.fee_receipt;
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.fee_receipt;
-    r.invoice_ref_hash = invoice_ref_hash;
+    r.kind = INCOME_KIND_FEE;
+    r.reserve_config = ctx.accounts.reserve_config.key();
+    r.ref_hash = invoice_ref_hash;
     r.gross = amount;
     r.take = take;
     r.net = net;
     r.slot = clock.slot;
 
-    emit_cpi!(FeesContributed {
-        config: ctx.accounts.config.key(),
-        ts: clock.unix_timestamp,
-        invoice_ref_hash,
-        gross: amount,
-        take,
-        net,
-    });
+    emit_event!(
+        ctx,
+        FeesContributed {
+            reserve: ctx.accounts.reserve_config.key(),
+            ts: clock.unix_timestamp,
+            invoice_ref_hash,
+            gross: amount,
+            take,
+            net,
+            fees_in_total: ctx.accounts.state.fees_in_total,
+            fee_take_total: ctx.accounts.state.fee_take_total,
+            brs_balance: ctx.accounts.state.brs_balance,
+        }
+    );
     Ok(())
 }
 
