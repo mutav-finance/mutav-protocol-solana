@@ -1,5 +1,5 @@
 //! Random sequences of `register_guarantee`, `file_claim`, `pay_claim` and
-//! `close_guarantee` with several open filings per leg (spec §4 invariants
+//! `close_guarantee` (`RELEASED` or `VOID`) with several open filings per leg (spec §4 invariants
 //! 2 and 3, §5.4; ADR 0014). After every step the on-chain book must match a
 //! model rebuilt from the accounts, and the agencies' books must sum to the
 //! reserve (plan §4, writers 1, 3, 4 and 5).
@@ -133,13 +133,28 @@ fn run(seed: u64, steps: usize) {
                 book.active
                     .push((args.k, f.book(&args.k).next_agency_seq - 1));
             }
-            // Close a guarantee with no open filing.
+            // Close a guarantee with no open filing. Half the time the other
+            // reason goes first (#161): `VOID` once a leg is paid, `RELEASED`
+            // while unpaid and active; it is refused and the guarantee stays.
             2 => {
                 let closable: Vec<usize> = (0..book.active.len())
                     .filter(|&i| book.open.iter().all(|(c, _)| (c.k, c.s) != book.active[i]))
                     .collect();
                 if let Some(&i) = closable.get(rng.below(closable.len().max(1) as u64) as usize) {
-                    let (k, sq) = book.active.swap_remove(i);
+                    let (k, sq) = book.active[i];
+                    if rng.below(2) == 0 {
+                        let g = f.record(&k, sq);
+                        let paid = g.total_paid().unwrap() > 0;
+                        let want = if paid && g.status == GUARANTEE_ACTIVE {
+                            MutavError::GuaranteeHasPayments
+                        } else {
+                            MutavError::InvalidGuaranteeStatus
+                        };
+                        let wrong = if paid { CLOSE_VOID } else { CLOSE_RELEASED };
+                        assert_mutav_err(f.close_guarantee(k, sq, wrong), want);
+                        assert_eq!(f.record(&k, sq).status, g.status, "{ctx}: refused close");
+                    }
+                    book.active.swap_remove(i);
                     close(&mut f, k, sq).unwrap_or_else(|e| panic!("{ctx} close: {:?}", e.err));
                     now = now.max(clock(&f.svm).unix_timestamp);
                 }
