@@ -2,7 +2,7 @@
 
 This page lists the verification that exists for the mutav program, its client and the pilot app, and the reviews planned before devnet and before mainnet.
 
-> **Status.** The program is unaudited. An internal pre-devnet review cycle is under way. Its report is published after its fixes land. An independent audit is planned before mainnet; its auditor and date are not yet chosen (see [open questions](../meta/open-questions.md#possible-improvements)).
+> **Status.** The program is unaudited. Its internal reviews are listed below, and their reports are in [`docs/reviews/`](../reviews/README.md). Reports written before the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)) are published as dated history; the current status of their findings is in the audit package's [known issues](audit-package/known-issues.md). An independent audit is planned before mainnet; its auditor and date are not yet chosen (see [open questions](../meta/open-questions.md#possible-improvements)).
 
 ## Test suites
 
@@ -48,7 +48,7 @@ Every pull request to `main` runs [`ci.yml`](../../.github/workflows/ci.yml). A 
 
 Release builds keep overflow checks on ([`Cargo.toml`](../../Cargo.toml)). Releases use a verified build: the [`release.yml`](../../.github/workflows/release.yml) workflow builds with `solana-verify`, records the executable hash, writes a buffer and prepares a Squads upgrade proposal. It never executes an upgrade. Squads members review, reproduce the hash, decode every instruction in the proposal, and execute after the time lock. See [specification §14.5](../spec.md#145-upgrade-runbook).
 
-## The pre-devnet review cycle
+## The review cycle
 
 ```mermaid
 flowchart LR
@@ -57,9 +57,11 @@ flowchart LR
     R3 --> S["Simplification review"]
     S --> D["Decisions and ADRs 0020 to 0029"]
     D --> W["Fix wave<br/>bounded PRs, tests first"]
-    W --> A["Internal security audit<br/>(fresh session)"]
+    W --> A["Internal security audit #1<br/>(fresh session)"]
     A --> DP["Devnet deploy"]
-    DP --> P["Review report published<br/>after its fixes land"]
+    DP --> A2["Internal security audit #2<br/>deployed program, app, scripts, CI"]
+    A2 --> F2["Audit #2 fixes<br/>separate PRs"]
+    F2 --> P["Review reports published<br/>as dated history"]
 ```
 
 | Step | Scope | Status |
@@ -69,13 +71,14 @@ flowchart LR
 | OWASP Smart Contract Top 10 (2026) pass | The target design checked against each category. | Done. Its decisions are part of the design on these pages. |
 | Simplification review (2026-10-10) | The planned v1 checked against Solana and Anchor guidance (transaction size, Borsh enum evolution, `init_if_needed`, sealevel attacks) to remove state the pilot does not use before the freeze. | Done. Recorded in [ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md). |
 | Fix wave | Bounded pull requests, each with tests first, an ADR and spec update for every economic change, and a regenerated client for every IDL change. | In progress. |
-| Internal security audit #1 (2026-10-11) | A fresh review of the fixed code before deploy. | Done: the Wave 1 review (five finders plus verifiers). Every confirmed finding is fixed (#51, #52, #54, #58); the High finding is ADR 0030. |
+| Internal security audit #1 (2026-10-11) | A fresh review of the fixed code before deploy. | Done: the Wave 1 review (five finders plus verifiers). Its fixes landed in #51, #52, #54 and #58; the High finding is ADR 0030. Follow-ups #55 and #56 are open (see [known issues](audit-package/known-issues.md), `A1-`). Corrected by audit #2, which found the impact of the deferred claim reversals understated (NEW-R1-1). |
+| Internal security audit #2 (2026-10-29) | The deployed program and client (`46ca747` to `833c114`, live on devnet as `v1.0.0-devnet`, unchanged at `893f3a9`) and the app, scripts and CI (`46ca747` to `893f3a9`). Four read-only finders: program logic under a compromised operator or admin; refactor equivalence of #50, #60 and #61 and the fixes #53, #54 and #58; app server and signing; scripts, CI, supply chain and verifiability. Internal, not independent; no tests or builds were run. | 30 findings: 0 Critical, 0 High, 6 Medium, 15 Low, 9 Informational. [Report](../reviews/2026-10-internal-audit-2.md), published 2026-12-11 as dated history; current status in [known issues](audit-package/known-issues.md) (`A2-`). |
 | Internal security audit #3 (2026-12-01) | A light review before merge of PR #129 (`feat/adjust-cover`, the yearly cover adjustment of ADR 0032) at `23d9ce4`, a PR branch and not the deployed bytes: new program logic, equivalence of touched code, app, scripts and CI. [Report](../reviews/2026-12-internal-audit-3.md). | Final; all 17 findings fixed in PR #129. |
 | Outside security review (2026-12-03) | An outside reviewer (ThallesP) at `d196e12`: program, SDK, pilot app, governance, release and CI tooling. Program findings reproduced with LiteSVM. Index: [#156](https://github.com/mutav-finance/mutav-protocol-solana/issues/156). | 17 findings (6 Medium, 8 Low, 3 Info after triage), no way to take or lock reserve funds. Triaged 2026-12-05; governance-tooling and demo fixes first. The program findings #139 to #143 and part of #144 are fixed ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), `d30b1e8`, ADR 0038). Fixed since: #145 and #146 (#170), #149 (#180), #150 (#168), #151 (#182, the rest in #195), #152 (#171); partly fixed: #147 (item 1, #169) and #154 (#171). 11 fixed, 3 partly fixed, 3 open. |
 | Internal audit #5 (2026-12-09), the layout pass | The full review after the layout pass of ADRs 0033–0036 and 0038: PR #187 (`feat/layout-pass`) at `41c854d` against `main` `5ed7769`, a PR branch and not the deployed bytes. Four read-only finders: registry and claim money path; config, roles and capital; client and pilot app; scripts, governance, release and CI. Mediums verified by code trace; nothing built or run. An internal review, not an independent audit. [Report](../reviews/2026-12-internal-audit-5.md). | Final; merged with its fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) (`d30b1e8`, 2026-12-10). Of 30 findings (4 Medium, 15 Low, 11 Informational), 28 are fixed, including all four Mediums and S-R4-3 (closed by #170 after the merge); two stay open (AV-P1-1 and AV-P1-2, Informational). The follow-up review's 14 findings and the delta re-review's 4 are fixed. See [known issues](audit-package/known-issues.md). |
-| Review report | Published in this repository after its fixes land. | Pending. |
+| Review reports | Published in [`docs/reviews/`](../reviews/README.md). Reports written before the layout pass (#187, 2026-12-10) describe the code at the commit each reviewed and are kept as dated history; the current status of their findings is in [known issues](audit-package/known-issues.md). | Published. |
 
-The report is held back until the fixes are merged, so these pages describe the decided design, not the findings.
+These pages describe the current design. Each report describes the code at the commit it reviewed.
 
 ## OWASP Smart Contract Top 10 (2026) as a checklist
 
