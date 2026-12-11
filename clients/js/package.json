@@ -1,6 +1,6 @@
 {
   "name": "@mutav-finance/mutav-protocol-solana",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "TypeScript client for the MUTAV Solana program. Composes instructions and reads accounts; holds no keys.",
   "license": "MIT",
   "repository": {

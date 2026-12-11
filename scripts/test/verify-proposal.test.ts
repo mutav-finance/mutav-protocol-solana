@@ -719,9 +719,9 @@ describe('audit #5 follow-up checks', () => {
   test("a role key's operator marker is computed, never trusted (AV-P2-2)", async () => {
     const K = testAddress(110);
     const bare = getProposeAdminInstruction({ admin: createNoopSigner(await squadsVaultAddress(MS, 0)), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, key: K }, { programAddress: MUTAV_PROGRAM_ADDRESS });
-    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [K])]) });
+    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [K], { programAddress: MUTAV_PROGRAM_ADDRESS })]) });
     expect(r.out).not.toContain('are not the operator markers');
-    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [testAddress(111)])]) });
+    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(bare, [testAddress(111)], { programAddress: MUTAV_PROGRAM_ADDRESS })]) });
     expect(r.out).toContain(`propose_admin: remaining accounts`);
     expect(r.out).toContain(`are not the operator markers of ${K}`);
   });
@@ -729,7 +729,7 @@ describe('audit #5 follow-up checks', () => {
   test('accept_admin by a vault and activate_config_change with Guardian params carry the right markers (delta re-review)', async () => {
     const vault = await squadsVaultAddress(MS, 0);
     const accept = getAcceptAdminInstruction({ newAdmin: createNoopSigner(vault), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS }, { programAddress: MUTAV_PROGRAM_ADDRESS });
-    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(accept, [vault])]) });
+    let r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(accept, [vault], { programAddress: MUTAV_PROGRAM_ADDRESS })]) });
     expect(r.out).not.toContain('are not the operator markers');
     r = await run(intent, { tx: await vaultTx([accept]) });
     expect(r.out).toContain(`accept_admin: remaining accounts none are not the operator markers of ${vault}`);
@@ -744,7 +744,7 @@ describe('audit #5 follow-up checks', () => {
       { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: PROTO, readyAt: 0n, expiresAt: 0n, payer: vault, params })) },
     ];
     const guardian = pending([{ __kind: 'Guardian', slot: 0, key: K, old: G0 }] as never);
-    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(activate, [K])]), extra: [guardian] });
+    r = await run(intent, { tx: await vaultTx([await withOperatorKeyMarkers(activate, [K], { programAddress: MUTAV_PROGRAM_ADDRESS })]), extra: [guardian] });
     expect(r.out).not.toContain('are not the operator markers');
     r = await run(intent, { tx: await vaultTx([activate]), extra: [guardian] });
     expect(r.out).toContain(`activate_config_change: remaining accounts none are not the operator markers of ${K}`);

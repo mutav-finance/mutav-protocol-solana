@@ -58,3 +58,12 @@ describe('compute-unit limits (opt-level z)', () => {
     );
   });
 });
+
+describe('composeSetAllowlistRoot (#151)', () => {
+  test('refuses a root that is not 32 bytes (the encoder would pad or truncate it)', async () => {
+    const cfg = parseConfig(filled());
+    for (const n of [0, 31, 33]) {
+      await expect(composeSetAllowlistRoot(cfg, new Uint8Array(n), createNoopSigner(cfg.admin))).rejects.toThrow('root must be 32 bytes');
+    }
+  });
+});

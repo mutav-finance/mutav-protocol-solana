@@ -43,7 +43,6 @@ import {
   type VaultState,
 } from './generated/accounts';
 import { findStatePda } from './generated/pdas/state';
-import { MUTAV_PROGRAM_ADDRESS } from './generated/programs/mutav';
 import type { Coverage } from './math';
 import {
   bookPda,
@@ -52,13 +51,14 @@ import {
   findRedeemRequestPda,
   findReserveAddresses,
   guaranteePda,
+  programOf,
+  type ProgramOpt,
   type ReserveAddresses,
 } from './pdas';
 import { coverageFromAccounts } from './preview';
 
 export type ReadRpc = Rpc<GetAccountInfoApi & GetMultipleAccountsApi>;
 export type ScanRpc = Rpc<GetProgramAccountsApi>;
-type ProgramOpt = { programAddress?: Address };
 /**
  * Read consistency (audit #5 C-R3-1, C-R3-2): the commitment of every read,
  * and the oldest slot a response may come from. Pass the caller's own read
@@ -79,7 +79,7 @@ export type ReserveSnapshot = {
   solvency: Coverage;
 };
 
-export async function fetchReserve(rpc: ReadRpc, reserveIndex: number, o: ProgramOpt = {}): Promise<ReserveSnapshot> {
+export async function fetchReserve(rpc: ReadRpc, reserveIndex: number, o: ProgramOpt): Promise<ReserveSnapshot> {
   const addresses = await findReserveAddresses(reserveIndex, o);
   const [config, state] = await Promise.all([
     fetchReserveConfig(rpc, addresses.config),
@@ -101,7 +101,7 @@ async function scan<T extends object>(
     memcmp: { offset: BigInt(offset), bytes: b58.decode(bytes), encoding: 'base58' as const },
   });
   const filters = [memcmp(0, discriminator), memcmp(match.offset, match.bytes)];
-  const programAddress = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+  const programAddress = programOf(o);
   const rows = (await rpc
     .getProgramAccounts(programAddress, { encoding: 'base64', filters, ...readConfig(o) } as never)
     .send()) as unknown as { pubkey: Address; account: { data: [string, string]; lamports: bigint; owner: Address; executable: boolean; space: bigint } }[];
@@ -158,7 +158,7 @@ export type BookRecord = { agencySeq: number; address: Address; guarantee: Guara
 export async function listGuaranteesByBook(
   rpc: ReadRpc,
   s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; from: number; to: number },
-  o: ProgramOpt & ReadContext = {},
+  o: ProgramOpt & ReadContext,
 ): Promise<BookRecord[]> {
   return (await readBook(rpc, s, o)).records;
 }
@@ -174,7 +174,7 @@ async function readBook(
   o: ProgramOpt & ReadContext,
   book?: Address,
 ): Promise<{ records: BookRecord[]; slots: bigint[]; bookCopies: (Uint8Array | null)[] }> {
-  const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+  const program = programOf(o);
   if (!Number.isInteger(s.from) || !Number.isInteger(s.to) || s.from < 0 || s.to < s.from) {
     throw new RangeError('invalid agency_seq range');
   }
@@ -255,10 +255,10 @@ export const VERIFY_MAX_ATTEMPTS = 5;
 export async function verifyAgencyBook(
   rpc: ReadRpc,
   s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; expectedCount?: number },
-  o: ProgramOpt & ReadContext = {},
+  o: ProgramOpt & ReadContext,
 ): Promise<AgencyBookReport> {
-  const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
-  const [state] = await findStatePda({ reserveConfig: s.reserveConfig }, o);
+  const program = programOf(o);
+  const [state] = await findStatePda({ reserveConfig: s.reserveConfig }, { programAddress: program });
   const book = await bookPda(s.reserveConfig, s.agencyKey, o);
   const head = async (minContextSlot?: bigint) => {
     const { slot, accounts } = await multiple(rpc, [state, book], { commitment: o.commitment, minContextSlot });
@@ -325,7 +325,7 @@ const GUARANTEE_FIELD_OFFSET = 40;
  * `getProgramAccounts`: discriminator and guarantee). A filing's address
  * also derives from its notice with `filingPda`.
  */
-export const fetchClaimFilingsForGuarantee = (rpc: ScanRpc, guarantee: Address, o: ProgramOpt & ReadContext = {}) =>
+export const fetchClaimFilingsForGuarantee = (rpc: ScanRpc, guarantee: Address, o: ProgramOpt & ReadContext) =>
   scan<ClaimFiling>(rpc, CLAIM_FILING_DISCRIMINATOR, (b) => getClaimFilingDecoder().decode(b), {
     offset: GUARANTEE_FIELD_OFFSET,
     bytes: getAddressEncoder().encode(guarantee),
@@ -411,7 +411,7 @@ async function fetchLiveRequests<T extends object>(
   decode: (a: MaybeEncodedAccount) => MaybeAccount<T>,
   o: ProgramOpt & ReadContext,
 ): Promise<MaybeAccount<T>[]> {
-  const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+  const program = programOf(o);
   const { accounts } = await multiple(rpc, addresses, o);
   return accounts.map((a) =>
     a.exists && a.programAddress === program && a.data.length > 0 ? decode(a) : { exists: false, address: a.address },
@@ -419,15 +419,15 @@ async function fetchLiveRequests<T extends object>(
 }
 
 /** `DepositRequest`s by address (at most `MULTIPLE_ACCOUNTS_CHUNK`); closed ones (even lamport-funded) are `exists: false`. */
-export const fetchLiveDepositRequests = (rpc: ReadRpc, addresses: Address[], o: ProgramOpt & ReadContext = {}) =>
+export const fetchLiveDepositRequests = (rpc: ReadRpc, addresses: Address[], o: ProgramOpt & ReadContext) =>
   fetchLiveRequests<DepositRequest>(rpc, addresses, (a) => decodeDepositRequest(a), o);
 
 /** `RedeemRequest`s by address (at most `MULTIPLE_ACCOUNTS_CHUNK`); closed ones (even lamport-funded) are `exists: false`. */
-export const fetchLiveRedeemRequests = (rpc: ReadRpc, addresses: Address[], o: ProgramOpt & ReadContext = {}) =>
+export const fetchLiveRedeemRequests = (rpc: ReadRpc, addresses: Address[], o: ProgramOpt & ReadContext) =>
   fetchLiveRequests<RedeemRequest>(rpc, addresses, (a) => decodeRedeemRequest(a), o);
 
 /** Where redeem request `seq` stands in the FIFO queue (dead seqs skipped). */
-export async function getRedeemQueuePosition(rpc: ReadRpc, config: Address, seq: bigint, o: ProgramOpt = {}) {
+export async function getRedeemQueuePosition(rpc: ReadRpc, config: Address, seq: bigint, o: ProgramOpt) {
   const state = (await fetchVaultState(rpc, await stateOf(config, o))).data;
   return position(state.redeemHead, state.nextRedeemSeq, seq, async (seqs) => {
     const addrs = await Promise.all(seqs.map(async (s) => (await findRedeemRequestPda({ config, seq: s }, o))[0]));
@@ -436,7 +436,7 @@ export async function getRedeemQueuePosition(rpc: ReadRpc, config: Address, seq:
 }
 
 /** Where deposit request `seq` stands in the FIFO queue. */
-export async function getDepositQueuePosition(rpc: ReadRpc, config: Address, seq: bigint, o: ProgramOpt = {}) {
+export async function getDepositQueuePosition(rpc: ReadRpc, config: Address, seq: bigint, o: ProgramOpt) {
   const state = (await fetchVaultState(rpc, await stateOf(config, o))).data;
   return position(state.depositHead, state.nextDepositSeq, seq, async (seqs) => {
     const addrs = await Promise.all(seqs.map(async (s) => (await findDepositRequestPda({ config, seq: s }, o))[0]));
@@ -444,7 +444,7 @@ export async function getDepositQueuePosition(rpc: ReadRpc, config: Address, seq
   }, (r) => (isQueued(r) ? r.assets : 0n));
 }
 
-const stateOf = async (config: Address, o: ProgramOpt) => (await findStatePda({ reserveConfig: config }, o))[0];
+const stateOf = async (config: Address, o: ProgramOpt) => (await findStatePda({ reserveConfig: config }, { programAddress: programOf(o) }))[0];
 
 /** SPL token account layout: `amount` is the `u64` at byte 64. */
 const TOKEN_AMOUNT_OFFSET = 64;

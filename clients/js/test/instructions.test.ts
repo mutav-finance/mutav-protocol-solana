@@ -47,7 +47,7 @@ describe('instruction data matches the program encoding', () => {
 
 describe('instruction builders compose without signing', () => {
   test('proposeRole: admin is a signer, accounts resolved, data encoded', async () => {
-    const { protocol, eventAuthority } = await findReserveAddresses(vectors.pdas.inputs.reserveIndex);
+    const { protocol, eventAuthority } = await findReserveAddresses(vectors.pdas.inputs.reserveIndex, { programAddress: MUTAV_PROGRAM_ADDRESS });
     const admin = createNoopSigner(address('11111111111111111111111111111112'));
     const v = vectors.instructions.find((x: any) => x.name === 'proposeRole');
     const ix = getProposeRoleInstruction({
