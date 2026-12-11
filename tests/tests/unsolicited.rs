@@ -540,7 +540,11 @@ fn burning_surplus_shares_raises_nav_for_every_holder() {
     assert_eq!(ev[0].burned_surplus_shares_total, 1_000 * BRL);
     assert_eq!(f.share_supply(), supply - 1_000 * BRL);
     assert!(f.nav() > s0.nav_per_share);
-    assert!(s.inflow_nav > s0.inflow_nav);
+    // The guard credit `nav × b / (S − b)`, rounded up (spec §4; registered
+    // in `rounding_sites.rs`).
+    let b = 1_000 * BRL as u128;
+    let rise = (s0.nav_per_share as u128 * b).div_ceil(s0.shares_outstanding as u128 - b);
+    assert_eq!((s.inflow_nav - s0.inflow_nav) as u128, rise);
     f.refresh().expect("refresh");
     assert!(
         !f.state().fulfil_halted,
