@@ -45,7 +45,7 @@ const TREASURY = address("HnDdop5PFqvVKZNujsuakwm2K5GskAUk1GxzbDSdGuMo");
 const PAYMENTS = address("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
 
 async function reserve(): Promise<ReserveView> {
-  const addresses = await findReserveAddresses(0);
+  const addresses = await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS });
   return {
     cluster: "localnet",
     programId: MUTAV_PROGRAM_ADDRESS,
@@ -179,7 +179,7 @@ describe("compose", () => {
     const d = getSetConfigInstructionDataDecoder().decode(ix.data!);
     expect(d.params).toEqual([{ __kind: "MaxNavMoveBps", fields: [500] }]);
     // set_reserve_config takes the state account, for the cached coverage_required (#29).
-    expect(ix.accounts![3]!.address).toBe((await findReserveAddresses(0)).state);
+    expect(ix.accounts![3]!.address).toBe((await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS })).state);
     await expect(composeInstructions({ kind: "set_reserve_config", maxNavMoveBps: 10_001 }, WALLET, { reserve: r })).rejects.toThrow(/max_nav_move_bps/);
   });
 
@@ -496,7 +496,7 @@ describe("compose", () => {
     const key = fromHex(agencyKey);
     const addrs = describeInstructions([pay!])[0]!.accounts.map((a) => a.address);
     expect(addrs).toEqual(
-      expect.arrayContaining([await bookPda(config, key), await guaranteePda(config, key, 4), await filingPda({ reserveConfig: config, agencyKey: key, agencySeq: 4, noticeRefHash: fromHex(notice) }), PAYMENTS]),
+      expect.arrayContaining([await bookPda(config, key, { programAddress: MUTAV_PROGRAM_ADDRESS }), await guaranteePda(config, key, 4, { programAddress: MUTAV_PROGRAM_ADDRESS }), await filingPda({ reserveConfig: config, agencyKey: key, agencySeq: 4, noticeRefHash: fromHex(notice) }, { programAddress: MUTAV_PROGRAM_ADDRESS }), PAYMENTS]),
     );
     expect(withComputeUnitLimit({ kind: "pay_claim", agencyKey, agencySeq: 4, amount: 7n, noticeRefHash: notice }, [pay!])[0]!.data).toEqual(setComputeUnitLimitInstruction(170_000).data);
     const [settle] = await composeInstructions({ kind: "settle_payout", agencyKey, agencySeq: 4, noticeRefHash: notice, pixE2eHash: "06".repeat(32) }, WALLET, { reserve: r });
@@ -509,7 +509,7 @@ describe("compose", () => {
     const r = await reserve();
     const req = { kind: "register_guarantee", id: "01".repeat(32), agencyId: "02".repeat(32), refsHash: "03".repeat(32), defaultCover: 10n, exitCover: 5n } as const;
     await expect(composeInstructions(req, WALLET, { reserve: r, env: serverEnv({}) })).rejects.toThrow(/no rpc|no active product/);
-    r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1 } as never }];
+    r.products = [{ address: await productPda(1, 1, { programAddress: MUTAV_PROGRAM_ADDRESS }), data: { productId: 1, productVersion: 1, status: 1 } as never }];
     try {
       chain.shares = new Map();
       // Plan D28: a separate rent payer signs with the operator; never the operator key.
@@ -558,9 +558,9 @@ describe("compose: approve_claim (ADR 0021)", () => {
   const NOTICE = new Uint8Array(32).fill(9);
   async function ids() {
     const { filingPda, guaranteePda } = await import("@mutav-finance/mutav-protocol-solana");
-    const config = (await findReserveAddresses(0)).config;
-    const g = await guaranteePda(config, fromHex(KEY), SEQ);
-    return { g, filing: await filingPda({ reserveConfig: config, agencyKey: fromHex(KEY), agencySeq: SEQ, noticeRefHash: NOTICE }) };
+    const config = (await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS })).config;
+    const g = await guaranteePda(config, fromHex(KEY), SEQ, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    return { g, filing: await filingPda({ reserveConfig: config, agencyKey: fromHex(KEY), agencySeq: SEQ, noticeRefHash: NOTICE }, { programAddress: MUTAV_PROGRAM_ADDRESS }) };
   }
   async function filingRow(over: Record<string, unknown> = {}) {
     const { g, filing } = await ids();
@@ -636,14 +636,14 @@ describe("compose: ADR 0038 admin actions", () => {
   }
   async function pending(target: string, readyAt: bigint, params: unknown[]) {
     const { getPendingConfigChangeEncoder, pendingConfigPda } = await import("@mutav-finance/mutav-protocol-solana");
-    const at = await pendingConfigPda(address(target));
+    const at = await pendingConfigPda(address(target), { programAddress: MUTAV_PROGRAM_ADDRESS });
     const data = new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: address(target), readyAt, expiresAt: readyAt + 259_200n, payer: PAYER, params: params as never }));
     return [at as string, data] as [string, Uint8Array];
   }
   async function book(limit: bigint) {
     const { bookPda, getAgencyBookEncoder } = await import("@mutav-finance/mutav-protocol-solana");
     const r = await reserve();
-    const at = await bookPda(address(r.addresses.config), fromHex(KEY));
+    const at = await bookPda(address(r.addresses.config), fromHex(KEY), { programAddress: MUTAV_PROGRAM_ADDRESS });
     const data = new Uint8Array(
       getAgencyBookEncoder().encode({ version: 1, bump: 255, agencyKey: fromHex(KEY), guaranteeCount: 1, nextAgencySeq: 1, remainingCoverSum: 5n, provisionsSum: 0n, claimsFiledCount: 0, claimsPaidSum: 0n, exposureLimit: limit, reserved: new Uint8Array(186) } as never),
     );
@@ -666,7 +666,7 @@ describe("compose: ADR 0038 admin actions", () => {
     const { bookPda } = await import("@mutav-finance/mutav-protocol-solana");
     const q = await pending(r.addresses.config, 1_000n, [{ __kind: "AgencyExposureLimit", agencyKey: fromHex(KEY), limit: 0n }]);
     const [, ix] = await withChain([q], () => composeInstructions({ kind: "activate_config_change", target: "reserve" }, WALLET, { reserve: r, env }));
-    expect(describeInstructions([ix!])[0]!.accounts.map((a) => a.address)).toContain(await bookPda(address(r.addresses.config), fromHex(KEY)));
+    expect(describeInstructions([ix!])[0]!.accounts.map((a) => a.address)).toContain(await bookPda(address(r.addresses.config), fromHex(KEY), { programAddress: MUTAV_PROGRAM_ADDRESS }));
   });
 
   it("activate_config_change of a protocol guardian change carries the new key's operator marker (audit #5 AV-P2-2)", async () => {
@@ -675,7 +675,7 @@ describe("compose: ADR 0038 admin actions", () => {
     const ixs = await withChain([p], () => composeInstructions({ kind: "activate_config_change", target: "protocol" }, WALLET, { reserve: r, env }));
     expect(ixs.map((ix) => identifyMutavInstruction(ix.data!))).toEqual([MutavInstruction.ActivateConfigChange]);
     const acc = describeInstructions(ixs)[0]!.accounts.map((a) => a.address);
-    expect(acc.slice(-1)).toEqual([await operatorKeyPda(PAYER)]);
+    expect(acc.slice(-1)).toEqual([await operatorKeyPda(PAYER, { programAddress: MUTAV_PROGRAM_ADDRESS })]);
   });
 
   it("cancel_config_change (admin, Squads) and veto_config_change (pauser or guardian, direct): the signer vetoes, the payer gets the rent", async () => {
@@ -706,10 +706,10 @@ describe("compose: ADR 0038 admin actions", () => {
     const { filingPda, guaranteePda, getWithdrawFilingInstructionDataDecoder } = await import("@mutav-finance/mutav-protocol-solana");
     const r = await reserve();
     const notice = new Uint8Array(32).fill(3);
-    const cfg = (await findReserveAddresses(0)).config;
-    const filing = (await filingPda({ reserveConfig: cfg, agencyKey: fromHex(KEY), agencySeq: 1, noticeRefHash: notice })) as string;
+    const cfg = (await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS })).config;
+    const filing = (await filingPda({ reserveConfig: cfg, agencyKey: fromHex(KEY), agencySeq: 1, noticeRefHash: notice }, { programAddress: MUTAV_PROGRAM_ADDRESS })) as string;
     const row = (status: number) => ({ address: filing, data: { guarantee: await_g, noticeRefHash: notice, leg: 1, status, provision: 7n, approvedAmount: 0n, revision: 4 } as never });
-    const await_g = await guaranteePda(cfg, fromHex(KEY), 1);
+    const await_g = await guaranteePda(cfg, fromHex(KEY), 1, { programAddress: MUTAV_PROGRAM_ADDRESS });
     const [ix] = await composeInstructions({ kind: "withdraw_filing", agencyKey: KEY, agencySeq: 1, filing }, WALLET, { reserve: r, ledger: { filings: [row(0)] } });
     const d = getWithdrawFilingInstructionDataDecoder().decode(ix!.data!);
     expect([d.amount, d.expectedRevision, d.agencySeq]).toEqual([7n, 4, 1]);
@@ -745,15 +745,15 @@ describe("compose: ADR 0038 admin actions", () => {
     r.state = { ...r.state, redeemHead: 0n, nextRedeemSeq: 1n };
     r.products = [
       {
-        address: await productPda(1, 1),
+        address: await productPda(1, 1, { programAddress: MUTAV_PROGRAM_ADDRESS }),
         data: { productId: 1, productVersion: 1, status: 1, kind: 1, legs: [1, 0, 0, 0].map((meaning) => ({ meaning, categoryMask: 1 })), categoryRules: new Uint8Array(32), adjustEnabled: 0, adjustIntervalSecs: 0n, adjustWindowSecs: 0n, adjustDelaySecs: 0n, adjustProposalLifetimeSecs: 0n, claimsTailSecs: 1n, paymentTermSecs: 1n, guarantorNoticeSecs: 1n, termsHash: new Uint8Array(32), endReasonRules: new Uint8Array(8), refSchema: 1 } as never,
       },
     ];
     const notice = new Uint8Array(32).fill(5);
-    const filing = (await filingPda({ reserveConfig: cfg, agencyKey: fromHex(KEY), agencySeq: 1, noticeRefHash: notice })) as string;
-    const g = await guaranteePda(cfg, fromHex(KEY), 1);
-    const [dep] = await findDepositRequestPda({ config: cfg, seq: 3n });
-    const [red] = await findRedeemRequestPda({ config: cfg, seq: 0n });
+    const filing = (await filingPda({ reserveConfig: cfg, agencyKey: fromHex(KEY), agencySeq: 1, noticeRefHash: notice }, { programAddress: MUTAV_PROGRAM_ADDRESS })) as string;
+    const g = await guaranteePda(cfg, fromHex(KEY), 1, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const [dep] = await findDepositRequestPda({ config: cfg, seq: 3n }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const [red] = await findRedeemRequestPda({ config: cfg, seq: 0n }, { programAddress: MUTAV_PROGRAM_ADDRESS });
     const ledger = {
       filings: [{ address: filing, data: { guarantee: g, noticeRefHash: notice, leg: 1, status: 0, provision: 15_000n * 1_000_000n, approvedAmount: 0n, revision: 1 } as never }],
       deposits: [{ address: dep as string, data: { owner: WALLET, status: 0, seq: 3n } as never }],
@@ -877,10 +877,10 @@ describe("compose: approve_claims, the daily batch", () => {
   const KEY = "0c".repeat(16);
   async function row(seq: number) {
     const { filingPda, guaranteePda } = await import("@mutav-finance/mutav-protocol-solana");
-    const config = (await findReserveAddresses(0)).config;
+    const config = (await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS })).config;
     const notice = new Uint8Array(32).fill(seq + 1);
-    const g = await guaranteePda(config, fromHex(KEY), seq);
-    const address = (await filingPda({ reserveConfig: config, agencyKey: fromHex(KEY), agencySeq: seq, noticeRefHash: notice })) as string;
+    const g = await guaranteePda(config, fromHex(KEY), seq, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const address = (await filingPda({ reserveConfig: config, agencyKey: fromHex(KEY), agencySeq: seq, noticeRefHash: notice }, { programAddress: MUTAV_PROGRAM_ADDRESS })) as string;
     return { address, data: { guarantee: g, noticeRefHash: notice, leg: 1, status: 0, provision: 15_000n * 1_000_000n + BigInt(seq), approvedAmount: 0n, revision: seq } as never };
   }
 
@@ -913,8 +913,8 @@ describe("compose: the admin parks a request (ADR 0030) and anyone advances the 
     const { associatedTokenAddress } = await import("../server/compose");
     const r = await reserve();
     const config = address(r.addresses.config);
-    const [dep] = await findDepositRequestPda({ config, seq: 3n });
-    const [red] = await findRedeemRequestPda({ config, seq: 1n });
+    const [dep] = await findDepositRequestPda({ config, seq: 3n }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const [red] = await findRedeemRequestPda({ config, seq: 1n }, { programAddress: MUTAV_PROGRAM_ADDRESS });
     const ledger = { deposits: [{ address: dep as string, data: { owner: OWNER, status: 0, seq: 3n } as never }], redeems: [{ address: red as string, data: { owner: OWNER, status: 0, seq: 1n } as never }] };
 
     const [d] = await composeInstructions({ kind: "park_deposit", seq: 3n }, VAULT, { reserve: r, ledger });
@@ -944,7 +944,7 @@ describe("compose: the admin parks a request (ADR 0030) and anyone advances the 
     const acc = describeInstructions([ix!])[0]!.accounts;
     expect(acc.some((a) => a.signer)).toBe(false);
     const config = address(r.addresses.config);
-    const pdas = await Promise.all([2n, 3n, 4n].map(async (seq) => (await findDepositRequestPda({ config, seq }))[0]));
+    const pdas = await Promise.all([2n, 3n, 4n].map(async (seq) => (await findDepositRequestPda({ config, seq }, { programAddress: MUTAV_PROGRAM_ADDRESS }))[0]));
     expect(acc.slice(-3).map((a) => a.address)).toEqual(pdas);
     expect(acc.slice(-3).every((a) => !a.writable)).toBe(true);
     await expect(composeInstructions({ kind: "advance_queue_head", queue: "redeem" }, WALLET, { reserve: { ...r, state: { ...r.state, redeemHead: 0n, nextRedeemSeq: 0n } } })).rejects.toThrow(/queue is empty/);
@@ -967,7 +967,7 @@ describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2
     b.set([1, 0, 1, 0], 19);
     b.set([1, 0, 0, 0], 25);
     b.set(fromHex(ROOT), 125);
-    const at = await guaranteePda((await findReserveAddresses(0)).config, fromHex(KEY), SEQ);
+    const at = await guaranteePda((await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS })).config, fromHex(KEY), SEQ, { programAddress: MUTAV_PROGRAM_ADDRESS });
     chain.raw.set(at, b);
   }
   async function run<T>(f: () => Promise<T>): Promise<T> {
@@ -1010,7 +1010,7 @@ describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2
   it("record_liability_end accepts a past end: the program starts the tail after the recording day (audit #5 L-P1-1)", async () => {
     const { productPda } = await import("@mutav-finance/mutav-protocol-solana");
     const r = { ...(await reserve()), now: BigInt(20_000 * 86_400) };
-    r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1, endReasonRules: [0, 1 << 7, 0, 0, 0, 0, 0, 0] } as never }];
+    r.products = [{ address: await productPda(1, 1, { programAddress: MUTAV_PROGRAM_ADDRESS }), data: { productId: 1, productVersion: 1, status: 1, endReasonRules: [0, 1 << 7, 0, 0, 0, 0, 0, 0] } as never }];
     const out = await run(async () => {
       await guarantee(0);
       return composeInstructions({ kind: "record_liability_end", agencyKey: KEY, agencySeq: SEQ, reason: 1, ts: 1 }, WALLET, { reserve: r, env: serverEnv({}) });
@@ -1021,7 +1021,7 @@ describe("compose: amend_refs and file_claim (ADR 0036 decision 15c; plan step 2
   it("file_claim sends the debt calculation commitment and accrued-until it is given, never defaults", async () => {
     const { getFileClaimInstructionDataDecoder, productPda } = await import("@mutav-finance/mutav-protocol-solana");
     const r = { ...(await reserve()), now: 1_800_000_000n };
-    r.products = [{ address: await productPda(1, 1), data: { productId: 1, productVersion: 1, status: 1 } as never }];
+    r.products = [{ address: await productPda(1, 1, { programAddress: MUTAV_PROGRAM_ADDRESS }), data: { productId: 1, productVersion: 1, status: 1 } as never }];
     const req = { kind: "file_claim", agencyKey: KEY, agencySeq: SEQ, leg: 1, amount: 5n, noticeRefHash: "09".repeat(32), debtCalcHash: "0d".repeat(32), accruedUntilTs: 1_799_000_000 } as const;
     const [ix] = await run(async () => {
       await guarantee(0);

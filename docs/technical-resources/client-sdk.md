@@ -44,13 +44,14 @@ import {
   findIncomeInboxAddress,
 } from '@mutav-finance/mutav-protocol-solana';
 
+const program = { programAddress: address('<the deployment's program id>') };
 const reserveMint = address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4');
-const a = await findReserveAddresses(reserveMint);
+const a = await findReserveAddresses(0, program); // reserve_index 0
 // a.config, a.state, a.vaultAuthority, a.shareMint, a.reserve,
 // a.pendingDeposits, a.pendingRedemptions, a.claims, a.unsolicited, a.eventAuthority
 
-const [deposit] = await findDepositRequestPda({ config: a.config, seq: 0n });
-const [redeem] = await findRedeemRequestPda({ config: a.config, seq: 0n });
+const [deposit] = await findDepositRequestPda({ config: a.config, seq: 0n }, program);
+const [redeem] = await findRedeemRequestPda({ config: a.config, seq: 0n }, program);
 
 const inbox = await findIncomeInboxAddress({
   vaultAuthority: a.vaultAuthority,
@@ -59,7 +60,11 @@ const inbox = await findIncomeInboxAddress({
 });
 ```
 
-The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"` and `"fee"` seed prefixes) come from the generated `pdas` module. Every function takes an optional `{ programAddress }` to target another deployment, for example a local validator.
+The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"` and `"fee"` seed prefixes) come from the generated `pdas` module.
+
+**`{ programAddress }` is required** by every hand-written PDA, read, event-decode and `initialize_protocol` helper (since 0.4.0, #151): a call without it throws `programAddress is required` instead of deriving under the declared id, which no cluster has to run. The generated builders, `find*Pda` functions and `isMutavError` still default to `MUTAV_PROGRAM_ADDRESS`: pass `{ programAddress }` to the builders and PDA functions, and use `isProgramError(error, message, programAddress, code)` from `@solana/kit` for errors of another deployment.
+
+32-byte hashes, roots and seeds (`noticeRefHash`, `refHash`, allowlist roots and nodes, record and document hashes) are checked by the hand-written helpers and throw `<name> must be 32 bytes`; the generated encoders would zero-pad or truncate them. `expectBytes32(bytes, name)` applies the same check to an argument you pass straight to a generated builder.
 
 ## Reads
 
@@ -79,7 +84,7 @@ import { createSolanaRpc, address } from '@solana/kit';
 import { fetchReserve, previewDepositFulfil } from '@mutav-finance/mutav-protocol-solana';
 
 const rpc = createSolanaRpc('https://api.devnet.solana.com');
-const r = await fetchReserve(rpc, address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4'));
+const r = await fetchReserve(rpc, 0, { programAddress: address('<the deployment's program id>') }); // reserve_index 0
 console.log(r.coverage.freeCapital, r.state.data.navPerShare);
 const { fills, stoppedBy } = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n]);
 ```
@@ -119,15 +124,14 @@ The generated builders return an unsigned instruction. The `Async` variants reso
 
 ```ts
 import {
-  MUTAV_PROGRAM_ADDRESS,
   findDepositRequestPda,
   getRequestDepositInstructionAsync,
 } from '@mutav-finance/mutav-protocol-solana';
 
-// r = await fetchReserve(...), wallet = the connected wallet's TransactionSigner,
+// programAddress = the deployment's program id, r = await fetchReserve(...), wallet = the connected wallet's TransactionSigner,
 // ownerBrsAccount = the owner's BRS token account, proof = the owner's allowlist proof.
 const seq = r.state.data.nextDepositSeq;
-const [depositRequest] = await findDepositRequestPda({ config: r.addresses.config, seq });
+const [depositRequest] = await findDepositRequestPda({ config: r.addresses.config, seq }, { programAddress });
 
 const ix = await getRequestDepositInstructionAsync({
   owner: wallet,
@@ -136,11 +140,11 @@ const ix = await getRequestDepositInstructionAsync({
   source: ownerBrsAccount,
   reserveMint: r.config.data.reserveMint,
   eventAuthority: r.addresses.eventAuthority,
-  program: MUTAV_PROGRAM_ADDRESS,
+  program: programAddress,
   assets: 1_000_000_000n, // R$1,000
   minSharesOut: 0n, // the owner's price limit; 0 = none
   eligibility: { __kind: 'Merkle', proof },
-});
+}, { programAddress });
 // Build a transaction message with ix and hand it to the wallet to sign and send.
 ```
 

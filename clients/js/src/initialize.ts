@@ -7,16 +7,15 @@
  */
 import type { Address } from '@solana/kit';
 import { getInitializeProtocolInstructionAsync } from './generated/instructions/initializeProtocol';
-import { MUTAV_PROGRAM_ADDRESS } from './generated/programs/mutav';
-import { findProgramDataAddress } from './pdas';
+import { findProgramDataAddress, programOf, type ProgramOpt } from './pdas';
 
 type Input = Parameters<typeof getInitializeProtocolInstructionAsync>[0];
 
 export async function getInitializeProtocolInstructionForProgramAsync(
   input: Omit<Input, 'programData'> & { programData?: Address },
-  config: { programAddress?: Address } = {},
+  config: ProgramOpt,
 ) {
-  const programAddress = config.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+  const programAddress = programOf(config);
   const programData = await findProgramDataAddress({ programAddress });
   if (input.programData !== undefined && input.programData !== programData) {
     throw new Error(`programData ${input.programData} is not the ProgramData of ${programAddress} (expected ${programData})`);

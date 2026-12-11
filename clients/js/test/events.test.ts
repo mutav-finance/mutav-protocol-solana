@@ -21,8 +21,8 @@ const PAYER = key(1);
 const eventData = (body: ArrayLike<number>) => Uint8Array.from([...EVENT_IX_TAG, ...Array.from(body)]);
 
 async function fixtures() {
-  const authority = await eventAuthorityPda();
-  const protocol = await protocolPda();
+  const authority = await eventAuthorityPda({ programAddress: MUTAV_PROGRAM_ADDRESS });
+  const protocol = await protocolPda({ programAddress: MUTAV_PROGRAM_ADDRESS });
   const paused = eventData(getPausedEventEncoder().encode({ protocol, configSeq: 7n, ts: 100n, by: PAYER }));
   const unpaused = eventData(getUnpausedEventEncoder().encode({ protocol, configSeq: 8n, ts: 101n, by: PAYER }));
   return { authority, paused, unpaused };
@@ -64,7 +64,7 @@ describe('decodeMutavEvents', () => {
         ],
       },
     ]);
-    const evs = await decodeMutavEvents(t);
+    const evs = await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(evs.length).toBe(1);
     const e = evs[0]!;
     expect([e.signature, e.outerIndex, e.innerIndex, e.name, e.kind]).toEqual(['sig1', 0, 1, 'Paused', MutavEvent.Paused]);
@@ -76,15 +76,15 @@ describe('decodeMutavEvents', () => {
     const { authority, paused } = await fixtures();
     const keys = [PAYER, MUTAV_PROGRAM_ADDRESS, authority];
     const inner = [{ index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: paused }] }];
-    expect(await decodeMutavEvents(tx(keys, inner, { err: { InstructionError: [0, 'Custom'] } }))).toEqual([]);
-    expect(await decodeMutavEvents({ ...tx(keys, inner), meta: null })).toEqual([]);
+    expect(await decodeMutavEvents(tx(keys, inner, { err: { InstructionError: [0, 'Custom'] } }), { programAddress: MUTAV_PROGRAM_ADDRESS })).toEqual([]);
+    expect(await decodeMutavEvents({ ...tx(keys, inner), meta: null }, { programAddress: MUTAV_PROGRAM_ADDRESS })).toEqual([]);
   });
 
   test('another program emitting the same bytes is ignored', async () => {
     const { authority, paused } = await fixtures();
     const keys = [PAYER, OTHER, authority];
     const t = tx(keys, [{ index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: paused }] }]);
-    expect(await decodeMutavEvents(t)).toEqual([]);
+    expect(await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS })).toEqual([]);
   });
 
   test('a MUTAV inner instruction without the event authority first is ignored', async () => {
@@ -100,14 +100,14 @@ describe('decodeMutavEvents', () => {
         ],
       },
     ]);
-    expect(await decodeMutavEvents(t)).toEqual([]);
+    expect(await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS })).toEqual([]);
   });
 
   test('inner data without the event tag is ignored', async () => {
     const { authority, paused } = await fixtures();
     const keys = [PAYER, MUTAV_PROGRAM_ADDRESS, authority];
     const t = tx(keys, [{ index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: paused.slice(8) }] }]);
-    expect(await decodeMutavEvents(t)).toEqual([]);
+    expect(await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS })).toEqual([]);
   });
 
   test('two MUTAV instructions in one transaction get distinct keys, in order', async () => {
@@ -118,7 +118,7 @@ describe('decodeMutavEvents', () => {
       { index: 2, instructions: [{ programIdIndex: 1, accounts: [2], data: unpaused }] },
       { index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: paused }] },
     ]);
-    const evs = await decodeMutavEvents(t);
+    const evs = await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(evs.map((e) => [e.outerIndex, e.innerIndex, e.name])).toEqual([
       [0, 0, 'Paused'],
       [2, 0, 'Unpaused'],
@@ -133,7 +133,7 @@ describe('decodeMutavEvents', () => {
       [{ index: 0, instructions: [{ programIdIndex: 3, accounts: [4], data: paused }] }],
       { loaded: { writable: [OTHER], readonly: [MUTAV_PROGRAM_ADDRESS, authority] } },
     );
-    const evs = await decodeMutavEvents(t);
+    const evs = await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(evs.map((e) => e.name)).toEqual(['Paused']);
   });
 
@@ -143,7 +143,7 @@ describe('decodeMutavEvents', () => {
     const t = tx(keys, [
       { index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: eventData(new Uint8Array(16)) }] },
     ]);
-    expect(decodeMutavEvents(t)).rejects.toThrow();
+    expect(decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow();
   });
 
   test('with onUndecoded, an unknown event is reported and skipped; its neighbours still decode (audit #5 A-R3-4)', async () => {
@@ -152,7 +152,7 @@ describe('decodeMutavEvents', () => {
     const unknown = eventData(new Uint8Array(16));
     const t = tx(keys, [{ index: 0, instructions: [{ programIdIndex: 1, accounts: [2], data: paused }, { programIdIndex: 1, accounts: [2], data: unknown }, { programIdIndex: 1, accounts: [2], data: unpaused }] }]);
     const seen: [number, number][] = [];
-    const evs = await decodeMutavEvents(t, { onUndecoded: (u) => seen.push([u.outerIndex, u.innerIndex]) });
+    const evs = await decodeMutavEvents(t, { programAddress: MUTAV_PROGRAM_ADDRESS, onUndecoded: (u) => seen.push([u.outerIndex, u.innerIndex]) });
     expect(evs.map((e) => e.name)).toEqual(['Paused', 'Unpaused']);
     expect(seen).toEqual([[0, 1]]);
   });

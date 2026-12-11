@@ -60,6 +60,7 @@ import {
   productPda,
   operatorKeyPda,
   withOperatorKeyMarkers,
+  expectBytes32,
   type CapsInput,
   type CreateProductArgs,
   type ProtocolConfig,
@@ -827,7 +828,7 @@ export async function composeSetAgencyExposureLimit(cfg: DeployConfig, admin: Tr
 export async function composeSetAllowlistRoot(cfg: DeployConfig, root: Uint8Array, admin: TransactionSigner): Promise<Instruction> {
   const a = await reserveOf(cfg);
   return getSetAllowlistRootInstruction(
-    { admin, protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId, root },
+    { admin, protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId, root: expectBytes32(root, 'root') },
     opts(cfg),
   );
 }
