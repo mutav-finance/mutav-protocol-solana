@@ -26,15 +26,14 @@ vi.mock("@/lib/server/compose", async (orig) => ({
 
 vi.mock("@/lib/server/squads", async (orig) => ({
   ...(await orig<object>()),
-  assertMember: vi.fn(async () => {
-    throw new (await import("@/lib/server/squads")).ProposalRefusedError("not a member");
-  }),
+  composeVaultExport: vi.fn(async () => ({ tx: "b58", index: 1n, vault: "" })),
 }));
 
 const { POST } = await import("@/app/api/tx/build/route");
+const { POST: EXPORT } = await import("@/app/api/squads/route");
 const { vaultAddress } = await import("@/lib/server/squads");
-const post = (request: object, via?: "squads" | "direct") =>
-  POST(new Request("http://x/api/tx/build", { method: "POST", body: encode({ request, signer: WALLET, ...(via ? { via } : {}) }) }));
+const post = (request: object) => POST(new Request("http://x/api/tx/build", { method: "POST", body: encode({ request, signer: WALLET }) }));
+const exportPost = (request: object) => EXPORT(new Request("http://x/api/squads", { method: "POST", body: encode({ request }) }));
 
 beforeEach(() => {
   h.env = { cluster: "devnet", squadsMultisig: null, allowlist: [], programId: WALLET };
@@ -48,36 +47,55 @@ describe("/api/tx/build RPC budget (A2)", () => {
     expect(readLedger).not.toHaveBeenCalled();
     expect(readDepositQueue).not.toHaveBeenCalled();
   });
-  it("refuses a direct admin fill on devnet before any chain read", async () => {
-    const res = await post({ kind: "fulfil_deposits", count: 1 }, "direct");
-    expect(res.status).toBe(400);
+  it("never composes an admin action for a wallet off localnet, before any chain read (#152)", async () => {
+    for (const squadsMultisig of [null, MULTISIG]) {
+      h.env.squadsMultisig = squadsMultisig;
+      const res = await post({ kind: "fulfil_deposits", count: 1 });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toMatch(/not signed in this app/);
+    }
     expect(readReserve).not.toHaveBeenCalled();
-    expect(readDepositQueue).not.toHaveBeenCalled();
   });
-  it("refuses a Squads fill without SQUADS_MULTISIG before any chain read", async () => {
+  it("devnet: composes every non-admin kind /admin signs from the wallet, and refuses every admin-multisig kind (Julia 2026-12-10)", async () => {
+    const { SIGNER_GROUP } = await import("@/lib/tx-kinds");
+    for (const [kind, group] of Object.entries(SIGNER_GROUP)) {
+      if (group !== "admin" && group !== "role" && group !== "anyone") continue;
+      const res = await post({ kind });
+      expect([kind, res.status]).toEqual([kind, group === "admin" ? 400 : 200]);
+      if (group === "admin") expect(await res.text()).toMatch(/not signed in this app/);
+    }
+  });
+  it("localnet only: the plain local admin key signs a fill directly, reading only the deposit queue", async () => {
+    h.env.cluster = "localnet";
     const res = await post({ kind: "fulfil_deposits", count: 1 });
-    expect(res.status).toBe(400);
-    expect(readReserve).not.toHaveBeenCalled();
+    expect(res.status).toBe(200);
+    expect(readDepositQueue).toHaveBeenCalledTimes(1);
+    expect(readLedger).not.toHaveBeenCalled();
   });
-  it("refuses a Squads fill whose vault is not the admin without reading the queue", async () => {
+});
+
+describe("POST /api/squads export RPC budget (A2)", () => {
+  it("refuses a non-admin action before any chain read", async () => {
     h.env.squadsMultisig = MULTISIG;
-    const res = await post({ kind: "fulfil_deposits", count: 1 });
-    expect(res.status).toBe(400);
+    expect((await exportPost({ kind: "refresh" })).status).toBe(400);
+    expect(readReserve).not.toHaveBeenCalled();
+  });
+  it("refuses without SQUADS_MULTISIG before any chain read", async () => {
+    expect((await exportPost({ kind: "fulfil_deposits", count: 1 })).status).toBe(400);
+    expect(readReserve).not.toHaveBeenCalled();
+  });
+  it("refuses when the vault is not the admin, without reading the queue", async () => {
+    h.env.squadsMultisig = MULTISIG;
+    expect((await exportPost({ kind: "fulfil_deposits", count: 1 })).status).toBe(400);
     expect(readReserve).toHaveBeenCalledTimes(1);
     expect(readDepositQueue).not.toHaveBeenCalled();
   });
-  it("refuses a Squads fill from a non-member before reading the queue", async () => {
+  it("reads only the deposit queue for a fill", async () => {
     h.env.squadsMultisig = MULTISIG;
     const admin = reserve.protocol.admin;
     reserve.protocol.admin = vaultAddress(MULTISIG);
-    const res = await post({ kind: "fulfil_deposits", count: 1 });
+    const res = await exportPost({ kind: "fulfil_deposits", count: 1 });
     reserve.protocol.admin = admin;
-    expect(res.status).toBe(400);
-    expect(readDepositQueue).not.toHaveBeenCalled();
-  });
-  it("reads only the deposit queue for an accepted fill", async () => {
-    h.env.cluster = "localnet";
-    const res = await post({ kind: "fulfil_deposits", count: 1 }, "direct");
     expect(res.status).toBe(200);
     expect(readDepositQueue).toHaveBeenCalledTimes(1);
     expect(readLedger).not.toHaveBeenCalled();

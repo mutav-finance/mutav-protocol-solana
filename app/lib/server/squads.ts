@@ -1,23 +1,20 @@
 /**
  * Squads v4 admin proposals, server-side (the SDK depends on web3.js v1, which
  * stays out of the browser bundle). Reads the multisig and its recent
- * proposals, and composes UNSIGNED transactions for a member's wallet to sign:
- * create on every cluster (vault transaction + proposal; on localnet also the
- * creator's approval); approve, reject, cancel and execute on localnet only (members vote
- * and execute in the Squads app, NEW-R3-1 / NEW-R3-2). The vault signs the
- * inner MUTAV instruction only when the proposal executes, after the Squads
- * time lock.
+ * proposals, and exports a proposal's vault transaction for members to import
+ * into the Squads app, with a draft verify-proposal intent. No wallet signs
+ * anything here: members create, approve and execute in the Squads app
+ * (#152, NEW-R3-1 / NEW-R3-2). The vault signs the inner MUTAV instruction
+ * only when the proposal executes, after the Squads time lock.
  */
 import * as multisig from "@sqds/multisig";
 import {
-  ComputeBudgetProgram,
   Connection,
   PublicKey,
   TransactionInstruction,
   TransactionMessage,
-  VersionedTransaction,
 } from "@solana/web3.js";
-import { AccountRole, type Address, type Instruction } from "@solana/kit";
+import { AccountRole, getBase58Decoder, type Address, type Instruction } from "@solana/kit";
 import {
   bookPda,
   getAgencyBookDecoder,
@@ -28,13 +25,13 @@ import {
   identifyMutavInstruction,
   MutavInstruction,
   MUTAV_PROGRAM_ADDRESS,
+  parseMutavInstruction,
   publishedNav,
   coverageFromAccounts,
 } from "@mutav-finance/mutav-protocol-solana";
 import type { ServerEnv } from "./env";
-import { IN_APP_APPROVAL } from "../flags";
-import { SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT } from "./compose";
-import { baselineCovers, isConfigWrite, isLiveProposal, parseBaselineMemo, setConfigFields, staleCarry, staleCarryText, type ConfigSnapshot } from "../config-diff";
+import { ASSOCIATED_TOKEN_PROGRAM } from "./compose";
+import { isLiveProposal } from "../config-diff";
 import { contextForProposal, decodeInstruction, emptyVaultTransaction, exposureLimitKeys, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
 import { bytesToHex, fromHex } from "../serde";
 import type { ReserveView } from "../view";
@@ -373,275 +370,92 @@ export function assertOnlyVaultSigns(ixs: Instruction[], vault: string) {
   }
 }
 
-async function unsigned(env: ServerEnv, payer: string, ixs: TransactionInstruction[]): Promise<string> {
-  const { blockhash } = await conn(env).getLatestBlockhash("confirmed");
-  const msg = new TransactionMessage({ payerKey: pk(payer), recentBlockhash: blockhash, instructions: ixs }).compileToV0Message();
-  return Buffer.from(new VersionedTransaction(msg).serialize()).toString("base64");
-}
-
 /**
- * Compose an unsigned proposal create for a member's wallet. Off localnet it
- * is create-only (vault_transaction_create + proposal_create): the creator
- * approves in the Squads client after `bun run verify-proposal`, like every
- * other member, so this app never composes an approval off localnet
- * (NEW-R3-1). The member's wallet must show only those two instructions; it
- * cannot tell whether this server swapped the inner bytes, which is what the
- * local verification checks. The creator's approval is included only when
- * both the build (`IN_APP_APPROVAL`) and `env.cluster` are localnet, for the
- * demo and the e2e.
+ * The proposal as members import it into the Squads app: the legacy
+ * MESSAGE alone (no signature count, no signature slots), base58-encoded,
+ * whose fee payer and only signer is the vault, with no lookup tables. That
+ * is what the Squads v4 TX Builder's "Import base58 encoded tx" reads
+ * (docs.squads.so transaction builder; smartcontractkit/ccip-solana-bs58-generator
+ * src/core/transaction-builder.ts). A serialized transaction would prepend a
+ * signature count and 64 zero bytes.
+ * Nothing here signs; this app never asks a wallet to sign a proposal. The
+ * index is the one the proposal takes if nobody creates another first.
  */
-export async function composeProposalCreate(env: ServerEnv, member: string, inner: Instruction[], memo: string): Promise<{ tx: string; index: bigint }> {
+export async function composeVaultExport(env: ServerEnv, inner: Instruction[]): Promise<{ tx: string; index: bigint; vault: string }> {
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
   const c = conn(env);
-  const msPda = pk(env.squadsMultisig);
   const vault = vaultAddress(env.squadsMultisig);
   assertOnlyVaultSigns(inner, vault);
-  const ms = await multisig.accounts.Multisig.fromAccountAddress(c, msPda);
+  const ms = await multisig.accounts.Multisig.fromAccountAddress(c, pk(env.squadsMultisig));
   const index = BigInt(ms.transactionIndex.toString()) + 1n;
   const { blockhash } = await c.getLatestBlockhash("confirmed");
-  const creator = pk(member);
-  const ixs = [
-    multisig.instructions.vaultTransactionCreate({
-      multisigPda: msPda,
-      transactionIndex: index,
-      creator,
-      rentPayer: creator,
-      vaultIndex: 0,
-      ephemeralSigners: 0,
-      transactionMessage: new TransactionMessage({ payerKey: pk(vault), recentBlockhash: blockhash, instructions: inner.map(toLegacyInstruction) }),
-      memo,
-    }),
-    multisig.instructions.proposalCreate({ multisigPda: msPda, transactionIndex: index, creator, rentPayer: creator }),
-    ...(IN_APP_APPROVAL && env.cluster === "localnet" ? [multisig.instructions.proposalApprove({ multisigPda: msPda, transactionIndex: index, member: creator })] : []),
-  ];
-  return { tx: await unsigned(env, member, ixs), index };
+  const msg = new TransactionMessage({ payerKey: pk(vault), recentBlockhash: blockhash, instructions: inner.map(toLegacyInstruction) }).compileToLegacyMessage();
+  return { tx: getBase58Decoder().decode(msg.serialize()), index, vault };
 }
 
-export type ProposalAction = "approve" | "reject" | "cancel" | "execute";
+/** A decoded value as verify-proposal reports it (scripts/release/lib/decode.ts `toJson`): bigints as strings, bytes as hex, options unwrapped. */
+function intentJson(v: unknown): unknown {
+  if (v === null || v === undefined) return null;
+  if (typeof v === "bigint") return v.toString();
+  if (typeof v === "number" || typeof v === "string" || typeof v === "boolean") return v;
+  if (v instanceof Uint8Array) return bytesToHex(v);
+  if (Array.isArray(v)) return v.map(intentJson);
+  if (typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if (o.__option === "Some") return intentJson(o.value);
+    if (o.__option === "None") return null;
+    return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, intentJson(x)]));
+  }
+  throw new Error(`cannot represent ${typeof v} in an intent`);
+}
+
+const snake = (k: string) => k.replace(/(?<!^)[A-Z]/g, (ch) => `_${ch}`).toLowerCase();
+const MUTAV_KEYS = Object.fromEntries(Object.entries(MutavInstruction).filter(([, v]) => typeof v === "number").map(([k, v]) => [v as number, k])) as Record<number, string>;
+
+/** Account names verify-proposal gives an ATA create (scripts/release/lib/decode.ts). */
+const ATA_CREATE_ACCOUNTS = ["payer", "associatedAccount", "wallet", "mint", "systemProgram", "tokenProgram"] as const;
+
+/** Admin multisig time-lock floor on localnet and devnet (ADR 0020; docs/security/verify-proposal.md). */
+export const ADMIN_MIN_TIME_LOCK_SECS = 300;
 
 /**
- * Compose an unsigned vote (approve, reject, cancel) or execute for a
- * member's wallet. Localnet only, by build (`IN_APP_APPROVAL`) and by
- * `env.cluster` both: on devnet members vote and execute in the Squads app,
- * after `bun run verify-proposal` (NEW-R3-1). The route also refuses.
+ * A draft intent for `bun run verify-proposal` (format: scripts/release/lib/intent.ts):
+ * the inner MUTAV instructions with Codama account names (and an ATA create), the vault as
+ * `$vault`. A draft only: members review it in a PR before the proposal exists.
  */
-export async function composeProposalAction(env: ServerEnv, member: string, index: bigint, action: ProposalAction, config?: ConfigSnapshot): Promise<string> {
-  if (!IN_APP_APPROVAL || env.cluster !== "localnet") throw new ProposalRefusedError(`${action} is not offered on ${env.cluster}: approve, reject, cancel and execute in the Squads app`);
+export function proposalIntent(env: ServerEnv, index: bigint, title: string, inner: Instruction[]) {
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
-  const args = { multisigPda: pk(env.squadsMultisig), transactionIndex: index, member: pk(member) };
-  switch (action) {
-    case "approve":
-      return unsigned(env, member, [multisig.instructions.proposalApprove(args)]);
-    case "reject":
-      // Active proposals: enough rejections (members − threshold + 1) make it Rejected.
-      return unsigned(env, member, [multisig.instructions.proposalReject(args)]);
-    case "cancel":
-      // Approved proposals: `threshold` cancel votes make it Cancelled (V2 reallocates the vote list).
-      return unsigned(env, member, [multisig.instructions.proposalCancelV2(args)]);
-    case "execute": {
-      // Cheap reads first: only a member may ask, only for an Approved
-      // proposal, before any history read (the stale-carry memo lookup).
-      await assertExecutable(env, member, index);
-      const writesConfig = config ? await assertNoStaleCarry(env, index, config) : false;
-      const { instruction } = await multisig.instructions.vaultTransactionExecute({ connection: conn(env), ...args });
-      // The inner instructions run inside this transaction: at opt-level "z"
-      // the larger ones pass the 200,000-CU default (compose.ts); the
-      // refresh + set_reserve_config + refresh bundle needs the most.
-      const units = writesConfig ? SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT : SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT;
-      return unsigned(env, member, [ComputeBudgetProgram.setComputeUnitLimit({ units }), instruction]);
+  const vault = vaultAddress(env.squadsMultisig);
+  const acct = (a: string) => (a === vault ? "$vault" : a);
+  const instructions = inner.map((ix) => {
+    const metas = ix.accounts ?? [];
+    // A token return creates the compliance account's ATA first (verify-proposal decodes it as ata.CreateIdempotent).
+    if (ix.programAddress === ASSOCIATED_TOKEN_PROGRAM && ix.data?.length === 1 && ix.data[0] === 1 && metas.length === ATA_CREATE_ACCOUNTS.length) {
+      return { program: "ata", name: "CreateIdempotent", args: {}, accounts: Object.fromEntries(ATA_CREATE_ACCOUNTS.map((n, i) => [n, acct(metas[i]!.address)])), remainingAccounts: [] };
     }
-  }
-}
-
-export class ProposalRefusedError extends Error {
-  override name = "ProposalRefusedError";
-}
-
-/** `member` holds a seat in the configured multisig (one account read). Returns the multisig. */
-export async function assertMember(env: ServerEnv, member: string): Promise<multisig.accounts.Multisig> {
-  if (!env.squadsMultisig) throw new ProposalRefusedError("SQUADS_MULTISIG is not set");
-  const ms = await multisig.accounts.Multisig.fromAccountAddress(conn(env), pk(env.squadsMultisig));
-  if (!ms.members.some((m) => m.key.toBase58() === member)) throw new ProposalRefusedError(`${member} is not a member of the multisig ${env.squadsMultisig}`);
-  return ms;
-}
-
-/** Execute is composed only for a member, and only for an Approved proposal. */
-async function assertExecutable(env: ServerEnv, member: string, index: bigint) {
-  await assertMember(env, member);
-  const [propPda] = multisig.getProposalPda({ multisigPda: pk(env.squadsMultisig!), transactionIndex: index });
-  const info = await conn(env).getAccountInfo(propPda, "confirmed");
-  let status: string | null = null;
-  if (info) {
-    try {
-      status = multisig.accounts.Proposal.fromAccountInfo(info)[0].status.__kind;
-    } catch {
-      status = null;
-    }
-  }
-  if (status !== "Approved") throw new ProposalRefusedError(`proposal #${index} is ${status ?? "missing"}, not Approved: nothing to execute`);
-}
-
-// ── The memo a proposal was created with (A3 stale-carry baseline) ─────────
-//
-// Squads keeps the memo in the create instruction, not in the account, so it
-// is read back from history. Anyone can touch the transaction PDA (before or
-// after it exists) with a transaction of their own, so the lookup accepts
-// only a successful, top-level Squads `vaultTransactionCreate` for exactly
-// this multisig and transaction PDA, whose creator is the one recorded
-// on-chain, and takes the memo from that same instruction. Anything else is
-// ignored; no match fails closed.
-
-/** Signatures per getSignaturesForAddress page (the RPC maximum). */
-const SIGNATURE_PAGE = 1000;
-/** Pages read back before giving up (fail closed): 20,000 signatures. */
-export const MAX_SIGNATURE_PAGES = 20;
-/** Transactions fetched looking for the create before giving up (fail closed). */
-export const MAX_CREATE_TX_READS = 100;
-
-type SignatureRow = { signature: string; err: unknown };
-
-/**
- * Every successful signature on an address, oldest first: pages back with
- * `before` until the history is exhausted. Throws past MAX_SIGNATURE_PAGES.
- */
-export async function signaturesOldestFirst(page: (before: string | undefined) => Promise<SignatureRow[]>, maxPages = MAX_SIGNATURE_PAGES): Promise<string[]> {
-  const out: string[] = [];
-  let before: string | undefined;
-  for (let n = 0; ; n++) {
-    if (n >= maxPages) throw new StaleCarryError(`the proposal's transaction account has more than ${maxPages * SIGNATURE_PAGE} signatures: its creation cannot be located, so execute is refused (reject or cancel it and propose again)`);
-    const rows = await page(before);
-    for (const r of rows) if (!r.err) out.push(r.signature);
-    if (rows.length < SIGNATURE_PAGE) break;
-    before = rows.at(-1)!.signature;
-  }
-  return out.reverse();
-}
-
-/** A transaction's top-level instructions over its full account list (static keys, then loaded ones). */
-export type CompiledTxLike = { keys: string[]; instructions: { programIdIndex: number; accountKeyIndexes: number[]; data: Uint8Array }[] };
-/** The create instruction the memo may come from. */
-export type CreateMatch = { multisig: string; transaction: string; creator: string };
-
-const CREATE_DISC = Buffer.from(multisig.generated.vaultTransactionCreateInstructionDiscriminator);
-
-/**
- * The memo of the top-level `vaultTransactionCreate` in `tx` whose accounts
- * are [multisig, transaction, creator, …] as wanted; null when none is.
- */
-export function createMemoIn(tx: CompiledTxLike, want: CreateMatch): { memo: string | null } | null {
-  for (const ix of tx.instructions) {
-    if (tx.keys[ix.programIdIndex] !== SQUADS_PROGRAM) continue;
-    const data = Buffer.from(ix.data);
-    if (data.length < 8 || !data.subarray(0, 8).equals(CREATE_DISC)) continue;
-    const acc = ix.accountKeyIndexes.map((i) => tx.keys[i]);
-    if (acc[0] !== want.multisig || acc[1] !== want.transaction || acc[2] !== want.creator) continue;
-    try {
-      const [decoded] = multisig.generated.vaultTransactionCreateStruct.deserialize(data);
-      return { memo: decoded.args.memo ?? null };
-    } catch {
-      continue;
-    }
-  }
-  return null;
-}
-
-/**
- * The memo from the oldest successful transaction holding a matching create,
- * reading at most MAX_CREATE_TX_READS transactions (fail closed past it).
- * Null when none matches.
- */
-export async function findCreateMemo(
-  signatures: string[],
-  fetchTx: (signature: string) => Promise<CompiledTxLike | null>,
-  want: CreateMatch,
-  maxReads = MAX_CREATE_TX_READS,
-): Promise<string | null> {
-  for (const [n, sig] of signatures.entries()) {
-    if (n >= maxReads) throw new StaleCarryError(`more than ${maxReads} transactions touched the proposal's transaction account before a matching create: execute is refused (reject or cancel it and propose again)`);
-    const tx = await fetchTx(sig);
-    if (!tx) continue;
-    const hit = createMemoIn(tx, want);
-    if (hit) return hit.memo;
-  }
-  return null;
-}
-
-/**
- * The memo proposal `index` was created with, by the on-chain `creator` of its
- * vault transaction. Null when no matching create is in the RPC's history.
- */
-export async function readCreateMemo(env: ServerEnv, index: bigint, creator: string): Promise<string | null> {
-  if (!env.squadsMultisig) return null;
-  const c = conn(env);
-  const [txPda] = multisig.getTransactionPda({ multisigPda: pk(env.squadsMultisig), index });
-  // A found memo never changes (the create is final): one lookup per transaction PDA and creator.
-  const cacheKey = `${txPda.toBase58()}:${creator}`;
-  const hit = memoCache.get(cacheKey);
-  if (hit !== undefined) return hit;
-  const memo = await lookupCreateMemo(c, env.squadsMultisig, txPda, creator);
-  if (memo !== null) {
-    if (memoCache.size >= MAX_MEMO_CACHE) memoCache.delete(memoCache.keys().next().value!);
-    memoCache.set(cacheKey, memo);
-  }
-  return memo;
-}
-
-/** Found create memos, by transaction PDA and creator (never a miss: a create may land later). */
-const memoCache = new Map<string, string>();
-const MAX_MEMO_CACHE = 512;
-export const clearMemoCache = () => memoCache.clear();
-
-async function lookupCreateMemo(c: Connection, multisigAddress: string, txPda: PublicKey, creator: string): Promise<string | null> {
-  const sigs = await signaturesOldestFirst((before) => c.getSignaturesForAddress(txPda, { limit: SIGNATURE_PAGE, before }, "confirmed"));
-  return findCreateMemo(
-    sigs,
-    async (sig) => {
-      const tx = await c.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-      if (!tx || tx.meta?.err) return null;
-      const msg = tx.transaction.message;
-      const keys = msg.getAccountKeys({ accountKeysFromLookups: tx.meta?.loadedAddresses ?? undefined }).keySegments().flat().map((k) => k.toBase58());
-      return { keys, instructions: msg.compiledInstructions.map((ix) => ({ programIdIndex: ix.programIdIndex, accountKeyIndexes: ix.accountKeyIndexes, data: ix.data })) };
-    },
-    { multisig: multisigAddress, transaction: txPda.toBase58(), creator },
-  );
-}
-
-/**
- * Stale-carry check before executing a set_config proposal (A3): every field
- * it writes must still hold the value it had when the proposal was made.
- */
-async function assertNoStaleCarry(env: ServerEnv, index: bigint, config: ConfigSnapshot): Promise<boolean> {
-  const [txPda] = multisig.getTransactionPda({ multisigPda: pk(env.squadsMultisig!), index });
-  const info = await conn(env).getAccountInfo(txPda, "confirmed");
-  if (!info) return false;
-  const account = decodeTransactionAccount(info);
-  if (account.kind !== "vault") throw new ProposalRefusedError(`proposal #${index} is not a vault transaction${account.kind === "unknown" ? ` (${account.reason})` : ""}: nothing to execute here`);
-  const [vt] = multisig.generated.VaultTransaction.deserialize(info.data);
-  const fields = setConfigFieldsOf(vt, env.programId);
-  if (fields === null) return false;
-  const baseline = parseBaselineMemo(await readCreateMemo(env, index, vt.creator.toBase58()));
-  if (!baseline || !baselineCovers(baseline, fields)) {
-    throw new StaleCarryError(`proposal #${index} writes a config but its memo does not record the values of exactly the fields it writes (made outside this app, or its creation is not in this RPC's history): reject or cancel it and propose again`);
-  }
-  const moved = staleCarry(baseline, config);
-  if (moved.length > 0) throw new StaleCarryError(staleCarryText(index, moved));
-  return true;
-}
-
-/** The fields the vault transaction's set_config writes, or null when it has none. */
-function setConfigFieldsOf(tx: multisig.generated.VaultTransaction, programId: string): string[] | null {
-  const keys = tx.message.accountKeys.map((k) => k.toBase58());
-  let out: string[] | null = null;
-  for (const ix of tx.message.instructions) {
-    if (keys[ix.programIdIndex] !== programId) continue;
-    const data = new Uint8Array(ix.data);
-    if (isConfigWrite(data)) out = [...(out ?? []), ...setConfigFields(data)];
-  }
-  return out;
-}
-
-export class StaleCarryError extends Error {
-  override name = "StaleCarryError";
+    if (ix.programAddress !== env.programId) throw new Error(`instruction for ${ix.programAddress}: only MUTAV instructions and an ATA create are exported`);
+    const parsed = parseMutavInstruction({ programAddress: ix.programAddress, accounts: ix.accounts ?? [], data: ix.data ?? new Uint8Array() } as Parameters<typeof parseMutavInstruction>[0]);
+    const named = Object.keys(parsed.accounts as Record<string, unknown>);
+    const args = Object.fromEntries(Object.entries((parsed as unknown as { data: Record<string, unknown> }).data).filter(([k]) => k !== "discriminator"));
+    return {
+      program: "mutav",
+      name: snake(MUTAV_KEYS[parsed.instructionType]!),
+      args: intentJson(args),
+      accounts: Object.fromEntries(named.map((n, i) => [n, acct(metas[i]!.address)])),
+      remainingAccounts: metas.slice(named.length).map((m) => acct(m.address)),
+    };
+  });
+  return {
+    version: "mutav-proposal-intent/v1",
+    cluster: env.cluster,
+    multisig: env.squadsMultisig,
+    index: Number(index),
+    title,
+    notes: "Draft exported from /admin. Review and merge it in a PR before anyone creates the proposal (docs/security/verify-proposal.md).",
+    mutavProgramId: env.programId,
+    minTimeLockSecs: ADMIN_MIN_TIME_LOCK_SECS,
+    transaction: { kind: "vault", vaultIndex: 0, ephemeralSigners: 0, instructions },
+  };
 }
 
 /** Program ids a relayed transaction may touch (the relay refuses anything else). */

@@ -171,6 +171,8 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(page.getByText("NO SQUADS MULTISIG CONFIGURED")).toBeVisible();
     await expect(page.locator("#general-coverage")).toContainText("10%");
     await expect(page.locator("#money").getByRole("button", { name: "Sign directly: Fill deposits fulfil_deposits" })).toBeVisible();
+    // No in-app Squads votes on any cluster (#152): members approve and execute in the Squads app.
+    await expect(page.getByRole("button", { name: /^(Approve|Reject|Execute|Cancel)$/ })).toHaveCount(0);
     await expect(page.locator("#allocation-composition")).toContainText("100% BRS (pilot)");
     await expect(page.locator("#allocation-composition")).toContainText("Min in BRS (settlement token): 100%");
     await expect(page.locator("#allocation-expand").getByRole("table", { name: "Planned reserve-allocation instructions" }).locator("tbody tr")).toHaveCount(4);

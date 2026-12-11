@@ -7,7 +7,7 @@ Every member of the admin and upgrade multisigs runs `verify-proposal` on their 
 ## The rules
 
 1. **Intent first.** Every proposal has an intent file, reviewed and merged in a PR **before** the proposal is created.
-2. **Two interfaces.** One interface composes, a second one approves. Build or create the proposal in the reserve app (or CI), then run this check from a clean clone and approve from another frontend: the Squads app or the Squads CLI on your own machine. Never approve in the interface that built the bytes.
+2. **Two interfaces.** One interface composes, a second one approves. Export the proposal from the reserve app's `/admin` (or CI), which signs nothing, and create it by importing the vault transaction into the Squads app; then run this check from a clean clone and approve from the Squads app or the Squads CLI on your own machine. `/admin` also drafts the intent file and prints the command below for that proposal. Never approve in the interface that built the bytes.
 3. **MATCH or nothing.** Approve only after `verify-proposal` prints `MATCH` and exits 0. Any `MISMATCH`, an error, or a warning you cannot explain stops the ceremony.
 4. **Compare the digest.** Read the transaction digest aloud to the other member on a call (a second channel). Both runs must print the same digest.
 5. **Approve only.** Never use "Approve + Execute". Execute is a separate step after the time lock, after re-running the check.

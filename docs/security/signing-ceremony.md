@@ -11,7 +11,7 @@ Adapted from the "Safe multisig signing on Solana" research report (2026-10-31),
 
 ## Create the proposal
 
-3. **Create only.** One member, CI or the release workflow creates the vault or config transaction and its proposal, and does not approve in the same transaction. The wallet preview at this step shows only the Squads create instructions: it says nothing about what the proposal will do, so it proves nothing.
+3. **Create only.** One member, CI or the release workflow creates the vault or config transaction and its proposal, and does not approve in the same transaction. For an admin action, the member imports the vault transaction exported from the pilot app's `/admin` into the Squads app; `/admin` itself never asks a wallet to sign. The wallet preview at this step shows only the Squads create instructions: it says nothing about what the proposal will do, so it proves nothing.
 4. **Announce it** on two channels: the multisig and the transaction index in the signing chat, confirmed on a call. The governance watcher reports the new index on its next run ([governance watch](governance-watch.md)); confirm that alert reached every recipient.
 
 ## Each member, independently

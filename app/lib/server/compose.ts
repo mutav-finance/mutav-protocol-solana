@@ -1148,6 +1148,10 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return req.role === ROLE_OPERATOR
         ? [getCancelPendingOperatorInstruction({ ...both, admin: signer }, o)]
         : [getCancelPendingInstruction({ ...proto, authority: signer, role: req.role }, o)];
+    case "veto_admin":
+      // ADR 0034 decision 7: the pauser or a guardian vetoes a pending admin directly; the program checks the signer.
+      if (r.protocol.pendingAdmin === DEFAULT_KEY) throw new ComposeError("no admin handover is pending");
+      return [getCancelPendingInstruction({ ...proto, authority: signer, role: ROLE_ADMIN }, o)];
     case "cancel_cover_adjustment": {
       // The veto (ADR 0032; audit #3 NEW-R3-6). The program also refuses when nothing is pending.
       const p = r.protocol;
@@ -1361,8 +1365,9 @@ export const COMPUTE_UNIT_LIMITS: Partial<Record<TxRequest["kind"], number>> = {
 };
 
 /**
- * The transaction that sends Squads `vault_transaction_execute`, whatever
- * the proposal holds: the worst admin call measured through Squads is
+ * The compute a Squads `vault_transaction_execute` needs, whatever the
+ * proposal holds (members execute in the Squads app, #152; the scripts'
+ * payloads carry it as `executeComputeUnitLimit`): the worst admin call measured through Squads is
  * 203,548 CU (refresh + set_config + refresh), `initialize` through the
  * upgrade multisig 210,469.
  */

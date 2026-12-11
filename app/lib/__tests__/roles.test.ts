@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_ROLES, FLOW_ROLES, INSTRUCTION_ROLE, instructionsBy, roleOf, rolesOf, rolesOfWallet } from "../roles";
-import { expectedSigner, type TxKind } from "../tx-kinds";
+import { ADMIN_KINDS, SIGNER_GROUP, expectedSigner, type SignerGroup, type TxKind } from "../tx-kinds";
 
 const PROGRAM = join(__dirname, "../../../programs/mutav/src");
 
@@ -137,5 +137,44 @@ describe("role map", () => {
     expect(ACCOUNT_ROLES.config.role).toBe("admin");
     expect(ACCOUNT_ROLES.capital.role).toBe("investor");
     expect(ACCOUNT_ROLES.program.role).toBeNull();
+  });
+
+  // Julia 2026-12-10: only admin-multisig kinds are export-only; the connected wallet signs the rest.
+  describe("signer groups (/admin wallet path)", () => {
+    /** The program instruction(s) each app kind composes, where the name differs. */
+    const IX: Partial<Record<TxKind, string[]>> = {
+      set_roles: ["propose_operator", "propose_role"],
+      cancel_pending: ["cancel_pending", "cancel_pending_operator"],
+      approve_claims: ["approve_claim"],
+      park_deposit: ["cancel_deposit"],
+      park_redeem: ["cancel_redeem"],
+      activate_destination: ["activate_pending_destination"],
+      cancel_destination: ["cancel_pending_destination"],
+      veto_config_change: ["cancel_config_change"],
+      veto_admin: ["cancel_pending"],
+      accept_role: ["accept_operator", "accept_role"],
+    };
+    /** The program checks each group may meet: admin kinds admit the admin; role kinds a non-admin key; anyone kinds no signer. */
+    const ALLOWED: Record<SignerGroup, string[]> = {
+      admin: ["admin", "admin-or-veto", "owner"],
+      role: ["pauser-or-admin", "admin-or-veto", "operator-or-veto", "proposed"],
+      anyone: ["none"],
+      operator: ["operator", "operator-or-veto"],
+      investor: ["owner"],
+    };
+    it.each(Object.entries(SIGNER_GROUP))("%s (%s) matches the program's signer check", (kind, group) => {
+      for (const ix of IX[kind as TxKind] ?? [kind]) {
+        expect(programInstructions()).toContain(ix);
+        expect(ALLOWED[group]).toContain(signerCheck(ix));
+      }
+    });
+    it("admin-multisig kinds are exactly the Squads-exported set", () => {
+      expect([...ADMIN_KINDS].sort()).toEqual(Object.keys(SIGNER_GROUP).filter((k) => SIGNER_GROUP[k as TxKind] === "admin").sort());
+    });
+    it("pins the /admin wallet kinds", () => {
+      const by = (g: SignerGroup) => Object.keys(SIGNER_GROUP).filter((k) => SIGNER_GROUP[k as TxKind] === g).sort();
+      expect(by("role")).toEqual(["accept_admin", "accept_role", "cancel_cover_adjustment", "cancel_destination", "pause", "revoke_operator", "veto_admin", "veto_config_change"]);
+      expect(by("anyone")).toEqual(["activate_config_change", "activate_destination", "advance_queue_head", "refresh", "skim"]);
+    });
   });
 });

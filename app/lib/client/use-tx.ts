@@ -5,9 +5,7 @@ import type { TxRequest } from "../tx-kinds";
 import { decodeProgramError, errorText } from "../tx-error";
 import { ApiError, getJson, postJson } from "./api";
 import { CLUSTER } from "./env";
-import { NOT_SEEN_HINT_SECS, notSeenText, transportFor, walletSendError } from "./transport";
-
-const st90 = (cluster: string) => `not confirmed on ${cluster} after 90 s`;
+import { awaitConfirmation, transportFor, walletSendError, type SigStatus } from "./transport";
 
 export type TxPhase = "idle" | "building" | "signing" | "sending" | "confirming" | "confirmed" | "failed";
 
@@ -21,10 +19,9 @@ export type TxState = {
   errorName: string | null;
   logs: string[] | null;
   instructions: TxInstructionInfo[] | null;
-  proposalIndex: bigint | null;
 };
 
-const IDLE: TxState = { phase: "idle", signature: null, error: null, errorName: null, logs: null, instructions: null, proposalIndex: null };
+const IDLE: TxState = { phase: "idle", signature: null, error: null, errorName: null, logs: null, instructions: null };
 
 /**
  * Compose (server) → sign and send → confirm (server read). `build` returns
@@ -38,7 +35,7 @@ export function useTx(onConfirmed?: (signature: string) => void) {
 
   const runWith = useCallback(
     async (
-      build: () => Promise<{ tx: string; instructions?: TxInstructionInfo[]; proposalIndex?: bigint }>,
+      build: () => Promise<{ tx: string; instructions?: TxInstructionInfo[] }>,
       /** The refusal the preview predicts ("Send anyway"): named when the wallet's own simulation rejects without a decodable code. */
       predicted?: string | null,
     ) => {
@@ -46,7 +43,7 @@ export function useTx(onConfirmed?: (signature: string) => void) {
       try {
         setState({ ...IDLE, phase: "building" });
         const built = await build();
-        setState((s) => ({ ...s, phase: "signing", instructions: built.instructions ?? null, proposalIndex: built.proposalIndex ?? null }));
+        setState((s) => ({ ...s, phase: "signing", instructions: built.instructions ?? null }));
         let signature: string;
         if (transportFor(CLUSTER) === "wallet-send") {
           try {
@@ -63,19 +60,14 @@ export function useTx(onConfirmed?: (signature: string) => void) {
           signature = (await postJson<{ signature: string }>("/api/tx/send", { tx: signed })).signature;
         }
         setState((s) => ({ ...s, phase: "confirming", signature }));
-        for (let i = 0; i < 90; i++) {
-          const st = await getJson<{ status: string; err?: unknown }>(`/api/tx/status?sig=${encodeURIComponent(signature)}`);
-          if (st.status === "failed") throw new Error(`transaction failed: ${JSON.stringify(st.err, (_, v) => (typeof v === "bigint" ? v.toString() : v))}`);
-          if (st.status === "confirmed" || st.status === "finalized") {
-            setState((s) => ({ ...s, phase: "confirmed", error: null }));
-            onConfirmed?.(signature);
-            return signature;
-          }
-          // Still unseen: the wallet may have sent it to another cluster.
-          if (i === NOT_SEEN_HINT_SECS && st.status === "pending") setState((s) => ({ ...s, error: notSeenText(CLUSTER, NOT_SEEN_HINT_SECS) }));
-          await new Promise((r) => setTimeout(r, 1000));
-        }
-        throw new Error(st90(CLUSTER));
+        await awaitConfirmation(
+          () => getJson<SigStatus>(`/api/tx/status?sig=${encodeURIComponent(signature)}`),
+          CLUSTER,
+          (text) => setState((s) => ({ ...s, error: text })),
+        );
+        setState((s) => ({ ...s, phase: "confirmed", error: null }));
+        onConfirmed?.(signature);
+        return signature;
       } catch (e) {
         const logs = e instanceof ApiError ? e.logs : null;
         const message = (e as Error).message;
@@ -88,15 +80,15 @@ export function useTx(onConfirmed?: (signature: string) => void) {
   );
 
   const run = useCallback(
-    (request: TxRequest, via?: "squads" | "direct", predicted?: string | null) => {
+    (request: TxRequest, predicted?: string | null) => {
       if (!address) {
         setState({ ...IDLE, phase: "failed", error: "Connect a wallet first." });
         return Promise.resolve(null);
       }
-      return runWith(() => postJson("/api/tx/build", { request, signer: address, via }), predicted);
+      return runWith(() => postJson("/api/tx/build", { request, signer: address }), predicted);
     },
     [address, runWith],
   );
 
-  return { state, run, runWith, reset: () => setState(IDLE) };
+  return { state, run, reset: () => setState(IDLE) };
 }
