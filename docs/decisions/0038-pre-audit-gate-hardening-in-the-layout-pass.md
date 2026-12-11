@@ -29,7 +29,7 @@ The guiding rule is ADR 0034's, extended to the protocol admin: **risk-reducing 
 - **Built** on `feat/layout-pass` (the counter in `ee7f18c`).
 - **Spec.** §3.2 (`VaultState` notes), §3.3 (the locked-shares account), §4 (new invariant; invariant 25 note), §5.1 (`init_reserve`), §5.8 (`refresh`), §14.2 (seeds).
 - **Tests.** The reviewer's `n1a` and `n1b` repros pass (no stranding beyond `1/(L+1)`, no `MathOverflow`); #142's repro (an empty supply with a deficit) cannot be built; a property test over random deposit, redeem, fee and claim sequences holds `shares_outstanding ≥ LOCKED_MIN_SHARES`; a grep test that `"locked_shares"` seeds appear only in `init_reserve`'s `init`; `refresh` with a saturated NAV succeeds.
-- **Precedent.** Aave Umbrella's minimum-assets floor and Ensuro's scale floor (benchmarks item 6); Uniswap v2's burned `MINIMUM_LIQUIDITY`.
+- **Precedent.** Aave Umbrella's minimum-assets floor and Ensuro's scale floor (benchmarks item 6); Uniswap v2's burned `MINIMUM_LIQUIDITY`. Benchmarks for audit #5 F-P2-1: [Self-burned shares and the locked minimum](../research/self-burned-shares-and-the-locked-minimum.md).
 
 ### 2. New-cover budget per 31 days: a 128-byte window (#159, PC-43)
 

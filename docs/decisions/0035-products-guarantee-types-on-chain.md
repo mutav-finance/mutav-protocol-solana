@@ -103,7 +103,7 @@ Rental product v1 masks: leg 1 `0b1000_0110` (codes 1, 2, 7), leg 2 `0b1101_1110
 
 ### 4. Four legs and the per-lease account sizes
 
-Founder decision (2026-11-30): the per-lease accounts are enlarged in the layout reset ADR 0033 already plans (its decision 9), before mainnet. The evidence is in the research report *Guarantee account space* (2026-11-30), summarised under decision 4f.
+Founder decision (2026-11-30): the per-lease accounts are enlarged in the layout reset ADR 0033 already plans (its decision 9), before mainnet. The evidence is in the research report [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30), summarised under decision 4f.
 
 #### 4a. Legs become a fixed array
 
@@ -176,7 +176,7 @@ The operator pays at `register_guarantee` and `file_claim`. Guarantees and claim
 
 #### 4f. Evidence
 
-From the research report *Guarantee account space* (2026-11-30, kept with the founders' research reports, outside this repo):
+From the research report [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30):
 
 - **Rent.** `getMinimumBalanceForRentExemption` on mainnet returned 2,565,400 lamports for 377 bytes and 650,240 for 0 bytes (5,080 per byte); devnet returned 1,300,375 for 377 bytes (2,575). SIMD-0194 folded the 2× exemption threshold into the constant and SIMD-0437 lowers it in feature-gated steps (6,333, 5,080, 2,575, 1,322, 696). SOL price from CoinGecko on the same day (US$70.68, R$390.29).
 - **Audited programs size up front.** Kamino klend keeps 42–57% of `Reserve` and `LendingMarket` as padding and has not changed an account size since `release/v1.1.0`; every feature since was a carve. marginfi v2's per-user `MarginfiAccount` went from 504 to 16 bytes of padding; marginfi added a grow-only resize instruction only for singleton-like accounts (`Bank`, `MarginfiGroup`). Drift v2 runs at about 1% padding, and every feature since launch needed a new side account and more accounts per transaction: the outcome this sizing avoids for `Guarantee`.
@@ -250,7 +250,7 @@ ADR 0012's planned `VaultConfig` carves `claims_tail_secs`, `payment_term_secs` 
 
 ## References
 
-- Research report *Guarantee account space* (2026-11-30), outside this repo; key evidence in decision 4f.
+- Research report [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30); key evidence in decision 4f.
 - Spec §3.5 (`Guarantee`), §3.5.1 (lifecycle), §3.6 (`ClaimFiling`), §3.13 (claim categories), §5.2 and §5.4 (`register_guarantee`, `file_claim`, `pay_claim`), §8 (caps and constants), §14.2 and §14.7 (layout, seeds).
 - ADRs 0006, 0012, 0019, 0020, 0031; 0032 — The yearly rent adjustment raises a guarantee's cover (#129); 0033 — Segmented reserves (Proposed).
 - `programs/mutav/src/constants.rs` (`LEG_*`, seeds, `RESERVED_SEED_PREFIXES`, `RETIRED_SEEDS`), `programs/mutav/src/state/guarantee.rs`, `programs/mutav/src/state/claim.rs`.

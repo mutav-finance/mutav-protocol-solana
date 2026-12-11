@@ -7,6 +7,8 @@ The research behind MUTAV's design: the BRL assets and rails available on Solana
 - **Language.** Text describing MUTAV follows the project's terms: "reserve", "guarantee fee", "claim". Third-party names and quotes keep their own terms.
 - **Removals.** Personal data, private partner terms, keys or addresses of personal wallets, legal advice and counsel material, and notes on defects in MUTAV's code (those are tracked in [reviews and audits](../security/reviews-and-audits.md) and [known limitations](../security/known-limitations.md)) are left out.
 
+Pages with the status *Moved 2026-12-11* were copied from the founders' workspace on that date as written, without the curation above: only a header note and link fixes were added. They are dated research, not a spec; decisions live in the [ADRs](../decisions/).
+
 Nothing here is legal or investment advice. Business and legal research (pricing, partner terms, the counsel brief and MUTAV's regulatory analysis) stays private.
 
 ## Pages
@@ -26,6 +28,12 @@ Nothing here is legal or investment advice. Business and legal research (pricing
 | [Rent adjustment and guarantee cover](rent-adjustment-and-cover.md) | 2026-11-28 to 2026-11-29 | How the yearly rent adjustment works in Brazil and abroad, how fiadores, seguro-fiança, garantidoras and foreign guarantee products follow it, and the operator and admin split for `adjust_cover` | Current; input to ADR 0032 (proposed) |
 | [On-chain data cost: pre-layout-pass vs the shipped layout](onchain-data-cost-model.md) | 2026-11-30, refreshed 2026-12-11 | The rent deposit the guarantee book ties up under the pre-layout-pass layout and the layout shipped in #187 (ADR 0036, B + AgencyBook), every account's pinned size and deposit, with a runnable model to iterate on | Current; living, inputs to ADRs 0035 and 0036 (accepted 2026-12-10) |
 | [Coverage-gated reserve benchmarks](coverage-gate-benchmarks.md) | 2026-12-05 | Which on-chain reserves gate new liabilities by capital (Ensuro, Etherisc GIF, Nexus Mutual, OnRe and others), where MUTAV's gate matches or leads them, ten mechanisms to adopt and six to avoid | Current; six adoption items built in the layout pass (#187, draft) |
+| [Guarantee account space](guarantee-account-space.md) | 2026-11-30 | How the per-guarantee account should be sized and extended: mechanisms compared, audited production precedents and rent math; recommends growing it in the layout reset | Moved 2026-12-11; input to ADR 0035 |
+| [Solana audit stack](solana-audit-stack.md) | 2026-12-01 | Tools and practices for auditing the program in late 2026: fuzzing, formal verification, verified builds, sBPF v3 | Moved 2026-12-11 |
+| [Official Solana standards catalogue](official-solana-standards-catalogue.md) | 2026-12-03 | Every SIMD, SPL program, Token-2022 extension and sRFC mapped to MUTAV, with the two that force action before mainnet (SIMD-0500, SIMD-0525) | Moved 2026-12-11; input to ADR 0037 |
+| [MUTAV on Pinocchio](mutav-on-pinocchio-architecture.md) | 2026-12-03 | Design study of the program on Pinocchio: the port blueprint if one of ADR 0037's reopen triggers fires | Moved 2026-12-11; contingency for ADR 0037 |
+| [Solana TVL and volume by pattern](solana-tvl-and-volume-by-pattern.md) | 2026-12-04 | Solana mainnet TVL and volume by program framework, token standard and vault pattern | Moved 2026-12-11; input to ADR 0037 |
+| [Self-burned shares and the locked minimum](self-burned-shares-and-the-locked-minimum.md) | 2026-12-09 | Benchmarks for audit #5 finding F-P2-1: how vaults treat shares burned to themselves and a locked minimum supply | Moved 2026-12-11; input to ADR 0038 d1 |
 
 ## Sources
 

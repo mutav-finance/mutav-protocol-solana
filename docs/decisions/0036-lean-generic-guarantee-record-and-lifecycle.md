@@ -22,7 +22,7 @@ Cost is not existential: every studied design keeps the per-guarantee deposit un
 
 Rates used throughout: rent is `(128 + data bytes) × rate` lamports, at **5,080 lamports per byte** (mainnet, measured 2026-11-30, SIMD-0437 step 2) and **696** (the planned end of SIMD-0437, not live on 2026-11-30); SOL = R$390.29.
 
-The research behind this ADR is the founders' report *Guarantee registry design options* (2026-11-30) and its notes (B layout and cost, agency coverage, pilot and option value, two gap reviews, the `AgencyBook` spike), building on *Onchain data cost benchmarks*, *Guarantee account space* and *Protocol rent and book growth* (all 2026-11-30), kept outside this repo.
+The research behind this ADR is the report *Guarantee registry design options* (kept in the founders' private docs) (2026-11-30), building on [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30). Its notes (B layout and cost, agency coverage, pilot and option value, two gap reviews, the `AgencyBook` spike) and the earlier *Onchain data cost benchmarks* and *Protocol rent and book growth* (both 2026-11-30) stay in the founders' workspace, outside this repo.
 
 ## Proposed decision
 
@@ -555,7 +555,7 @@ The founders' rubric weighted coverage 35 ((a) 8, (b) 12, (c) 15), generality 8,
 
 ## References
 
-- Research reports (founders' reports, outside this repo): *Guarantee registry design options* (2026-11-30) and its notes (B layout and cost, agency coverage, pilot and option value, gap reviews rounds 1 and 2, the `AgencyBook` spike); *Onchain data cost benchmarks*, *Guarantee account space*, *Protocol rent and book growth* (2026-11-30).
+- Research reports: *Guarantee registry design options* (kept in the founders' private docs) and [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30). Outside this repo (founders' workspace): the registry report's notes (B layout and cost, agency coverage, pilot and option value, gap reviews rounds 1 and 2, the `AgencyBook` spike); *Onchain data cost benchmarks*, *Protocol rent and book growth* (2026-11-30).
 - Spec §3.1, §3.2, §3.5, §3.5.1, §3.6, §3.13, §4, §5.2–5.4, §14.2, §14.7.
 - ADRs 0012, 0019, 0020, 0021, 0031; 0032 — The yearly rent adjustment raises a guarantee's cover (#129); 0033 — Segmented reserves (#126); 0034 — Role split hardening (#127); 0035 — Products: guarantee types on-chain (#130).
 - Code (#129 worktree): `programs/mutav/src/state/guarantee.rs`, `state/claim.rs`, `instructions/operator/{register_guarantee,adjust_cover,close_guarantee,pay_claim}.rs`, `events.rs`. mutav-app: `convex/guarantees/pricing.ts` (activation fee default).
