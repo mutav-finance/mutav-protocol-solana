@@ -362,7 +362,11 @@ async function position<T>(
   const span = Number(seq - head) + 1;
   if (span > MAX_QUEUE_SCAN) throw new RangeError(`queue position scan of ${span} seqs exceeds ${MAX_QUEUE_SCAN}`);
   const seqs = Array.from({ length: span }, (_, i) => head + BigInt(i));
-  const rows = await fetchAll(seqs);
+  // The RPC takes at most 100 keys per `getMultipleAccounts` (#151).
+  const rows: Awaited<ReturnType<typeof fetchAll>> = [];
+  for (let i = 0; i < seqs.length; i += MULTIPLE_ACCOUNTS_CHUNK) {
+    rows.push(...(await fetchAll(seqs.slice(i, i + MULTIPLE_ACCOUNTS_CHUNK))));
+  }
   let requestsAhead = 0;
   let amountAhead = 0n;
   for (const row of rows.slice(0, -1)) {

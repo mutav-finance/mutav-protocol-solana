@@ -394,6 +394,24 @@ describe('queue positions', () => {
     expect(isParked({ status: DEPOSIT_FULFILLED })).toBe(false);
   });
 
+  test('reads a long queue in getMultipleAccounts batches of at most 100 (#151)', async () => {
+    const { rpc, a } = await setup();
+    rpc.set(a.state, encodeState({ ...baseState(), redeemHead: 0n, nextRedeemSeq: 251n }));
+    await putRedeem(rpc, a.config, 0n, 100n, REDEEM_PENDING);
+    await putRedeem(rpc, a.config, 120n, 30n, REDEEM_PENDING);
+    await putRedeem(rpc, a.config, 250n, 50n, REDEEM_PENDING);
+    const sizes: number[] = [];
+    const real = rpc.getMultipleAccounts.bind(rpc);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs.length > 100) throw new Error(`getMultipleAccounts with ${addrs.length} addresses`);
+      sizes.push(addrs.length);
+      return real(addrs);
+    };
+    const p = await getRedeemQueuePosition(rpc as never, a.config, 250n);
+    expect(sizes.filter((n) => n > 1)).toEqual([100, 100, 51]);
+    expect(p).toEqual({ seq: 250n, head: 0n, isHead: false, requestsAhead: 2, amountAhead: 130n, open: true });
+  });
+
   // #150: a closed request PDA is system-owned; anyone can fund it with lamports.
   const SYSTEM = address('11111111111111111111111111111111');
 

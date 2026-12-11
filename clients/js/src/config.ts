@@ -1,7 +1,7 @@
 /**
  * Config helpers. Pure functions; nothing here signs.
  */
-import type { Address } from '@solana/kit';
+import { isAddress, type Address } from '@solana/kit';
 import type { Caps, CapsInput, NavBounds, ProtocolConfig, ProtocolParam, ReserveConfig, ReserveParam } from './generated';
 
 /**
@@ -62,31 +62,59 @@ export const MAX_CONFIG_PARAMS = 24;
 type TopKey = Exclude<keyof SettableConfig, 'caps'>;
 type CapKey = keyof SettableConfig['caps'];
 
-// The program's `ReserveParam` variant order.
-const ORDER: ([ 'top', TopKey ] | [ 'cap', CapKey ])[] = [
-  ['top', 'coverageRatioBps'],
-  ['top', 'featureFlags'],
-  ['top', 'mutavCapitalWallet'],
-  ['cap', 'maxTvl'],
-  ['cap', 'maxCoverPerGuarantee'],
-  ['cap', 'maxClaimPerCall'],
-  ['cap', 'maxClaimPerPeriod'],
-  ['cap', 'minRequest'],
-  ['cap', 'maxRequest'],
-  ['cap', 'maxNavMoveBps'],
-  ['cap', 'stressBuffer'],
-  ['cap', 'maxQueueWaitSecs'],
-  ['cap', 'maxReinstateAge'],
-  ['cap', 'maxCoverAdjustBps'],
-  ['top', 'maxCoverAdjustUntil'],
-  ['top', 'productMask'],
-  ['top', 'riskBandMin'],
-  ['top', 'riskBandMax'],
-  ['top', 'closeDelaySecs'],
-  ['top', 'settleGraceSecs'],
-  ['top', 'disabledOps'],
-  ['cap', 'maxNewCoverPerPeriod'],
-  ['cap', 'maxOpenProvisions'],
+type FieldKind = 'u8' | 'u16' | 'u64' | 'i64' | 'address';
+const RANGE = {
+  u8: [0n, 0xffn],
+  u16: [0n, 0xffffn],
+  u64: [0n, 2n ** 64n - 1n],
+  i64: [-(2n ** 63n), 2n ** 63n - 1n],
+} as const;
+
+/**
+ * Throws unless `v` is what the field's encoder takes: an integer `number`
+ * in range for a `u8` / `u16`, a `bigint` in range for a `u64` / `i64`, an
+ * address. The encoders write `NaN` and `undefined` as 0 and truncate
+ * fractions, and a `bigint` vs `number` mismatch would diff as a change (#151).
+ */
+function assertField(name: string, v: unknown, kind: FieldKind) {
+  if (kind === 'address') {
+    if (typeof v !== 'string' || !isAddress(v)) throw new TypeError(`configParamsDiff: ${name} must be an address, got ${String(v)}`);
+    return;
+  }
+  const small = kind === 'u8' || kind === 'u16';
+  const ok = small ? typeof v === 'number' && Number.isInteger(v) : typeof v === 'bigint';
+  const [lo, hi] = RANGE[kind];
+  if (!ok || BigInt(v as number | bigint) < lo || BigInt(v as number | bigint) > hi) {
+    const as = small ? 'an integer number' : 'a bigint';
+    throw new RangeError(`configParamsDiff: ${name} must be ${as} in [${lo}, ${hi}] (${kind}), got ${typeof v === 'bigint' ? `${v}n` : String(v)}`);
+  }
+}
+
+// The program's `ReserveParam` variant order, with each field's type.
+const ORDER: (['top', TopKey, FieldKind] | ['cap', CapKey, FieldKind])[] = [
+  ['top', 'coverageRatioBps', 'u16'],
+  ['top', 'featureFlags', 'u64'],
+  ['top', 'mutavCapitalWallet', 'address'],
+  ['cap', 'maxTvl', 'u64'],
+  ['cap', 'maxCoverPerGuarantee', 'u64'],
+  ['cap', 'maxClaimPerCall', 'u64'],
+  ['cap', 'maxClaimPerPeriod', 'u64'],
+  ['cap', 'minRequest', 'u64'],
+  ['cap', 'maxRequest', 'u64'],
+  ['cap', 'maxNavMoveBps', 'u16'],
+  ['cap', 'stressBuffer', 'u64'],
+  ['cap', 'maxQueueWaitSecs', 'i64'],
+  ['cap', 'maxReinstateAge', 'i64'],
+  ['cap', 'maxCoverAdjustBps', 'u16'],
+  ['top', 'maxCoverAdjustUntil', 'i64'],
+  ['top', 'productMask', 'u64'],
+  ['top', 'riskBandMin', 'u8'],
+  ['top', 'riskBandMax', 'u8'],
+  ['top', 'closeDelaySecs', 'i64'],
+  ['top', 'settleGraceSecs', 'i64'],
+  ['top', 'disabledOps', 'u8'],
+  ['cap', 'maxNewCoverPerPeriod', 'u64'],
+  ['cap', 'maxOpenProvisions', 'u64'],
 ];
 
 /**
@@ -94,15 +122,19 @@ const ORDER: ([ 'top', TopKey ] | [ 'cap', CapKey ])[] = [
  * one param per field that differs, in the program's variant order, none
  * for an unchanged field. An empty list means there is nothing to propose
  * (the program refuses an empty call). The fee take is protocol-wide now
- * (`set_protocol_config`, ADR 0033).
+ * (`set_protocol_config`, ADR 0033). Every field of both configs must hold
+ * its on-chain type and range, or it throws naming the field (#151).
  */
 export function configParamsDiff(current: SettableConfig, next: SettableConfig): ReserveParam[] {
   const out: ReserveParam[] = [];
-  for (const [where, key] of ORDER) {
+  for (const [where, key, kind] of ORDER) {
     const [a, b] =
       where === 'top'
         ? [current[key as TopKey], next[key as TopKey]]
         : [current.caps[key as CapKey], next.caps[key as CapKey]];
+    const path = where === 'top' ? key : `caps.${key}`;
+    assertField(`current.${path}`, a, kind);
+    assertField(`next.${path}`, b, kind);
     if (a !== b) out.push({ __kind: key[0]!.toUpperCase() + key.slice(1), fields: [b] } as ReserveParam);
   }
   return out;
