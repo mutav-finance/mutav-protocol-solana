@@ -23,6 +23,10 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -40,30 +44,36 @@ export function getCoverAdjustmentCancelledEventDiscriminatorBytes(): ReadonlyUi
 }
 
 export type CoverAdjustmentCancelledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   by: Address;
-  refsHash: ReadonlyUint8Array;
+  refsRoot: ReadonlyUint8Array;
 };
 
 export type CoverAdjustmentCancelledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  id: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   by: Address;
-  refsHash: ReadonlyUint8Array;
+  refsRoot: ReadonlyUint8Array;
 };
 
 /** Gets the encoder for {@link CoverAdjustmentCancelledEventArgs} event data. */
 export function getCoverAdjustmentCancelledEventEncoder(): FixedSizeEncoder<CoverAdjustmentCancelledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["by", getAddressEncoder()],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     [getConstantEncoder(COVER_ADJUSTMENT_CANCELLED_EVENT_DISCRIMINATOR)],
   );
@@ -73,11 +83,13 @@ export function getCoverAdjustmentCancelledEventEncoder(): FixedSizeEncoder<Cove
 export function getCoverAdjustmentCancelledEventDecoder(): FixedSizeDecoder<CoverAdjustmentCancelledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["id", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
       ["by", getAddressDecoder()],
-      ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
+      ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
     ]),
     [getConstantDecoder(COVER_ADJUSTMENT_CANCELLED_EVENT_DISCRIMINATOR)],
   );

@@ -51,7 +51,7 @@ export function IntroDialog({ r, onClose }: { r: ReserveView; onClose: () => voi
       evidence: (
         <span className="flex flex-col gap-1.5">
           <span className="font-body text-(--color-text-2)">Reserve Admin (Squads multisig)</span>
-          <Explorer value={r.config.admin} rpc={r.explorerRpc} full />
+          <Explorer value={r.protocol.admin} rpc={r.explorerRpc} full />
         </span>
       ),
     },

@@ -58,6 +58,8 @@ describe('devnet.example.json', () => {
     expect(c.caps.maxRequest).toBeLessThanOrEqual(c.caps.maxTvl);
     expect([c.caps.maxClaimPerCall, c.caps.maxClaimPerPeriod]).toEqual([15_000n * BRL, 20_000n * BRL]);
     expect([c.caps.minRequest, c.caps.maxRequest]).toEqual([1_000n * BRL, 100_000n * BRL]);
+    // ADR 0038 d2, founder decision 2026-12-08: base units, R$1.35M per 31 days.
+    expect(c.caps.maxNewCoverPerPeriod).toBe(1_350_000n * BRL);
   });
 });
 
@@ -90,6 +92,8 @@ describe('parseConfig bounds mirror the program', () => {
     c.caps.stressBuffer = '5';
     expect(parseConfig(c).caps.stressBuffer).toBe(5n);
   });
+  test('the new-cover budget is required (a deploy never starts at 0 by omission)', () => bad((c) => delete c.caps.maxNewCoverPerPeriod, 'caps.maxNewCoverPerPeriod'));
+  test('the new-cover budget fits a u64', () => bad((c) => (c.caps.maxNewCoverPerPeriod = (2n ** 64n).toString()), 'caps.maxNewCoverPerPeriod'));
   test('bps fields', () => bad((c) => (c.caps.maxNavMoveBps = 10_001), 'caps.maxNavMoveBps'));
   test('request bounds', () => bad((c) => (c.caps.minRequest = '999999999999999'), 'minRequest'));
   test('distinct roles', () => bad((c) => (c.pauser = c.operator), 'distinct'));

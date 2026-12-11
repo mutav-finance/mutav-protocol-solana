@@ -1,8 +1,19 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { getBase58Decoder } from "@solana/kit";
 import { claimCap, claimCapRefusal, claimWork, DUTIES, instructionName } from "../operator";
 import { instructionsBy } from "../roles";
 import type { ClaimRow } from "../view";
 import { BRL, config } from "./fixtures";
+
+// readOperatorHistory reads through rpcFor: a fake RPC serves the history below.
+const rpc = { sigs: {} as Record<string, string[]>, txs: {} as Record<string, unknown> };
+vi.mock("../server/chain", async (orig) => ({
+  ...(await orig<object>()),
+  rpcFor: () => ({
+    getSignaturesForAddress: (a: string) => ({ send: async () => (rpc.sigs[a] ?? []).map((signature) => ({ signature, blockTime: 1n, err: null })) }),
+    getTransaction: (sig: string) => ({ send: async () => rpc.txs[sig] ?? null }),
+  }),
+}));
 
 const c = config(); // 10,000 per call, 20,000 per 31 days
 
@@ -63,5 +74,27 @@ describe("operator history counts operator acceptances only", async () => {
     expect(isOperatorAccept(ix(ACCEPT_ROLE_DISCRIMINATOR, 1))).toBe(true);
     expect(isOperatorAccept(ix(ACCEPT_ROLE_DISCRIMINATOR, 2))).toBe(false);
     expect(isOperatorAccept(ix(PROPOSE_ROLE_DISCRIMINATOR, 1))).toBe(false);
+  });
+});
+
+describe("operator activity lists only transactions the operator signed (#154)", async () => {
+  const { readOperatorHistory } = await import("../server/operator");
+  const { REGISTER_GUARANTEE_DISCRIMINATOR } = await import("@mutav-finance/mutav-protocol-solana");
+  const [OP, OTHER, PROG, CFG] = ["Operator1111111111111111111111111111111111", "Other11111111111111111111111111111111111111", "Prog111111111111111111111111111111111111111", "Config1111111111111111111111111111111111111"];
+  const data = getBase58Decoder().decode(Uint8Array.from(REGISTER_GUARANTEE_DISCRIMINATOR));
+  const tx = (signer: string) => ({
+    blockTime: 1n,
+    transaction: { message: { header: { numRequiredSignatures: 1 }, accountKeys: [signer, signer === OP ? OTHER : OP, PROG], instructions: [{ programIdIndex: 2, data }] } },
+    meta: { err: null },
+  });
+
+  it("drops a transaction that only names the operator key", async () => {
+    rpc.sigs = { [OP]: ["byOperator", "byOther"] };
+    rpc.txs = { byOperator: tx(OP), byOther: tx(OTHER) };
+    const env = { programId: PROG } as never;
+    const r = { config: { operator: OP }, addresses: { config: CFG } } as never;
+    const h = await readOperatorHistory(env, r);
+    expect(h.activity.map((a) => a.signature)).toEqual(["byOperator"]);
+    expect(h.activity[0].instructions).toEqual(["register_guarantee"]);
   });
 });

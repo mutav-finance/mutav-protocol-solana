@@ -26,7 +26,7 @@ export type SquadsApproval = {
 
 /**
  * Where to approve proposal `index` of `multisig`, or null on localnet (the
- * Squads app cannot reach a local validator; in-app votes stay there).
+ * Squads app cannot reach a local validator).
  */
 export function squadsApproval(cluster: Cluster, multisig: string, index: bigint): SquadsApproval | null {
   if (cluster === "localnet") return null;
@@ -47,6 +47,6 @@ export const VERIFY_PROPOSAL_DOC_URL = "https://github.com/mutav-finance/mutav-p
 export const VERIFY_BEFORE_APPROVING =
   `Before approving, run ${VERIFY_COMMAND} on your own machine (${VERIFY_PROPOSAL_DOC}) and approve only on MATCH: this decoded view comes from the same site that built it, so it is a cross-check, not proof.`;
 
-/** What the wallet must show when this app creates a proposal (NEW-R3-1). */
+/** What the creator's wallet must show when it creates an exported proposal in the Squads app (NEW-R3-1). */
 export const CREATE_PREVIEW_RULE =
   "Your wallet must show only vault_transaction_create and proposal_create: refuse to sign anything else.";

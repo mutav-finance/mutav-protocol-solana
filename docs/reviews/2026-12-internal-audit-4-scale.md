@@ -2,6 +2,14 @@
 
 *Review date: 2026-12-06. Targets: `main` at [`5ed7769`](https://github.com/mutav-finance/mutav-protocol-solana/commit/5ed7769) (program code as audited in [audit #3](2026-12-internal-audit-3.md) and the outside review of `d196e12`), and the layout pass of ADRs 0033–0036 on `feat/layout-pass` at [`55ffbe9`](https://github.com/mutav-finance/mutav-protocol-solana/commit/55ffbe9). Off-chain: mutav-app `main` at `2f024e36`.*
 
+> **Historical review, published 2026-12-11 as dated history.** This report describes the code at the commits it reviewed (`main` `5ed7769` and `feat/layout-pass` `55ffbe9`). The layout pass then merged as `d30b1e8` ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), a one-time account-layout reset on a new program ID), so file paths, sizes and instructions named here may no longer match `main`, and the "draft" status below is the status on the review date. The current status of each finding is in the audit package's [known issues](../security/audit-package/known-issues.md) (IDs prefixed `A4-`).
+>
+> **The three Medium findings on 2026-12-11.** All three were fixed in the layout pass (#187); their issues are still open.
+>
+> - **A-1 ([#172](https://github.com/mutav-finance/mutav-protocol-solana/issues/172)), ledger and console reads.** `readLedgerAccounts` no longer scans every guarantee and filing. It lists this reserve's agency books, then reads the newest page of each book by `agency_seq` (at most 100 per page, by `getMultipleAccounts`), with a hard cap of 500 guarantees per response and 8 filing lookups; coverage figures come from `VaultState` and the books, and the lists are reconciled with them (A-7). Step 4.4, `c96d208`. The indexer of §9.6 is still to build.
+> - **S-1 ([#173](https://github.com/mutav-finance/mutav-protocol-solana/issues/173)), pending-adjustment watch.** The watch reads the transient `PendingAdjustment` accounts, which now carry `guarantee` (NEW-4), instead of every guarantee, so its read scales with pending adjustments, not with the book. CRITICAL fires when more than `alertCount` adjustments, or that many at the full effective cap, are proposed in the window; a threshold predicted from lease anniversaries is not built. One reserve is assumed until the indexer. Step 4.5, `d339075`.
+> - **L-1 ([#174](https://github.com/mutav-finance/mutav-protocol-solana/issues/174)), `IncomeReceipt` size.** Option (a): a write-once record keeps at most 32 bytes reserved, so `IncomeReceipt` is 143 B (`INCOME_RECEIPT_SIZE`, layout-pass decision D11), not 367 B. Step 2.9, `1f646a8`.
+
 **Status: draft.** Findings are open. This report merges after the fixes Julia accepts have landed, each fix citing its finding ID.
 
 This is an **internal review, not an independent audit.**

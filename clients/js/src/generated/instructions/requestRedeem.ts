@@ -42,7 +42,11 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findPendingRedemptionsPda, findStatePda } from "../pdas";
+import {
+  findPendingRedemptionsPda,
+  findProtocolPda,
+  findStatePda,
+} from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 import {
   getEligibilityDecoder,
@@ -64,7 +68,8 @@ export function getRequestRedeemDiscriminatorBytes(): ReadonlyUint8Array {
 export type RequestRedeemInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOwner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
   TAccountRedeemRequest extends string | AccountMeta<string> = string,
   TAccountOwnerShares extends string | AccountMeta<string> = string,
@@ -85,9 +90,12 @@ export type RequestRedeemInstruction<
         ? WritableSignerAccount<TAccountOwner> &
             AccountSignerMeta<TAccountOwner>
         : TAccountOwner,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
@@ -165,7 +173,9 @@ export function getRequestRedeemInstructionDataCodec(): Codec<
 
 export type RequestRedeemAsyncInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -183,7 +193,8 @@ export type RequestRedeemAsyncInput<
 > = {
   /** The investor. Pays the request's rent. */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
   redeemRequest: TAccountRedeemRequest;
   /**
@@ -204,7 +215,8 @@ export type RequestRedeemAsyncInput<
 
 export async function getRequestRedeemInstructionAsync<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput,
   TAccountOwnerShares extends InstructionAccountInput,
@@ -218,7 +230,8 @@ export async function getRequestRedeemInstructionAsync<
 >(
   input: RequestRedeemAsyncInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountRedeemRequest,
     TAccountOwnerShares,
@@ -238,8 +251,12 @@ export async function getRequestRedeemInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -288,7 +305,16 @@ export async function getRequestRedeemInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     redeemRequest: {
       value: input.redeemRequest ?? null,
@@ -340,12 +366,15 @@ export async function getRequestRedeemInstructionAsync<
   const args = { ...input };
 
   // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -354,9 +383,9 @@ export async function getRequestRedeemInstructionAsync<
   if (!accounts.pendingRedemptions.value) {
     accounts.pendingRedemptions.value = await findPendingRedemptionsPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -374,7 +403,8 @@ export async function getRequestRedeemInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("redeemRequest", accounts.redeemRequest),
       getAccountMeta("ownerShares", accounts.ownerShares),
@@ -396,8 +426,12 @@ export async function getRequestRedeemInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -440,7 +474,9 @@ export async function getRequestRedeemInstructionAsync<
 
 export type RequestRedeemInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput =
     InstructionAccountInput,
@@ -458,7 +494,8 @@ export type RequestRedeemInput<
 > = {
   /** The investor. Pays the request's rent. */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
   redeemRequest: TAccountRedeemRequest;
   /**
@@ -479,7 +516,8 @@ export type RequestRedeemInput<
 
 export function getRequestRedeemInstruction<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
   TAccountRedeemRequest extends InstructionAccountInput,
   TAccountOwnerShares extends InstructionAccountInput,
@@ -493,7 +531,8 @@ export function getRequestRedeemInstruction<
 >(
   input: RequestRedeemInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
     TAccountState,
     TAccountRedeemRequest,
     TAccountOwnerShares,
@@ -512,8 +551,12 @@ export function getRequestRedeemInstruction<
     InstructionAccountInputAddress<TAccountOwner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
@@ -561,7 +604,16 @@ export function getRequestRedeemInstruction<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
     redeemRequest: {
       value: input.redeemRequest ?? null,
@@ -625,7 +677,8 @@ export function getRequestRedeemInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
       getAccountMeta("redeemRequest", accounts.redeemRequest),
       getAccountMeta("ownerShares", accounts.ownerShares),
@@ -647,8 +700,12 @@ export function getRequestRedeemInstruction<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
@@ -697,20 +754,21 @@ export type ParsedRequestRedeemInstruction<
   accounts: {
     /** The investor. Pays the request's rent. */
     owner: TAccountMetas[0];
-    config: TAccountMetas[1];
-    state: TAccountMetas[2];
-    redeemRequest: TAccountMetas[3];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    state: TAccountMetas[3];
+    redeemRequest: TAccountMetas[4];
     /**
      * The owner's share account. Owner, never delegate (spec §5): a delegate
      * approved by another wallet fails here.
      */
-    ownerShares: TAccountMetas[4];
-    pendingRedemptions: TAccountMetas[5];
-    shareMint: TAccountMetas[6];
-    shareTokenProgram: TAccountMetas[7];
-    systemProgram: TAccountMetas[8];
-    eventAuthority: TAccountMetas[9];
-    program: TAccountMetas[10];
+    ownerShares: TAccountMetas[5];
+    pendingRedemptions: TAccountMetas[6];
+    shareMint: TAccountMetas[7];
+    shareTokenProgram: TAccountMetas[8];
+    systemProgram: TAccountMetas[9];
+    eventAuthority: TAccountMetas[10];
+    program: TAccountMetas[11];
   };
   data: RequestRedeemInstructionData;
 };
@@ -723,12 +781,12 @@ export function parseRequestRedeemInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedRequestRedeemInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 11) {
+  if (instruction.accounts.length < 12) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 11,
+        expectedAccountMetas: 12,
       },
     );
   }
@@ -742,7 +800,8 @@ export function parseRequestRedeemInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       owner: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
       redeemRequest: getNextAccount(),
       ownerShares: getNextAccount(),

@@ -21,6 +21,8 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU64Decoder,
+  getU64Encoder,
   getU8Decoder,
   getU8Encoder,
   type Address,
@@ -40,14 +42,16 @@ export function getHandoverCancelledEventDiscriminatorBytes(): ReadonlyUint8Arra
 }
 
 export type HandoverCancelledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   role: number;
   key: Address;
 };
 
 export type HandoverCancelledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   role: number;
   key: Address;
@@ -57,7 +61,8 @@ export type HandoverCancelledEventArgs = {
 export function getHandoverCancelledEventEncoder(): FixedSizeEncoder<HandoverCancelledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["role", getU8Encoder()],
       ["key", getAddressEncoder()],
@@ -70,7 +75,8 @@ export function getHandoverCancelledEventEncoder(): FixedSizeEncoder<HandoverCan
 export function getHandoverCancelledEventDecoder(): FixedSizeDecoder<HandoverCancelledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["role", getU8Decoder()],
       ["key", getAddressDecoder()],

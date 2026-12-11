@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { computeCoverage, coverageRequired } from "@mutav-finance/mutav-protocol-solana";
 import { previewRegisterGuarantee } from "../gate";
-import { BRL, config, state } from "./fixtures";
+import { BRL, config as reserveConfig, state } from "./fixtures";
+
+/** The reserve config with the protocol's pause flag, as `withPause` gives it. */
+const config = (over: Record<string, unknown> = {}) => ({ paused: false, ...reserveConfig(), ...over }) as ReturnType<typeof reserveConfig> & { paused: boolean };
 
 const g = (cover: bigint) => ({ defaultCover: cover, exitCover: 0n });
 
@@ -25,7 +28,7 @@ describe("register_guarantee gate preview", () => {
 
   it("agrees with the math mirror's free capital (c = 100%)", () => {
     const sol = computeCoverage({
-      brsBalance: funded.brsBalance, remainingCoverTotal: funded.remainingCoverTotal, coverageRatioBps: 10_000, provisions: 0n,
+      brsBalance: funded.brsBalance, remainingCoverTotal: funded.remainingCoverTotal, coverageRatioBps: 10_000, provisions: 0n, stressBuffer: 0n,
     });
     expect(previewRegisterGuarantee(config(), funded, g(sol.freeCapital)).fits).toBe(true);
     expect(previewRegisterGuarantee(config(), funded, g(sol.freeCapital + 1n)).fits).toBe(false);
@@ -35,7 +38,7 @@ describe("register_guarantee gate preview", () => {
     const c = config({ coverageRatioBps: 12_000 });
     const s = state({ brsBalance: 12n, remainingCoverTotal: 0n });
     // ceil(1.2 × 10) = 12 fits; ceil(1.2 × 11) = 14 does not.
-    expect(coverageRequired(11n, 12_000, 0n)).toBe(14n);
+    expect(coverageRequired(11n, 12_000, 0n, 0n)).toBe(14n);
     expect(previewRegisterGuarantee(c, s, { defaultCover: 10n, exitCover: 0n }).fits).toBe(true);
     expect(previewRegisterGuarantee(c, s, { defaultCover: 11n, exitCover: 0n }).refusal).toBe("InsufficientFreeCapital");
   });

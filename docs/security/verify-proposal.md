@@ -7,7 +7,7 @@ Every member of the admin and upgrade multisigs runs `verify-proposal` on their 
 ## The rules
 
 1. **Intent first.** Every proposal has an intent file, reviewed and merged in a PR **before** the proposal is created.
-2. **Two interfaces.** One interface composes, a second one approves. Build or create the proposal in the reserve app (or CI), then run this check from a clean clone and approve from another frontend: the Squads app or the Squads CLI on your own machine. Never approve in the interface that built the bytes.
+2. **Two interfaces.** One interface composes, a second one approves. Export the proposal from the reserve app's `/admin` (or CI), which signs nothing, and create it by importing the vault transaction into the Squads app; then run this check from a clean clone and approve from the Squads app or the Squads CLI on your own machine. `/admin` also drafts the intent file and prints the command below for that proposal. Never approve in the interface that built the bytes.
 3. **MATCH or nothing.** Approve only after `verify-proposal` prints `MATCH` and exits 0. Any `MISMATCH`, an error, or a warning you cannot explain stops the ceremony.
 4. **Compare the digest.** Read the transaction digest aloud to the other member on a call (a second channel). Both runs must print the same digest.
 5. **Approve only.** Never use "Approve + Execute". Execute is a separate step after the time lock, after re-running the check.
@@ -23,7 +23,7 @@ governance/intents/<cluster>/<first 8 characters of the multisig address>/<index
 
 for example `governance/intents/devnet/5842jNQd/12.json`. The index is the Squads transaction index the proposal will get (the multisig's `transaction_index` + 1 at creation). If another proposal takes the index first, rename the file in a new PR.
 
-The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/release/lib/intent.ts) (the `Intent` type and `parseIntent`). Unknown keys are refused. Examples, not tied to real proposals: [`set-config-max-tvl.json`](../../governance/intents/examples/set-config-max-tvl.json) (a vault transaction) and [`set-time-lock.json`](../../governance/intents/examples/set-time-lock.json) (a Squads config transaction).
+The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/release/lib/intent.ts) (the `Intent` type and `parseIntent`). Unknown keys are refused. Examples, not tied to real proposals: [`set-reserve-config-max-tvl.json`](../../governance/intents/examples/set-reserve-config-max-tvl.json) (a vault transaction) and [`set-time-lock.json`](../../governance/intents/examples/set-time-lock.json) (a Squads config transaction).
 
 | Key | Meaning |
 |---|---|
@@ -31,8 +31,8 @@ The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/relea
 | `cluster` | `"devnet"` or `"localnet"`. Mainnet is not supported. |
 | `multisig`, `index` | The multisig address and the transaction index. Both must equal `--multisig` and `--index`. |
 | `title`, `notes` | What the proposal does and why, in words. |
-| `mutavProgramId` | The MUTAV program the instructions call. Defaults to the declared ID `8scC79…`; set it to the deployed ID on devnet ([`deployments/devnet.json`](../../deployments/devnet.json)). |
-| `minTimeLockSecs` | Required: the time-lock floor (ADR 0020). The multisig's current time lock and the new value of any `SetTimeLock` action must be at or above it. Devnet and localnet: 300 (admin multisig) or 3600 (upgrade multisig); real pilot: 86400 (admin) or 604800 (upgrade). |
+| `mutavProgramId` | Optional. The MUTAV program comes from `program.id` in `governance/expected-state.<cluster>.json`, not from the intent; if the intent names one, it must equal that ID or the intent is refused. |
+| `minTimeLockSecs` | Required: the time-lock floor (ADR 0020). The floor applied is the larger of this and the multisig's `timeLockSecs` in `governance/expected-state.<cluster>.json`, so an intent can raise it but never lower it. The multisig's current time lock and the new value of any `SetTimeLock` action must be at or above it. Devnet and localnet: 300 (admin multisig) or 3600 (upgrade multisig); real pilot: 86400 (admin) or 604800 (upgrade). |
 | `transaction.kind` | `"vault"` or `"config"`. |
 | `transaction.vaultIndex`, `ephemeralSigners` | Vault transactions: the vault index (0) and the number of ephemeral signers (default 0). |
 | `transaction.instructions` | Vault transactions: the instructions, **in order**. |
@@ -41,13 +41,13 @@ The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/relea
 
 Each instruction is `{ "program", "name", "args", "accounts", "remainingAccounts" }`:
 
-- `program` is `mutav`, `loader` (BPF Loader Upgradeable), `system`, `spl-token`, `token-2022`, `ata` or `compute-budget`. MUTAV instructions use program names (`set_config`); native ones use their Rust variant names (`Upgrade`, `TransferChecked`, `SetComputeUnitLimit`).
+- `program` is `mutav`, `loader` (BPF Loader Upgradeable), `system`, `spl-token`, `token-2022`, `ata` or `compute-budget`. MUTAV instructions use program names (`set_reserve_config`); native ones use their Rust variant names (`Upgrade`, `TransferChecked`, `SetComputeUnitLimit`).
 - `args` and `accounts` use the names the report prints (the Codama client's names for MUTAV, e.g. `treasuryAccount`). Write the intent by hand from the change you mean to make, not by copying the report of the proposal you are checking.
 - Values are exact. u64 values may be written as numbers or strings (`"5000000000"`); bytes are hex. Every named account must be listed.
 - Two placeholders: `"$vault"` is the multisig's vault at `vaultIndex` (exact, derived); `"$any"` is allowed only for payer accounts (`ata.Create.payer`, `ata.CreateIdempotent.payer`, `loader.ExtendProgram.payer`, `loader.ExtendProgramChecked.payer`). Any message signer must still be the vault.
-- An instruction the tool cannot decode (for example the Program Metadata IDL write or the verify-PDA write in an upgrade) is listed as `{ "program": "raw", "programId", "dataSha256", "accounts": [{ "address", "signer", "writable" }], "reason" }`. The flags are the message's (the vault, as payer, is always a writable signer). Anything raw that the intent does not list this way is a mismatch. Raw entries are for unknown programs, and for an instruction of System, SPL Token, Token-2022, ATA or Compute Budget whose kind the tool does not decode (for example System `CreateAccountWithSeed`). A raw entry for the BPF Loader Upgradeable or the MUTAV program is refused. An instruction of a decoded kind whose data or accounts do not decode exactly (short data, extra trailing bytes the runtime would ignore, missing accounts), and any loader or MUTAV instruction that does not decode, always fails: it cannot be pinned by hash.
+- An instruction the tool cannot decode (for example the Program Metadata IDL write or the verify-PDA write, in their own proposal: an upgrade transaction may not carry them) is listed as `{ "program": "raw", "programId", "dataSha256", "accounts": [{ "address", "signer", "writable" }], "reason" }`. The flags are the message's (the vault, as payer, is always a writable signer). Anything raw that the intent does not list this way is a mismatch. Raw entries are for unknown programs, and for an instruction of System, SPL Token, Token-2022, ATA or Compute Budget whose kind the tool does not decode (for example System `CreateAccountWithSeed`). A raw entry for the BPF Loader Upgradeable or the MUTAV program is refused. An instruction of a decoded kind whose data or accounts do not decode exactly (short data, extra trailing bytes the runtime would ignore, missing accounts), and any loader or MUTAV instruction that does not decode, always fails: it cannot be pinned by hash.
 
-For an upgrade, the intent lists the loader `Upgrade` (and `ExtendProgramChecked` first if the program grows) with every account, and the `upgrade` block repeats the program, buffer and spill. An upgrade intent may not also hold a loader `SetAuthority`, `SetAuthorityChecked` or `Close` (audit S9).
+For an upgrade, the intent lists the loader `Upgrade` (and `ExtendProgramChecked` first if the program grows) with every account, and the `upgrade` block repeats the program, buffer and spill. An upgrade is an allowlist (audit S9, #146): the transaction may hold only that one `Upgrade` and at most one `ExtendProgram` or `ExtendProgramChecked` on the same program; any other instruction, loader (`Write`, `SetAuthority`, `Close`…) or not, is refused, in the intent and on chain.
 
 ## Run the check
 
@@ -71,16 +71,22 @@ solana-verify get-executable-hash target/deploy/mutav.so
 
 then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
+For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The program pays only the compliance account (design B), so this is a record check: the tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the transfer brought at least the amount into the reserve, and it is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
+
 ## What it checks
 
-- The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets `minTimeLockSecs`; no `SetTimeLock` action goes below it.
+- The repo's `governance/expected-state.<cluster>.json` (or `--expected <file>`; localnet has no committed one) sets the MUTAV program ID and the time-lock floor: the multisig must be its admin or upgrade multisig, the intent's `mutavProgramId` and `upgrade.programId` must be its `program.id`, and that ID is never accepted raw. The file is parsed strictly, so until the devnet redeploy (layout-pass step 4.7) fills its `<FILL…>` placeholders and the new `program.id`, verify-proposal refuses to run on devnet.
+- The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets the floor (the larger of `minTimeLockSecs` and expected-state's `timeLockSecs`); no `SetTimeLock` action goes below it.
 - The account at the index is a `VaultTransaction` or `ConfigTransaction` of that multisig and index, of the kind the intent expects.
 - Vault transactions: the vault index and ephemeral signers match; no address lookup tables; every message signer is the vault (or one of its ephemeral signers); every instruction is decoded and compared with the intent in order. Differences are listed one by one (extra, missing, reordered, other args, other accounts).
 - Every MUTAV and loader instruction, and every decoded kind of the native programs, decodes exactly (no trailing bytes); otherwise the check fails, whatever the intent says.
-- Upgrades (S9, S14): every loader instruction (selected by program id) decodes cleanly; one `Upgrade` naming the intent's program, its ProgramData, the buffer, the spill and the vault as authority; the buffer is owned by the loader with the vault as authority, ProgramData's upgrade authority is the vault; the buffer's program bytes hash (solana-verify style: sha256 with trailing zero bytes trimmed) to the intent's `expectedHash` **and** to your `--so`; and the buffer contains the 32 bytes of the target program ID, so it was built with the right `declare_id!`.
+- Upgrades (S9, S14): every loader instruction (selected by program id) decodes cleanly; the transaction holds only one `Upgrade` and at most one `ExtendProgram(Checked)` for the same program, nothing else (#146); the `Upgrade` names the intent's program, its ProgramData, the buffer, the spill and the vault as authority; the buffer is owned by the loader with the vault as authority, ProgramData's upgrade authority is the vault; the buffer's program bytes hash (solana-verify style: sha256 with trailing zero bytes trimmed) to the intent's `expectedHash` **and** to your `--so`; and the buffer contains the 32 bytes of the target program ID, so it was built with the right `declare_id!`.
 - The proposal: status, approvals against the threshold, who approved, and when it becomes executable. A stale, rejected, cancelled or executed proposal is a warning: it can no longer be approved.
 
 Every instruction is printed with every argument and account and a risk flag (`CRITICAL`: authority or code change; `HIGH`: moves money or changes reserve rules; `CAUTION`: worth a second look).
+
+- Config changes (audit #5 R5P-1, R5T-5): a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other is fatal (the program refuses it); one that leaves no vetoer besides the admin fails (the tool reads the protocol config and prints the vetoers left); two `propose_config_change` in one transaction fail. A change already pending on the target is a **warning**, not a failure (audit #5 R5T-5): activation is permissionless, so the slot may clear before execution; no warning when the same message cancels or activates that slot first.
+- The `/admin` decoder shows more than this tool for a `cancel_config_change` (audit #5 A-R3-1): it names the target (the protocol config or this reserve's) and, for a live proposal, what the slot holds now with `ready_at` and `expires_at`. A cancel acts on whatever is pending at execution; this tool checks only that the instruction matches the intent.
 
 ## What MATCH means
 

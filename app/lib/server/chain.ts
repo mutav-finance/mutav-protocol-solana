@@ -3,46 +3,56 @@
  * decoders and PDA helpers. Read-only: nothing here signs or sends.
  */
 import {
+  getAddressEncoder,
   assertAccountExists,
   createDefaultRpcTransport,
   createSolanaRpc,
   createSolanaRpcFromTransport,
   fetchEncodedAccounts,
   getBase58Decoder,
-  getBase58Encoder,
   getBase64Encoder,
   type Address,
   type ReadonlyUint8Array,
 } from "@solana/kit";
 import {
-  CLAIM_FILING_DISCRIMINATOR,
+  AGENCY_BOOK_DISCRIMINATOR,
   INCOME_RECEIPT_DISCRIMINATOR,
   fetchIncomeInbox,
-  findIncomeReceiptPda,
+  getAgencyBookDecoder,
+  getPendingConfigChangeDecoder,
+  pendingConfigPda,
   getIncomeReceiptDecoder,
-  fetchAllMaybeDepositRequest,
-  fetchAllMaybeRedeemRequest,
-  GUARANTEE_DISCRIMINATOR,
-  findGuaranteePda,
-  getGuaranteeDecoder,
-  fetchVaultConfig,
+  fetchLiveDepositRequests,
+  fetchLiveRedeemRequests,
+  bookPda,
+  decodeProduct,
+  decodeProtocolConfig,
+  decodeReserveConfig,
   decodeVaultState,
+  decodeMutavEvents,
+  fetchClaimFilingsForGuarantee,
   findDepositRequestPda,
-  findFeeReceiptPda,
   findRedeemRequestPda,
   findReserveAddresses,
-  getClaimFilingDecoder,
+  listGuaranteesByBook,
+  productPda,
   coverageFromAccounts,
-  DEPOSITS_FULFILLED_EVENT_DISCRIMINATOR,
-  REDEEMS_FULFILLED_EVENT_DISCRIMINATOR,
-  getDepositsFulfilledEventDecoder,
-  getRedeemsFulfilledEventDecoder,
+  type ClaimPaidEvent,
+  type DepositsFulfilledEvent,
+  type FeesContributedEvent,
+  type GuaranteeRegisteredEvent,
+  type IncomeReceipt,
+  type IncomeSweptEvent,
+  type JsonTransactionResult,
+  type RedeemsFulfilledEvent,
+  untrackedSurplus,
 } from "@mutav-finance/mutav-protocol-solana";
 import { getAddressDecoder, type MaybeEncodedAccount } from "@solana/kit";
-import type { CapitalEvent, Ledger, LedgerAccounts, LedgerHistory, PaymentsFacts, ReserveView, Row, TokenFacts } from "../view";
+import { bookProblems, reconcileListing, type CapitalEvent, type ClaimPayment, type GuaranteeRow, type Ledger, type LedgerAccounts, type LedgerHistory, type PaymentsFacts, type ReserveView, type Row, type TokenFacts } from "../view";
+import { bytesToHex, fromHex } from "../serde";
 import { assertGenesis } from "../cluster";
 import { serverEnv, type ServerEnv } from "./env";
-import { cachedRead, HEAVY_TTL_MS } from "./read-cache";
+import { cachedPageRead, cachedRead, HEAVY_TTL_MS } from "./read-cache";
 import { isUpstreamError, retryingTransport, schedulerFor } from "./rpc-retry";
 
 export class NotConfiguredError extends Error {
@@ -84,7 +94,6 @@ export const READ = { commitment: "confirmed" as const };
 
 const b58 = getBase58Decoder();
 const b64 = getBase64Encoder();
-const b58enc = getBase58Encoder();
 
 const CLOCK_SYSVAR = "SysvarC1ock11111111111111111111111111111111" as Address;
 
@@ -111,9 +120,37 @@ export async function readReserveShared(env: ServerEnv, opts: { fresh?: boolean 
   return (await cachedRead("reserve", () => readReserve(env), { ...opts, allowStale: false })).value;
 }
 
-/** Block time per slot (immutable once confirmed), bounded. */
-const blockTimes = new Map<bigint, bigint>();
-const MAX_BLOCK_TIMES = 4096;
+/**
+ * A bounded map that evicts the least recently used key (audit #4 A-4: the
+ * old caches were cleared whole when full, so a large history re-read
+ * everything on each request).
+ */
+export class Lru<K, V> {
+  private m = new Map<K, V>();
+  constructor(private readonly max: number) {}
+  get(k: K): V | undefined {
+    const v = this.m.get(k);
+    if (v !== undefined) {
+      this.m.delete(k);
+      this.m.set(k, v);
+    }
+    return v;
+  }
+  set(k: K, v: V) {
+    this.m.delete(k);
+    this.m.set(k, v);
+    while (this.m.size > this.max) this.m.delete(this.m.keys().next().value!);
+  }
+  has(k: K) {
+    return this.m.has(k);
+  }
+  get size() {
+    return this.m.size;
+  }
+}
+
+/** Block time per slot (immutable once confirmed), LRU-bounded. */
+const blockTimes = new Lru<bigint, bigint>(4096);
 
 /** Concurrent RPC calls per fan-out (per-receipt block times, per-signature transactions). */
 const FANOUT = 8;
@@ -132,40 +169,72 @@ export async function mapLimit<A, B>(xs: readonly A[], fn: (x: A) => Promise<B>,
   return out;
 }
 
+/** Product versions probed per product id the reserve accepts (one getMultipleAccounts). */
+const MAX_PRODUCT_VERSIONS = 4;
+
 export async function readReserve(env = serverEnv()): Promise<ReserveView> {
-  if (!env.configAddress) throw new NotConfiguredError("CONFIG_ADDRESS is not set");
   const rpc = rpcFor(env);
   const o = { programAddress: env.programId };
-  const config = await fetchVaultConfig(rpc, env.configAddress, READ);
-  const addresses = await findReserveAddresses(config.data.reserveMint, o);
-  if (addresses.config !== env.configAddress) {
-    throw new Error(`CONFIG_ADDRESS ${env.configAddress} is not the config PDA of its reserve mint under ${env.programId}`);
+  // Reserve `reserveIndex` of the cluster config (pilot: 0), by index (ADR 0033).
+  const addresses = await findReserveAddresses(env.reserveIndex, o);
+  if (env.configAddress && addresses.config !== env.configAddress) {
+    throw new Error(`CONFIG_ADDRESS ${env.configAddress} is not the ReserveConfig PDA of reserve ${env.reserveIndex} under ${env.programId} (${addresses.config})`);
   }
-  const [[stateAcc, mintAcc, reserveAcc, paymentsAcc, clockAcc], inbox] = await Promise.all([
-    // One getMultipleAccounts for the state, the mint, the reserve, the payments account and the clock.
-    fetchEncodedAccounts(rpc, [addresses.state, config.data.reserveMint, addresses.reserve, config.data.paymentsAccount, CLOCK_SYSVAR], READ),
-    // ADR 0017: issuer income paid and not swept yet (never in NAV).
-    fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config: config.data }),
-  ]);
+  // One getMultipleAccounts for the configs, the state and the clock.
+  const [cfgAcc, protoAcc, stateAcc, clockAcc] = await fetchEncodedAccounts(rpc, [addresses.config, addresses.protocol, addresses.state, CLOCK_SYSVAR], READ);
+  if (!cfgAcc!.exists || !protoAcc!.exists) throw new NotConfiguredError(`reserve ${env.reserveIndex} is not initialised under ${env.programId}`);
   assertAccountExists(stateAcc!);
-  const state = decodeVaultState(stateAcc!);
-  const token = tokenFacts(config.data.reserveMint, mintAcc!, reserveAcc!);
-  const payments = paymentsFacts(env, paymentsAcc!);
+  const config = decodeReserveConfig(cfgAcc!).data;
+  const protocol = decodeProtocolConfig(protoAcc!).data;
+  const state = decodeVaultState(stateAcc!).data;
+  const productIds = Array.from({ length: 64 }, (_, i) => i + 1).filter((id) => (config.productMask >> BigInt(id - 1)) & 1n);
+  const productAddrs = await Promise.all(
+    productIds.flatMap((id) => Array.from({ length: MAX_PRODUCT_VERSIONS }, (_, v) => productPda(id, v + 1, o))),
+  );
+  // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
+  const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
+  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc, ...productAccs], inbox] = await Promise.all([
+    fetchEncodedAccounts(
+      rpc,
+      [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited, ...productAddrs.slice(0, 92)],
+      READ,
+    ),
+    // ADR 0017: issuer income paid and not swept yet (never in NAV).
+    fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
+  ]);
+  const products = productAccs.flatMap((a) => (a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: decodeProduct(a).data }] : []));
   const clock = clockFacts(clockAcc!);
   return {
     cluster: env.cluster,
     programId: env.programId,
     explorerRpc: env.explorerRpc,
     addresses,
-    config: config.data,
-    state: state.data,
-    coverage: coverageFromAccounts(config.data, state.data),
+    protocol,
+    config,
+    state,
+    products,
+    coverage: coverageFromAccounts(config, state),
     now: clock.now,
     slot: clock.slot,
-    token,
+    token: tokenFacts(config.reserveMint, mintAcc!, reserveAcc!),
     incomeInbox: { address: inbox.address, exists: inbox.exists, amount: inbox.amount },
-    payments,
+    // ADR 0024: money outside NAV until the protocol admin books or returns it.
+    unsolicited: {
+      balance: tokenAmount(unsolicitedAcc!),
+      surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!), pendingDeposits: tokenAmount(pdAcc!), claims: tokenAmount(claimsAcc!) }),
+    },
+    payments: paymentsFacts(env, paymentsAcc!),
+    pendingConfigs: ([["protocol", protoPending!], ["reserve", reservePending!]] as const).flatMap(([scope, a]) =>
+      a.exists && a.programAddress === env.programId ? [{ scope, address: a.address as string, data: getPendingConfigChangeDecoder().decode(a.data as Uint8Array) }] : [],
+    ),
   };
+}
+
+/** A token account's amount ([64..72)); 0 when missing. */
+function tokenAmount(a: MaybeEncodedAccount): bigint {
+  if (!a.exists || (a.data as Uint8Array).length < 72) return 0n;
+  const d = a.data as Uint8Array;
+  return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(64, true);
 }
 
 /**
@@ -210,13 +279,18 @@ function tokenFacts(mint: Address, m: MaybeEncodedAccount, r: MaybeEncodedAccoun
   return { mint, mintOwner: m.exists ? m.programAddress : null, freezeAuthority, supply, reserveFrozen };
 }
 
-/** Every program account of one type (by discriminator), decoded. */
-async function scan<T>(env: ServerEnv, discriminator: ReadonlyUint8Array, decode: (b: Uint8Array) => T): Promise<Row<T>[]> {
+/**
+ * Program accounts of one type (by discriminator), decoded, narrowed by an
+ * optional memcmp. Used only for the small account types (agency books, this
+ * reserve's receipts), never for guarantees or filings (audit #4 A-1).
+ */
+async function scan<T>(env: ServerEnv, discriminator: ReadonlyUint8Array, decode: (b: Uint8Array) => T, match?: { offset: number; bytes: ReadonlyUint8Array }): Promise<Row<T>[]> {
+  const memcmp = (offset: number, bytes: ReadonlyUint8Array) => ({ memcmp: { offset: BigInt(offset), bytes: b58.decode(bytes), encoding: "base58" } });
   const rows = (await rpcFor(env)
     .getProgramAccounts(env.programId, {
       ...READ,
       encoding: "base64",
-      filters: [{ memcmp: { offset: 0n, bytes: b58.decode(discriminator), encoding: "base58" } }],
+      filters: [memcmp(0, discriminator), ...(match ? [memcmp(match.offset, match.bytes)] : [])],
     } as never)
     .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
   return rows.map(({ pubkey, account }) => ({ address: pubkey, data: decode(b64.encode(account.data[0]) as Uint8Array) }));
@@ -254,33 +328,49 @@ export async function readDepositQueue(env: ServerEnv, reserve: ReserveView, cou
   const addrs = await Promise.all(depositQueueSeqs(reserve.state, count).map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0]));
   const out: Ledger["deposits"] = [];
   for (let k = 0; k < addrs.length; k += ACCOUNT_BATCH) {
-    const accs = await fetchAllMaybeDepositRequest(rpcFor(env), addrs.slice(k, k + ACCOUNT_BATCH), READ);
+    const accs = await fetchLiveDepositRequests(rpcFor(env), addrs.slice(k, k + ACCOUNT_BATCH), { ...o, ...READ });
     for (const a of accs) if (a.exists) out.push({ address: a.address, data: a.data });
   }
   return out;
 }
 
+/** Agency books read per request; more means the list is incomplete (one book per agency). */
+export const MAX_BOOKS = 256;
+/** Newest records listed per book (one getMultipleAccounts). */
+export const BOOK_PAGE = 100;
+/** Hard cap on guarantees in one response (audit #4 A-1: ~1.3 KB per row, Vercel answers ≤ 4.5 MB). */
+export const MAX_LISTED_GUARANTEES = 500;
+/** Guarantees whose filings are looked up per request (one filtered program-account read each; audit #5 A-R3-3: was 32). */
+export const MAX_FILING_LOOKUPS = 8;
+
 /**
- * The ledger's account reads: guarantees and claim filings (two program-account
- * scans) and the queue's request PDAs (getMultipleAccounts). What the coverage,
- * claims and queue views need; no transactions, no block times.
+ * The ledger's account reads, bounded (audit #4 A-1): the agency books of
+ * this reserve (one small scan, re-derived to this reserve), the newest
+ * page of each book by `agency_seq` (getMultipleAccounts, never a scan of
+ * every guarantee), the filings of listed guarantees that have any, and the
+ * queue's request PDAs. Coverage figures come from `VaultState` and the
+ * books, not from these lists; the lists are reconciled with them (A-7).
+ * `agency` narrows to one book and a seq range (`from`, at most BOOK_PAGE).
  */
-export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveView): Promise<LedgerAccounts> {
+export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveView, page?: { agency: string; from: number }): Promise<LedgerAccounts> {
   const r = reserve ?? (await readReserve(env));
   const rpc = rpcFor(env);
   const o = { programAddress: env.programId };
   const config = r.addresses.config as Address;
-
-  const [guaranteesAll, filingsAll] = await Promise.all([
-    scan(env, GUARANTEE_DISCRIMINATOR, (b) => getGuaranteeDecoder().decode(b)),
-    scan(env, CLAIM_FILING_DISCRIMINATOR, (b) => getClaimFilingDecoder().decode(b)),
-  ]);
-  // Keep only accounts of this reserve: filings by guarantee, guarantees by
-  // re-deriving their PDA under this config.
-  const guaranteeOk = await Promise.all(guaranteesAll.map(async (g) => (await findGuaranteePda({ config, id: g.data.id }, o))[0] === g.address));
-  const guarantees = guaranteesAll.filter((_, i) => guaranteeOk[i]);
-  const mine = new Set(guarantees.map((g) => g.address as string));
-  const filings = filingsAll.filter((f) => mine.has(f.data.guarantee));
+  // Audit #5 C-R3-2: the full listing is bracketed by a fresh VaultState read before and after (every
+  // book and guarantee writer emits a reserve event, so bumps event_seq); a moved event_seq is re-read once.
+  if (page) return pageAccounts(page, await listBooks(env, r, page));
+  const stateNow = async () => decodeVaultState((await fetchEncodedAccounts(rpc, [r.addresses.state as Address], READ))[0]! as never).data;
+  let listed: Listed | undefined;
+  let fresh = r.state;
+  let moved = true;
+  for (let attempt = 0; attempt < 2 && moved; attempt++) {
+    const before = await stateNow();
+    listed = await listBooks(env, r);
+    fresh = await stateNow();
+    moved = fresh.eventSeq !== before.eventSeq;
+  }
+  const { books, guarantees, filings, truncated } = listed!;
 
   const depSeqs = seqRange(r.state.nextDepositSeq);
   const redSeqs = seqRange(r.state.nextRedeemSeq);
@@ -291,42 +381,133 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
   // getMultipleAccounts takes at most ACCOUNT_BATCH addresses per call.
   const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
   const [depAccs, redAccs] = await Promise.all([
-    Promise.all(chunks(depAddrs).map((c) => fetchAllMaybeDepositRequest(rpc, c, READ))).then((x) => x.flat()),
-    Promise.all(chunks(redAddrs).map((c) => fetchAllMaybeRedeemRequest(rpc, c, READ))).then((x) => x.flat()),
+    Promise.all(chunks(depAddrs).map((c) => fetchLiveDepositRequests(rpc, c, { ...o, ...READ }))).then((x) => x.flat()),
+    Promise.all(chunks(redAddrs).map((c) => fetchLiveRedeemRequests(rpc, c, { ...o, ...READ }))).then((x) => x.flat()),
   ]);
 
   return {
-    guarantees: guarantees.map((g) => ({ address: g.address, data: g.data })),
+    books: books.map((b) => ({ address: b.address as string, data: b.data })),
+    guarantees,
     filings,
     deposits: depAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
     redeems: redAccs.flatMap((a) => (a.exists ? [{ address: a.address, data: a.data }] : [])),
+    // Against the fresh state, not the cached one (C-R3-2); a reserve that kept moving is said so, not "incomplete".
+    listing: moved ? { complete: false, problems: [...truncated, "the reserve changed while reading: refresh to compare the lists with its totals"] } : reconcileListing(fresh, books, guarantees, truncated),
   };
 }
 
+type Listed = Pick<LedgerAccounts, "books" | "guarantees" | "filings"> & { truncated: string[] };
+
+/** The books (one by PDA for a page, else this reserve's by scan), their newest records and the filings of those with any. */
+async function listBooks(env: ServerEnv, r: ReserveView, page?: { agency: string; from: number }): Promise<Listed> {
+  const rpc = rpcFor(env);
+  const o = { programAddress: env.programId };
+  const config = r.addresses.config as Address;
+  const truncated: string[] = [];
+  const allBooks = page
+    ? (await fetchEncodedAccounts(rpc, [await bookPda(config, fromHex(page.agency), o)], READ)).flatMap((a) =>
+        a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: getAgencyBookDecoder().decode(a.data as Uint8Array) }] : [],
+      )
+    : await scan(env, AGENCY_BOOK_DISCRIMINATOR, (b) => getAgencyBookDecoder().decode(b));
+  // Keep this reserve's books: re-derive each PDA under this config.
+  const mine = await Promise.all(allBooks.map(async (b) => (await bookPda(config, b.data.agencyKey, o)) === b.address));
+  let books = allBooks.filter((_, i) => mine[i]).sort((a, b) => (b.data.remainingCoverSum > a.data.remainingCoverSum ? 1 : -1));
+  if (books.length > MAX_BOOKS) {
+    truncated.push(`${books.length - MAX_BOOKS} agency books not read (more than ${MAX_BOOKS})`);
+    books = books.slice(0, MAX_BOOKS);
+  }
+
+  const guarantees: GuaranteeRow[] = [];
+  for (const b of books) {
+    const next = b.data.nextAgencySeq;
+    const budget = MAX_LISTED_GUARANTEES - guarantees.length;
+    if (budget <= 0) break;
+    const from = page ? Math.min(Math.max(0, page.from), next) : Math.max(0, next - BOOK_PAGE);
+    const to = Math.min(next, from + Math.min(BOOK_PAGE, budget));
+    const agencyKey = bytesToHex(new Uint8Array(b.data.agencyKey));
+    // The books are read at READ, so the list is too (audit #5 C-R3-2).
+    const recs = await listGuaranteesByBook(rpc, { reserveConfig: config, agencyKey: b.data.agencyKey, from, to }, { ...o, ...READ });
+    for (const x of recs) if (x.guarantee) guarantees.push({ address: x.address, agencyKey, data: x.guarantee });
+  }
+  if (guarantees.length >= MAX_LISTED_GUARANTEES) truncated.push(`list capped at ${MAX_LISTED_GUARANTEES} guarantees`);
+
+  // Filings: only of listed guarantees that hold any, by a filter on the guarantee field.
+  const withFilings = guarantees.filter((g) => g.data.liveFilings > 0);
+  if (withFilings.length > MAX_FILING_LOOKUPS) truncated.push(`filings of ${withFilings.length - MAX_FILING_LOOKUPS} guarantees not read`);
+  const filings = (
+    await mapLimit(withFilings.slice(0, MAX_FILING_LOOKUPS), async (g) =>
+      (await fetchClaimFilingsForGuarantee(rpc as never, g.address as Address, { ...o, ...READ })).map((f) => ({ address: f.address as string, data: f.data })),
+    )
+  ).flat();
+
+  return { books, guarantees, filings, truncated };
+}
+
+/** A page is one book's records: no queue reads (audit #5 A-R3-3); complete only if it lists the whole book. */
+function pageAccounts(page: { agency: string; from: number }, { books, guarantees, filings, truncated }: Listed): LedgerAccounts {
+  const problems = books.length ? [...truncated, ...bookProblems(books, guarantees)] : [`no agency book ${page.agency} on this reserve`];
+  return {
+    books: books.map((b) => ({ address: b.address as string, data: b.data })),
+    guarantees,
+    filings,
+    deposits: [],
+    redeems: [],
+    listing: { complete: problems.length === 0, problems },
+  };
+}
+
+/** `IncomeReceipt.reserve_config` offset: discriminator 8, version, bump, kind. */
+const RECEIPT_RESERVE_OFFSET = 11;
+/** Newest receipts listed per kind (audit #4 A-4: paginate). */
+export const RECEIPT_PAGE = 100;
+/** `IncomeReceipt.kind` and `.slot` offsets (8 + 1 + 1; then reserve 32, ref 32, period 4, gross, take, net 8 each). */
+const RECEIPT_KIND_OFFSET = 10;
+const RECEIPT_SLOT_OFFSET = 103;
+
+/** The addresses of the `n` highest slots, newest first, from `[address, slot]` pairs (audit #5 I-R3-1). */
+export function newestBySlot(rows: { address: Address; slot: bigint }[], n = RECEIPT_PAGE): Address[] {
+  return [...rows].sort((a, b) => (b.slot > a.slot ? 1 : b.slot < a.slot ? -1 : 0)).slice(0, n).map((x) => x.address);
+}
+
 /**
- * The ledger's history: fee and income receipts with their block times (one
- * scan plus a getBlockTime per new slot) and the capital queue's fills (two
- * signature lists plus a getTransaction per new signature). The heavy read:
- * only the history charts, activity feeds and receipt lists wait on it.
+ * This reserve's newest RECEIPT_PAGE receipts of one kind (audit #5 I-R3-1): one scan filtered on the
+ * reserve and the kind that returns only each receipt's slot (`dataSlice`), then the top page fetched
+ * whole. The scan still grows with the receipts, but carries 8 bytes each, not the account.
+ */
+async function newestReceipts(env: ServerEnv, config: Address, kind: number): Promise<Row<IncomeReceipt>[]> {
+  const memcmp = (offset: number, bytes: ReadonlyUint8Array) => ({ memcmp: { offset: BigInt(offset), bytes: b58.decode(bytes), encoding: "base58" } });
+  const rows = (await rpcFor(env)
+    .getProgramAccounts(env.programId, {
+      ...READ,
+      encoding: "base64",
+      dataSlice: { offset: RECEIPT_SLOT_OFFSET, length: 8 },
+      filters: [memcmp(0, INCOME_RECEIPT_DISCRIMINATOR), memcmp(RECEIPT_RESERVE_OFFSET, getAddressEncoder().encode(config)), memcmp(RECEIPT_KIND_OFFSET, Uint8Array.of(kind))],
+    } as never)
+    .send()) as unknown as { pubkey: Address; account: { data: [string, string] } }[];
+  const slots = rows.flatMap(({ pubkey, account }) => {
+    const b = b64.encode(account.data[0]) as Uint8Array;
+    return b.length === 8 ? [{ address: pubkey, slot: new DataView(b.buffer, b.byteOffset, 8).getBigUint64(0, true) }] : [];
+  });
+  const top = newestBySlot(slots);
+  if (top.length === 0) return [];
+  const accs = await fetchEncodedAccounts(rpcFor(env), top, READ);
+  return accs.flatMap((a) => (a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: getIncomeReceiptDecoder().decode(a.data as Uint8Array) }] : []));
+}
+
+/**
+ * The ledger's history: this reserve's fee and income receipts (one scan
+ * narrowed to the reserve, newest RECEIPT_PAGE per kind), and the events of
+ * the recent transactions on the reserve token account: capital-queue fills,
+ * claim payments, and the times of fees and income (audit #4 A-4: times from
+ * events; a receipt older than that page asks its block time, LRU-cached).
  */
 export async function readLedgerHistory(env = serverEnv(), reserve?: ReserveView): Promise<LedgerHistory> {
   const r = reserve ?? (await readReserve(env));
   const rpc = rpcFor(env);
-  const o = { programAddress: env.programId };
   const config = r.addresses.config as Address;
 
-  const receiptsAll = await scan(env, INCOME_RECEIPT_DISCRIMINATOR, (b) => getIncomeReceiptDecoder().decode(b));
-  // Guarantee fees and issuer income share one receipt type, told apart by
-  // `kind` (ADR 0019): 1 = FEE under the "fee" seed, 0 = ISSUER_STATEMENT.
-  const feesAll = receiptsAll.filter((r) => r.data.kind === 1);
-  const incomeAll = receiptsAll.filter((r) => r.data.kind === 0);
-  // Keep only receipts of this reserve, by re-deriving their PDA under this config.
-  const feeOk = await Promise.all(
-    feesAll.map(async (f) => (await findFeeReceiptPda({ config, invoiceRefHash: f.data.refHash }, o))[0] === f.address),
-  );
-  const incomeOk = await Promise.all(
-    incomeAll.map(async (i) => (await findIncomeReceiptPda({ config, incomeRefHash: i.data.refHash }, o))[0] === i.address),
-  );
+  const [feeRows, incomeRows, ev] = await Promise.all([newestReceipts(env, config, 1), newestReceipts(env, config, 0), readEvents(env, r)]);
+  const newest = (kind: number) => (kind === 1 ? feeRows : incomeRows).filter((x) => x.data.kind === kind && x.data.reserveConfig === config);
   const blockTimeOf = async (slot: bigint): Promise<bigint | null> => {
     const hit = blockTimes.get(slot);
     if (hit !== undefined) return hit;
@@ -334,18 +515,19 @@ export async function readLedgerHistory(env = serverEnv(), reserve?: ReserveView
       const t = await rpc.getBlockTime(slot).send();
       if (t === null) return null;
       // A confirmed slot's block time never changes: ask once per instance.
-      if (blockTimes.size >= MAX_BLOCK_TIMES) blockTimes.clear();
       blockTimes.set(slot, BigInt(t as unknown as number));
       return BigInt(t as unknown as number);
     } catch {
       return null;
     }
   };
-  const fees = await mapLimit(feesAll.filter((_, i) => feeOk[i]), async (f) => ({ ...f, blockTime: await blockTimeOf(f.data.slot) }));
-  const income = await mapLimit(incomeAll.filter((_, i) => incomeOk[i]), async (r) => ({ ...r, blockTime: await blockTimeOf(r.data.slot) }));
-
-  const fills = await readCapitalEvents(env, r);
-  return fills.missing > 0 ? { capitalEvents: fills.events, fees, income, fillsMissing: fills.missing } : { capitalEvents: fills.events, fees, income };
+  const timed = (rows: Row<IncomeReceipt>[]) =>
+    mapLimit(rows, async (x) => ({ ...x, blockTime: ev.refTimes.get(bytesToHex(new Uint8Array(x.data.refHash))) ?? (await blockTimeOf(x.data.slot)) }));
+  // Guarantee fees and issuer income share one receipt type, told apart by
+  // `kind` (ADR 0019): 1 = FEE, 0 = ISSUER_STATEMENT.
+  const [fees, income] = await Promise.all([timed(newest(1)), timed(newest(0))]);
+  const out: LedgerHistory = { capitalEvents: ev.capital, claimPayments: ev.claims, registrations: ev.registrations, fees, income };
+  return { ...out, ...(ev.missing > 0 ? { fillsMissing: ev.missing } : {}), ...(ev.undecoded > 0 ? { eventsUndecoded: ev.undecoded } : {}) };
 }
 
 /** The whole ledger: its account reads and its history (the operator, admin and demo consoles). */
@@ -364,92 +546,146 @@ export async function readLedger(env = serverEnv(), reserve?: ReserveView): Prom
 export function readAccountsCached(env: ServerEnv, opts: { fresh?: boolean; allowStale?: boolean } = {}) {
   return cachedRead("accounts", async () => readLedgerAccounts(env, await readReserveShared(env, { fresh: opts.fresh })), { ...opts, ttlMs: HEAVY_TTL_MS });
 }
+/** One agency page (`agency:from`) through the page LRU, heavy TTL (audit #5 A-R3-3). */
+export function readAgencyPageCached(env: ServerEnv, page: { agency: string; from: number }) {
+  return cachedPageRead(`${page.agency}:${page.from}`, async () => readLedgerAccounts(env, await readReserveShared(env), page), { ttlMs: HEAVY_TTL_MS });
+}
 export function readHistoryCached(env: ServerEnv, opts: { fresh?: boolean; allowStale?: boolean } = {}) {
   return cachedRead("history", async () => readLedgerHistory(env, await readReserveShared(env, { fresh: opts.fresh })), { ...opts, ttlMs: HEAVY_TTL_MS });
 }
 
-// ── Capital events (deposit / redemption fills) ─────────────────────────────
+// ── Events (fills, claim payments, fee and income times) ────────────────
 //
-// `claim_shares` and `claim_assets` close their request accounts, so fills are
-// read from the program's events: Anchor `emit_cpi!` self-invocations, found
-// in the inner instructions of the transactions that touched the escrows.
+// `claim_shares` and `claim_assets` close their request accounts and a paid
+// filing stores no time, so these are read from the program's events
+// (`emit_cpi!` self-invocations) through the client's `decodeMutavEvents`,
+// which returns nothing for a failed transaction (audit #4 E-2) and checks
+// the program id and the event authority.
 
-/** Anchor's EVENT_IX_TAG (`sha256("anchor:event")[..8]`, little-endian u64). */
-const EVENT_IX_TAG = new Uint8Array([0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]);
-const startsWith = (b: Uint8Array, p: ArrayLike<number>, at = 0) => Array.from(p).every((x, i) => b[at + i] === x);
+type TxEvents = { capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: [string, bigint][]; undecoded: number };
 
-/** Confirmed transactions never change: decode each signature once per server process. */
-const eventCache = new Map<string, CapitalEvent[]>();
+/** Confirmed transactions never change: decode each signature once per server process (LRU, A-4). */
+const eventCache = new Lru<string, TxEvents>(2048);
+/** One warning per process for undecodable events (audit #5 A-R3-4). */
+let warnedUndecoded = false;
 
-type JsonTx = {
-  blockTime: bigint | null;
-  transaction: { message: { accountKeys: string[] } };
-  meta: { err: unknown; loadedAddresses?: { writable: string[]; readonly: string[] }; innerInstructions?: { instructions: { programIdIndex: number; data: string }[] }[] } | null;
-};
-
-async function eventsOf(env: ServerEnv, signature: string, config: string): Promise<CapitalEvent[]> {
+async function eventsOf(env: ServerEnv, signature: string, config: string): Promise<TxEvents> {
   const hit = eventCache.get(signature);
   if (hit) return hit;
   const tx = (await rpcFor(env)
     .getTransaction(signature as never, { ...READ, encoding: "json", maxSupportedTransactionVersion: 0 } as never)
-    .send()) as unknown as JsonTx | null;
-  if (!tx) return [];
-  const keys = [...tx.transaction.message.accountKeys, ...(tx.meta?.loadedAddresses?.writable ?? []), ...(tx.meta?.loadedAddresses?.readonly ?? [])];
-  const out: CapitalEvent[] = [];
-  for (const group of tx.meta?.innerInstructions ?? []) {
-    for (const ix of group.instructions) {
-      if (keys[ix.programIdIndex] !== env.programId) continue;
-      const data = b58enc.encode(ix.data) as Uint8Array;
-      if (!startsWith(data, EVENT_IX_TAG)) continue;
-      const ev = data.subarray(8);
-      if (startsWith(ev, DEPOSITS_FULFILLED_EVENT_DISCRIMINATOR)) {
-        const e = getDepositsFulfilledEventDecoder().decode(ev);
-        if (e.config === config) out.push({ side: "deposit", signature, ts: e.ts, fromSeq: e.fromSeq, toSeq: e.toSeq, assets: e.assets, shares: e.shares, nav: e.nav });
-      } else if (startsWith(ev, REDEEMS_FULFILLED_EVENT_DISCRIMINATOR)) {
-        const e = getRedeemsFulfilledEventDecoder().decode(ev);
-        if (e.config === config) out.push({ side: "redemption", signature, ts: e.ts, fromSeq: e.fromSeq, toSeq: e.toSeq, assets: e.assets, shares: e.shares, nav: e.nav });
-      }
+    .send()) as unknown as JsonTransactionResult | null;
+  const out: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [], undecoded: 0 };
+  if (!tx) return out;
+  // An event this client does not know (a newer program) is skipped and counted, per event: the
+  // known events beside it still decode (audit #5 A-R3-4). Other errors still throw.
+  const decoded = await decodeMutavEvents(tx, {
+    programAddress: env.programId,
+    onUndecoded: () => {
+      out.undecoded++;
+      if (!warnedUndecoded) console.warn(`events this app cannot decode (first in ${signature}): update the client`);
+      warnedUndecoded = true;
+    },
+  });
+  for (const d of decoded) {
+    const e = d.event as { reserve?: string };
+    if (e.reserve !== config) continue;
+    if (d.name === "DepositsFulfilled" || d.name === "RedeemsFulfilled") {
+      const f = d.event as unknown as DepositsFulfilledEvent | RedeemsFulfilledEvent;
+      out.capital.push({ side: d.name === "DepositsFulfilled" ? "deposit" : "redemption", signature, ts: f.ts, fromSeq: f.fromSeq, toSeq: f.toSeq, assets: f.assets, shares: f.shares, nav: f.nav });
+    } else if (d.name === "ClaimPaid") {
+      const c = d.event as unknown as ClaimPaidEvent;
+      out.claims.push({ signature, ts: c.ts, agencyKey: bytesToHex(new Uint8Array(c.agencyKey)), agencySeq: c.agencySeq, leg: c.leg, amount: c.amount, noticeRefHash: bytesToHex(new Uint8Array(c.noticeRefHash)) });
+    } else if (d.name === "GuaranteeRegistered") {
+      const g = d.event as unknown as GuaranteeRegisteredEvent;
+      out.registrations.push({ signature, ts: g.ts, cover: g.covers.reduce((t, c) => t + c, 0n) });
+    } else if (d.name === "FeesContributed") {
+      const f = d.event as unknown as FeesContributedEvent;
+      out.refTimes.push([bytesToHex(new Uint8Array(f.invoiceRefHash)), f.ts]);
+    } else if (d.name === "IncomeSwept") {
+      const i = d.event as unknown as IncomeSweptEvent;
+      out.refTimes.push([bytesToHex(new Uint8Array(i.incomeRefHash)), i.ts]);
     }
   }
-  if (tx.meta && !tx.meta.err) eventCache.set(signature, out);
+  // A failed transaction decodes to nothing; it never changes either.
+  eventCache.set(signature, out);
   return out;
+}
+
+/** Oldest landed transaction that may open the `?fresh` window. */
+export const FRESH_TX_MAX_AGE_SECS = 120;
+
+type FreshTx = { blockTime: number | null; meta: { err: unknown; loadedAddresses?: { writable: string[]; readonly: string[] } | null } | null; transaction: { message: { accountKeys: string[] } } } | null;
+
+/**
+ * Audit #5 A-R3-2: a transaction opens the `?fresh` window only if it
+ * succeeded, landed in the last FRESH_TX_MAX_AGE_SECS, and touches this
+ * reserve (its `ReserveConfig` or reserve token account). A failed, old or
+ * foreign signature never does.
+ */
+export function opensFresh(tx: FreshTx, reserve: { config: string; reserve: string }, nowSecs: number): boolean {
+  if (!tx?.meta || tx.meta.err != null || tx.blockTime === null || nowSecs - tx.blockTime > FRESH_TX_MAX_AGE_SECS) return false;
+  const keys = [...tx.transaction.message.accountKeys, ...(tx.meta.loadedAddresses?.writable ?? []), ...(tx.meta.loadedAddresses?.readonly ?? [])];
+  return keys.includes(reserve.config) || keys.includes(reserve.reserve);
+}
+
+/** Landed transactions already read for `opensFresh`: a poll loop asks the RPC once per signature. */
+const freshTxs = new Lru<string, FreshTx>(256);
+
+export async function landedOnReserve(env: ServerEnv, signature: string, nowSecs = Date.now() / 1000): Promise<boolean> {
+  let tx = freshTxs.get(signature);
+  if (tx === undefined) {
+    tx = (await rpcFor(env)
+      .getTransaction(signature as never, { ...READ, encoding: "json", maxSupportedTransactionVersion: 0 } as never)
+      .send()) as unknown as FreshTx;
+    // Not indexed yet: ask again on the next poll.
+    if (!tx) return false;
+    freshTxs.set(signature, tx);
+  }
+  return opensFresh(tx, (await readReserveShared(env)).addresses, nowSecs);
 }
 
 /** Time a history read spends decoding uncached transactions before it answers with what it has. */
 export const FILLS_BUDGET_MS = 5_000;
+/** Signatures read per history page on the reserve token account. */
+export const EVENT_PAGE = 100;
 
 /**
- * Fills from the last 100 transactions on each escrow. The public devnet
- * allows 10 getTransaction calls per 10 s, so a cold instance cannot decode
- * 200 transactions in one request: past FILLS_BUDGET_MS, or when the RPC is
- * busy, the rest are left for the next read (decoded transactions are
+ * Events of the last EVENT_PAGE transactions on the reserve token account
+ * (every fill, fee, income sweep and claim payment moves it). The public
+ * devnet allows 10 getTransaction calls per 10 s, so a cold instance cannot
+ * decode 100 transactions in one request: past FILLS_BUDGET_MS, or when the
+ * RPC is busy, the rest are left for the next read (decoded transactions are
  * cached) and counted in `missing`. Any other failure is not masked.
  */
-export async function readCapitalEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ events: CapitalEvent[]; missing: number }> {
+export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number; undecoded: number }> {
   const rpc = rpcFor(env);
   const now = opts.now ?? Date.now;
-  const sigs = new Set<string>();
-  for (const a of [r.addresses.pendingDeposits, r.addresses.pendingRedemptions]) {
-    const rows = await rpc.getSignaturesForAddress(a as Address, { ...READ, limit: 100 }).send();
-    for (const row of rows) if (!row.err) sigs.add(row.signature);
-  }
+  const rows = await rpc.getSignaturesForAddress(r.addresses.reserve as Address, { ...READ, limit: EVENT_PAGE }).send();
+  const sigs = rows.filter((row) => !row.err).map((row) => row.signature as string);
   const deadline = now() + (opts.budgetMs ?? FILLS_BUDGET_MS);
   let missing = 0;
-  // A cold instance decodes up to 200 transactions: a few at a time, not one burst.
-  const all = (
-    await mapLimit([...sigs], async (s) => {
-      if (!eventCache.has(s) && now() > deadline) {
-        missing++;
-        return [];
-      }
-      try {
-        return await eventsOf(env, s, r.addresses.config);
-      } catch (e) {
-        if (!isUpstreamError(e)) throw e;
-        missing++;
-        return [];
-      }
-    })
-  ).flat();
-  return { events: all.sort((a, b) => Number(b.ts - a.ts)), missing };
+  // A cold instance decodes up to EVENT_PAGE transactions: a few at a time, not one burst.
+  const all = await mapLimit(sigs, async (s): Promise<TxEvents> => {
+    const none: TxEvents = { capital: [], claims: [], registrations: [], refTimes: [], undecoded: 0 };
+    if (!eventCache.has(s) && now() > deadline) {
+      missing++;
+      return none;
+    }
+    try {
+      return await eventsOf(env, s, r.addresses.config);
+    } catch (e) {
+      if (!isUpstreamError(e)) throw e;
+      missing++;
+      return none;
+    }
+  });
+  return {
+    capital: all.flatMap((x) => x.capital).sort((a, b) => Number(b.ts - a.ts)),
+    claims: all.flatMap((x) => x.claims).sort((a, b) => Number(b.ts - a.ts)),
+    registrations: all.flatMap((x) => x.registrations),
+    refTimes: new Map(all.flatMap((x) => x.refTimes)),
+    missing,
+    undecoded: all.reduce((t, x) => t + x.undecoded, 0),
+  };
 }

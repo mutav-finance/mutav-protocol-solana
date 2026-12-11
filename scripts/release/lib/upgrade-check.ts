@@ -5,7 +5,7 @@
  * - its single loader `Upgrade` names the intent's program, its ProgramData
  *   PDA, the intent's buffer and spill, and the vault as authority; an
  *   `ExtendProgramChecked` beside it names the same program and the vault;
- *   no loader `SetAuthority`, `SetAuthorityChecked` or `Close` rides along;
+ *   the transaction holds nothing else: an allowlist, not a deny-list (#146);
  * - the buffer is owned by the loader, its authority is the vault, and
  *   ProgramData's upgrade authority is the vault (`checkUpgradeSources`);
  * - the buffer's program bytes hash (solana-verify style, trailing zeros
@@ -60,8 +60,11 @@ export async function checkUpgradeInstructions(ixs: DecodedInstruction[], u: Upg
   if (!ups.length) return u ? [...out, 'the intent describes an upgrade, but the transaction holds no loader Upgrade'] : out;
   if (!u) return [...out, 'the transaction upgrades a program, but the intent has no "upgrade" block'];
   if (ups.length > 1) out.push(`the transaction holds ${ups.length} loader Upgrade instructions; one is allowed`);
-  for (const x of loader) {
-    if (['SetAuthority', 'SetAuthorityChecked', 'Close'].includes(x.name)) out.push(`loader ${x.name} beside an Upgrade is refused (audit S9)`);
+  // Allowlist (#146): the one Upgrade plus at most one ExtendProgram(Checked); any other instruction, loader or not, is refused.
+  const extend = loader.filter((x) => x.family === 'loader' && (x.name === 'ExtendProgram' || x.name === 'ExtendProgramChecked'));
+  if (extend.length > 1) out.push(`the transaction holds ${extend.length} ExtendProgram(Checked) instructions beside the Upgrade; at most one is allowed`);
+  for (const x of ixs) {
+    if (!ups.includes(x) && !extend.includes(x)) out.push(`${x.family === 'raw' ? `raw instruction for ${x.programId}` : `${x.family}.${x.name}`} beside an Upgrade is refused: an upgrade transaction holds only the Upgrade and at most one ExtendProgram(Checked) (audit S9, #146)`);
   }
   const pd = await programDataAddress(u.programId);
   for (const x of ups) {

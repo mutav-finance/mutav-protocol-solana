@@ -6,10 +6,15 @@ pub mod book;
 pub mod capital;
 pub mod income;
 pub mod mints;
+pub mod products;
+pub mod refs;
+pub mod unsolicited;
 
 pub use book::*;
 pub use capital::*;
 pub use income::*;
+pub use products::*;
+pub use unsolicited::*;
 
 use std::path::PathBuf;
 
@@ -27,8 +32,8 @@ use litesvm_token::{CreateAccount, CreateMint};
 use mutav::{
     constants::*,
     errors::MutavError,
-    state::{CapsInput, VaultConfig, VaultState},
-    ConfigParam, InitializeArgs,
+    state::{CapsInput, ProtocolConfig, ReserveConfig, VaultState},
+    InitReserveArgs, InitializeProtocolArgs, ProtocolParam, ReserveParam,
 };
 use solana_instruction::error::InstructionError;
 use solana_keypair::Keypair;
@@ -42,12 +47,30 @@ pub const BRS_DECIMALS: u8 = 6;
 /// R$1.00 in BRS base units.
 pub const BRL: u64 = 1_000_000;
 
+/// The instructions sysvar, passed to every admin instruction (ADR 0034 §3).
+pub const IX_SYSVAR: Pubkey =
+    anchor_lang::prelude::pubkey!("Sysvar1nstructions1111111111111111111111111");
+
 /// Classic SPL Token program id.
 pub const TOKEN_PROGRAM: Pubkey = anchor_spl::token::ID;
 /// Token-2022 program id.
 pub const TOKEN_2022_PROGRAM: Pubkey = anchor_spl::token_2022::ID;
 
 /// Path to a program built by `anchor build` (`target/deploy/<name>.so`).
+/// Share identity (invariants.md §A, audit #5 R5P-4): every share minted is either outstanding, redeemed
+/// by a fill or burned as surplus by `return_unsolicited`.
+pub fn assert_share_identity(s: &VaultState) {
+    assert_eq!(
+        s.minted_shares_total - s.redeemed_shares_total - s.burned_surplus_shares_total,
+        s.shares_outstanding,
+        "minted {} - redeemed {} - burned surplus {} != shares_outstanding {}",
+        s.minted_shares_total,
+        s.redeemed_shares_total,
+        s.burned_surplus_shares_total,
+        s.shares_outstanding,
+    );
+}
+
 pub fn program_so(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../target/deploy")
@@ -107,6 +130,32 @@ pub fn create_brs_mint(svm: &mut LiteSVM, payer: &Keypair, freeze_authority: &Pu
         .expect("create BRS mint")
 }
 
+/// A token account for `mint` owned by `owner` holding `LOCKED_MIN_SHARES`:
+/// what `init_reserve` takes from its payer (ADR 0038 d1). The fixture's
+/// payer is the mint authority of every test mint.
+pub fn locked_source(
+    svm: &mut LiteSVM,
+    payer: &Keypair,
+    mint: &Pubkey,
+    owner: &Pubkey,
+    token_program: &Pubkey,
+) -> Pubkey {
+    let acc = create_token_account(svm, payer, mint, owner, token_program);
+    let ix = anchor_spl::token_2022::spl_token_2022::instruction::mint_to(
+        token_program,
+        mint,
+        &acc,
+        &payer.pubkey(),
+        &[],
+        mutav::constants::LOCKED_MIN_SHARES,
+    )
+    .unwrap();
+    // A mint whose new accounts start frozen cannot fund it; `init_reserve`
+    // refuses such a mint before it would move anything.
+    let _ = send_ix(svm, ix, &[payer]);
+    acc
+}
+
 /// A token account for `mint` owned by `owner`, under `token_program`.
 pub fn create_token_account(
     svm: &mut LiteSVM,
@@ -132,7 +181,7 @@ pub fn send_ix(svm: &mut LiteSVM, ix: Instruction, signers: &[&Keypair]) -> Tran
 }
 
 /// Mirrors `INITIALIZE_COMPUTE_UNIT_LIMIT` in scripts/devnet/lib/compute.ts.
-pub const INITIALIZE_COMPUTE_UNIT_LIMIT: u32 = 260_000;
+pub const INITIALIZE_COMPUTE_UNIT_LIMIT: u32 = 285_000;
 
 /// `ComputeBudget::SetComputeUnitLimit(units)`.
 pub fn set_compute_unit_limit(units: u32) -> Instruction {
@@ -152,7 +201,39 @@ pub fn send_ixs(svm: &mut LiteSVM, ixs: &[Instruction], signers: &[&Keypair]) ->
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), signers).expect("sign");
     let res = svm.send_transaction(tx);
     svm.expire_blockhash();
+    log_events(&res);
     res
+}
+
+thread_local! {
+    static EVENT_LOG: std::cell::RefCell<Option<Vec<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts recording, on this thread, the data of every event self-CPI
+/// (tag ‖ discriminator ‖ body) of every successful transaction sent with
+/// `send_ixs` or `Fixture::send_traced`, in order (ADR 0036 decision 14
+/// replay tests).
+pub fn record_events() {
+    EVENT_LOG.with(|l| *l.borrow_mut() = Some(Vec::new()));
+}
+
+/// The events recorded since `record_events`.
+pub fn recorded_events() -> Vec<Vec<u8>> {
+    EVENT_LOG.with(|l| l.borrow().clone().unwrap_or_default())
+}
+
+fn log_events(res: &TransactionResult) {
+    let Ok(meta) = res else { return };
+    EVENT_LOG.with(|l| {
+        if let Some(log) = l.borrow_mut().as_mut() {
+            for ix in meta.inner_instructions.iter().flatten() {
+                if ix.instruction.data.starts_with(EVENT_IX_TAG_LE) {
+                    log.push(ix.instruction.data.clone());
+                }
+            }
+        }
+    });
 }
 
 /// Serialized size of a legacy transaction with `n_signers` signatures.
@@ -234,9 +315,12 @@ pub fn events<E: AnchorDeserialize + Discriminator>(meta: &TransactionMetadata) 
     out
 }
 
-/// Every PDA of one reserve.
+/// Every PDA of one reserve, and the protocol singleton.
 #[derive(Clone, Copy, Debug)]
 pub struct Pdas {
+    /// `ProtocolConfig`: `["protocol"]`.
+    pub protocol: Pubkey,
+    /// The reserve's `ReserveConfig`: `["segment", index]`.
     pub config: Pubkey,
     pub state: Pubkey,
     pub authority: Pubkey,
@@ -246,15 +330,17 @@ pub struct Pdas {
     pub pending_redemptions: Pubkey,
     pub claims: Pubkey,
     pub unsolicited: Pubkey,
+    pub locked_shares: Pubkey,
     pub event_authority: Pubkey,
 }
 
 impl Pdas {
-    pub fn new(reserve_mint: &Pubkey) -> Self {
+    pub fn new(reserve_index: u32) -> Self {
         let pda = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &mutav::ID).0;
-        let config = pda(&[CONFIG_SEED, reserve_mint.as_ref()]);
+        let config = reserve_pda(reserve_index);
         let c = config.as_ref();
         Self {
+            protocol: pda(&[PROTOCOL_SEED]),
             config,
             state: pda(&[STATE_SEED, c]),
             authority: pda(&[AUTHORITY_SEED, c]),
@@ -264,9 +350,20 @@ impl Pdas {
             pending_redemptions: pda(&[PENDING_REDEMPTIONS_SEED, c]),
             claims: pda(&[CLAIMS_SEED, c]),
             unsolicited: pda(&[UNSOLICITED_SEED, c]),
+            locked_shares: pda(&[LOCKED_SHARES_SEED, c]),
             event_authority: pda(&[b"__event_authority"]),
         }
     }
+}
+
+/// `ReserveConfig` of reserve `index`: `["segment", index LE]`.
+pub fn reserve_pda(index: u32) -> Pubkey {
+    Pubkey::find_program_address(&[SEGMENT_SEED, &index.to_le_bytes()], &mutav::ID).0
+}
+
+/// `ProtocolConfig`: `["protocol"]`.
+pub fn protocol_pda() -> Pubkey {
+    Pubkey::find_program_address(&[PROTOCOL_SEED], &mutav::ID).0
 }
 
 /// Test caps: the spec §8 proposed pilot values (not decided values).
@@ -293,6 +390,8 @@ pub struct InitAccounts {
     pub reserve_token_program: Pubkey,
     pub treasury: Pubkey,
     pub payments: Pubkey,
+    /// The payer's reserve-mint account holding `LOCKED_MIN_SHARES`.
+    pub locked_source: Pubkey,
 }
 
 /// The income inbox (ADR 0017): the vault authority's associated token
@@ -305,17 +404,102 @@ pub fn income_inbox_address(authority: &Pubkey, mint: &Pubkey, token_program: &P
     )
 }
 
-pub fn initialize_ix(a: &InitAccounts, args: InitializeArgs) -> Instruction {
-    let p = Pdas::new(&a.reserve_mint);
+/// The arguments of the pilot `initialize`, split by `initialize` below
+/// into `initialize_protocol` and `init_reserve(0)` (ADR 0033). The other
+/// protocol and reserve fields take the plan defaults (D10–D12, D17).
+#[derive(Clone, Debug)]
+pub struct InitializeArgs {
+    pub admin: Pubkey,
+    pub operator: Pubkey,
+    pub pauser: Pubkey,
+    pub mutav_capital_wallet: Pubkey,
+    pub coverage_ratio_bps: u16,
+    pub fee_take_bps: u16,
+    pub caps: CapsInput,
+}
+
+/// `ProtocolConfig.min_coverage_ratio_bps` and `.max_cover_adjust_bps_ceiling`
+/// at init (plan D12).
+pub const TEST_MIN_COVERAGE_RATIO_BPS: u16 = 1_000;
+pub const TEST_MAX_COVER_ADJUST_BPS_CEILING: u16 = 5_000;
+/// `ReserveConfig.settle_grace_secs` at init (plan D8).
+pub const TEST_SETTLE_GRACE_SECS: i64 = 30 * 86_400;
+
+impl InitializeArgs {
+    pub fn protocol_args(&self) -> InitializeProtocolArgs {
+        InitializeProtocolArgs {
+            admin: self.admin,
+            pauser: self.pauser,
+            fee_take_bps: self.fee_take_bps,
+            min_coverage_ratio_bps: TEST_MIN_COVERAGE_RATIO_BPS,
+            max_cover_adjust_bps_ceiling: TEST_MAX_COVER_ADJUST_BPS_CEILING,
+            rent_collector: Pubkey::default(),
+        }
+    }
+
+    pub fn reserve_args(&self, reserve_index: u32) -> InitReserveArgs {
+        InitReserveArgs {
+            reserve_index,
+            jurisdiction: *b"BR",
+            operator: self.operator,
+            mutav_capital_wallet: self.mutav_capital_wallet,
+            coverage_ratio_bps: self.coverage_ratio_bps,
+            caps: self.caps,
+            product_mask: 0,
+            risk_band_min: 0,
+            risk_band_max: u8::MAX,
+            settle_grace_secs: TEST_SETTLE_GRACE_SECS,
+        }
+    }
+}
+
+pub fn initialize_protocol_ix(
+    payer: &Pubkey,
+    upgrade_authority: &Pubkey,
+    args: InitializeProtocolArgs,
+) -> Instruction {
     Instruction::new_with_bytes(
         mutav::ID,
-        &mutav::instruction::Initialize { args }.data(),
-        mutav::accounts::Initialize {
-            payer: a.payer,
-            upgrade_authority: a.upgrade_authority,
+        &mutav::instruction::InitializeProtocol { args }.data(),
+        mutav::accounts::InitializeProtocol {
+            payer: *payer,
+            upgrade_authority: *upgrade_authority,
             program_data: program_data_address(),
+            protocol: protocol_pda(),
+            system_program: anchor_lang::solana_program::system_program::ID,
+            event_authority: Pdas::new(0).event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None),
+    )
+}
+
+/// `["operator_key", key]` (audit #5 AV-P2-2).
+pub fn operator_key_pda(key: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[OPERATOR_KEY_SEED, key.as_ref()], &mutav::ID).0
+}
+
+/// The marker addresses of the non-default `keys`, read-only: the remaining
+/// accounts of the protocol-role instructions (audit #5 AV-P2-2).
+pub fn operator_key_metas(keys: &[Pubkey]) -> Vec<anchor_lang::prelude::AccountMeta> {
+    keys.iter()
+        .filter(|k| **k != Pubkey::default())
+        .map(|k| anchor_lang::prelude::AccountMeta::new_readonly(operator_key_pda(k), false))
+        .collect()
+}
+
+pub fn init_reserve_ix(a: &InitAccounts, admin: &Pubkey, args: InitReserveArgs) -> Instruction {
+    let p = Pdas::new(args.reserve_index);
+    let operator_key = operator_key_pda(&args.operator);
+    Instruction::new_with_bytes(
+        mutav::ID,
+        &mutav::instruction::InitReserve { args }.data(),
+        mutav::accounts::InitReserve {
+            admin: *admin,
+            payer: a.payer,
+            protocol: p.protocol,
             reserve_mint: a.reserve_mint,
-            config: p.config,
+            reserve_config: p.config,
             state: p.state,
             vault_authority: p.authority,
             share_mint: p.share_mint,
@@ -329,12 +513,34 @@ pub fn initialize_ix(a: &InitAccounts, args: InitializeArgs) -> Instruction {
                 &a.reserve_mint,
                 &a.reserve_token_program,
             ),
+            locked_shares: p.locked_shares,
+            locked_source: a.locked_source,
+            operator_key,
             treasury_account: a.treasury,
             payments_account: a.payments,
             reserve_token_program: a.reserve_token_program,
             share_token_program: TOKEN_PROGRAM,
             system_program: anchor_lang::solana_program::system_program::ID,
             associated_token_program: anchor_spl::associated_token::ID,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
+            event_authority: p.event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None),
+    )
+}
+
+pub fn promote_reserve_ix(admin: &Pubkey, reserve_index: u32) -> Instruction {
+    let p = Pdas::new(reserve_index);
+    Instruction::new_with_bytes(
+        mutav::ID,
+        &mutav::instruction::PromoteReserve {}.data(),
+        mutav::accounts::PromoteReserve {
+            admin: *admin,
+            protocol: p.protocol,
+            reserve_config: p.config,
+            state: p.state,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: p.event_authority,
             program: mutav::ID,
         }
@@ -359,6 +565,8 @@ pub struct Fixture {
     pub payments_owner: Pubkey,
     pub treasury: Pubkey,
     pub payments: Pubkey,
+    /// The payer's funded source for `init_reserve`'s locked shares.
+    pub locked_source: Pubkey,
     pub pdas: Pdas,
 }
 
@@ -397,6 +605,13 @@ impl Fixture {
         );
         // The role keys hold SOL, as real ones do: the admin pays the
         // owner's token account when it cancels a deposit (ADR 0023).
+        let locked_source = locked_source(
+            &mut svm,
+            &payer,
+            &reserve_mint,
+            &payer.pubkey(),
+            &token_program,
+        );
         let (admin, operator, pauser) = (Keypair::new(), Keypair::new(), Keypair::new());
         for k in [&admin, &operator, &pauser] {
             svm.airdrop(&k.pubkey(), 10_000_000_000).expect("airdrop");
@@ -415,15 +630,24 @@ impl Fixture {
             payments_owner,
             treasury,
             payments,
-            pdas: Pdas::new(&reserve_mint),
+            locked_source,
+            pdas: Pdas::new(0),
         }
     }
 
-    /// A fully initialized reserve with the default test args.
+    /// The protocol and reserve 0, initialized with the default test args
+    /// and promoted out of the sandbox.
     pub fn new() -> Self {
         let mut f = Self::uninitialized();
         f.initialize(f.init_args()).expect("initialize");
+        f.promote().expect("promote_reserve");
         f
+    }
+
+    /// `promote_reserve(0)` signed by the admin.
+    pub fn promote(&mut self) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        self.send(promote_reserve_ix(&admin.pubkey(), 0), &admin)
     }
 
     pub fn init_args(&self) -> InitializeArgs {
@@ -446,19 +670,88 @@ impl Fixture {
             reserve_token_program: self.token_program,
             treasury: self.treasury,
             payments: self.payments,
+            locked_source: self.locked_source,
         }
     }
 
     /// Sends `initialize` with the same explicit compute-unit limit the deploy
     /// scripts use (`INITIALIZE_COMPUTE_UNIT_LIMIT`, scripts/devnet/lib/compute.ts):
     /// at opt-level "z" a Token-2022 initialize passes the 200k default.
+    ///
+    /// `initialize_protocol` then `init_reserve(0)` (signed by `args.admin`
+    /// when it is the fixture's admin), in two transactions; the first
+    /// failure is returned. The reserve stays in its sandbox.
     pub fn initialize(&mut self, args: InitializeArgs) -> TransactionResult {
-        let ix = initialize_ix(&self.init_accounts(), args);
+        self.initialize_protocol(&args)?;
+        self.init_reserve(&args)
+    }
+
+    /// `initialize_protocol` alone, signed by the payer (the upgrade
+    /// authority).
+    pub fn initialize_protocol(&mut self, args: &InitializeArgs) -> TransactionResult {
         let payer = self.payer.insecure_clone();
+        let ix = initialize_protocol_ix(&payer.pubkey(), &payer.pubkey(), args.protocol_args());
+        send_ix(&mut self.svm, ix, &[&payer])
+    }
+
+    /// `init_reserve(index)` on a fresh mint and money accounts, operated by
+    /// `operator`; the fixture's admin signs.
+    pub fn add_reserve(&mut self, index: u32, operator: Pubkey) -> TransactionResult {
+        let payer = self.payer.insecure_clone();
+        let mint = create_brs_mint(&mut self.svm, &payer, &Pubkey::new_unique());
+        let mut account = || {
+            create_token_account(
+                &mut self.svm,
+                &payer,
+                &mint,
+                &Pubkey::new_unique(),
+                &TOKEN_PROGRAM,
+            )
+        };
+        let (treasury, payments) = (account(), account());
+        let locked_source = locked_source(
+            &mut self.svm,
+            &payer,
+            &mint,
+            &payer.pubkey(),
+            &TOKEN_PROGRAM,
+        );
+        let accts = InitAccounts {
+            payer: payer.pubkey(),
+            upgrade_authority: payer.pubkey(),
+            reserve_mint: mint,
+            reserve_token_program: TOKEN_PROGRAM,
+            treasury,
+            payments,
+            locked_source,
+        };
+        let admin = self.admin.pubkey();
+        let mut args = self.init_args().reserve_args(index);
+        args.operator = operator;
+        let ix = init_reserve_ix(&accts, &admin, args);
+        self.send_init(ix, &admin)
+    }
+
+    /// `init_reserve(0)` alone, with `args`' reserve fields.
+    pub fn init_reserve(&mut self, args: &InitializeArgs) -> TransactionResult {
+        let ix = init_reserve_ix(&self.init_accounts(), &args.admin, args.reserve_args(0));
+        self.send_init(ix, &args.admin)
+    }
+
+    /// Sends an `init_reserve` instruction behind the compute-unit limit,
+    /// signed by the payer and, when `admin` is the fixture's admin, by it.
+    pub fn send_init(&mut self, ix: Instruction, admin: &Pubkey) -> TransactionResult {
+        let payer = self.payer.insecure_clone();
+        let admin_kp = self.admin.insecure_clone();
+        let signers: Vec<&Keypair> = if *admin == admin_kp.pubkey() {
+            vec![&payer, &admin_kp]
+        } else {
+            vec![&payer]
+        };
         send_ixs(
             &mut self.svm,
             &[set_compute_unit_limit(INITIALIZE_COMPUTE_UNIT_LIMIT), ix],
-            &[&payer],
+            &signers,
         )
     }
 
@@ -472,9 +765,23 @@ impl Fixture {
         }
     }
 
-    pub fn config(&self) -> VaultConfig {
+    /// The `OperatorKey` marker of `key`, if one exists (audit #5 AV-P2-2).
+    pub fn operator_key(&self, key: &Pubkey) -> Option<mutav::state::OperatorKey> {
+        let a = self.svm.get_account(&operator_key_pda(key))?;
+        (a.owner == mutav::ID).then(|| {
+            mutav::state::OperatorKey::try_deserialize(&mut a.data.as_slice()).expect("marker")
+        })
+    }
+
+    /// Reserve 0's `ReserveConfig`.
+    pub fn config(&self) -> ReserveConfig {
         let acc = self.svm.get_account(&self.pdas.config).expect("config");
-        VaultConfig::try_deserialize(&mut acc.data.as_slice()).expect("decode config")
+        ReserveConfig::try_deserialize(&mut acc.data.as_slice()).expect("decode config")
+    }
+
+    pub fn protocol(&self) -> ProtocolConfig {
+        let acc = self.svm.get_account(&self.pdas.protocol).expect("protocol");
+        ProtocolConfig::try_deserialize(&mut acc.data.as_slice()).expect("decode protocol")
     }
 
     pub fn state(&self) -> VaultState {
@@ -495,13 +802,13 @@ impl Fixture {
 // Admin instruction builders
 // ---------------------------------------------------------------------------
 
-/// Every `ConfigParam` at its current value in `c` (a no-op `set_config`).
-pub fn all_params(c: &VaultConfig) -> Vec<ConfigParam> {
-    use ConfigParam::*;
+/// Every `ReserveParam` at its current value in `c` (a no-op
+/// `set_reserve_config`).
+pub fn all_params(c: &ReserveConfig) -> Vec<ReserveParam> {
+    use ReserveParam::*;
     let k = &c.caps;
     vec![
         CoverageRatioBps(c.coverage_ratio_bps),
-        FeeTakeBps(c.fee_take_bps),
         FeatureFlags(c.feature_flags),
         MutavCapitalWallet(c.mutav_capital_wallet),
         MaxTvl(k.max_tvl),
@@ -516,6 +823,14 @@ pub fn all_params(c: &VaultConfig) -> Vec<ConfigParam> {
         MaxReinstateAge(k.max_reinstate_age),
         MaxCoverAdjustBps(k.max_cover_adjust_bps),
         MaxCoverAdjustUntil(c.max_cover_adjust_until),
+        ProductMask(c.product_mask),
+        RiskBandMin(c.risk_band_min),
+        RiskBandMax(c.risk_band_max),
+        CloseDelaySecs(c.close_delay_secs),
+        SettleGraceSecs(c.settle_grace_secs),
+        DisabledOps(c.disabled_ops),
+        MaxNewCoverPerPeriod(k.max_new_cover_per_period),
+        MaxOpenProvisions(k.max_open_provisions),
     ]
 }
 
@@ -530,16 +845,17 @@ impl Fixture {
         Instruction::new_with_bytes(mutav::ID, &data, metas)
     }
 
-    pub fn set_config_ix(&self, signer: &Pubkey, params: Vec<ConfigParam>) -> Instruction {
-        let c = self.config();
+    pub fn set_protocol_config_ix(
+        &self,
+        signer: &Pubkey,
+        params: Vec<ProtocolParam>,
+    ) -> Instruction {
         self.ix(
-            mutav::instruction::SetConfig { params }.data(),
-            mutav::accounts::SetConfig {
+            mutav::instruction::SetProtocolConfig { params }.data(),
+            mutav::accounts::SetProtocolConfig {
                 admin: *signer,
-                config: self.pdas.config,
-                state: self.pdas.state,
-                treasury_account: c.treasury_account,
-                payments_account: c.payments_account,
+                protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -547,93 +863,213 @@ impl Fixture {
         )
     }
 
-    fn admin_role_metas(&self, signer: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
-        mutav::accounts::AdminRoleUpdate {
+    /// `set_protocol_config(params)` signed by the admin. A loosening
+    /// (ADR 0038 d7) goes through `loosen_protocol_config` instead.
+    pub fn set_protocol_config(&mut self, params: Vec<ProtocolParam>) -> TransactionResult {
+        let p = self.protocol();
+        if params.iter().any(|x| x.loosens(&p)) {
+            return self.loosen_protocol_config(params);
+        }
+        let admin = self.admin.insecure_clone();
+        let ix = self.set_protocol_config_ix(&admin.pubkey(), params);
+        self.send(ix, &admin)
+    }
+
+    pub fn set_config_ix(&self, signer: &Pubkey, params: Vec<ReserveParam>) -> Instruction {
+        let c = self.config();
+        self.ix(
+            mutav::instruction::SetReserveConfig { params }.data(),
+            mutav::accounts::SetReserveConfig {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                treasury_account: c.treasury_account,
+                payments_account: c.payments_account,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    fn admin_role_metas(
+        &self,
+        signer: &Pubkey,
+        keys: &[Pubkey],
+    ) -> Vec<anchor_lang::prelude::AccountMeta> {
+        let mut m = mutav::accounts::AdminRoleUpdate {
             admin: *signer,
-            config: self.pdas.config,
+            protocol: self.pdas.protocol,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
             event_authority: self.pdas.event_authority,
             program: mutav::ID,
         }
-        .to_account_metas(None)
+        .to_account_metas(None);
+        m.extend(operator_key_metas(keys));
+        m
     }
 
+    /// `propose_role`, or `propose_operator` for `ROLE_OPERATOR`.
     pub fn propose_role_ix(&self, signer: &Pubkey, role: u8, key: Pubkey) -> Instruction {
+        if role == mutav::constants::ROLE_OPERATOR {
+            return self.propose_operator_ix(signer, key);
+        }
         self.ix(
             mutav::instruction::ProposeRole { role, key }.data(),
-            self.admin_role_metas(signer),
+            self.admin_role_metas(signer, &[key]),
         )
     }
 
     pub fn propose_admin_ix(&self, signer: &Pubkey, key: Pubkey) -> Instruction {
         self.ix(
             mutav::instruction::ProposeAdmin { key }.data(),
-            self.admin_role_metas(signer),
+            self.admin_role_metas(signer, &[key]),
         )
     }
 
+    /// `cancel_pending`, or `cancel_pending_operator` for `ROLE_OPERATOR`.
     pub fn cancel_pending_ix(&self, signer: &Pubkey, role: u8) -> Instruction {
+        if role == mutav::constants::ROLE_OPERATOR {
+            return self.cancel_pending_operator_ix(signer);
+        }
         self.ix(
             mutav::instruction::CancelPending { role }.data(),
-            self.admin_role_metas(signer),
+            mutav::accounts::CancelPending {
+                authority: *signer,
+                protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
         )
     }
 
     pub fn set_guardians_ix(&self, signer: &Pubkey, guardians: [Pubkey; 3]) -> Instruction {
         self.ix(
             mutav::instruction::SetGuardians { guardians }.data(),
-            self.admin_role_metas(signer),
+            self.admin_role_metas(signer, &guardians),
         )
     }
 
-    /// `accept_role`; the money accounts are passed for the operator only.
+    /// `accept_role` (the pauser), or `accept_operator` for
+    /// `ROLE_OPERATOR`.
     pub fn accept_role_ix(&self, new_key: &Pubkey, role: u8) -> Instruction {
-        let c = self.config();
-        let money = role == mutav::constants::ROLE_OPERATOR;
-        self.accept_role_accounts_ix(
-            new_key,
-            role,
-            money.then_some(c.treasury_account),
-            money.then_some(c.payments_account),
-        )
-    }
-
-    pub fn accept_role_accounts_ix(
-        &self,
-        new_key: &Pubkey,
-        role: u8,
-        treasury_account: Option<Pubkey>,
-        payments_account: Option<Pubkey>,
-    ) -> Instruction {
+        if role == mutav::constants::ROLE_OPERATOR {
+            let c = self.config();
+            return self.accept_operator_ix(new_key, &c.treasury_account, &c.payments_account);
+        }
         self.ix(
             mutav::instruction::AcceptRole { role }.data(),
-            mutav::accounts::AcceptRole {
-                new_key: *new_key,
-                config: self.pdas.config,
-                treasury_account,
-                payments_account,
+            [
+                mutav::accounts::AcceptRole {
+                    new_key: *new_key,
+                    protocol: self.pdas.protocol,
+                    event_authority: self.pdas.event_authority,
+                    program: mutav::ID,
+                }
+                .to_account_metas(None),
+                operator_key_metas(&[*new_key]),
+            ]
+            .concat(),
+        )
+    }
+
+    pub fn accept_operator_ix(
+        &self,
+        new_operator: &Pubkey,
+        treasury_account: &Pubkey,
+        payments_account: &Pubkey,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::AcceptOperator {}.data(),
+            mutav::accounts::AcceptOperator {
+                new_operator: *new_operator,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                treasury_account: *treasury_account,
+                payments_account: *payments_account,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
             .to_account_metas(None),
+        )
+    }
+
+    fn operator_role_metas(&self, signer: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
+        mutav::accounts::OperatorRoleUpdate {
+            admin: *signer,
+            protocol: self.pdas.protocol,
+            reserve_config: self.pdas.config,
+            state: self.pdas.state,
+            instructions_sysvar: crate::helpers::IX_SYSVAR,
+            event_authority: self.pdas.event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None)
+    }
+
+    /// `propose_operator`; the fixture's payer pays the marker's rent.
+    pub fn propose_operator_ix(&self, signer: &Pubkey, key: Pubkey) -> Instruction {
+        self.ix(
+            mutav::instruction::ProposeOperator { key }.data(),
+            mutav::accounts::ProposeOperator {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                operator_key: operator_key_pda(&key),
+                payer: self.payer.pubkey(),
+                system_program: anchor_lang::solana_program::system_program::ID,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn cancel_pending_operator_ix(&self, signer: &Pubkey) -> Instruction {
+        self.ix(
+            mutav::instruction::CancelPendingOperator {}.data(),
+            self.operator_role_metas(signer),
         )
     }
 
     pub fn accept_admin_ix(&self, new_admin: &Pubkey) -> Instruction {
         self.ix(
             mutav::instruction::AcceptAdmin {}.data(),
-            mutav::accounts::AcceptAdmin {
-                new_admin: *new_admin,
-                config: self.pdas.config,
-                event_authority: self.pdas.event_authority,
-                program: mutav::ID,
-            }
-            .to_account_metas(None),
+            [
+                mutav::accounts::AcceptAdmin {
+                    new_admin: *new_admin,
+                    protocol: self.pdas.protocol,
+                    instructions_sysvar: crate::helpers::IX_SYSVAR,
+                    event_authority: self.pdas.event_authority,
+                    program: mutav::ID,
+                }
+                .to_account_metas(None),
+                operator_key_metas(&[*new_admin]),
+            ]
+            .concat(),
         )
     }
 
-    /// The admin proposes `key` for `role` and `key` accepts.
+    /// The admin proposes `key` for `role` and `key` accepts. A set pauser
+    /// is first revoked through the config delay (audit #5 NEW-P2-1).
     pub fn handover(&mut self, role: u8, key: &Keypair) -> TransactionResult {
         let admin = self.admin.insecure_clone();
+        let old = self.protocol().pauser;
+        if role == ROLE_PAUSER && old != Pubkey::default() {
+            let target = self.pdas.protocol;
+            self.loosen(
+                target,
+                vec![mutav::PendingParam::RevokePauser { old }],
+                None,
+            )?;
+        }
         let ix = self.propose_role_ix(&admin.pubkey(), role, key.pubkey());
         self.send(ix, &admin)?;
         let ix = self.accept_role_ix(&key.pubkey(), role);
@@ -645,7 +1081,8 @@ impl Fixture {
             mutav::instruction::RevokePauser {}.data(),
             mutav::accounts::RevokePauser {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -653,14 +1090,33 @@ impl Fixture {
         )
     }
 
-    pub fn set_treasury_account_ix(&self, signer: &Pubkey, treasury: &Pubkey) -> Instruction {
+    /// The current money account `other_account` names for `kind`: the
+    /// treasury for a payments destination, the payments account otherwise
+    /// (not read for the rent collector).
+    /// `other_account` of the destination instructions: the other money
+    /// account for kinds 1-2, the `OperatorKey` marker of `new` for kind 4.
+    pub fn destination_other(&self, kind: u8, new: &Pubkey) -> Pubkey {
+        let c = self.config();
+        if kind == DEST_COMPLIANCE {
+            operator_key_pda(new)
+        } else if kind == DEST_PAYMENTS {
+            c.treasury_account
+        } else {
+            c.payments_account
+        }
+    }
+
+    pub fn propose_destination_ix(&self, signer: &Pubkey, kind: u8, new: &Pubkey) -> Instruction {
         self.ix(
-            mutav::instruction::SetTreasuryAccount {}.data(),
-            mutav::accounts::SetTreasuryAccount {
+            mutav::instruction::ProposeDestination { kind }.data(),
+            mutav::accounts::ProposeDestination {
                 admin: *signer,
-                config: self.pdas.config,
-                treasury_account: *treasury,
-                payments_account: self.config().payments_account,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                new_account: *new,
+                other_account: self.destination_other(kind, new),
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -668,24 +1124,117 @@ impl Fixture {
         )
     }
 
-    pub fn set_payments_account_ix(
-        &self,
-        signer: &Pubkey,
-        payments: &Pubkey,
-        treasury: &Pubkey,
-    ) -> Instruction {
+    /// `activate_pending_destination(kind)` of `new`; no signer.
+    pub fn activate_destination_ix(&self, kind: u8, new: &Pubkey) -> Instruction {
         self.ix(
-            mutav::instruction::SetPaymentsAccount {}.data(),
-            mutav::accounts::SetPaymentsAccount {
-                admin: *signer,
-                config: self.pdas.config,
-                payments_account: *payments,
-                treasury_account: *treasury,
+            mutav::instruction::ActivatePendingDestination { kind }.data(),
+            mutav::accounts::ActivatePendingDestination {
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                new_account: *new,
+                other_account: self.destination_other(kind, new),
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
             .to_account_metas(None),
         )
+    }
+
+    pub fn cancel_destination_ix(&self, signer: &Pubkey, kind: u8) -> Instruction {
+        self.ix(
+            mutav::instruction::CancelPendingDestination { kind }.data(),
+            mutav::accounts::CancelPendingDestination {
+                authority: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// When the pending destination of `kind` may be activated (`0` = none).
+    pub fn destination_at(&self, kind: u8) -> i64 {
+        match kind {
+            DEST_PAYMENTS => self.config().pending_payments_at,
+            DEST_TREASURY => self.config().pending_treasury_at,
+            DEST_COMPLIANCE => self.protocol().pending_compliance_at,
+            _ => self.protocol().pending_rent_collector_at,
+        }
+    }
+
+    /// When the pending destination of `kind` expires (`0` = none).
+    pub fn destination_expires_at(&self, kind: u8) -> i64 {
+        match kind {
+            DEST_PAYMENTS => self.config().pending_payments_expires_at,
+            DEST_TREASURY => self.config().pending_treasury_expires_at,
+            DEST_COMPLIANCE => self.protocol().pending_compliance_expires_at,
+            _ => self.protocol().pending_rent_collector_expires_at,
+        }
+    }
+
+    /// The admin proposes `new` for `kind` (unless it is already the pending
+    /// key), the clock moves to its activation time, and anyone activates
+    /// it. Returns the activation.
+    pub fn install_destination(&mut self, kind: u8, new: &Pubkey) -> TransactionResult {
+        let pending = match kind {
+            DEST_PAYMENTS => self.config().pending_payments_account,
+            DEST_TREASURY => self.config().pending_treasury_account,
+            DEST_COMPLIANCE => self.protocol().pending_compliance_account,
+            _ => self.protocol().pending_rent_collector,
+        };
+        if pending != *new {
+            let admin = self.admin.insecure_clone();
+            let ix = self.propose_destination_ix(&admin.pubkey(), kind, new);
+            self.send(ix, &admin)?;
+        }
+        let at = self.destination_at(kind);
+        if clock(&self.svm).unix_timestamp < at {
+            set_time(&mut self.svm, at);
+        }
+        let payer = self.payer.insecure_clone();
+        let ix = self.activate_destination_ix(kind, new);
+        self.send(ix, &payer)
+    }
+
+    /// Moves the clock to the pending admin's `ready_at` (ADR 0034
+    /// decision 7), if it is later.
+    pub fn wait_for_admin_delay(&mut self) {
+        self.pilot_ready("accept_admin");
+    }
+
+    /// Moves the clock to the time a delayed pilot instruction may run:
+    /// `activate_pending_destination` and `accept_admin` (ADR 0034 decision
+    /// 7). Every other name is left alone. Callers of `pilot_instructions`
+    /// call it before sending each entry.
+    pub fn pilot_ready(&mut self, name: &str) {
+        let at = match name {
+            "activate_pending_destination" => [DEST_PAYMENTS, DEST_TREASURY, DEST_RENT_COLLECTOR]
+                .iter()
+                .map(|&k| self.destination_at(k))
+                .max()
+                .unwrap_or(0),
+            "accept_admin" => self.protocol().pending_admin_ready_at,
+            "activate_config_change" => {
+                let a = self
+                    .svm
+                    .get_account(&pending_config_pda(&self.pdas.protocol));
+                a.map(|a| {
+                    mutav::state::PendingConfigChange::try_deserialize(&mut a.data.as_slice())
+                        .expect("pending config")
+                        .ready_at
+                })
+                .unwrap_or(0)
+            }
+            _ => return,
+        };
+        if clock(&self.svm).unix_timestamp < at {
+            set_time(&mut self.svm, at);
+        }
     }
 
     pub fn set_allowlist_root_ix(&self, signer: &Pubkey, root: [u8; 32]) -> Instruction {
@@ -693,7 +1242,10 @@ impl Fixture {
             mutav::instruction::SetAllowlistRoot { root }.data(),
             mutav::accounts::SetAllowlistRoot {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -706,7 +1258,7 @@ impl Fixture {
             mutav::instruction::Pause {}.data(),
             mutav::accounts::Pause {
                 signer: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -719,7 +1271,8 @@ impl Fixture {
             mutav::instruction::Unpause {}.data(),
             mutav::accounts::Unpause {
                 admin: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -732,7 +1285,9 @@ impl Fixture {
             mutav::instruction::RevokeOperator {}.data(),
             mutav::accounts::RevokeOperator {
                 signer: *signer,
-                config: self.pdas.config,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
@@ -743,7 +1298,13 @@ impl Fixture {
     /// `refresh` then `set_config(params)` signed by the admin, in one
     /// transaction, as `/admin` composes it (a change of `c`, the NAV-move
     /// bound or the stress buffer needs a `refresh` in the same slot).
-    pub fn set_config(&mut self, params: Vec<ConfigParam>) -> TransactionResult {
+    /// `refresh` + `set_reserve_config(params)` signed by the admin. A
+    /// loosening (ADR 0038 d7) goes through `loosen_config` instead.
+    pub fn set_config(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
+        let c = self.config();
+        if params.iter().any(|p| p.loosens(&c)) {
+            return self.loosen_config(params);
+        }
         let ix = self.set_config_ix(&self.admin.pubkey(), params);
         let admin = self.admin.insecure_clone();
         let payer = self.payer.insecure_clone();
@@ -752,9 +1313,190 @@ impl Fixture {
     }
 
     /// `set_config(params)` alone, without a `refresh` first.
-    pub fn set_config_alone(&mut self, params: Vec<ConfigParam>) -> TransactionResult {
+    pub fn set_config_alone(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
         let ix = self.set_config_ix(&self.admin.pubkey(), params);
         let admin = self.admin.insecure_clone();
+        self.send(ix, &admin)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ADR 0038: pending config changes, exposure limits, withdrawn filings
+// ---------------------------------------------------------------------------
+
+/// `["pending_config", target]`.
+pub fn pending_config_pda(target: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[PENDING_CONFIG_SEED, target.as_ref()], &mutav::ID).0
+}
+
+impl Fixture {
+    pub fn propose_config_change_ix(
+        &self,
+        signer: &Pubkey,
+        target: Pubkey,
+        params: Vec<mutav::PendingParam>,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::ProposeConfigChange { target, params }.data(),
+            mutav::accounts::ProposeConfigChange {
+                admin: *signer,
+                payer: self.payer.pubkey(),
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                pending_config: pending_config_pda(&target),
+                system_program: anchor_lang::solana_program::system_program::ID,
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// `activate_config_change` for `target`, with the book of `agency_key`
+    /// when the change sets an exposure limit. Paid back to the fixture's
+    /// payer (the proposer). A protocol target also takes every
+    /// `ReserveConfig` (a `Guardian` param checks the operator keys).
+    pub fn activate_config_change_ix(
+        &self,
+        target: Pubkey,
+        agency_key: Option<[u8; 16]>,
+    ) -> Instruction {
+        let c = self.config();
+        let mut metas = mutav::accounts::ActivateConfigChange {
+            protocol: self.pdas.protocol,
+            reserve_config: self.pdas.config,
+            state: self.pdas.state,
+            treasury_account: c.treasury_account,
+            payments_account: c.payments_account,
+            book: agency_key.map(|k| crate::helpers::book::book_pda(&self.pdas.config, &k)),
+            pending_config: pending_config_pda(&target),
+            payer: self.payer.pubkey(),
+            event_authority: self.pdas.event_authority,
+            program: mutav::ID,
+        }
+        .to_account_metas(None);
+        // A guardian change passes the new key's marker (audit #5 AV-P2-2).
+        if let Some(a) = self.svm.get_account(&pending_config_pda(&target)) {
+            let p = mutav::state::PendingConfigChange::try_deserialize(&mut a.data.as_slice())
+                .expect("pending config");
+            let keys: Vec<Pubkey> = p
+                .params
+                .iter()
+                .filter_map(|x| match x {
+                    mutav::state::PendingParam::Guardian { key, .. } => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            metas.extend(operator_key_metas(&keys));
+        }
+        self.ix(mutav::instruction::ActivateConfigChange {}.data(), metas)
+    }
+
+    pub fn cancel_config_change_ix(&self, signer: &Pubkey, target: Pubkey) -> Instruction {
+        self.ix(
+            mutav::instruction::CancelConfigChange {}.data(),
+            mutav::accounts::CancelConfigChange {
+                authority: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                pending_config: pending_config_pda(&target),
+                payer: self.payer.pubkey(),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// Proposes `params` on `target`, waits out the delay, activates (after a
+    /// `refresh` in the same transaction for a reserve), then puts the clock back, so a
+    /// test's timeline is unchanged. Returns the activation.
+    pub fn loosen(
+        &mut self,
+        target: Pubkey,
+        params: Vec<mutav::PendingParam>,
+        agency_key: Option<[u8; 16]>,
+    ) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.propose_config_change_ix(&admin.pubkey(), target, params);
+        self.send(ix, &admin)?;
+        let now = clock(&self.svm).unix_timestamp;
+        let delay = self.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+        set_time(&mut self.svm, now + delay);
+        let payer = self.payer.insecure_clone();
+        // Only a reserve change needs the same-slot refresh.
+        let mut ixs = vec![self.activate_config_change_ix(target, agency_key)];
+        if target != self.pdas.protocol {
+            ixs.insert(0, self.refresh_ix());
+        }
+        let res = send_ixs(&mut self.svm, &ixs, &[&payer]);
+        if res.is_err() {
+            // A refused activation leaves the slot pending: clear it.
+            let ix = self.cancel_config_change_ix(&admin.pubkey(), target);
+            self.send(ix, &admin).expect("clear the refused change");
+        }
+        set_time(&mut self.svm, now);
+        res
+    }
+
+    /// A loosening `set_reserve_config` through the delayed path.
+    pub fn loosen_config(&mut self, params: Vec<ReserveParam>) -> TransactionResult {
+        let target = self.pdas.config;
+        self.loosen(
+            target,
+            params
+                .into_iter()
+                .map(mutav::PendingParam::Reserve)
+                .collect(),
+            None,
+        )
+    }
+
+    /// A loosening `set_protocol_config` through the delayed path.
+    pub fn loosen_protocol_config(&mut self, params: Vec<ProtocolParam>) -> TransactionResult {
+        let target = self.pdas.protocol;
+        self.loosen(
+            target,
+            params
+                .into_iter()
+                .map(mutav::PendingParam::Protocol)
+                .collect(),
+            None,
+        )
+    }
+
+    pub fn set_agency_exposure_limit_ix(
+        &self,
+        signer: &Pubkey,
+        agency_key: [u8; 16],
+        limit: u64,
+    ) -> Instruction {
+        self.ix(
+            mutav::instruction::SetAgencyExposureLimit { agency_key, limit }.data(),
+            mutav::accounts::SetAgencyExposureLimit {
+                admin: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: self.pdas.config,
+                state: self.pdas.state,
+                book: crate::helpers::book::book_pda(&self.pdas.config, &agency_key),
+                instructions_sysvar: crate::helpers::IX_SYSVAR,
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    pub fn set_agency_exposure_limit(
+        &mut self,
+        agency_key: [u8; 16],
+        limit: u64,
+    ) -> TransactionResult {
+        let admin = self.admin.insecure_clone();
+        let ix = self.set_agency_exposure_limit_ix(&admin.pubkey(), agency_key, limit);
         self.send(ix, &admin)
     }
 }
@@ -769,6 +1511,14 @@ impl Fixture {
         self.svm.get_account(addr).expect("account").data
     }
 
+    /// `VaultState`'s bytes with `event_seq` and `event_hash` zeroed: what an
+    /// instruction that only emits events must leave unchanged.
+    pub fn raw_state_but_events(&self) -> Vec<u8> {
+        let mut raw = self.raw(&self.pdas.state);
+        raw[1120..1160].fill(0);
+        raw
+    }
+
     /// Overwrites an account's data in place, as a newer binary (or a test)
     /// could. Length and owner are kept.
     pub fn write_raw(&mut self, addr: &Pubkey, data: &[u8]) {
@@ -779,10 +1529,18 @@ impl Fixture {
     }
 
     /// Serializes `c` over the config account (discriminator included).
-    pub fn write_config(&mut self, c: &VaultConfig) {
-        let mut data = VaultConfig::DISCRIMINATOR.to_vec();
+    pub fn write_config(&mut self, c: &ReserveConfig) {
+        let mut data = ReserveConfig::DISCRIMINATOR.to_vec();
         anchor_lang::AnchorSerialize::serialize(c, &mut data).unwrap();
         let addr = self.pdas.config;
+        self.write_raw(&addr, &data);
+    }
+
+    /// Serializes `p` over the protocol account (discriminator included).
+    pub fn write_protocol(&mut self, p: &ProtocolConfig) {
+        let mut data = ProtocolConfig::DISCRIMINATOR.to_vec();
+        anchor_lang::AnchorSerialize::serialize(p, &mut data).unwrap();
+        let addr = self.pdas.protocol;
         self.write_raw(&addr, &data);
     }
 
@@ -803,6 +1561,7 @@ impl Fixture {
     pub fn pilot_instructions(&mut self) -> Vec<(&'static str, Instruction, Keypair)> {
         let mut out = self.book_instructions();
         out.extend(self.income_instructions());
+        out.extend(self.unsolicited_instructions());
         out.extend(self.capital_instructions());
         out.extend(self.admin_instructions());
         out
@@ -812,21 +1571,32 @@ impl Fixture {
         let admin = self.admin.insecure_clone();
         let c = self.config();
 
+        // Tightening: applies at once (ADR 0038 d7). The loosening of the
+        // same fields goes through the pending config change below.
         let set_config = self.set_config_ix(
             &admin.pubkey(),
-            vec![
-                ConfigParam::FeeTakeBps(c.fee_take_bps + 1),
-                ConfigParam::MaxTvl(c.caps.max_tvl + 1),
-            ],
+            vec![ReserveParam::MaxTvl(c.caps.max_tvl - 1)],
         );
+        let p = self.protocol();
+        let set_protocol_config = self.set_protocol_config_ix(
+            &admin.pubkey(),
+            vec![ProtocolParam::FeeTakeBps(p.fee_take_bps - 1)],
+        );
+        let k = crate::helpers::book::unique_agency_key();
+        self.ready_to_register(k);
+        let (rc, pc) = (self.pdas.config, self.pdas.protocol);
+        let loosen_reserve = vec![mutav::PendingParam::Reserve(ReserveParam::MaxTvl(
+            c.caps.max_tvl,
+        ))];
+        // Revoking the pauser waits the config delay too (audit #5
+        // NEW-P2-1), alone in its proposal (R5P-1); `revoke_pauser` and
+        // `propose_role` then run with no pauser set.
+        let loosen_protocol = vec![mutav::PendingParam::RevokePauser { old: p.pauser }];
 
-        // The treasury moves first; the payments move then checks against
-        // the new treasury.
-        let new_treasury = self.token_account(&Pubkey::new_unique());
-        let set_treasury = self.set_treasury_account_ix(&admin.pubkey(), &new_treasury);
+        // A payments proposal is vetoed; a treasury proposal is activated
+        // after its delay (`pilot_ready`), at the end of the list.
         let new_payments = self.token_account(&Pubkey::new_unique());
-        let set_payments =
-            self.set_payments_account_ix(&admin.pubkey(), &new_payments, &new_treasury);
+        let new_treasury = self.token_account(&Pubkey::new_unique());
 
         let (op, pa, ad) = (Keypair::new(), Keypair::new(), Keypair::new());
         for k in [&op, &pa, &ad] {
@@ -837,34 +1607,62 @@ impl Fixture {
         let guardian = Pubkey::new_unique();
         let a = admin.pubkey();
         vec![
-            ("set_config", set_config, admin.insecure_clone()),
+            ("set_reserve_config", set_config, admin.insecure_clone()),
             (
-                "propose_role",
+                "set_protocol_config",
+                set_protocol_config,
+                admin.insecure_clone(),
+            ),
+            (
+                "set_agency_exposure_limit",
+                self.set_agency_exposure_limit_ix(&admin.pubkey(), k, 50_000 * BRL),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_config_change",
+                self.propose_config_change_ix(&admin.pubkey(), rc, loosen_reserve),
+                admin.insecure_clone(),
+            ),
+            (
+                "cancel_config_change",
+                self.cancel_config_change_ix(&admin.pubkey(), rc),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_config_change",
+                self.propose_config_change_ix(&admin.pubkey(), pc, loosen_protocol),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_operator",
                 self.propose_role_ix(&a, ROLE_OPERATOR, op.pubkey()),
                 admin.insecure_clone(),
             ),
             (
-                "accept_role",
+                "accept_operator",
                 self.accept_role_ix(&op.pubkey(), ROLE_OPERATOR),
                 op.insecure_clone(),
-            ),
-            (
-                "propose_role",
-                self.propose_role_ix(&a, ROLE_PAUSER, pa.pubkey()),
-                admin.insecure_clone(),
-            ),
-            (
-                "cancel_pending",
-                self.cancel_pending_ix(&a, ROLE_PAUSER),
-                admin.insecure_clone(),
             ),
             (
                 "set_guardians",
                 self.set_guardians_ix(&a, [guardian, Pubkey::default(), Pubkey::default()]),
                 admin.insecure_clone(),
             ),
-            ("set_treasury_account", set_treasury, admin.insecure_clone()),
-            ("set_payments_account", set_payments, admin.insecure_clone()),
+            (
+                "propose_destination",
+                self.propose_destination_ix(&a, DEST_PAYMENTS, &new_payments),
+                admin.insecure_clone(),
+            ),
+            (
+                "cancel_pending_destination",
+                self.cancel_destination_ix(&a, DEST_PAYMENTS),
+                admin.insecure_clone(),
+            ),
+            (
+                "propose_destination",
+                self.propose_destination_ix(&a, DEST_TREASURY, &new_treasury),
+                admin.insecure_clone(),
+            ),
             (
                 "set_allowlist_root",
                 self.set_allowlist_root_ix(&admin.pubkey(), [7; 32]),
@@ -886,14 +1684,34 @@ impl Fixture {
                 admin.insecure_clone(),
             ),
             (
+                "propose_admin",
+                self.propose_admin_ix(&a, ad.pubkey()),
+                admin.insecure_clone(),
+            ),
+            (
+                "activate_config_change",
+                self.activate_config_change_ix(pc, None),
+                self.payer.insecure_clone(),
+            ),
+            (
                 "revoke_pauser",
                 self.revoke_pauser_ix(&a),
                 admin.insecure_clone(),
             ),
             (
-                "propose_admin",
-                self.propose_admin_ix(&a, ad.pubkey()),
+                "propose_role",
+                self.propose_role_ix(&a, ROLE_PAUSER, pa.pubkey()),
                 admin.insecure_clone(),
+            ),
+            (
+                "cancel_pending",
+                self.cancel_pending_ix(&a, ROLE_PAUSER),
+                admin.insecure_clone(),
+            ),
+            (
+                "activate_pending_destination",
+                self.activate_destination_ix(DEST_TREASURY, &new_treasury),
+                self.payer.insecure_clone(),
             ),
             ("accept_admin", self.accept_admin_ix(&ad.pubkey()), ad),
         ]
@@ -948,13 +1766,19 @@ impl Fixture {
         } else {
             vec![&payer, signer]
         };
-        let msg =
-            Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &self.svm.latest_blockhash());
+        // init_reserve's worst case (~203k, marker bump search) is over the
+        // 200k default; the composers give it the same limit.
+        let msg = Message::new_with_blockhash(
+            &[set_compute_unit_limit(INITIALIZE_COMPUTE_UNIT_LIMIT), ix],
+            Some(&payer.pubkey()),
+            &self.svm.latest_blockhash(),
+        );
         let keys = msg.account_keys.clone();
         let tx =
             VersionedTransaction::try_new(VersionedMessage::Legacy(msg), &signers).expect("sign");
         let res = self.svm.send_transaction(tx);
         self.svm.expire_blockhash();
+        log_events(&res);
         (res, keys)
     }
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { allowlistedFillCount, deadSeqsAtHead, depositHead, limitWithSlippage, redeemHead } from "../queue";
-import { BRL, config, state } from "./fixtures";
+import { BRL, config as reserveConfig, state } from "./fixtures";
+
+/** The reserve config with the protocol's pause flag, as `withPause` gives it. */
+const config = (over: Record<string, unknown> = {}) => ({ paused: false, ...reserveConfig(), ...over }) as ReturnType<typeof reserveConfig> & { paused: boolean };
 
 const sol = { netAssets: 100_000n * BRL, stableAssets: 50_000n * BRL, freeCapital: 5_000n * BRL, liquidBudget: 50_000n * BRL };
 const st = state({ depositHead: 0n, redeemHead: 0n, sharesOutstanding: 100_000n * BRL, fulfilHalted: false, mode: 0 } as never);
