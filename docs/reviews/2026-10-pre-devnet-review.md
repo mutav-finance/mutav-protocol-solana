@@ -2,6 +2,8 @@
 
 *Review dates: 2026-10-09 to 2026-10-10. Commit reviewed: [`f30664a`](https://github.com/mutav-finance/mutav-protocol-solana/commit/f30664a) on `mutav-finance/mutav-protocol-solana` (`main`). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
+> **Historical review, published 2026-12-11 as dated history.** This report describes the code at `f30664a`, the commit it reviewed. The program was later reset by the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), a one-time account-layout reset on a new program ID), so file paths, layouts and instructions named here may no longer match `main`. The current status of each finding is in the audit package's [known issues](../security/audit-package/known-issues.md) (IDs prefixed `PD-`).
+
 ## Contents
 
 1. [Overview](#1-overview)
