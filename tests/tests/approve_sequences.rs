@@ -6,15 +6,19 @@
 //!
 //! - per leg, `paid ≤ cover` and `provision ≤ cover − paid` (T3c);
 //! - `provisions = Σ open provisions`, `remaining_cover_total = Σ remaining
-//!   cover` of the active guarantees, `active_guarantees`;
+//!   cover` of the guarantees not closed, and the agency books sum to the
+//!   reserve;
 //! - `claims_paid_total = Σ payments = payments-account balance`, and
 //!   `brs_balance` fell by exactly that.
 //!
-//! Unlike `claim_invariants.rs`, proptest shrinks a failure to a minimal
-//! sequence, files land above `max_claim_per_call` (R$10k), and an
-//! unapproved payment above it must be refused.
+//! Unlike `claim_invariants.rs` (covers under the cap, every payment
+//! approved, a fixed `c`), proptest shrinks a failure to a minimal sequence,
+//! files land above `max_claim_per_call` (R$10k), `c` is fuzzed, and an
+//! unapproved payment is refused above the cap (`ClaimCallCapExceeded`) or
+//! inside the registration cooldown (`ClaimNeedsApproval`, ADR 0038 d6) and
+//! paid otherwise.
 
-use mutav::{constants::*, errors::MutavError, state::Guarantee, ConfigParam};
+use mutav::{constants::*, errors::MutavError, hashing::agency_key, state::Guarantee};
 use mutav_tests::helpers::*;
 use proptest::prelude::*;
 
@@ -66,19 +70,25 @@ fn op() -> impl Strategy<Value = Op> {
 
 /// `(cover, paid, provision)` of `leg`.
 fn leg(g: &Guarantee, leg: u8) -> (u64, u64, u64) {
-    match leg {
-        LEG_DEFAULT => (g.default_cover, g.default_paid, g.provision_default),
-        _ => (g.exit_cover, g.exit_paid, g.provision_exit),
-    }
+    let l = g.leg(leg).unwrap();
+    (l.cover, l.paid, l.provision)
+}
+
+/// An open filing: the claim, whether the admin approved it, and whether it
+/// was filed inside its guarantee's registration cooldown.
+#[derive(Clone, Copy)]
+struct Open {
+    c: Claim,
+    approved: bool,
+    in_cooldown: bool,
 }
 
 #[derive(Default)]
 struct Model {
     agencies: Vec<[u8; 32]>,
-    /// Active guarantees: (id, agency).
-    active: Vec<([u8; 32], [u8; 32])>,
-    /// Open filings, with whether they were approved.
-    open: Vec<(Claim, bool)>,
+    /// Guarantees not closed: (agency key, agency seq, registered at).
+    active: Vec<([u8; 16], u32, i64)>,
+    open: Vec<Open>,
     /// Paid, unsettled filings.
     paid: Vec<Claim>,
     paid_total: u64,
@@ -89,17 +99,17 @@ impl Model {
     fn check(&self, f: &Fixture, ctx: &str) -> Result<(), TestCaseError> {
         let s = f.state();
         let mut sum_prov = 0u64;
-        for (c, _) in &self.open {
-            let x = f.claim_filing(c);
+        for o in &self.open {
+            let x = f.claim_filing(&o.c);
             prop_assert_eq!(x.status, CLAIM_FILED, "{}: filing status", ctx);
-            prop_assert_eq!(x.provision, c.amount, "{}: filing provision", ctx);
+            prop_assert_eq!(x.provision, o.c.amount, "{}: filing provision", ctx);
             sum_prov += x.provision;
         }
         prop_assert_eq!(s.provisions, sum_prov, "{}: provisions", ctx);
 
         let mut total = 0u64;
-        for (id, _) in &self.active {
-            let g = f.guarantee(id);
+        for &(k, sq, _) in &self.active {
+            let g = f.record(&k, sq);
             for l in [LEG_DEFAULT, LEG_EXIT] {
                 let (cover, paid, prov) = leg(&g, l);
                 prop_assert!(paid <= cover, "{}: paid > cover on leg {}", ctx, l);
@@ -112,12 +122,12 @@ impl Model {
                 let filed: u64 = self
                     .open
                     .iter()
-                    .filter(|(c, _)| c.id == *id && c.leg == l)
-                    .map(|(c, _)| c.amount)
+                    .filter(|o| (o.c.k, o.c.s, o.c.leg) == (k, sq, l))
+                    .map(|o| o.c.amount)
                     .sum();
                 prop_assert_eq!(prov, filed, "{}: leg {} provision vs open filings", ctx, l);
             }
-            total += remaining_cover(&g);
+            total += g.remaining_cover().unwrap();
         }
         prop_assert_eq!(
             s.remaining_cover_total,
@@ -125,12 +135,8 @@ impl Model {
             "{}: remaining_cover_total",
             ctx
         );
-        prop_assert_eq!(
-            s.active_guarantees as usize,
-            self.active.len(),
-            "{}: active",
-            ctx
-        );
+        let keys: Vec<[u8; 16]> = self.agencies.iter().map(agency_key).collect();
+        f.assert_book_invariant(&keys, 0);
 
         prop_assert_eq!(
             s.claims_paid_total,
@@ -154,11 +160,25 @@ impl Model {
     }
 }
 
+/// Closes `(k, s)` the way ADR 0012 allows (plan D26), as in
+/// `claim_invariants.rs`: `VOID` with nothing paid, `RELEASED` when
+/// exhausted, else a liability end and `RELEASED` after the claims tail.
+fn close(f: &mut Fixture, k: [u8; 16], s: u32) -> litesvm::types::TransactionResult {
+    let g = f.record(&k, s);
+    if g.total_paid().unwrap() == 0 {
+        f.close_guarantee(k, s, CLOSE_VOID)
+    } else if g.status == GUARANTEE_EXHAUSTED {
+        f.close_guarantee(k, s, CLOSE_RELEASED)
+    } else {
+        f.end_and_release(k, s)
+    }
+}
+
 /// A fresh 31-day window per payment keeps the period cap out of play; the
 /// per-call cap is the one under test.
-fn next_window(f: &mut Fixture, now: &mut i64) {
-    *now += 31 * 86_400;
-    set_time(&mut f.svm, *now);
+fn next_window(f: &mut Fixture) {
+    let now = clock(&f.svm).unix_timestamp;
+    set_time(&mut f.svm, now + 31 * 86_400);
 }
 
 /// How often each path of interest ran, so a run that never reaches them
@@ -166,7 +186,9 @@ fn next_window(f: &mut Fixture, now: &mut i64) {
 #[derive(Default, Debug)]
 struct Hits {
     paid_approved_over_cap: u64,
+    paid_unapproved: u64,
     refused_unapproved_over_cap: u64,
+    refused_in_cooldown: u64,
     refused_over_bound: u64,
     settled: u64,
     closed: u64,
@@ -175,32 +197,37 @@ struct Hits {
 fn run(c_bps: u16, ops: Vec<Op>, hits: &mut Hits) -> Result<(), TestCaseError> {
     let mut f = Fixture::new();
     f.fund_reserve(1_000_000 * BRL);
-    f.set_config(vec![
-        ConfigParam::CoverageRatioBps(c_bps),
-        ConfigParam::MaxClaimPerPeriod(100_000 * BRL),
-    ])
-    .unwrap();
+    let mut cfg = f.config();
+    cfg.coverage_ratio_bps = c_bps;
+    cfg.caps.max_claim_per_period = 100_000 * BRL;
+    f.write_config(&cfg);
     assert_eq!(f.config().caps.max_claim_per_call, CALL_CAP);
     let mut m = Model {
         agencies: (0..3).map(|_| unique_hash()).collect(),
         brs0: f.state().brs_balance,
         ..Model::default()
     };
-    let mut now = clock(&f.svm).unix_timestamp.max(1_750_000_000);
+    for ag in &m.agencies {
+        f.ready_to_register(agency_key(ag));
+    }
+    // A real clock, so registration starts the claim cooldown (ADR 0038 d6).
+    let start = clock(&f.svm).unix_timestamp.max(1_750_000_000);
+    set_time(&mut f.svm, start);
 
     for (step, op) in ops.into_iter().enumerate() {
         let ctx = format!("c {c_bps} step {step} {op:?}");
+        let now = clock(&f.svm).unix_timestamp;
         match op {
             Op::Register {
                 agency,
                 default,
                 exit,
             } if m.active.len() < 6 => {
-                let ag = m.agencies[agency as usize];
-                let args = guarantee_args(ag, default, exit);
+                let args = guarantee_args(m.agencies[agency as usize], default, exit);
                 f.register(args.clone())
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: {:?}", e.err)))?;
-                m.active.push((args.id, ag));
+                m.active
+                    .push((args.k, f.book(&args.k).next_agency_seq - 1, now));
             }
             Op::File {
                 g,
@@ -208,50 +235,53 @@ fn run(c_bps: u16, ops: Vec<Op>, hits: &mut Hits) -> Result<(), TestCaseError> {
                 frac,
                 over,
             } if !m.active.is_empty() => {
-                let (id, ag) = m.active[g % m.active.len()];
+                let (k, s, reg_at) = m.active[g % m.active.len()];
+                let rec = f.record(&k, s);
                 let l = if exit { LEG_EXIT } else { LEG_DEFAULT };
-                let (cover, paid, prov) = leg(&f.guarantee(&id), l);
+                let (cover, paid, prov) = leg(&rec, l);
                 let unprov = cover - paid - prov;
-                let notice = unique_hash();
-                let claim = |amount| Claim {
-                    id,
-                    agency_id: ag,
-                    leg: l,
-                    amount,
-                    notice,
-                };
-                if over {
+                if rec.status != GUARANTEE_ACTIVE {
+                    // Exhausted: nothing left to file against.
+                } else if over {
                     // One base unit or more above the unprovisioned cover.
-                    let c = claim(unprov + 1 + frac % CALL_CAP);
+                    let c = Claim::at(k, s, unprov + 1 + frac % CALL_CAP).leg(l);
                     assert_mutav_err(f.file_claim(c), MutavError::ExceedsRemainingCover);
                     hits.refused_over_bound += 1;
                 } else if unprov > 0 {
-                    let c = claim(1 + frac % unprov);
+                    let c = Claim::at(k, s, 1 + frac % unprov).leg(l);
                     f.file_claim(c)
                         .map_err(|e| TestCaseError::fail(format!("{ctx}: {:?}", e.err)))?;
-                    m.open.push((c, false));
+                    m.open.push(Open {
+                        c,
+                        approved: false,
+                        in_cooldown: now < reg_at + COVER_ADJUST_CLAIM_COOLDOWN_SECS,
+                    });
                 }
             }
             Op::Approve { i } if !m.open.is_empty() => {
                 let i = i % m.open.len();
-                f.approve_claim(m.open[i].0)
+                f.approve_claim(m.open[i].c)
                     .map_err(|e| TestCaseError::fail(format!("{ctx}: {:?}", e.err)))?;
-                m.open[i].1 = true;
+                m.open[i].approved = true;
             }
             Op::Pay { i } if !m.open.is_empty() => {
                 let i = i % m.open.len();
-                let (c, approved) = m.open[i];
-                next_window(&mut f, &mut now);
-                let res = f.pay_claim(c);
-                if c.amount > CALL_CAP && !approved {
+                let o = m.open[i];
+                next_window(&mut f);
+                let res = f.pay_claim(o.c);
+                if o.c.amount > CALL_CAP && !o.approved {
                     assert_mutav_err(res, MutavError::ClaimCallCapExceeded);
                     hits.refused_unapproved_over_cap += 1;
+                } else if o.in_cooldown && !o.approved {
+                    assert_mutav_err(res, MutavError::ClaimNeedsApproval);
+                    hits.refused_in_cooldown += 1;
                 } else {
                     res.map_err(|e| TestCaseError::fail(format!("{ctx}: {:?}", e.err)))?;
-                    hits.paid_approved_over_cap += (c.amount > CALL_CAP) as u64;
+                    hits.paid_approved_over_cap += (o.c.amount > CALL_CAP) as u64;
+                    hits.paid_unapproved += (!o.approved) as u64;
                     m.open.swap_remove(i);
-                    m.paid.push(c);
-                    m.paid_total += c.amount;
+                    m.paid.push(o.c);
+                    m.paid_total += o.c.amount;
                 }
             }
             Op::Settle { i } if !m.paid.is_empty() => {
@@ -263,12 +293,12 @@ fn run(c_bps: u16, ops: Vec<Op>, hits: &mut Hits) -> Result<(), TestCaseError> {
             }
             Op::Close { g } if !m.active.is_empty() => {
                 let g = g % m.active.len();
-                let id = m.active[g].0;
-                let res = f.close_guarantee(id);
-                if m.open.iter().any(|(c, _)| c.id == id) {
-                    assert_mutav_err(res, MutavError::OpenClaims);
+                let (k, s, _) = m.active[g];
+                if m.open.iter().any(|o| (o.c.k, o.c.s) == (k, s)) {
+                    assert_mutav_err(f.close_guarantee(k, s, CLOSE_VOID), MutavError::OpenClaims);
                 } else {
-                    res.map_err(|e| TestCaseError::fail(format!("{ctx}: {:?}", e.err)))?;
+                    close(&mut f, k, s)
+                        .map_err(|e| TestCaseError::fail(format!("{ctx}: {:?}", e.err)))?;
                     m.active.swap_remove(g);
                     hits.closed += 1;
                 }
@@ -278,20 +308,20 @@ fn run(c_bps: u16, ops: Vec<Op>, hits: &mut Hits) -> Result<(), TestCaseError> {
         m.check(&f, &ctx)?;
     }
 
-    // Liveness: every open filing can be approved where needed and paid,
-    // and then every guarantee can close.
-    while let Some((c, approved)) = m.open.pop() {
-        if c.amount > CALL_CAP && !approved {
-            f.approve_claim(c).unwrap();
+    // Liveness: every open filing can be approved and paid, and then every
+    // guarantee can close.
+    while let Some(o) = m.open.pop() {
+        if !o.approved {
+            f.approve_claim(o.c).unwrap();
         }
-        next_window(&mut f, &mut now);
-        f.pay_claim(c)
+        next_window(&mut f);
+        f.pay_claim(o.c)
             .map_err(|e| TestCaseError::fail(format!("drain: {:?}", e.err)))?;
-        m.paid_total += c.amount;
+        m.paid_total += o.c.amount;
         m.check(&f, "drain")?;
     }
-    for (id, _) in std::mem::take(&mut m.active) {
-        f.close_guarantee(id).unwrap();
+    for (k, s, _) in std::mem::take(&mut m.active) {
+        close(&mut f, k, s).map_err(|e| TestCaseError::fail(format!("close: {:?}", e.err)))?;
     }
     m.check(&f, "closed")?;
     let s = f.state();
@@ -322,7 +352,9 @@ fn approved_payments_above_the_cap_keep_the_book_consistent() {
     // The paths under test must run, not just be reachable.
     assert!(
         h.paid_approved_over_cap > 0
+            && h.paid_unapproved > 0
             && h.refused_unapproved_over_cap > 0
+            && h.refused_in_cooldown > 0
             && h.refused_over_bound > 0
             && h.settled > 0
             && h.closed > 0,

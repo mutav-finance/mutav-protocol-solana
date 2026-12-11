@@ -2,7 +2,7 @@
 //! always in the reserve's favour"; round-2 plan item B1).
 //!
 //! Every division, remainder or explicit rounding in the program's non-test
-//! code is listed in [`REGISTRY`] with its direction and the test that checks
+//! code (every `#[cfg(test)]` item is skipped) is listed in [`REGISTRY`] with its direction and the test that checks
 //! it against an oracle. The scan reads the program sources and fails if a
 //! site appears, moves to another function or disappears without the
 //! registry changing too, so "rounding favours the reserve" stays a claim
@@ -182,7 +182,32 @@ const REGISTRY: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "pay_claim_per_period_cap_over_31_sliding_days",
     ),
-    // The 31-day ring index of the claim window.
+    // The UTC day of a registration and of a finalized cover increase,
+    // floor: the new-cover ring's day (ADR 0038 d2).
+    (
+        "instructions/operator/register_guarantee.rs",
+        "handle_register_guarantee",
+        "div_euclid",
+        1,
+        "the_new_cover_budget_bounds_registrations_over_31_days",
+    ),
+    (
+        "instructions/operator/adjust_cover.rs",
+        "handle_finalize_cover_adjustment",
+        "div_euclid",
+        1,
+        "a_finalize_counts_the_increase",
+    ),
+    // The UTC day a liability end is recorded, floor: the claims tail starts
+    // the day after (audit #5 L-P1-1).
+    (
+        "instructions/operator/record_liability_end.rs",
+        "handle_record_liability_end",
+        "/",
+        1,
+        "a_backdated_end_cannot_skip_the_claims_tail",
+    ),
+    // The 31-day ring index of the claim window and the new-cover window.
     (
         "state/state.rs",
         "claim_bucket_mut",
@@ -192,10 +217,42 @@ const REGISTRY: &[(&str, &str, &str, usize, &str)] = &[
     ),
     (
         "state/state.rs",
-        "roll_claim_window",
+        "roll_ring",
         "rem_euclid",
         1,
         "the_ring_matches_a_naive_oracle",
+    ),
+    (
+        "state/state.rs",
+        "charge_new_cover",
+        "rem_euclid",
+        1,
+        "the_new_cover_budget_bounds_registrations_over_31_days",
+    ),
+    // New cover booked in whole reserve-mint units, up: the window never
+    // understates the cover added (ADR 0038 d2).
+    (
+        "state/state.rs",
+        "charge_new_cover",
+        "div_ceil",
+        1,
+        "whole_units_round_up_so_the_window_never_exceeds_the_cap",
+    ),
+    // NAV-move guard credit of a surplus-share burn, `nav × b / (S − b)`,
+    // up (a fall is never understated; ADR 0024 §3).
+    (
+        "instructions/admin/unsolicited.rs",
+        "handle_return_unsolicited",
+        "mul_div",
+        1,
+        "burning_surplus_shares_raises_nav_for_every_holder",
+    ),
+    (
+        "instructions/admin/unsolicited.rs",
+        "handle_return_unsolicited",
+        "Rounding::Up",
+        1,
+        "burning_surplus_shares_raises_nav_for_every_holder",
     ),
     // The month of a `YYYYMM` statement period, a validation.
     (
@@ -340,19 +397,25 @@ fn scan() -> BTreeMap<(String, String, &'static str), usize> {
         let lines: Vec<&str> = text.lines().collect();
         let mut current = String::from("<module>");
         let mut in_use = false;
-        for (n, line) in lines.iter().enumerate() {
-            if line.trim_start().starts_with("#[cfg(test)]") {
-                // Only a trailing test module is skipped; anything else
-                // after a `cfg(test)` would hide production code.
-                let next = lines[n + 1..].iter().find(|l| !l.trim().is_empty());
-                assert!(
-                    next.is_some_and(|l| l.trim_start().starts_with("mod tests")),
-                    "{rel}:{}: `#[cfg(test)]` not on the trailing `mod tests`",
-                    n + 1
-                );
-                break;
-            }
+        // Brace depth of a skipped `#[cfg(test)]` item, while inside it.
+        let mut skip: Option<i32> = None;
+        for line in &lines {
             let code = code_of(line);
+            if let Some(d) = skip.as_mut() {
+                // Skip the test-only item (`mod tests`, a test macro) by its
+                // braces, or up to `;` if it has none, so the production
+                // code after it is still scanned.
+                let opened = *d > 0 || code.contains('{');
+                *d += code.matches('{').count() as i32 - code.matches('}').count() as i32;
+                if (opened && *d <= 0) || (!opened && code.contains(';')) {
+                    skip = None;
+                }
+                continue;
+            }
+            if line.trim_start().starts_with("#[cfg(test)]") {
+                skip = Some(0);
+                continue;
+            }
             // Imports (one line or a block up to `;`) name helpers; the
             // calls are the sites.
             let t = code.trim_start();
