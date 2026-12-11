@@ -23,9 +23,15 @@ export const REF = {
   /** Salted with `salt` (hex, held by the operator), so the hash cannot be recomputed from the lease alone. */
   refsHash: (lease: string, salt: string) => refHex(`mutav:refs:${salt}:${lease}`),
   notice: (notice: string) => refHex(`mutav:notice:${notice}`),
+  /** The debt calculation behind a claim, bound to the liquidated amount (base units). */
+  debtCalc: (calc: string, amount: bigint) => refHex(`mutav:debt-calc:${calc}:${amount}`),
   invoice: (invoice: string) => refHex(`mutav:invoice:${invoice}`),
   /** An issuer income statement (ADR 0017). */
   income: (statement: string) => refHex(`mutav:income:${statement}`),
+  /** Unsolicited money booked into the reserve: the original transfer's base58 signature (audit #5 R5P-7). */
+  unsolicited: (signature: string) => refHex(`mutav:unsolicited:${signature}`),
+  /** A MUTAV backstop: the hex sha256 of the founders' signed decision record file (audit #5 R5P-7). */
+  backstop: (recordSha256Hex: string) => refHex(`mutav:backstop:${recordSha256Hex.toLowerCase()}`),
   pixE2e: (e2eId: string) => refHex(`pix:e2e:${e2eId}`),
 };
 

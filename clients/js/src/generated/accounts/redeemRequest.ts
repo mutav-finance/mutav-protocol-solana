@@ -55,6 +55,8 @@ export type RedeemRequest = {
   discriminator: ReadonlyUint8Array;
   version: number;
   bump: number;
+  /** The reserve this request queues in (ADR 0033); equals the seed. */
+  reserveConfig: Address;
   owner: Address;
   /** FIFO position. Never changes. */
   seq: bigint;
@@ -91,6 +93,8 @@ export type RedeemRequest = {
 export type RedeemRequestArgs = {
   version: number;
   bump: number;
+  /** The reserve this request queues in (ADR 0033); equals the seed. */
+  reserveConfig: Address;
   owner: Address;
   /** FIFO position. Never changes. */
   seq: number | bigint;
@@ -131,6 +135,7 @@ export function getRedeemRequestEncoder(): FixedSizeEncoder<RedeemRequestArgs> {
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
+      ["reserveConfig", getAddressEncoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
       ["shares", getU64Encoder()],
@@ -153,6 +158,7 @@ export function getRedeemRequestDecoder(): FixedSizeDecoder<RedeemRequest> {
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
+    ["reserveConfig", getAddressDecoder()],
     ["owner", getAddressDecoder()],
     ["seq", getU64Decoder()],
     ["shares", getU64Decoder()],
@@ -233,5 +239,5 @@ export async function fetchAllMaybeRedeemRequest(
 }
 
 export function getRedeemRequestSize(): number {
-  return 155;
+  return 187;
 }

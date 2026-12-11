@@ -7,7 +7,10 @@
  *
  * Edit VERSIONS and ASSUMPTIONS below to iterate. Rent is a refundable
  * deposit, not a fee: it is returned when an account is closed or shrunk.
- * See docs/research/onchain-data-cost-model.md.
+ * See docs/research/onchain-data-cost-model.md. Sizes (discriminator
+ * included) are the pinned sizes in programs/mutav/src/constants.rs: the
+ * pre-layout-pass row is `main` at 5ed7769, the shipped row is `main` after
+ * the layout pass (#187, d30b1e8, 2026-12-10).
  */
 
 /** One account layout of the guarantee book. */
@@ -24,10 +27,10 @@ export type Version = {
 };
 
 export const VERSIONS: Version[] = [
-  { name: "current (never closed)", guarantee: 377, claim: 380, tombstone: null },
+  { name: "pre-layout-pass (to 2026-12-10, never closed)", guarantee: 377, claim: 380, tombstone: null },
   { name: "lean + tombstone (ADR 0036 first draft)", guarantee: 512, claim: 224, tombstone: 50 },
   { name: "B closable", guarantee: 192, claim: 160, tombstone: 0 },
-  { name: "B + AgencyBook (ADR 0036)", guarantee: 192, claim: 160, tombstone: 0, agencyBook: 256 },
+  { name: "shipped: B + AgencyBook (#187, 2026-12-10)", guarantee: 192, claim: 160, tombstone: 0, agencyBook: 256 },
 ];
 
 export const ASSUMPTIONS = {

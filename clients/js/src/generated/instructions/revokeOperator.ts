@@ -33,12 +33,14 @@ import {
 } from "@solana/kit";
 import {
   getAccountMetaFactory,
+  getAddressFromResolvedInstructionAccount,
   type InstructionAccountInput,
   type InstructionAccountInputAddress,
   type InstructionSignerInput,
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
+import { findProtocolPda, findStatePda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const REVOKE_OPERATOR_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array(
@@ -54,7 +56,9 @@ export function getRevokeOperatorDiscriminatorBytes(): ReadonlyUint8Array {
 export type RevokeOperatorInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountSigner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountProtocol extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
+  TAccountState extends string | AccountMeta<string> = string,
   TAccountEventAuthority extends string | AccountMeta<string> = string,
   TAccountProgram extends string | AccountMeta<string> = string,
   TRemainingAccounts extends readonly AccountMeta<string>[] = [],
@@ -66,9 +70,15 @@ export type RevokeOperatorInstruction<
         ? ReadonlySignerAccount<TAccountSigner> &
             AccountSignerMeta<TAccountSigner>
         : TAccountSigner,
-      TAccountConfig extends string
-        ? WritableAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountProtocol extends string
+        ? ReadonlyAccount<TAccountProtocol>
+        : TAccountProtocol,
+      TAccountReserveConfig extends string
+        ? WritableAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
+      TAccountState extends string
+        ? WritableAccount<TAccountState>
+        : TAccountState,
       TAccountEventAuthority extends string
         ? ReadonlyAccount<TAccountEventAuthority>
         : TAccountEventAuthority,
@@ -108,30 +118,199 @@ export function getRevokeOperatorInstructionDataCodec(): FixedSizeCodec<
   );
 }
 
-export type RevokeOperatorInput<
+export type RevokeOperatorAsyncInput<
   TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
   /** The pauser or the admin. No time lock. */
   signer: TAccountSigner;
-  config: TAccountConfig;
+  protocol?: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state?: TAccountState;
+  eventAuthority: TAccountEventAuthority;
+  program: TAccountProgram;
+};
+
+export async function getRevokeOperatorInstructionAsync<
+  TAccountSigner extends InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
+  TAccountEventAuthority extends InstructionAccountInput,
+  TAccountProgram extends InstructionAccountInput,
+  TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
+>(
+  input: RevokeOperatorAsyncInput<
+    TAccountSigner,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
+    TAccountEventAuthority,
+    TAccountProgram
+  >,
+  config?: { programAddress?: TProgramAddress },
+): Promise<
+  RevokeOperatorInstruction<
+    TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountSigner,
+      InstructionAccountInputAddress<TAccountSigner>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountEventAuthority,
+      InstructionAccountInputAddress<TAccountEventAuthority>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProgram,
+      InstructionAccountInputAddress<TAccountProgram>
+    >
+  >
+> {
+  // Program address.
+  const programAddress = config?.programAddress ?? MUTAV_PROGRAM_ADDRESS;
+
+  // Account meta helper.
+  const getAccountMeta = getAccountMetaFactory(programAddress, "programId");
+
+  // Original accounts.
+  const originalAccounts = {
+    signer: { value: input.signer ?? null, isSigner: true, isWritable: false },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    eventAuthority: {
+      value: input.eventAuthority ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    program: {
+      value: input.program ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+  };
+  const accounts = originalAccounts as Record<
+    keyof typeof originalAccounts,
+    ResolvedInstructionAccount
+  >;
+
+  // Resolve default values.
+  if (!accounts.protocol.value) {
+    accounts.protocol.value = await findProtocolPda({ programAddress });
+  }
+  if (!accounts.state.value) {
+    accounts.state.value = await findStatePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
+
+  return Object.freeze({
+    accounts: [
+      getAccountMeta("signer", accounts.signer),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
+      getAccountMeta("eventAuthority", accounts.eventAuthority),
+      getAccountMeta("program", accounts.program),
+    ],
+    data: getRevokeOperatorInstructionDataEncoder().encode({}),
+    programAddress,
+  } as RevokeOperatorInstruction<
+    TProgramAddress,
+    ResolvedInstructionAccountMeta<
+      TAccountSigner,
+      InstructionAccountInputAddress<TAccountSigner>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountEventAuthority,
+      InstructionAccountInputAddress<TAccountEventAuthority>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountProgram,
+      InstructionAccountInputAddress<TAccountProgram>
+    >
+  >);
+}
+
+export type RevokeOperatorInput<
+  TAccountSigner extends InstructionSignerInput = InstructionSignerInput,
+  TAccountProtocol extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountEventAuthority extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
+> = {
+  /** The pauser or the admin. No time lock. */
+  signer: TAccountSigner;
+  protocol: TAccountProtocol;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state: TAccountState;
   eventAuthority: TAccountEventAuthority;
   program: TAccountProgram;
 };
 
 export function getRevokeOperatorInstruction<
   TAccountSigner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountProtocol extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountEventAuthority extends InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput,
   TProgramAddress extends Address = typeof MUTAV_PROGRAM_ADDRESS,
 >(
   input: RevokeOperatorInput<
     TAccountSigner,
-    TAccountConfig,
+    TAccountProtocol,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountEventAuthority,
     TAccountProgram
   >,
@@ -143,8 +322,16 @@ export function getRevokeOperatorInstruction<
     InstructionAccountInputAddress<TAccountSigner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountProtocol,
+    InstructionAccountInputAddress<TAccountProtocol>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountState,
+    InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
     TAccountEventAuthority,
@@ -164,7 +351,17 @@ export function getRevokeOperatorInstruction<
   // Original accounts.
   const originalAccounts = {
     signer: { value: input.signer ?? null, isSigner: true, isWritable: false },
-    config: { value: input.config ?? null, isSigner: false, isWritable: true },
+    protocol: {
+      value: input.protocol ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: true,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     eventAuthority: {
       value: input.eventAuthority ?? null,
       isSigner: false,
@@ -184,7 +381,9 @@ export function getRevokeOperatorInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("signer", accounts.signer),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("protocol", accounts.protocol),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("eventAuthority", accounts.eventAuthority),
       getAccountMeta("program", accounts.program),
     ],
@@ -197,8 +396,16 @@ export function getRevokeOperatorInstruction<
       InstructionAccountInputAddress<TAccountSigner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountProtocol,
+      InstructionAccountInputAddress<TAccountProtocol>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountEventAuthority,
@@ -219,9 +426,12 @@ export type ParsedRevokeOperatorInstruction<
   accounts: {
     /** The pauser or the admin. No time lock. */
     signer: TAccountMetas[0];
-    config: TAccountMetas[1];
-    eventAuthority: TAccountMetas[2];
-    program: TAccountMetas[3];
+    protocol: TAccountMetas[1];
+    reserveConfig: TAccountMetas[2];
+    /** Written for the event sequence only (ADR 0036 decision 14a). */
+    state: TAccountMetas[3];
+    eventAuthority: TAccountMetas[4];
+    program: TAccountMetas[5];
   };
   data: RevokeOperatorInstructionData;
 };
@@ -234,12 +444,12 @@ export function parseRevokeOperatorInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedRevokeOperatorInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 4) {
+  if (instruction.accounts.length < 6) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 4,
+        expectedAccountMetas: 6,
       },
     );
   }
@@ -253,7 +463,9 @@ export function parseRevokeOperatorInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       signer: getNextAccount(),
-      config: getNextAccount(),
+      protocol: getNextAccount(),
+      reserveConfig: getNextAccount(),
+      state: getNextAccount(),
       eventAuthority: getNextAccount(),
       program: getNextAccount(),
     },

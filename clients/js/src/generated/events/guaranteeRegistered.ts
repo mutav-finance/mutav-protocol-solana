@@ -13,6 +13,8 @@ import {
   fixEncoderSize,
   getAddressDecoder,
   getAddressEncoder,
+  getArrayDecoder,
+  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
   getConstantDecoder,
@@ -23,10 +25,14 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU16Decoder,
+  getU16Encoder,
   getU32Decoder,
   getU32Encoder,
   getU64Decoder,
   getU64Encoder,
+  getU8Decoder,
+  getU8Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -44,13 +50,18 @@ export function getGuaranteeRegisteredEventDiscriminatorBytes(): ReadonlyUint8Ar
 }
 
 export type GuaranteeRegisteredEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  id: ReadonlyUint8Array;
-  agencyId: ReadonlyUint8Array;
-  refsHash: ReadonlyUint8Array;
-  defaultCover: bigint;
-  exitCover: bigint;
+  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  creationIndex: bigint;
+  productId: number;
+  productVersion: number;
+  riskBand: number;
+  refsRoot: ReadonlyUint8Array;
+  covers: Array<bigint>;
   /** Running totals after the registration. */
   remainingCoverTotal: bigint;
   coverageRequired: bigint;
@@ -58,13 +69,18 @@ export type GuaranteeRegisteredEvent = {
 };
 
 export type GuaranteeRegisteredEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  id: ReadonlyUint8Array;
-  agencyId: ReadonlyUint8Array;
-  refsHash: ReadonlyUint8Array;
-  defaultCover: number | bigint;
-  exitCover: number | bigint;
+  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
+  creationIndex: number | bigint;
+  productId: number;
+  productVersion: number;
+  riskBand: number;
+  refsRoot: ReadonlyUint8Array;
+  covers: Array<number | bigint>;
   /** Running totals after the registration. */
   remainingCoverTotal: number | bigint;
   coverageRequired: number | bigint;
@@ -75,13 +91,18 @@ export type GuaranteeRegisteredEventArgs = {
 export function getGuaranteeRegisteredEventEncoder(): FixedSizeEncoder<GuaranteeRegisteredEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
-      ["agencyId", fixEncoderSize(getBytesEncoder(), 32)],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["defaultCover", getU64Encoder()],
-      ["exitCover", getU64Encoder()],
+      ["guaranteeId", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
+      ["creationIndex", getU64Encoder()],
+      ["productId", getU16Encoder()],
+      ["productVersion", getU16Encoder()],
+      ["riskBand", getU8Encoder()],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["covers", getArrayEncoder(getU64Encoder(), { size: 4 })],
       ["remainingCoverTotal", getU64Encoder()],
       ["coverageRequired", getU64Encoder()],
       ["activeGuarantees", getU32Encoder()],
@@ -94,13 +115,18 @@ export function getGuaranteeRegisteredEventEncoder(): FixedSizeEncoder<Guarantee
 export function getGuaranteeRegisteredEventDecoder(): FixedSizeDecoder<GuaranteeRegisteredEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["id", fixDecoderSize(getBytesDecoder(), 32)],
-      ["agencyId", fixDecoderSize(getBytesDecoder(), 32)],
-      ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
-      ["defaultCover", getU64Decoder()],
-      ["exitCover", getU64Decoder()],
+      ["guaranteeId", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
+      ["creationIndex", getU64Decoder()],
+      ["productId", getU16Decoder()],
+      ["productVersion", getU16Decoder()],
+      ["riskBand", getU8Decoder()],
+      ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
+      ["covers", getArrayDecoder(getU64Decoder(), { size: 4 })],
       ["remainingCoverTotal", getU64Decoder()],
       ["coverageRequired", getU64Decoder()],
       ["activeGuarantees", getU32Decoder()],

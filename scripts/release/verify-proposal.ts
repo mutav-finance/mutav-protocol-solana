@@ -7,6 +7,8 @@
  *   bun scripts/release/verify-proposal.ts --cluster <devnet|localnet> --rpc <url> \
  *     --multisig <pubkey> --index <n> --intent governance/intents/<cluster>/<ms>/<n>.json \
  *     [--so target/deploy/mutav.so]   # required for upgrades
+ *     [--expected governance/expected-state.<cluster>.json]   # the default
+ *     [--transfer-sig <sig>]          # required for a return_unsolicited: the record check (audit #5 R5T-2)
  *
  * It reads the Multisig, the VaultTransaction or ConfigTransaction at the
  * index, and the Proposal from the RPC; decodes every instruction or config
@@ -17,7 +19,7 @@
  * signs it: this report is what the approval means. Reads only; signs nothing.
  */
 import { createHash } from 'node:crypto';
-// Reads the intent JSON and the locally built .so (--so), never a key.
+// Reads the intent JSON, expected-state JSON and the locally built .so (--so), never a key.
 import { readFileSync } from 'node:fs';
 import { address, getBase58Decoder, type Address } from '@solana/kit';
 import { opt, parseArgs, req, type Args } from '../devnet/lib/cli';
@@ -25,7 +27,9 @@ import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } fro
 import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compose';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
-import { decodeInstruction, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type Risk } from './lib/decode';
+import { decodeInstruction, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
+import { getPendingConfigChangeDecoder, getProtocolConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
+import { parseExpectedState, type ExpectedState } from '../governance/lib/expected';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
   decodeConfigTransaction,
@@ -49,12 +53,18 @@ const readLocal = (p: string) => new Uint8Array(readFileSync(p));
 export type VerifyDeps = {
   genesis: GenesisSource;
   account: (url: string, a: Address) => Promise<Account>;
+  /** `getTransaction` (`encoding: 'json'`) of the transfer a return names. */
+  transaction: (url: string, signature: string) => Promise<TransferTransaction | null>;
   readLocal: (path: string) => Uint8Array;
   print: (line: string) => void;
 };
 const defaultDeps: VerifyDeps = {
   genesis: rpcGenesis,
   account: (url, a) => accountInfo(rpcFor(url), a, { commitment: 'confirmed' }),
+  transaction: async (url, sig) =>
+    (await rpcFor(url)
+      .getTransaction(sig as never, { encoding: 'json', maxSupportedTransactionVersion: 0, commitment: 'confirmed' } as never)
+      .send()) as unknown as TransferTransaction | null,
   readLocal,
   print: (l) => console.log(l),
 };
@@ -89,11 +99,11 @@ function printInstruction(i: number, d: DecodedInstruction, vault: Address, out:
   if (d.family === 'raw') out.push(`     data sha256 ${d.dataSha256} (${d.dataHex.length / 2} bytes)`);
 }
 
-function multisigFacts(m: SquadsMultisig, intent: Intent, out: string[], failures: string[]) {
+function multisigFacts(m: SquadsMultisig, floor: number, out: string[], failures: string[]) {
   out.push(`multisig: threshold ${m.threshold} of ${m.members.length}, time lock ${m.timeLock}s, transaction index ${m.transactionIndex}, stale below or at ${m.staleTransactionIndex}`);
   for (const x of m.members) out.push(`  member ${x.key} permissions ${x.permissions}`);
   if (m.configAuthority !== DEFAULT_PUBKEY) failures.push(`multisig config_authority is ${m.configAuthority}: a controlled multisig can change members, threshold or time lock without a vote (spec §14.5 step 8)`);
-  if (m.timeLock < intent.minTimeLockSecs) failures.push(`multisig time lock ${m.timeLock}s is below the intent's floor ${intent.minTimeLockSecs}s`);
+  if (m.timeLock < floor) failures.push(`multisig time lock ${m.timeLock}s is below the floor ${floor}s`);
 }
 
 function proposalFacts(p: Proposal | null, m: SquadsMultisig, index: bigint, out: string[], warnings: string[]) {
@@ -120,6 +130,10 @@ export async function verify(p: {
   index: bigint;
   read: (a: Address) => Promise<Account>;
   so?: Uint8Array;
+  /** governance/expected-state.<cluster>.json: the program and the multisigs' time locks come from the repo, not the intent (audit #145). */
+  expected: Pick<ExpectedState, 'program' | 'multisigs'>;
+  /** The original transfer a `return_unsolicited` names, and the clock to date it. */
+  transfer?: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number };
 }): Promise<VerifyResult> {
   const { intent, multisig, index } = p;
   const out: string[] = [];
@@ -132,6 +146,13 @@ export async function verify(p: {
   if (intent.multisig !== multisig) failures.push(`the intent is for multisig ${intent.multisig}, not --multisig ${multisig}`);
   if (intent.index !== index) failures.push(`the intent is for index ${intent.index}, not --index ${index}`);
   out.push(`intent: ${intent.title}`);
+  const programId = p.expected.program.id;
+  if (intent.mutavProgramId !== programId) failures.push(`the intent's mutavProgramId ${intent.mutavProgramId} is not expected-state's program.id ${programId}`);
+  if (intent.upgrade && intent.upgrade.programId !== programId) failures.push(`the intent upgrades ${intent.upgrade.programId}, not expected-state's program.id ${programId}`);
+  const expectedMs = Object.values(p.expected.multisigs).find((x) => x.address === multisig);
+  if (!expectedMs) failures.push(`multisig ${multisig} is neither the admin nor the upgrade multisig in expected-state`);
+  // The floor is the larger of the intent's and expected-state's time lock: an intent can raise it, never lower it.
+  const floor = Math.max(intent.minTimeLockSecs, expectedMs?.timeLockSecs ?? 0);
 
   const msAcc = await p.read(multisig);
   if (!msAcc) return (failures.push(`multisig ${multisig} not found`), done());
@@ -142,7 +163,7 @@ export async function verify(p: {
   } catch (e) {
     return (failures.push(`multisig: ${(e as Error).message}`), done());
   }
-  multisigFacts(ms, intent, out, failures);
+  multisigFacts(ms, floor, out, failures);
   const by = (k: Address) => `${k}${ms.members.some((x) => x.key === k) ? '' : ' (NOT a member)'}`;
 
   const txAddr = await squadsTransactionAddress(multisig, index);
@@ -173,7 +194,7 @@ export async function verify(p: {
       for (const [k, v] of Object.entries(a.args)) out.push(`     arg ${k} = ${fmtJson(v)}`);
     });
     for (const [i, a] of got.entries()) {
-      if (a.name === 'SetTimeLock' && !(Number(a.args.newTimeLock) >= intent.minTimeLockSecs)) failures.push(`action #${i} SetTimeLock sets the time lock to ${fmtJson(a.args.newTimeLock ?? null)}s, below the intent's floor ${intent.minTimeLockSecs}s`);
+      if (a.name === 'SetTimeLock' && !(Number(a.args.newTimeLock) >= floor)) failures.push(`action #${i} SetTimeLock sets the time lock to ${fmtJson(a.args.newTimeLock ?? null)}s, below the floor ${floor}s`);
     }
     if (intent.transaction.kind === 'config') failures.push(...compareConfig(intent.transaction.actions, got));
   } else {
@@ -198,11 +219,24 @@ export async function verify(p: {
     }
     const decoded = resolveMessage(m).map((ix) => decodeInstruction(ix, { mutavProgramIds: [intent.mutavProgramId] }));
     decoded.forEach((d, i) => printInstruction(i, d, vault, out));
+    // A daily approve_claim batch (approve-claims.ts): one line per approval, so members compare the list with the operator's.
+    const approvals = decoded.filter((d) => d.family === 'mutav' && d.name === 'approve_claim');
+    if (approvals.length) {
+      const total = approvals.reduce((t, d) => t + BigInt(d.args.amount as string), 0n);
+      out.push(`approve_claim batch: ${approvals.length} approval(s), ${total} base units in all`);
+      for (const d of approvals) {
+        const filing = d.accounts.find((a) => a.name === 'claimFiling')?.address;
+        out.push(`  filing ${filing} amount ${d.args.amount} revision ${d.args.expectedRevision} (agency seq ${d.args.agencySeq})`);
+      }
+    }
     const fatal = decoded.filter((d) => d.fatal);
     if (fatal.some((d) => d.fatal === NONCE_FATAL)) out.push('!!!!!!!! DURABLE NONCE INSTRUCTION IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     if (fatal.some((d) => d.fatal !== NONCE_FATAL)) out.push('!!!!!!!! MALFORMED INSTRUCTION FOR A KNOWN PROGRAM IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
-    if (want) failures.push(...compareVault(want.instructions, decoded, vault));
+    failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out, warnings)));
+    failures.push(...(await checkReturns(decoded, p.transfer, out)));
+    failures.push(...(await checkOperatorMarkers(decoded, p.read)));
+    if (want) failures.push(...compareVault(want.instructions, decoded, vault, programId));
     // Selected by program id, not decoded family: a loader instruction that did not decode must still fail here.
     if (decoded.some((d) => d.programId === BPF_LOADER_UPGRADEABLE) || intent.upgrade) {
       failures.push(...(await checkUpgradeInstructions(decoded, intent.upgrade, vault)));
@@ -236,6 +270,137 @@ export async function verify(p: {
   return done(digestHex, digestBase58);
 }
 
+/**
+ * `propose_config_change` (audit #5 R5P-1, R5T-5): at most one per message
+ * (two would both create the pending account and fail after the vote), and
+ * a role param may not take away the last vetoer other than the admin. A
+ * change already pending on the target is a warning, not a failure: the
+ * slot may clear (activation is permissionless) before this executes.
+ */
+async function checkConfigChanges(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[], warnings: string[]): Promise<string[]> {
+  const proposals = decoded.filter((d) => d.family === 'mutav' && d.name === 'propose_config_change');
+  const failures: string[] = [];
+  if (proposals.length > 1) failures.push(`${proposals.length} propose_config_change in one transaction: each creates its target's pending account, so the program allows one per proposal`);
+  for (const d of proposals) {
+    // Audit #5 R5T-5: the target's slot is taken unless this message cancels or activates it first.
+    const slot = await pendingConfigPda(d.args.target as Address, { programAddress: programId });
+    const held = await read(slot);
+    const clearedFirst = decoded
+      .slice(0, decoded.indexOf(d))
+      .some((x) => x.family === 'mutav' && (x.name === 'cancel_config_change' || x.name === 'activate_config_change') && x.accounts.some((a) => a.address === slot));
+    if (held && held.owner === programId && !clearedFirst) {
+      warnings.push(`a config change is already pending on ${d.args.target} (${slot}): this propose_config_change fails at execution unless that one is activated or cancelled first`);
+    }
+    const params = d.args.params as RoleParam[];
+    if (!params.some(isRoleParam)) continue;
+    const at = d.accounts.find((a) => a.name === 'protocol')?.address;
+    const acc = at ? await read(at) : null;
+    if (!acc || acc.owner !== programId) {
+      failures.push(`propose_config_change: the protocol config ${at ?? '(missing)'} cannot be read to count the vetoers left`);
+      continue;
+    }
+    const left = independentVetoersAfter(getProtocolConfigDecoder().decode(acc.data), params);
+    out.push(`  vetoers left besides the admin after it activates: ${left.length ? left.join(', ') : 'none'}`);
+    if (left.length === 0) failures.push('propose_config_change removes the last vetoer besides the admin: nobody independent could veto the next change; appoint another guardian first (set_guardians fills an empty slot at once)');
+    // NEW-P2-1: appoint the replacement before proposing a removal.
+    else if (left.length < MIN_INDEPENDENT_VETOERS) failures.push(`propose_config_change leaves ${left.length} vetoer besides the admin, under the floor of ${MIN_INDEPENDENT_VETOERS}: appoint the replacement first (set_guardians fills an empty slot at once), then propose the removal`);
+  }
+  return failures;
+}
+
+/**
+ * `return_unsolicited` (audit #5 R5T-2, design B): the program pays only the
+ * compliance account, so this is a record check: `ref_hash` must be sha256
+ * of the `--transfer-sig` signature, and that transfer must have brought at
+ * least the amount into the reserve, at most 30 days ago (a burn only needs
+ * the shares it brought in).
+ */
+async function checkReturns(decoded: DecodedInstruction[], transfer: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number } | undefined, out: string[]): Promise<string[]> {
+  const returns = decoded.filter((d) => d.family === 'mutav' && d.name === 'return_unsolicited');
+  if (!returns.length) return [];
+  if (!transfer) return ['return_unsolicited: pass --transfer-sig <signature of the original transfer> so its reference, amount and age are checked'];
+  const failures: string[] = [];
+  let want: string;
+  try {
+    want = Buffer.from(await returnRefHash(transfer.signature)).toString('hex');
+  } catch (e) {
+    return [`--transfer-sig: ${(e as Error).message}`];
+  }
+  const tx = await transfer.read(transfer.signature);
+  for (const d of returns) {
+    const r = d.args.refHash;
+    const got = typeof r === 'string' ? r : Buffer.from((r as number[]) ?? []).toString('hex');
+    if (got !== want) failures.push(`return_unsolicited: ref_hash ${got} is not sha256 of --transfer-sig (${want})`);
+    const acct = (n: string) => d.accounts.find((a) => a.name === n)?.address;
+    const lamports = Number(d.args.source) === 3;
+    const to = acct('to');
+    const burn = to === undefined || to === d.programId;
+    const mint = acct('mint');
+    const problems = returnTransferProblems(tx, {
+      burn,
+      amount: BigInt(d.args.amount as string),
+      ...(lamports || !mint ? {} : { mint }),
+      received: lamports ? [acct('from') ?? ''] : [acct('vaultAuthority') ?? ''],
+      nowSecs: transfer.nowSecs,
+    });
+    out.push(`  return_unsolicited: transfer ${transfer.signature} ${problems.length ? 'does NOT check out' : 'checks out (reference, amount, 30 days)'}`);
+    failures.push(...problems.map((x) => `return_unsolicited: ${x}`));
+  }
+  return failures;
+}
+
+/**
+ * Audit #5 AV-P2-2: each role instruction names the `["operator_key", key]`
+ * marker of the key it installs, computed here, never trusted from the
+ * proposal: `init_reserve` and `propose_operator` (the account they create),
+ * `propose_role`, `propose_admin` and `set_guardians` (the remaining
+ * accounts, one per set key, in order), `accept_admin` (the accepting key:
+ * here the vault itself), and `activate_config_change` of a change with
+ * `Guardian` params (one per new non-default key, read from the pending
+ * account). A wrong marker only fails at execution; this names it before
+ * the vote.
+ */
+async function checkOperatorMarkers(decoded: DecodedInstruction[], read: (a: Address) => Promise<Account>): Promise<string[]> {
+  const out: string[] = [];
+  const DEFAULT = '11111111111111111111111111111111';
+  for (const d of decoded) {
+    if (d.family !== 'mutav') continue;
+    const o = { programAddress: d.programId };
+    const marker = async (k: string) => operatorKeyPda(k as never, o);
+    const acct = (n: string) => d.accounts.find((a) => a.name === n)?.address;
+    if (d.name === 'init_reserve' || d.name === 'propose_operator') {
+      const key = String(d.name === 'init_reserve' ? (d.args.args as Record<string, Json>).operator : d.args.key);
+      const want = await marker(key);
+      if (acct('operatorKey') !== want) out.push(`${d.name}: operatorKey is ${acct('operatorKey')}, not the marker of ${key} (${want})`);
+    }
+    let keys: string[] | null =
+      d.name === 'propose_role' || d.name === 'propose_admin'
+        ? [String(d.args.key)]
+        : d.name === 'accept_admin'
+          ? [acct('newAdmin') ?? DEFAULT]
+          : d.name === 'set_guardians'
+            ? (d.args.guardians as Json[]).map(String).filter((k) => k !== DEFAULT)
+            : null;
+    if (d.name === 'activate_config_change') {
+      // The params live in the pending account, not the instruction: read them.
+      const at = acct('pendingConfig');
+      const acc = at ? await read(at as Address) : null;
+      if (!acc || acc.owner !== d.programId) {
+        out.push(`activate_config_change: the pending change ${at ?? '(missing)'} cannot be read to check its guardians' operator markers`);
+        continue;
+      }
+      const guardians = getPendingConfigChangeDecoder().decode(acc.data).params.flatMap((x) => (x.__kind === 'Guardian' ? [x.key as string] : []));
+      if (guardians.length === 0) continue;
+      keys = guardians.filter((k) => k !== DEFAULT);
+    }
+    if (!keys) continue;
+    const want = await Promise.all(keys.map(marker));
+    const got = d.remaining.map((a) => a.address);
+    if (JSON.stringify(got) !== JSON.stringify(want)) out.push(`${d.name}: remaining accounts ${got.join(', ') || 'none'} are not the operator markers of ${keys.join(', ')} (${want.join(', ')})`);
+  }
+  return out;
+}
+
 export function parseIndex(v: string): bigint {
   if (!/^[1-9]\d{0,19}$/.test(v) || BigInt(v) >= 1n << 64n) throw new Error(`--index must be a positive u64, got "${v}"`);
   return BigInt(v);
@@ -260,7 +425,16 @@ export async function main(args: Args, deps: VerifyDeps = defaultDeps): Promise<
     } catch {
       throw new Error(`--intent ${intentFile} is not valid JSON`);
     }
-    const intent = parseIntent(intentJson);
+    const expectedFile = opt(args, 'expected') ?? `governance/expected-state.${cluster}.json`;
+    if (!expectedFile.endsWith('.json')) throw new Error('--expected must be a .json expected-state file');
+    let expected: ExpectedState;
+    try {
+      expected = parseExpectedState(JSON.parse(new TextDecoder().decode(deps.readLocal(expectedFile))));
+    } catch (e) {
+      throw new Error(`--expected ${expectedFile}: ${(e as Error).message}`);
+    }
+    if (expected.cluster !== cluster) throw new Error(`${expectedFile} is for ${expected.cluster}, not --cluster ${cluster}`);
+    const intent = parseIntent(intentJson, expected.program.id);
     if (intent.cluster !== cluster) throw new Error(`the intent is for ${intent.cluster}, not --cluster ${cluster}`);
     const guarded = await guardCluster(req(args, 'rpc'), cluster === 'devnet' ? 'devnet' : undefined, deps.genesis);
     assertConfigCluster(guarded, cluster);
@@ -269,7 +443,9 @@ export async function main(args: Args, deps: VerifyDeps = defaultDeps): Promise<
     print(`verify-proposal: ${cluster}, multisig ${multisig}, index ${index}`);
     print(`intent file ${intentFile} sha256 ${sha256(intentBytes).toString('hex')}`);
     if (!intentFile.replaceAll('\\', '/').endsWith(intentPath(intent))) print(`warning: intent files belong at ${intentPath(intent)} (committed before the proposal is created)`);
-    const r = await verify({ intent, multisig, index, read: (a) => deps.account(guarded.url, a), ...(so ? { so } : {}) });
+    const sig = opt(args, 'transfer-sig');
+    const transfer = sig === undefined ? undefined : { signature: sig, read: (s: string) => deps.transaction(guarded.url, s), nowSecs: Math.floor(Date.now() / 1000) };
+    const r = await verify({ intent, multisig, index, expected, read: (a) => deps.account(guarded.url, a), ...(so ? { so } : {}), ...(transfer ? { transfer } : {}) });
     for (const l of r.lines) print(l);
     print('');
     if (r.digestHex) print(`transaction account digest (sha256 of its data): hex ${r.digestHex}  base58 ${r.digestBase58}`);

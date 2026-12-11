@@ -5,7 +5,10 @@
  * - an existing instruction's discriminator, args or accounts changed;
  * - an account type's discriminator or layout changed, other than fields
  *   carved from a trailing `_reserved` with the total size unchanged
- *   (recursively, for nested structs such as `Caps`);
+ *   (recursively, for nested structs such as `Caps`): the `_reserved` keeps
+ *   its element type and shrinks by exactly the bytes carved from it;
+ * - a type's `serialization` (Borsh, bytemuck) or `repr` changed, wherever
+ *   the type appears: zero-copy alignment moves every offset;
  * - an existing event changed;
  * - an enum variant reordered, renamed, retyped or removed, wherever the
  *   enum appears (instruction args such as `ConfigParam` and `Eligibility`,
@@ -15,6 +18,8 @@
  *   the last released code;
  * - a field carved from `_reserved` typed `bool`, an enum, an option or a vec
  *   (spec §14.2 rule R3: padding bytes must always decode).
+ * - the released IDL has no accounts (a wrong or empty baseline passes
+ *   anything).
  *
  * Appending instructions, account types, events, errors and enum variants is
  * allowed (an appended variant inside account data must not change its size).
@@ -29,7 +34,13 @@ type Field = { name: string; type: IdlType; docs?: string[] };
 /** Struct and variant fields are named (`{ name, type }`) or a tuple (`IdlType[]`). */
 type Fields = (Field | IdlType)[];
 type Variant = { name: string; fields?: Fields };
-type TypeDef = { name: string; type: { kind: string; fields?: Fields; variants?: Variant[] }; docs?: string[] };
+type TypeDef = {
+  name: string;
+  type: { kind: string; fields?: Fields; variants?: Variant[] };
+  serialization?: string;
+  repr?: unknown;
+  docs?: string[];
+};
 type IxAccount = { name: string; writable?: boolean; signer?: boolean; optional?: boolean; [k: string]: unknown };
 
 export type Idl = {
@@ -102,6 +113,9 @@ function sizeOf(idl: Idl, t: IdlType): number {
   throw new Error(`no fixed size for ${JSON.stringify(t)}`);
 }
 
+/** How a type is laid out: `serialization` (absent = Borsh) and `repr` (absent = Rust default). */
+const encoding = (t: TypeDef) => ({ serialization: t.serialization ?? 'borsh', repr: t.repr ?? null });
+
 const resolveFields = (idl: Idl, fs: Fields | undefined) =>
   (fs ?? []).map((f) => (isNamed(f) ? [f.name, resolve(idl, f.type)] : resolve(idl, f)));
 
@@ -116,16 +130,21 @@ function resolve(idl: Idl, t: IdlType): unknown {
   if ('vec' in t) return { vec: resolve(idl, t.vec) };
   if ('option' in t) return { option: resolve(idl, t.option) };
   if ('defined' in t) {
-    const d = lookup(idl, t.defined.name).type;
+    const def = lookup(idl, t.defined.name);
+    const d = def.type;
     if (d.kind === 'enum') {
-      return { enum: t.defined.name, variants: (d.variants ?? []).map((v) => ({ name: v.name, fields: resolveFields(idl, v.fields) })) };
+      return {
+        enum: t.defined.name,
+        encoding: encoding(def),
+        variants: (d.variants ?? []).map((v) => ({ name: v.name, fields: resolveFields(idl, v.fields) })),
+      };
     }
-    return { struct: t.defined.name, fields: resolveFields(idl, d.fields) };
+    return { struct: t.defined.name, encoding: encoding(def), fields: resolveFields(idl, d.fields) };
   }
   throw new Error(`type ${JSON.stringify(t)}: not supported by idl-compat`);
 }
 
-type ResolvedEnum = { enum: string; variants: { name: string; fields: unknown[] }[] };
+type ResolvedEnum = { enum: string; encoding: unknown; variants: { name: string; fields: unknown[] }[] };
 const isEnum = (x: unknown): x is ResolvedEnum => typeof x === 'object' && x !== null && 'enum' in x && 'variants' in x;
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 
@@ -137,6 +156,7 @@ const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object
 function incompatibility(a: unknown, b: unknown, path: string): string | null {
   if (isEnum(a) && isEnum(b)) {
     if (a.enum !== b.enum) return `${path}: enum ${a.enum} -> ${b.enum}`;
+    if (!same(a.encoding, b.encoding)) return `${a.enum}: encoding ${JSON.stringify(a.encoding)} -> ${JSON.stringify(b.encoding)}`;
     for (let i = 0; i < a.variants.length; i++) {
       const va = a.variants[i]!;
       const vb = b.variants[i];
@@ -208,6 +228,9 @@ function carveSafe(idl: Idl, t: IdlType): boolean {
   return false;
 }
 
+/** Transient accounts with a Borsh `Vec` field (R2 exception): never migrated. */
+const TRANSIENT_VARIABLE = ['PendingConfigChange'];
+
 function checkStruct(a: Idl, b: Idl, nameA: string, nameB: string, out: string[]) {
   const named = (idl: Idl, name: string): Field[] => {
     const fs = lookup(idl, name).type.fields ?? [];
@@ -216,6 +239,9 @@ function checkStruct(a: Idl, b: Idl, nameA: string, nameB: string, out: string[]
   };
   const fa = named(a, nameA);
   const fb = named(b, nameB);
+  const ea = encoding(lookup(a, nameA));
+  const eb = encoding(lookup(b, nameB));
+  if (!same(ea, eb)) out.push(`${nameA}: encoding ${JSON.stringify(ea)} -> ${JSON.stringify(eb)}`);
   const sa = sizeOf(a, { defined: { name: nameA } });
   const sb = sizeOf(b, { defined: { name: nameB } });
   if (sa !== sb) out.push(`${nameA}: size ${sa} -> ${sb}`);
@@ -230,9 +256,21 @@ function checkStruct(a: Idl, b: Idl, nameA: string, nameB: string, out: string[]
     checkLayout(a, b, `${nameA}.${f.name}`, f.type, g.type, out);
   });
   if (carves) {
-    if (!isReserved(fb[fb.length - 1])) out.push(`${nameA}: trailing _reserved removed`);
-    for (const g of fb.slice(kept.length, -1)) {
+    const ra = fa[fa.length - 1]!;
+    const rb = fb[fb.length - 1];
+    if (!isReserved(rb)) out.push(`${nameA}: trailing _reserved removed`);
+    const carved = fb.slice(kept.length, isReserved(rb) ? -1 : undefined);
+    for (const g of carved) {
       if (!carveSafe(b, g.type)) out.push(`${nameA}.${g.name}: carved as ${JSON.stringify(g.type)}; rule R3 allows no bool, enum, option or vec in a carve (use a u8 or bits)`);
+    }
+    if (isReserved(rb)) {
+      // The remaining padding keeps its element type and shrinks by exactly the carved bytes.
+      const elem = (t: IdlType) => (typeof t === 'object' && 'array' in t ? t.array[0] : t);
+      const d = incompatibility(resolve(a, elem(ra.type)), resolve(b, elem(rb.type)), `${nameA}.${ra.name}`);
+      const shrank = sizeOf(a, ra.type) - sizeOf(b, rb.type);
+      const took = fieldsSize(b, carved);
+      if (d) out.push(`${nameA}.${rb.name}: reserved element type changed: ${d}`);
+      else if (shrank !== took) out.push(`${nameA}.${rb.name}: shrank by ${shrank} bytes but the carved fields take ${took}`);
     }
   } else if (fb.length !== fa.length) {
     out.push(`${nameA}: fields added without a _reserved carve`);
@@ -254,6 +292,7 @@ function accountsShape(xs: IxAccount[]): unknown[] {
 
 export function compareIdl(prev: Idl, next: Idl): string[] {
   const out: string[] = [];
+  if (!prev.accounts?.length) out.push('released IDL has no accounts: wrong or empty baseline');
   if (prev.address !== next.address) out.push(`program address ${prev.address} -> ${next.address}`);
 
   for (const ix of prev.instructions) {
@@ -279,6 +318,13 @@ export function compareIdl(prev: Idl, next: Idl): string[] {
       continue;
     }
     if (!same(acc.discriminator, n.discriminator)) out.push(`account ${acc.name}: discriminator changed`);
+    if (TRANSIENT_VARIABLE.includes(acc.name)) {
+      // Transient, allocated at its maximum, closed after use (ADR 0038 d7):
+      // compared field for field like an event, not by fixed size.
+      const d = incompatibility(resolve(prev, { defined: { name: acc.name } }), resolve(next, { defined: { name: n.name } }), `account ${acc.name}`);
+      if (d) out.push(`account ${acc.name}: fields changed: ${d}`);
+      continue;
+    }
     checkStruct(prev, next, acc.name, n.name, out);
   }
 

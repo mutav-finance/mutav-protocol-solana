@@ -13,7 +13,7 @@ import { Action, Note, useLive } from "@/components/demo/shared";
 import { fmtAgo } from "@/components/reserve/sections/shared";
 import { depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
 import type { InvestorView } from "@/lib/server/investor";
-import type { InvestorRequest } from "@/lib/view";
+import { withPause, type InvestorRequest } from "@/lib/view";
 import { actionLabel, claimOf, lineOf, sideName, statusName, waitingOf } from "./shared";
 
 const NUM = { fontVariantNumeric: "tabular-nums" } as const;
@@ -91,7 +91,7 @@ export function QueueEntries({ rows, owner, connected, inv, now }: { rows: Inves
   // Why a request at the head of its queue would not fill now (preview).
   const { reserve, ledger } = useLive();
   const heads = owner
-    ? [depositHead(reserve.config, reserve.state, reserve.coverage, ledger, null), redeemHead(reserve.config, reserve.state, reserve.coverage, ledger)].filter(
+    ? [depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null), redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger)].filter(
         (h): h is HeadStatus => h !== null && h.owner === owner && h.stuck.length > 0,
       )
     : [];

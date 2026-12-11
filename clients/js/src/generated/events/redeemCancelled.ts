@@ -40,7 +40,8 @@ export function getRedeemCancelledEventDiscriminatorBytes(): ReadonlyUint8Array 
 }
 
 export type RedeemCancelledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   owner: Address;
   seq: bigint;
@@ -50,7 +51,8 @@ export type RedeemCancelledEvent = {
 };
 
 export type RedeemCancelledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   owner: Address;
   seq: number | bigint;
@@ -63,7 +65,8 @@ export type RedeemCancelledEventArgs = {
 export function getRedeemCancelledEventEncoder(): FixedSizeEncoder<RedeemCancelledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["owner", getAddressEncoder()],
       ["seq", getU64Encoder()],
@@ -78,7 +81,8 @@ export function getRedeemCancelledEventEncoder(): FixedSizeEncoder<RedeemCancell
 export function getRedeemCancelledEventDecoder(): FixedSizeDecoder<RedeemCancelledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["owner", getAddressDecoder()],
       ["seq", getU64Decoder()],

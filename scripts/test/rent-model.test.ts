@@ -3,17 +3,17 @@ import { ASSUMPTIONS, VERSIONS, depositLamports, lockedLamports, signings } from
 
 describe("rent model", () => {
   test("deposit matches the rent-exempt formula", () => {
-    // (128 + 377) × 5,080, the current Guarantee on mainnet.
+    // (128 + 377) × 5,080, the pre-layout-pass Guarantee.
     expect(depositLamports(377, 5_080)).toBe(2_565_400);
   });
 
   test("a steady book: never-closed keeps growing, tombstones grow far slower", () => {
     const s = signings(100_000);
-    const [current, lean] = VERSIONS;
-    const growth = (v: typeof current) => lockedLamports(v, s, 119) / lockedLamports(v, s, 107) - 1;
+    const [pre, lean] = VERSIONS;
+    const growth = (v: typeof pre) => lockedLamports(v, s, 119) / lockedLamports(v, s, 107) - 1;
     // Year 9 → 10 with the active book flat: only history (or tombstones) adds.
-    expect(growth(current)).toBeGreaterThan(0.1);
-    expect(growth(lean)).toBeLessThan(growth(current) / 3);
+    expect(growth(pre)).toBeGreaterThan(0.1);
+    expect(growth(lean)).toBeLessThan(growth(pre) / 3);
   });
 
   test("closable layouts stop growing once the book is steady; books add a small fixed amount", () => {
