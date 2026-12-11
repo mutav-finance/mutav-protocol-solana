@@ -29,7 +29,7 @@ describe('PDA derivation matches the program', () => {
   });
 
   test('reserve-level addresses', async () => {
-    const a = await findReserveAddresses(inputs.reserveIndex);
+    const a = await findReserveAddresses(inputs.reserveIndex, { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(a).toEqual({
       config: expected.config,
       state: expected.state,
@@ -44,25 +44,25 @@ describe('PDA derivation matches the program', () => {
       eventAuthority: expected.eventAuthority,
       protocol: expected.protocol,
     });
-    expect(await reservePda(inputs.reserveIndex)).toBe(expected.config);
-    expect(await protocolPda()).toBe(expected.protocol);
+    expect(await reservePda(inputs.reserveIndex, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.config);
+    expect(await protocolPda({ programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.protocol);
   });
 
   test('layout records (ADR 0036)', async () => {
     const reserve = address(expected.config);
     const k = unhex(inputs.agencyKey);
-    const g = await guaranteePda(reserve, k, inputs.agencySeq);
+    const g = await guaranteePda(reserve, k, inputs.agencySeq, { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(g).toBe(expected.guarantee);
-    expect(await bookPda(reserve, k)).toBe(expected.book);
-    expect(await productPda(inputs.productId, inputs.productVersion)).toBe(expected.product);
-    expect(await adjustmentPda(g)).toBe(expected.adjustment);
+    expect(await bookPda(reserve, k, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.book);
+    expect(await productPda(inputs.productId, inputs.productVersion, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.product);
+    expect(await adjustmentPda(g, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.adjustment);
     expect(
       await filingPda({
         reserveConfig: reserve,
         agencyKey: k,
         agencySeq: inputs.agencySeq,
         noticeRefHash: unhex(inputs.noticeRefHash),
-      }),
+      }, { programAddress: MUTAV_PROGRAM_ADDRESS }),
     ).toBe(expected.claimFiling);
   });
 
@@ -72,12 +72,12 @@ describe('PDA derivation matches the program', () => {
     expect(
       (await findFeeReceiptPda({ reserveConfig: config, invoiceRefHash: unhex(inputs.invoiceRefHash) }))[0],
     ).toBe(expected.feeReceipt);
-    expect((await findDepositRequestPda({ config, seq }))[0]).toBe(expected.depositRequest);
-    expect((await findRedeemRequestPda({ config, seq }))[0]).toBe(expected.redeemRequest);
+    expect((await findDepositRequestPda({ config, seq }, { programAddress: MUTAV_PROGRAM_ADDRESS }))[0]).toBe(expected.depositRequest);
+    expect((await findRedeemRequestPda({ config, seq }, { programAddress: MUTAV_PROGRAM_ADDRESS }))[0]).toBe(expected.redeemRequest);
   });
 
   test('operator-key marker (audit #5 AV-P2-2)', async () => {
-    expect(await operatorKeyPda(address(inputs.owner))).toBe(expected.operatorKey);
+    expect(await operatorKeyPda(address(inputs.owner), { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(expected.operatorKey);
   });
 
   test('income receipt and income inbox (ADR 0017)', async () => {
@@ -96,11 +96,11 @@ describe('PDA derivation matches the program', () => {
 
   test('argument ranges', async () => {
     const config = address(expected.config);
-    expect(findRedeemRequestPda({ config, seq: -1n })).rejects.toThrow(RangeError);
-    expect(reservePda(-1)).rejects.toThrow(RangeError);
-    expect(reservePda(2 ** 32)).rejects.toThrow(RangeError);
-    expect(bookPda(config, new Uint8Array(15))).rejects.toThrow(RangeError);
-    expect(guaranteePda(config, new Uint8Array(16), 1.5)).rejects.toThrow(RangeError);
+    expect(findRedeemRequestPda({ config, seq: -1n }, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(reservePda(-1, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(reservePda(2 ** 32, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(bookPda(config, new Uint8Array(15), { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
+    expect(guaranteePda(config, new Uint8Array(16), 1.5, { programAddress: MUTAV_PROGRAM_ADDRESS })).rejects.toThrow(RangeError);
   });
 });
 
@@ -109,10 +109,10 @@ describe('withOperatorKeyMarkers (audit #5 AV-P2-2)', () => {
     const head: { address: Address; role: AccountRole } = { address: address('11111111111111111111111111111112'), role: AccountRole.WRITABLE };
     const ix = { programAddress: MUTAV_PROGRAM_ADDRESS, accounts: [head] as { address: Address; role: AccountRole }[], data: new Uint8Array([1]) };
     const [k1, k2] = [address('Stake11111111111111111111111111111111111111'), address('Vote111111111111111111111111111111111111111')];
-    const out = await withOperatorKeyMarkers(ix, [k1, address('11111111111111111111111111111111'), k2]);
-    expect(out.accounts).toEqual([head, ...(await Promise.all([k1, k2].map((k) => operatorKeyPda(k)))).map((a) => ({ address: a, role: AccountRole.READONLY }))]);
+    const out = await withOperatorKeyMarkers(ix, [k1, address('11111111111111111111111111111111'), k2], { programAddress: MUTAV_PROGRAM_ADDRESS });
+    expect(out.accounts).toEqual([head, ...(await Promise.all([k1, k2].map((k) => operatorKeyPda(k, { programAddress: MUTAV_PROGRAM_ADDRESS })))).map((a) => ({ address: a, role: AccountRole.READONLY }))]);
     expect(out.data).toBe(ix.data);
     const [want] = await getProgramDerivedAddress({ programAddress: MUTAV_PROGRAM_ADDRESS, seeds: [new TextEncoder().encode('operator_key'), getAddressEncoder().encode(k1)] });
-    expect(await operatorKeyPda(k1)).toBe(want);
+    expect(await operatorKeyPda(k1, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(want);
   });
 });

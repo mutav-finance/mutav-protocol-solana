@@ -6,8 +6,8 @@
  */
 import { getBase58Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import * as generatedEvents from './generated/events';
-import { identifyMutavEvent, MUTAV_PROGRAM_ADDRESS, MutavEvent } from './generated/programs/mutav';
-import { eventAuthorityPda } from './pdas';
+import { identifyMutavEvent, MutavEvent } from './generated/programs/mutav';
+import { eventAuthorityPda, programOf } from './pdas';
 
 /** Anchor's `EVENT_IX_TAG` (`0x1d9acb512ea545e4`) little-endian. */
 export const EVENT_IX_TAG: ReadonlyUint8Array = new Uint8Array([0xe4, 0x45, 0xa5, 0x2e, 0x51, 0xcb, 0x9a, 0x1d]);
@@ -67,11 +67,11 @@ function startsWith(data: Uint8Array, prefix: ReadonlyUint8Array): boolean {
  */
 export async function decodeMutavEvents(
   tx: JsonTransactionResult,
-  o: { programAddress?: Address; onUndecoded?: (u: { signature: string; outerIndex: number; innerIndex: number; data: Uint8Array; error: unknown }) => void } = {},
+  o: { programAddress: Address; onUndecoded?: (u: { signature: string; outerIndex: number; innerIndex: number; data: Uint8Array; error: unknown }) => void },
 ): Promise<DecodedMutavEvent[]> {
+  const program = programOf(o);
   const meta = tx.meta;
   if (!meta || meta.err != null) return [];
-  const program = o.programAddress ?? MUTAV_PROGRAM_ADDRESS;
   const authority = await eventAuthorityPda({ programAddress: program });
   const keys = [
     ...tx.transaction.message.accountKeys,

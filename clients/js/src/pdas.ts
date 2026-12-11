@@ -25,17 +25,38 @@ import { findPendingPda } from './generated/pdas/pending';
 import { findProductPda } from './generated/pdas/product';
 import { findProtocolPda } from './generated/pdas/protocol';
 import { findReceiptPda } from './generated/pdas/receipt';
-import { MUTAV_PROGRAM_ADDRESS } from './generated/programs/mutav';
 import { U64_MAX } from './math';
 
-type ProgramOpt = { programAddress?: Address };
+/** The MUTAV program to derive under. Required (#151): there is no default deployment. */
+export type ProgramOpt = { programAddress: Address };
+
+/**
+ * `o.programAddress`, or a clear error when it is missing (#151). Every
+ * hand-written helper goes through this, so a call without it never falls
+ * back to the generated `MUTAV_PROGRAM_ADDRESS` (the declared id, which no
+ * cluster has to run).
+ */
+export function programOf(o: Partial<ProgramOpt> | undefined): Address {
+  if (!o?.programAddress) throw new TypeError('programAddress is required: pass the program id of the deployment you target (#151)');
+  return o.programAddress;
+}
+
+/**
+ * `b` when it is exactly 32 bytes, else a `RangeError` naming `what`. The
+ * generated encoders zero-pad or truncate a 32-byte argument silently (#151),
+ * so a 31-byte hash would derive the same PDA as `hash ‖ 00`.
+ */
+export function expectBytes32<T extends ReadonlyUint8Array>(b: T, what: string): T {
+  if (b?.length !== 32) throw new RangeError(`${what} must be 32 bytes`);
+  return b;
+}
 
 const utf8 = getUtf8Encoder();
 const addr = getAddressEncoder();
 
-function pda(seeds: (string | ReadonlyUint8Array)[], o: ProgramOpt = {}): Promise<ProgramDerivedAddress> {
+async function pda(seeds: (string | ReadonlyUint8Array)[], o: ProgramOpt): Promise<ProgramDerivedAddress> {
   return getProgramDerivedAddress({
-    programAddress: o.programAddress ?? MUTAV_PROGRAM_ADDRESS,
+    programAddress: programOf(o),
     seeds: seeds.map((s) => (typeof s === 'string' ? utf8.encode(s) : s)),
   });
 }
@@ -58,16 +79,16 @@ function key16(k: ReadonlyUint8Array): ReadonlyUint8Array {
 const first = async (p: Promise<ProgramDerivedAddress>) => (await p)[0];
 
 /** `ProtocolConfig`: `["protocol"]`. */
-export const protocolPda = (o: ProgramOpt = {}) => first(findProtocolPda(o));
+export const protocolPda = async (o: ProgramOpt) => first(findProtocolPda({ programAddress: programOf(o) }));
 
 /** `ReserveConfig` of reserve `index`: `["segment", index u32 LE]` (ADR 0033). */
-export const reservePda = (index: number, o: ProgramOpt = {}) =>
+export const reservePda = (index: number, o: ProgramOpt) =>
   Promise.resolve().then(() => first(pda(['segment', getU32Encoder().encode(u32(index, 'reserve index'))], o)));
 
 const DEFAULT_KEY = '11111111111111111111111111111111' as Address;
 
 /** `OperatorKey` marker of `key`: `["operator_key", key]` (audit #5 AV-P2-2). */
-export const operatorKeyPda = (key: Address, o: ProgramOpt = {}) => first(pda(['operator_key', addr.encode(key)], o));
+export const operatorKeyPda = async (key: Address, o: ProgramOpt) => first(pda(['operator_key', addr.encode(key)], o));
 
 /**
  * Appends the `OperatorKey` marker address of each non-default key in
@@ -78,60 +99,61 @@ export const operatorKeyPda = (key: Address, o: ProgramOpt = {}) => first(pda(['
  * a key that was ever an operator never takes a protocol role (audit #5
  * AV-P2-2). Independent of the number of reserves.
  */
-export async function withOperatorKeyMarkers<T extends Instruction>(ix: T, keys: readonly Address[], o: ProgramOpt = {}): Promise<T> {
+export async function withOperatorKeyMarkers<T extends Instruction>(ix: T, keys: readonly Address[], o: ProgramOpt): Promise<T> {
+  programOf(o);
   const markers = await Promise.all(keys.filter((k) => k !== DEFAULT_KEY).map((k) => operatorKeyPda(k, o)));
   return { ...ix, accounts: [...(ix.accounts ?? []), ...markers.map((address) => ({ address, role: AccountRole.READONLY }))] };
 }
 
 /** `Product`: `["product", id u16 LE, version u16 LE]`. */
-export const productPda = (productId: number, version: number, o: ProgramOpt = {}) =>
-  first(findProductPda({ productId, version }, o));
+export const productPda = async (productId: number, version: number, o: ProgramOpt) =>
+  first(findProductPda({ productId, version }, { programAddress: programOf(o) }));
 
 /** `AgencyBook`: `["book", reserve_config, agency_key]`. */
-export const bookPda = (reserveConfig: Address, agencyKey: ReadonlyUint8Array, o: ProgramOpt = {}) =>
-  Promise.resolve().then(() => first(findBookPda({ reserveConfig, agencyKey: key16(agencyKey) }, o)));
+export const bookPda = (reserveConfig: Address, agencyKey: ReadonlyUint8Array, o: ProgramOpt) =>
+  Promise.resolve().then(() => first(findBookPda({ reserveConfig, agencyKey: key16(agencyKey) }, { programAddress: programOf(o) })));
 
 /** `Guarantee`: `["guarantee", reserve_config, agency_key, agency_seq u32 LE]`. */
 export const guaranteePda = (
   reserveConfig: Address,
   agencyKey: ReadonlyUint8Array,
   agencySeq: number,
-  o: ProgramOpt = {},
+  o: ProgramOpt,
 ) =>
   Promise.resolve().then(() =>
-    first(findGuaranteePda({ reserveConfig, agencyKey: key16(agencyKey), agencySeq: u32(agencySeq, 'agencySeq') }, o)),
+    first(findGuaranteePda({ reserveConfig, agencyKey: key16(agencyKey), agencySeq: u32(agencySeq, 'agencySeq') }, { programAddress: programOf(o) })),
   );
 
 /** `ClaimFiling`: `["filing", reserve_config, agency_key, agency_seq u32 LE, notice_ref_hash]`. */
 export const filingPda = (
   s: { reserveConfig: Address; agencyKey: ReadonlyUint8Array; agencySeq: number; noticeRefHash: ReadonlyUint8Array },
-  o: ProgramOpt = {},
+  o: ProgramOpt,
 ) =>
   Promise.resolve().then(() =>
     first(
       findClaimFilingPda(
-        { ...s, agencyKey: key16(s.agencyKey), agencySeq: u32(s.agencySeq, 'agencySeq') },
-        o,
+        { ...s, agencyKey: key16(s.agencyKey), agencySeq: u32(s.agencySeq, 'agencySeq'), noticeRefHash: expectBytes32(s.noticeRefHash, 'noticeRefHash') },
+        { programAddress: programOf(o) },
       ),
     ),
   );
 
 /** `PendingAdjustment` of a guarantee: `["adjustment", guarantee]`. */
-export const adjustmentPda = (guarantee: Address, o: ProgramOpt = {}) => first(findPendingPda({ guarantee }, o));
+export const adjustmentPda = async (guarantee: Address, o: ProgramOpt) => first(findPendingPda({ guarantee }, { programAddress: programOf(o) }));
 
 /**
  * `IncomeReceipt` of a `book_unsolicited` booking: `["unasked", config,
  * ref_hash]` (audit #5 R5P-7), apart from the issuer statements'
  * `["income", ..]` receipts.
  */
-export const unsolicitedReceiptPda = (reserveConfig: Address, refHash: ReadonlyUint8Array, o: ProgramOpt = {}) =>
-  first(findReceiptPda({ reserveConfig, refHash }, o));
+export const unsolicitedReceiptPda = async (reserveConfig: Address, refHash: ReadonlyUint8Array, o: ProgramOpt) =>
+  first(findReceiptPda({ reserveConfig, refHash: expectBytes32(refHash, 'refHash') }, { programAddress: programOf(o) }));
 
 /** A pending config change of `target` (a `ReserveConfig` or the `ProtocolConfig`): `["pending_config", target]` (ADR 0038 d7). */
-export const pendingConfigPda = (target: Address, o: ProgramOpt = {}) => first(pda(['pending_config', addr.encode(target)], o));
+export const pendingConfigPda = async (target: Address, o: ProgramOpt) => first(pda(['pending_config', addr.encode(target)], o));
 
 /** Anchor's `emit_cpi!` authority: `["__event_authority"]`. */
-export const eventAuthorityPda = (o: ProgramOpt = {}) => first(pda(['__event_authority'], o));
+export const eventAuthorityPda = async (o: ProgramOpt) => first(pda(['__event_authority'], o));
 
 /** Every address of one reserve, keyed by its `reserve_index`. */
 export type ReserveAddresses = {
@@ -154,7 +176,7 @@ export type ReserveAddresses = {
   protocol: Address;
 };
 
-export async function findReserveAddresses(reserveIndex: number, o: ProgramOpt = {}): Promise<ReserveAddresses> {
+export async function findReserveAddresses(reserveIndex: number, o: ProgramOpt): Promise<ReserveAddresses> {
   const config = await reservePda(reserveIndex, o);
   const c = addr.encode(config);
   const one = async (seed: string) => (await pda([seed, c], o))[0];
@@ -181,11 +203,11 @@ export async function findReserveAddresses(reserveIndex: number, o: ProgramOpt =
 }
 
 /** `DepositRequest`: `["deposit", config, seq (u64 LE)]`. */
-export const findDepositRequestPda = (s: { config: Address; seq: bigint }, o: ProgramOpt = {}) =>
+export const findDepositRequestPda = (s: { config: Address; seq: bigint }, o: ProgramOpt) =>
   Promise.resolve().then(() => pda(['deposit', addr.encode(s.config), seqBytes(s.seq)], o));
 
 /** `RedeemRequest`: `["redeem", config, seq (u64 LE)]`. */
-export const findRedeemRequestPda = (s: { config: Address; seq: bigint }, o: ProgramOpt = {}) =>
+export const findRedeemRequestPda = (s: { config: Address; seq: bigint }, o: ProgramOpt) =>
   Promise.resolve().then(() => pda(['redeem', addr.encode(s.config), seqBytes(s.seq)], o));
 
 /** The classic SPL Token program (BRS is a classic SPL mint). */
@@ -196,17 +218,16 @@ export const ASSOCIATED_TOKEN_PROGRAM_ADDRESS = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH2
 export const BPF_LOADER_UPGRADEABLE_ADDRESS = 'BPFLoaderUpgradeab1e11111111111111111111111' as Address;
 
 /**
- * The `ProgramData` account of the MUTAV program at `programAddress` (default:
- * the declared id). `initialize_protocol` checks it against the program's own
+ * The `ProgramData` account of the MUTAV program at `programAddress`. `initialize_protocol` checks it against the program's own
  * id; the generated async builder's default bakes in the declared id instead
  * (Codama cannot seed a loader PDA with the instruction's program id), so use
  * this, or `getInitializeProtocolInstructionForProgramAsync`, for any other
  * deployment (#151).
  */
-export async function findProgramDataAddress(o: ProgramOpt = {}): Promise<Address> {
+export async function findProgramDataAddress(o: ProgramOpt): Promise<Address> {
   const [pda] = await getProgramDerivedAddress({
     programAddress: BPF_LOADER_UPGRADEABLE_ADDRESS,
-    seeds: [addr.encode(o.programAddress ?? MUTAV_PROGRAM_ADDRESS)],
+    seeds: [addr.encode(programOf(o))],
   });
   return pda;
 }

@@ -33,17 +33,19 @@ MUTAV_WRITE_VECTORS=1 RUST_TEST_THREADS=4 cargo test -p mutav-tests --test clien
 ## Example
 
 ```ts
-import { createSolanaRpc } from '@solana/kit';
+import { address, createSolanaRpc } from '@solana/kit';
 import { fetchReserve, previewDepositFulfil } from '@mutav-finance/mutav-protocol-solana';
 
 const rpc = createSolanaRpc('https://api.devnet.solana.com');
-const r = await fetchReserve(rpc, 0); // reserve_index 0
+// programAddress is required on every hand-written helper (0.4.0, #151): there is no default deployment.
+const r = await fetchReserve(rpc, 0, { programAddress: address('<the deployment\'s program id>') }); // reserve_index 0
 console.log(r.coverage.freeCapital, r.state.data.navPerShare);
 const [fill] = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n]);
 ```
 
 ## Compatibility notes
 
+- **0.4.0: `{ programAddress }` is required** on every hand-written PDA, read, event-decode and `initialize_protocol` helper (#151). A call without it throws `programAddress is required` instead of silently deriving under the declared id. The generated builders still default to `MUTAV_PROGRAM_ADDRESS`: pass `{ programAddress }` to them too. 32-byte hashes, roots and seeds are length-checked by the hand-written helpers (`<name> must be 32 bytes`); `expectBytes32` applies the check to an argument you pass straight to a generated builder.
 - **Generated enums are renumbered by new names.** Codama orders `MutavEvent`, `MutavInstruction` and `MutavAccount` alphabetically, so a newly appended event or instruction is inserted in the middle and every later member's numeric value shifts. #53 inserted `ApproveClaim` into `MutavInstruction`; #54 inserted `DepositParked` and `RedeemParked` into `MutavEvent`. On-chain discriminators never change. Compare these enums by member name, never by number; anyone who persisted the numbers (a database, an indexer cursor) must remap them.
 - **Request statuses** (ADR 0030): `DEPOSIT_CANCELLED` / `REDEEM_CANCELLED` (`2`) mark a request the admin parked. Only `isQueued` requests wait in the queue; `isParked` ones are collected by their owner with `cancel_deposit` / `cancel_redeem`.
 

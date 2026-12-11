@@ -31,7 +31,7 @@ const programDataOf = (ix: { accounts: readonly { address: Address }[] }) => ix.
 
 describe('initialize_protocol programData follows the target program (#151)', () => {
   test('findProgramDataAddress', async () => {
-    expect(await findProgramDataAddress()).toBe(PD_DECLARED);
+    expect(await findProgramDataAddress({ programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(PD_DECLARED);
     expect(await findProgramDataAddress({ programAddress: TEST_DEPLOY })).toBe(PD_TEST_DEPLOY);
   });
 
@@ -45,7 +45,7 @@ describe('initialize_protocol programData follows the target program (#151)', ()
     const other = await getInitializeProtocolInstructionForProgramAsync(input(TEST_DEPLOY), { programAddress: TEST_DEPLOY });
     expect(other.programAddress).toBe(TEST_DEPLOY);
     expect(programDataOf(other)).toBe(PD_TEST_DEPLOY);
-    const declared = await getInitializeProtocolInstructionForProgramAsync(input(MUTAV_PROGRAM_ADDRESS));
+    const declared = await getInitializeProtocolInstructionForProgramAsync(input(MUTAV_PROGRAM_ADDRESS), { programAddress: MUTAV_PROGRAM_ADDRESS });
     expect(declared.programAddress).toBe(MUTAV_PROGRAM_ADDRESS);
     expect(programDataOf(declared)).toBe(PD_DECLARED);
   });
