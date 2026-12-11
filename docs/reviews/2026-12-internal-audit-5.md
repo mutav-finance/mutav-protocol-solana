@@ -2,7 +2,7 @@
 
 *Review date: 2026-12-09. Target: PR #187 (`feat/layout-pass`) at [`41c854d`](https://github.com/mutav-finance/mutav-protocol-solana/commit/41c854d), against base [`5ed7769`](https://github.com/mutav-finance/mutav-protocol-solana/commit/5ed7769) (`main`, the pilot program). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
-**Status: draft, findings open.** No finding is fixed yet. This report is updated as each fix Julia accepts lands, each fix citing its finding ID.
+**Status: final.** Merged with its fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) (`d30b1e8`, 2026-12-10). Of 30 findings (4 Medium, 15 Low, 11 Informational), 28 are fixed, including all four Mediums; S-R4-3 was closed by #170. Two Informational findings stay open: AV-P1-1 and AV-P1-2. The follow-up review's 14 findings and the delta re-review's 4 are fixed. Current status of every finding: [known issues](../security/audit-package/known-issues.md).
 
 This is an **internal review, not an independent audit.**
 
