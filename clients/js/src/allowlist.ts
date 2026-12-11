@@ -9,21 +9,13 @@
  * so the root depends only on the set of owners. Hashing only; no keys.
  */
 import { getAddressEncoder, type Address } from '@solana/kit';
+import { expectBytes32 } from './pdas';
+import { sha256 } from './sha256';
 
 /** Deepest proof the program accepts (2^32 leaves). */
 export const MAX_ALLOWLIST_PROOF_LEN = 32;
 
 const addressBytes = getAddressEncoder();
-
-async function sha256(...parts: Uint8Array[]): Promise<Uint8Array> {
-  const buf = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) {
-    buf.set(p, o);
-    o += p.length;
-  }
-  return new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
-}
 
 function compare(a: Uint8Array, b: Uint8Array): number {
   for (let i = 0; i < 32; i++) if (a[i] !== b[i]) return a[i]! - b[i]!;
@@ -33,8 +25,8 @@ function compare(a: Uint8Array, b: Uint8Array): number {
 export const allowlistLeaf = (owner: Address) =>
   sha256(new Uint8Array([0]), new Uint8Array(addressBytes.encode(owner)));
 
-export function allowlistNode(a: Uint8Array, b: Uint8Array): Promise<Uint8Array> {
-  const [lo, hi] = compare(a, b) <= 0 ? [a, b] : [b, a];
+export async function allowlistNode(a: Uint8Array, b: Uint8Array): Promise<Uint8Array> {
+  const [lo, hi] = compare(expectBytes32(a, 'node'), expectBytes32(b, 'node')) <= 0 ? [a, b] : [b, a];
   return sha256(new Uint8Array([1]), lo, hi);
 }
 
@@ -77,7 +69,7 @@ export async function buildAllowlist(owners: Address[]): Promise<Allowlist> {
 
 /** The program's `verify`: a zero root or an over-deep proof never verifies. */
 export async function verifyAllowlistProof(root: Uint8Array, owner: Address, proof: Uint8Array[]): Promise<boolean> {
-  if (root.every((x) => x === 0) || proof.length > MAX_ALLOWLIST_PROOF_LEN) return false;
+  if (expectBytes32(root, 'root').every((x) => x === 0) || proof.length > MAX_ALLOWLIST_PROOF_LEN) return false;
   let acc = await allowlistLeaf(owner);
   for (const p of proof) acc = await allowlistNode(acc, p);
   return compare(acc, root) === 0;

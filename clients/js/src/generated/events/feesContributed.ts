@@ -42,7 +42,8 @@ export function getFeesContributedEventDiscriminatorBytes(): ReadonlyUint8Array 
 }
 
 export type FeesContributedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   invoiceRefHash: ReadonlyUint8Array;
   gross: bigint;
@@ -55,7 +56,8 @@ export type FeesContributedEvent = {
 };
 
 export type FeesContributedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   invoiceRefHash: ReadonlyUint8Array;
   gross: number | bigint;
@@ -71,7 +73,8 @@ export type FeesContributedEventArgs = {
 export function getFeesContributedEventEncoder(): FixedSizeEncoder<FeesContributedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["invoiceRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["gross", getU64Encoder()],
@@ -89,7 +92,8 @@ export function getFeesContributedEventEncoder(): FixedSizeEncoder<FeesContribut
 export function getFeesContributedEventDecoder(): FixedSizeDecoder<FeesContributedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["invoiceRefHash", fixDecoderSize(getBytesDecoder(), 32)],
       ["gross", getU64Decoder()],

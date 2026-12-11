@@ -2,15 +2,16 @@
 //! `VaultState` with `InstantExitState` carved from the front of
 //! `_reserved` reads every live v1 account with all carved fields at zero and
 //! every v1 field at its value and offset. The carve sizes are pinned here,
-//! not by hand.
+//! not by hand. The pilot `VaultState` struct is gone (ADR 0033): the pilot
+//! side is the frozen `VaultStateV1`, and the committed pilot fixture.
 //!
 //! `RedeemRequestV2` (the ADR 0010 partial-fill carve) is at the end.
 
-use anchor_lang::{prelude::*, AccountDeserialize, Discriminator};
-use mutav::{constants::VAULT_STATE_SIZE, state::VaultState};
+use anchor_lang::{prelude::*, Discriminator};
+use mutav::state::VaultState;
 use mutav_tests::helpers::*;
 
-use super::{pattern, ser, span, spans, state_bools, v1::*, zeroed, Sentinel};
+use super::{legacy_v1::*, pattern, ser, span, spans, state_bools, zeroed, Sentinel};
 
 /// Phase-2 instant-exit counters (spec §13.2). Zero is the correct starting
 /// value of every field.
@@ -86,6 +87,9 @@ pub struct VaultStateV2 {
     pub _reserved: [u8; V2_PAD],
 }
 
+/// The pilot `VaultState` account size.
+const LEGACY_VAULT_STATE_SIZE: usize = 8 + VAULT_STATE_V1_LEN;
+
 /// `_reserved` of v1, and what is left after the 88-byte carve.
 const V1_PAD: usize = 224;
 const V2_PAD: usize = V1_PAD - 88;
@@ -100,7 +104,10 @@ fn v2(account: &[u8]) -> VaultStateV2 {
 fn carve_sizes_are_pinned() {
     assert_eq!(ser(&InstantExitState::default()).len(), 88);
     assert_eq!(ser(&zeroed::<VaultStateV2>()._reserved).len(), V2_PAD);
-    assert_eq!(8 + ser(&zeroed::<VaultStateV2>()).len(), VAULT_STATE_SIZE);
+    assert_eq!(
+        8 + ser(&zeroed::<VaultStateV2>()).len(),
+        LEGACY_VAULT_STATE_SIZE
+    );
     // The carve starts where v1 `_reserved` starts.
     let (_, reserved_at, reserved_len) = *VAULT_STATE_V1.last().unwrap();
     assert_eq!(reserved_len, V1_PAD);
@@ -126,7 +133,7 @@ fn v2_keeps_every_v1_offset() {
 #[test]
 fn v1_bytes_read_as_v2_with_zero_carve() {
     // A v1 account: every v1 field set, padding zero (as the pilot writes).
-    let mut bytes = pattern(VAULT_STATE_SIZE - 8, &state_bools());
+    let mut bytes = pattern(LEGACY_VAULT_STATE_SIZE - 8, &state_bools());
     let (at, len) = (VAULT_STATE_V1.last().unwrap().1, V1_PAD);
     bytes[at..at + len].fill(0);
     let v1 = VaultStateV1::deserialize(&mut bytes.as_slice()).unwrap();
@@ -141,43 +148,18 @@ fn v1_bytes_read_as_v2_with_zero_carve() {
 }
 
 #[test]
-fn pilot_accounts_read_as_v2() {
-    // Accounts produced by the pilot program, with v1 fields injected, then
-    // every instruction run.
-    let mut f = Fixture::new();
-    let mut s = f.state();
-    s.brs_balance = 123;
-    s.last_refresh_slot = 99;
-    f.write_state(&s);
-    // Building the list funds the reserve for the operator instructions.
-    let ixs = f.pilot_instructions();
-    assert!(f.state().brs_balance >= 123);
-    for (name, ix, signer) in ixs {
-        f.send(ix, &signer)
-            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
-    }
-    let raw = f.raw(&f.pdas.state);
-    let v2 = v2(&raw);
-    assert_eq!(v2.instant_exit, InstantExitState::default());
-    assert_eq!(v2._reserved, [0; V2_PAD]);
-    // Every v1 field reads the same through the v2 struct.
-    let cur = f.state();
-    assert_eq!(v2.brs_balance, cur.brs_balance);
-    assert_eq!(v2.fees_in_total, cur.fees_in_total);
-    assert_eq!(v2.remaining_cover_total, cur.remaining_cover_total);
-    assert_eq!(v2.claims_paid_total, cur.claims_paid_total);
-    assert_eq!(v2.claim_day_buckets, cur.claim_day_buckets);
-    assert_eq!(v2.shares_outstanding, cur.shares_outstanding);
-    assert_eq!(v2.next_redeem_seq, cur.next_redeem_seq);
-    assert_eq!(v2.last_refresh_slot, cur.last_refresh_slot);
-    assert_eq!(v2.nav_per_share, cur.nav_per_share);
-    assert_eq!(v2.version, s.version);
-
-    // The committed fixture also reads as v2.
+fn the_committed_pilot_fixture_reads_as_v2() {
+    // The pilot program wrote it; the live pilot accounts are gone with the
+    // pilot struct (ADR 0033).
     let fixture = std::fs::read(super::fixtures_dir().join("vault_state.bin")).unwrap();
     let v2 = self::v2(&fixture);
     assert_eq!(v2.instant_exit, InstantExitState::default());
     assert_eq!(v2._reserved, [0; V2_PAD]);
+    let v1 = VaultStateV1::deserialize(&mut &fixture[8..]).unwrap();
+    assert_eq!(v2.brs_balance, v1.brs_balance);
+    assert_eq!(v2.claim_day_buckets, v1.claim_day_buckets);
+    assert_eq!(v2.last_refresh_slot, v1.last_refresh_slot);
+    assert_eq!(v2.version, v1.version);
 }
 
 #[test]
@@ -194,9 +176,8 @@ fn v2_bytes_survive_a_v1_decode_and_rewrite() {
         last_instant_ts: 11,
         ..Default::default()
     };
-    let mut account = VaultState::DISCRIMINATOR.to_vec();
-    account.extend(ser(&x));
-    let pilot = VaultState::try_deserialize(&mut account.as_slice()).unwrap();
+    let bytes = ser(&x);
+    let pilot = VaultStateV1::deserialize(&mut bytes.as_slice()).unwrap();
     assert_eq!(pilot.brs_balance, 5);
     let mut back = VaultState::DISCRIMINATOR.to_vec();
     back.extend(ser(&pilot));
@@ -215,6 +196,7 @@ fn v2_bytes_survive_a_v1_decode_and_rewrite() {
 pub struct RedeemRequestV2 {
     pub version: u8,
     pub bump: u8,
+    pub reserve_config: Pubkey,
     pub owner: Pubkey,
     pub seq: u64,
     pub shares: u64,
@@ -240,7 +222,9 @@ impl RedeemRequestV2 {
 
 #[test]
 fn redeem_carve_starts_where_v1_padding_starts() {
-    let (_, at, len) = *REDEEM_REQUEST_V1.last().unwrap();
+    // `v1.rs` tables are account offsets; `span` is within the struct.
+    let (_, at, len) = *super::v1::REDEEM_REQUEST.last().unwrap();
+    let at = at - 8;
     assert_eq!(len, 48);
     assert_eq!(
         8 + ser(&zeroed::<RedeemRequestV2>()).len(),

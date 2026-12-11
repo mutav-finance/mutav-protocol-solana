@@ -37,13 +37,13 @@ describe('constants match the program', () => {
 describe('coverageRequired (ADR 0016)', () => {
   test('c × remaining cover, rounded up, never below provisions', () => {
     // c = 0.10 on 100,000 of cover.
-    expect(coverageRequired(100_000n, 1_000, 4_000n)).toBe(10_000n);
-    expect(coverageRequired(100_000n, 1_000, 25_000n)).toBe(25_000n);
+    expect(coverageRequired(100_000n, 1_000, 4_000n, 0n)).toBe(10_000n);
+    expect(coverageRequired(100_000n, 1_000, 25_000n, 0n)).toBe(25_000n);
     // 11 × 0.1 = 1.1 → 2.
-    expect(coverageRequired(11n, MIN_COVERAGE_RATIO_BPS, 0n)).toBe(2n);
+    expect(coverageRequired(11n, MIN_COVERAGE_RATIO_BPS, 0n, 0n)).toBe(2n);
     // At c ≥ 1 provisions ≤ cover never bind.
-    expect(coverageRequired(100_000n, 10_000, 100_000n)).toBe(100_000n);
-    expect(coverageRequired(100_000n, 15_000, 100_000n)).toBe(150_000n);
+    expect(coverageRequired(100_000n, 10_000, 100_000n, 0n)).toBe(100_000n);
+    expect(coverageRequired(100_000n, 15_000, 100_000n, 0n)).toBe(150_000n);
   });
 
   test('the stress buffer covers the next claims, up to the unprovisioned cover (ADR 0022)', () => {
@@ -54,6 +54,13 @@ describe('coverageRequired (ADR 0016)', () => {
     // Saturates instead of exceeding u64.
     expect(stressTerm(U64_MAX, U64_MAX - 1n, U64_MAX)).toBe(U64_MAX);
     expect(stressTerm(5n, 9n, U64_MAX)).toBe(9n);
+  });
+
+  test('the stress buffer is required, never a silent 0n (#151)', () => {
+    // @ts-expect-error stressBuffer is required (tsc fails here if it turns optional again)
+    expect(() => coverageRequired(100_000n, 1_000, 4_000n)).toThrow();
+    // @ts-expect-error stressBuffer is required in CoverageInputs too
+    expect(() => computeCoverage({ brsBalance: 1n, remainingCoverTotal: 1n, coverageRatioBps: 1_000, provisions: 0n })).toThrow();
   });
 });
 

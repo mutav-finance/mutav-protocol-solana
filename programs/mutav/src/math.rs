@@ -56,6 +56,13 @@ pub fn shares_for(assets: u64, shares_outstanding: u64, net_assets: u64) -> Resu
 
 /// Assets paid for `shares` on a redemption (spec §4), rounded down:
 /// `floor(shares × (net_assets + 1) / (shares_outstanding + V))`.
+///
+/// The floor is the reserve's favour against this, the spec's price. Below
+/// NAV 1 (`net_assets < shares_outstanding`) the offset price is above the
+/// true pro-rata value, so a redemption can pay up to (strictly less than)
+/// one base unit more than `shares × net_assets / shares_outstanding`: the
+/// virtual-offset bias of spec §12 Q20, not a rounding error. Pinned by
+/// `redemption_overpay_is_sub_unit` in `tests/tests/rounding.rs`.
 pub fn assets_for(shares: u64, shares_outstanding: u64, net_assets: u64) -> Result<u64> {
     to_u64(mul_div_u128(
         shares as u128,

@@ -40,7 +40,7 @@ import {
   type ResolvedInstructionAccount,
   type ResolvedInstructionAccountMeta,
 } from "@solana/kit/program-client-core";
-import { findVaultAuthorityPda } from "../pdas";
+import { findStatePda, findVaultAuthorityPda } from "../pdas";
 import { MUTAV_PROGRAM_ADDRESS } from "../programs";
 
 export const CLAIM_SHARES_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
@@ -56,7 +56,8 @@ export function getClaimSharesDiscriminatorBytes(): ReadonlyUint8Array {
 export type ClaimSharesInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOwner extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
+  TAccountState extends string | AccountMeta<string> = string,
   TAccountDepositRequest extends string | AccountMeta<string> = string,
   TAccountShareMint extends string | AccountMeta<string> = string,
   TAccountOwnerShares extends string | AccountMeta<string> = string,
@@ -78,9 +79,12 @@ export type ClaimSharesInstruction<
         ? WritableSignerAccount<TAccountOwner> &
             AccountSignerMeta<TAccountOwner>
         : TAccountOwner,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
+      TAccountState extends string
+        ? WritableAccount<TAccountState>
+        : TAccountState,
       TAccountDepositRequest extends string
         ? WritableAccount<TAccountDepositRequest>
         : TAccountDepositRequest,
@@ -141,7 +145,9 @@ export function getClaimSharesInstructionDataCodec(): FixedSizeCodec<
 
 export type ClaimSharesAsyncInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
@@ -160,7 +166,9 @@ export type ClaimSharesAsyncInput<
 > = {
   /** The request's owner; receives the shares and the rent. */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state?: TAccountState;
   depositRequest: TAccountDepositRequest;
   shareMint: TAccountShareMint;
   /**
@@ -178,7 +186,8 @@ export type ClaimSharesAsyncInput<
 
 export async function getClaimSharesInstructionAsync<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput,
   TAccountShareMint extends InstructionAccountInput,
   TAccountOwnerShares extends InstructionAccountInput,
@@ -192,7 +201,8 @@ export async function getClaimSharesInstructionAsync<
 >(
   input: ClaimSharesAsyncInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountDepositRequest,
     TAccountShareMint,
     TAccountOwnerShares,
@@ -212,8 +222,12 @@ export async function getClaimSharesInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountDepositRequest,
@@ -262,7 +276,12 @@ export async function getClaimSharesInstructionAsync<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     depositRequest: {
       value: input.depositRequest ?? null,
       isSigner: false,
@@ -315,12 +334,23 @@ export async function getClaimSharesInstructionAsync<
   >;
 
   // Resolve default values.
+  if (!accounts.state.value) {
+    accounts.state.value = await findStatePda(
+      {
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
+        ),
+      },
+      { programAddress },
+    );
+  }
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -342,7 +372,8 @@ export async function getClaimSharesInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("depositRequest", accounts.depositRequest),
       getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("ownerShares", accounts.ownerShares),
@@ -362,8 +393,12 @@ export async function getClaimSharesInstructionAsync<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountDepositRequest,
@@ -406,7 +441,9 @@ export async function getClaimSharesInstructionAsync<
 
 export type ClaimSharesInput<
   TAccountOwner extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
+  TAccountState extends InstructionAccountInput = InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
@@ -425,7 +462,9 @@ export type ClaimSharesInput<
 > = {
   /** The request's owner; receives the shares and the rent. */
   owner: TAccountOwner;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
+  /** Written for the event sequence only (ADR 0036 decision 14a). */
+  state: TAccountState;
   depositRequest: TAccountDepositRequest;
   shareMint: TAccountShareMint;
   /**
@@ -443,7 +482,8 @@ export type ClaimSharesInput<
 
 export function getClaimSharesInstruction<
   TAccountOwner extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
+  TAccountState extends InstructionAccountInput,
   TAccountDepositRequest extends InstructionAccountInput,
   TAccountShareMint extends InstructionAccountInput,
   TAccountOwnerShares extends InstructionAccountInput,
@@ -457,7 +497,8 @@ export function getClaimSharesInstruction<
 >(
   input: ClaimSharesInput<
     TAccountOwner,
-    TAccountConfig,
+    TAccountReserveConfig,
+    TAccountState,
     TAccountDepositRequest,
     TAccountShareMint,
     TAccountOwnerShares,
@@ -476,8 +517,12 @@ export function getClaimSharesInstruction<
     InstructionAccountInputAddress<TAccountOwner>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountState,
+    InstructionAccountInputAddress<TAccountState>
   >,
   ResolvedInstructionAccountMeta<
     TAccountDepositRequest,
@@ -525,7 +570,12 @@ export function getClaimSharesInstruction<
   // Original accounts.
   const originalAccounts = {
     owner: { value: input.owner ?? null, isSigner: true, isWritable: true },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
+    state: { value: input.state ?? null, isSigner: false, isWritable: true },
     depositRequest: {
       value: input.depositRequest ?? null,
       isSigner: false,
@@ -594,7 +644,8 @@ export function getClaimSharesInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("owner", accounts.owner),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
+      getAccountMeta("state", accounts.state),
       getAccountMeta("depositRequest", accounts.depositRequest),
       getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("ownerShares", accounts.ownerShares),
@@ -614,8 +665,12 @@ export function getClaimSharesInstruction<
       InstructionAccountInputAddress<TAccountOwner>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountState,
+      InstructionAccountInputAddress<TAccountState>
     >,
     ResolvedInstructionAccountMeta<
       TAccountDepositRequest,
@@ -664,20 +719,22 @@ export type ParsedClaimSharesInstruction<
   accounts: {
     /** The request's owner; receives the shares and the rent. */
     owner: TAccountMetas[0];
-    config: TAccountMetas[1];
-    depositRequest: TAccountMetas[2];
-    shareMint: TAccountMetas[3];
+    reserveConfig: TAccountMetas[1];
+    /** Written for the event sequence only (ADR 0036 decision 14a). */
+    state: TAccountMetas[2];
+    depositRequest: TAccountMetas[3];
+    shareMint: TAccountMetas[4];
     /**
      * The owner's associated token account for the share mint; created
      * idempotently in the handler, the owner paying its rent (ADR 0023).
      */
-    ownerShares: TAccountMetas[4];
-    vaultAuthority: TAccountMetas[5];
-    shareTokenProgram: TAccountMetas[6];
-    associatedTokenProgram: TAccountMetas[7];
-    systemProgram: TAccountMetas[8];
-    eventAuthority: TAccountMetas[9];
-    program: TAccountMetas[10];
+    ownerShares: TAccountMetas[5];
+    vaultAuthority: TAccountMetas[6];
+    shareTokenProgram: TAccountMetas[7];
+    associatedTokenProgram: TAccountMetas[8];
+    systemProgram: TAccountMetas[9];
+    eventAuthority: TAccountMetas[10];
+    program: TAccountMetas[11];
   };
   data: ClaimSharesInstructionData;
 };
@@ -690,12 +747,12 @@ export function parseClaimSharesInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedClaimSharesInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 11) {
+  if (instruction.accounts.length < 12) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 11,
+        expectedAccountMetas: 12,
       },
     );
   }
@@ -709,7 +766,8 @@ export function parseClaimSharesInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       owner: getNextAccount(),
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
+      state: getNextAccount(),
       depositRequest: getNextAccount(),
       shareMint: getNextAccount(),
       ownerShares: getNextAccount(),

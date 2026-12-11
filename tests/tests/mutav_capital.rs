@@ -24,7 +24,10 @@ fn mutav_capital_wallet_deposits_and_redeems_through_the_queue() {
     // Fees raise NAV for every holder pro rata, MUTAV included; they never
     // mint shares.
     f.contribute(5_000 * BRL).0.unwrap(); // net 4,000
-    assert_eq!(f.state().shares_outstanding, 50_000 * BRL);
+    assert_eq!(
+        f.state().shares_outstanding,
+        50_000 * BRL + LOCKED_MIN_SHARES
+    );
     assert_eq!(f.balance(&m.shares), 30_000 * BRL);
 
     // MUTAV's redemption waits in FIFO order behind an earlier request.
@@ -33,8 +36,7 @@ fn mutav_capital_wallet_deposits_and_redeems_through_the_queue() {
     assert!(first < mine);
     // Free capital 54,000 − 40,000 of cover = 14,000: the earlier request
     // (≈10,800) fills, MUTAV's (≈21,600) does not; it is never jumped.
-    let g1 = guarantee_args(unique_hash(), 20_000 * BRL, 0);
-    f.register(g1.clone()).unwrap();
+    let g1 = f.registered(guarantee_args(unique_hash(), 20_000 * BRL, 0));
     f.register(guarantee_args(unique_hash(), 20_000 * BRL, 0))
         .unwrap();
     f.fulfil_redeems(2, u64::MAX, &[first, mine]).unwrap();
@@ -45,7 +47,7 @@ fn mutav_capital_wallet_deposits_and_redeems_through_the_queue() {
         MutavError::InsufficientFreeCapital,
     );
     // Run-off frees capital; then MUTAV is filled at the NAV of its fill.
-    f.close_guarantee(g1.id).unwrap();
+    f.end_and_release(g1.k, g1.seq()).unwrap();
     f.fulfil_redeems(1, u64::MAX, &[mine])
         .expect("filled after run-off");
     let r = f.redeem_request(mine).unwrap();
@@ -94,7 +96,7 @@ fn fulfil_deposits_works_in_under_coverage() {
     let meta = f.fulfil_deposits(1, &[d]).expect("recapitalization");
     assert_eq!(events::<DepositsFulfilled>(&meta)[0].assets, 20_000 * BRL);
     let s = f.state();
-    assert_eq!(s.brs_balance, 50_000 * BRL);
+    assert_eq!(s.brs_balance, 50_000 * BRL + LOCKED_MIN_SHARES);
     assert!(s.brs_balance >= s.coverage_required, "covered again");
     f.claim_shares(&m, d).unwrap();
     assert_eq!(f.balance(&m.shares), 20_000 * BRL);
@@ -105,13 +107,12 @@ fn pause_blocks_capital_flows_and_new_guarantees_only() {
     let mut f = Fixture::new();
     // The claim payment below moves NAV by more than the test bound of 1%;
     // this test is about pause scope, so the guard takes the devnet value.
-    f.set_config(vec![mutav::ConfigParam::MaxNavMoveBps(10_000)])
+    f.set_config(vec![mutav::ReserveParam::MaxNavMoveBps(10_000)])
         .unwrap();
     let a = f.investor(40_000 * BRL);
     let list = f.allowlist(&[a.pubkey()]);
     f.deposit(&a, &list, 30_000 * BRL);
-    let g = guarantee_args(unique_hash(), 10_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
     let c1 = Claim::on(&g, 1_000 * BRL);
     f.file_claim(c1).unwrap();
     f.pay_claim(c1).unwrap();
@@ -152,7 +153,7 @@ fn pause_blocks_capital_flows_and_new_guarantees_only() {
     f.pay_claim(c2).expect("pay_claim");
     f.settle_payout(c1, unique_hash()).expect("settle_payout");
     f.settle_payout(c2, unique_hash()).expect("settle_payout");
-    f.close_guarantee(g.id).expect("close_guarantee");
+    f.end_and_release(g.k, g.seq()).expect("close_guarantee");
     f.advance_queue_heads(4, &[r_cancel, r_fill, r_live], &[d_cancel, d_fill])
         .expect("advance_queue_heads");
     f.cancel_redeem(&a, r_live).expect("cancel_redeem");

@@ -9,13 +9,13 @@ use mutav::{
     errors::MutavError,
     events::IncomeSwept,
     math::shares_for,
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
 use solana_signer::Signer;
 
-fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
+fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
     Coverage::compute(&CoverageInputs {
         brs_balance: s.brs_balance,
         remaining_cover_total: s.remaining_cover_total,
@@ -30,8 +30,8 @@ fn coverage(c: &VaultConfig, s: &VaultState) -> Coverage {
 fn funded() -> Fixture {
     let mut f = Fixture::new();
     set_time(&mut f.svm, 1_760_000_000);
-    f.fund_reserve(100_000 * BRL);
-    f.inject_shares(100_000 * BRL);
+    // 100,000 with the locked minimum (ADR 0038 d1).
+    f.fund_reserve_to(100_000 * BRL);
     f
 }
 
@@ -88,25 +88,25 @@ fn initialize_succeeds_when_a_third_party_created_the_inbox_first() {
     f.initialize(f.init_args())
         .expect("idempotent create succeeds");
     assert_eq!(f.balance(&inbox), 7);
-    // The dust is untracked: nothing counts toward NAV.
-    assert_eq!(f.state().brs_balance, 0);
+    // The dust is untracked: nothing counts toward NAV (only the locked
+    // minimum, ADR 0038 d1).
+    assert_eq!(f.state().brs_balance, LOCKED_MIN_SHARES);
 }
 
 #[test]
 fn initialize_refuses_another_inbox_address() {
     let mut f = Fixture::uninitialized();
-    let mut ix = initialize_ix(&f.init_accounts(), f.init_args());
+    let args = f.init_args();
+    f.initialize_protocol(&args).expect("initialize_protocol");
+    let admin = f.admin.pubkey();
+    let mut ix = init_reserve_ix(&f.init_accounts(), &admin, args.reserve_args(0));
     let at = ix
         .accounts
         .iter()
         .position(|m| m.pubkey == f.income_inbox())
         .unwrap();
     ix.accounts[at].pubkey = Pubkey::new_unique();
-    let payer = f.payer.insecure_clone();
-    assert_mutav_err(
-        send_ix(&mut f.svm, ix, &[&payer]),
-        MutavError::InvalidIncomeSource,
-    );
+    assert_mutav_err(f.send_init(ix, &admin), MutavError::InvalidIncomeSource);
     assert!(f.svm.get_account(&f.pdas.config).is_none());
 }
 
@@ -164,7 +164,7 @@ fn sweep_moves_the_statement_into_the_reserve_and_raises_nav() {
     assert_eq!(ev.len(), 1);
     let e = &ev[0];
     assert_eq!(
-        (e.config, e.ts, e.income_ref_hash, e.period),
+        (e.reserve, e.ts, e.income_ref_hash, e.period),
         (f.pdas.config, 1_760_000_000, r, 202_610)
     );
     assert_eq!((e.amount, e.inbox_after), (1_000 * BRL, 0));
@@ -524,12 +524,12 @@ fn income_raises_free_capital_for_the_coverage_gate() {
 #[test]
 fn pay_claim_is_unaffected_and_never_spends_the_inbox() {
     let mut f = funded();
-    let g = guarantee_args(unique_hash(), 30_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     let c = Claim::on(&g, 5_000 * BRL);
     f.file_claim(c).unwrap();
     f.pay_income(4_000 * BRL);
     f.sweep(1_000 * BRL).0.unwrap();
+    f.approve_claim(c).unwrap();
     f.pay_claim(c).expect("pay_claim");
     // The unswept 3,000 stays in the inbox; only tracked reserve BRS paid.
     assert_eq!(f.balance(&f.income_inbox()), 3_000 * BRL);
@@ -584,18 +584,32 @@ fn all_issuer_income_builds_the_reserve() {
 fn no_drift_between_the_reserve_and_brs_balance() {
     let mut f = Fixture::new();
     let mut x: u64 = 0x1c0e_5eed;
-    for step in 0..60 {
+    for step in 0..150 {
         x ^= x << 13;
         x ^= x >> 7;
         x ^= x << 17;
         // Role changes are left out: they would retire the fixture's keys.
+        // So are the destination veto and activation (no money moves; the
+        // activation needs the clock moved), which keeps the seeded draw.
         let mut ixs: Vec<_> = f
             .pilot_instructions()
             .into_iter()
             .filter(|(n, _, _)| {
                 !matches!(
                     *n,
-                    "accept_role" | "accept_admin" | "revoke_operator" | "revoke_pauser"
+                    "accept_role"
+                        | "accept_operator"
+                        | "accept_admin"
+                        | "revoke_operator"
+                        | "revoke_pauser"
+                        | "cancel_pending_destination"
+                        | "activate_pending_destination"
+                        // ADR 0038: no money moves.
+                        | "set_agency_exposure_limit"
+                        | "propose_config_change"
+                        | "cancel_config_change"
+                        | "activate_config_change"
+                        | "withdraw_filing"
                 )
             })
             .collect();
@@ -621,8 +635,13 @@ fn deposits_before_and_after_a_payment_get_the_expected_shares() {
     let a = f.investor(10_000 * BRL);
     let b = f.investor(11_000 * BRL);
     let list = f.allowlist(&[a.pubkey(), b.pubkey()]);
-    let shares_a = f.deposit(&a, &list, 10_000 * BRL);
-    assert_eq!(shares_a, 10_000 * BRL, "A buys at NAV 1.0");
+    // 10,000 with the locked minimum (ADR 0038 d1).
+    let shares_a = f.deposit(&a, &list, 10_000 * BRL - LOCKED_MIN_SHARES);
+    assert_eq!(
+        shares_a,
+        10_000 * BRL - LOCKED_MIN_SHARES,
+        "A buys at NAV 1.0"
+    );
 
     f.pay_and_sweep(1_000 * BRL);
     assert_eq!(f.nav(), NAV_SCALE + 100_000_000, "NAV 1.10");
@@ -632,8 +651,12 @@ fn deposits_before_and_after_a_payment_get_the_expected_shares() {
     let shares_b = f.deposit(&b, &list, 11_000 * BRL);
     assert_eq!(shares_b, expected_b);
     // B paid 11,000 for the shares A got for 10,000: the income accrued to
-    // A, who held shares when it was swept.
-    assert_eq!(shares_b, shares_a);
+    // A, who held shares when it was swept. (A's are 10,000 less the
+    // locked minimum, which shared the income too.)
+    assert!(
+        shares_b.abs_diff(10_000 * BRL) <= 1,
+        "{shares_b} {shares_a}"
+    );
     assert_eq!(
         f.nav(),
         NAV_SCALE + 100_000_000,

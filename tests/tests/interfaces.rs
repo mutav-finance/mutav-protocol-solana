@@ -11,10 +11,10 @@ use mutav::{
     constants::*,
     errors::MutavError,
     events::{
-        DepositFilled, DepositsFulfilled, FeesContributed, FulfilHaltRaised, GuaranteeClosed,
-        GuaranteeRegistered, IncomeSwept, RedeemsFulfilled, StateRefreshed,
+        DepositFilled, DepositsFulfilled, FeesContributed, FulfilHaltRaised, GuaranteeRegistered,
+        IncomeSwept, RedeemsFulfilled, StateRefreshed,
     },
-    ConfigParam, NavBounds,
+    NavBounds, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -90,7 +90,7 @@ fn initialize_refuses_money_accounts_the_operator_owns() {
 
 #[test]
 fn initialize_applies_the_whole_config_bounds() {
-    let cases: Vec<Box<dyn Fn(&mut mutav::InitializeArgs)>> = vec![
+    let cases: Vec<Box<dyn Fn(&mut InitializeArgs)>> = vec![
         Box::new(|a| a.coverage_ratio_bps = MAX_COVERAGE_RATIO_BPS + 1),
         Box::new(|a| a.caps.max_claim_per_call = 0),
         Box::new(|a| a.caps.max_claim_per_period = a.caps.max_claim_per_call - 1),
@@ -158,11 +158,10 @@ fn a_money_account_may_not_have_a_delegate_a_close_authority_or_be_frozen() {
     let frozen = f.token_account(&owner.pubkey());
     f.set_frozen(&frozen, true);
 
-    let treasury = f.config().treasury_account;
     for acct in [delegated, closable, frozen] {
-        let ix = f.set_treasury_account_ix(&admin.pubkey(), &acct);
+        let ix = f.propose_destination_ix(&admin.pubkey(), DEST_TREASURY, &acct);
         assert_mutav_err(f.send(ix, &admin), MutavError::InvalidTreasuryAccount);
-        let ix = f.set_payments_account_ix(&admin.pubkey(), &acct, &treasury);
+        let ix = f.propose_destination_ix(&admin.pubkey(), DEST_PAYMENTS, &acct);
         assert_mutav_err(f.send(ix, &admin), MutavError::InvalidPaymentsAccount);
     }
 }
@@ -178,106 +177,29 @@ fn only_the_installed_money_account_must_be_plain() {
     f.set_frozen(&treasury, true);
     f.set_frozen(&payments, true);
 
-    f.set_config(vec![ConfigParam::MaxTvl(f.config().caps.max_tvl - 1)])
+    f.set_config(vec![ReserveParam::MaxTvl(f.config().caps.max_tvl - 1)])
         .expect("set_config with both money accounts frozen");
 
     let new_payments = f.token_account(&Pubkey::new_unique());
-    let ix = f.set_payments_account_ix(&admin.pubkey(), &new_payments, &treasury);
-    f.send(ix, &admin)
-        .expect("set_payments_account(fresh) with a frozen treasury");
+    f.install_destination(DEST_PAYMENTS, &new_payments)
+        .expect("payments destination (fresh) with a frozen treasury");
     assert_eq!(f.config().payments_account, new_payments);
 
     let new_treasury = f.token_account(&Pubkey::new_unique());
-    let ix = f.set_treasury_account_ix(&admin.pubkey(), &new_treasury);
-    f.send(ix, &admin).expect("set_treasury_account(fresh)");
+    f.install_destination(DEST_TREASURY, &new_treasury)
+        .expect("treasury destination (fresh)");
     assert_eq!(f.config().treasury_account, new_treasury);
 
-    f.set_config(vec![ConfigParam::MaxTvl(f.config().caps.max_tvl - 1)])
+    f.set_config(vec![ReserveParam::MaxTvl(f.config().caps.max_tvl - 1)])
         .expect("set_config after the replacement");
 
     // The owner rules still apply to the account in place: a new payments
     // account may not be the current treasury.
-    let ix = f.set_payments_account_ix(&admin.pubkey(), &new_treasury, &new_treasury);
+    let ix = f.propose_destination_ix(&admin.pubkey(), DEST_PAYMENTS, &new_treasury);
     assert_mutav_err(f.send(ix, &admin), MutavError::InvalidParameter);
 }
 
-// ===========================================================================
-// close_guarantee(id, reason)
-// ===========================================================================
-
-#[test]
-fn close_reasons() {
-    let mut f = Fixture::new();
-    f.fund_reserve(50_000 * BRL);
-    let op = f.operator.insecure_clone();
-
-    // Unknown reasons, zero included.
-    let g = guarantee_args(unique_hash(), 5_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
-    for reason in [0u8, 3, u8::MAX] {
-        let ix = f.close_guarantee_reason_ix(&op.pubkey(), g.id, reason);
-        assert_mutav_err(f.send(ix, &op), MutavError::InvalidParameter);
-    }
-
-    // VOID: nothing paid. Stored on the guarantee, with totals in the event.
-    let meta = f.close_guarantee_reason(g.id, CLOSE_VOID).expect("void");
-    let gg = f.guarantee(&g.id);
-    assert_eq!((gg.status, gg.close_reason), (GUARANTEE_CLOSED, CLOSE_VOID));
-    let s = f.state();
-    let ev = events::<GuaranteeClosed>(&meta);
-    assert_eq!(
-        (
-            ev[0].reason,
-            ev[0].released_cover,
-            ev[0].remaining_cover_total,
-            ev[0].coverage_required,
-            ev[0].active_guarantees
-        ),
-        (
-            CLOSE_VOID,
-            5_000 * BRL,
-            s.remaining_cover_total,
-            s.coverage_required,
-            s.active_guarantees
-        )
-    );
-    assert_mutav_err(
-        f.close_guarantee_reason(g.id, CLOSE_RELEASED),
-        MutavError::GuaranteeNotActive,
-    );
-
-    // A paid claim forbids VOID, not RELEASED.
-    let g = guarantee_args(unique_hash(), 5_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
-    let c = Claim::on(&g, 1_000 * BRL);
-    f.file_claim(c).unwrap();
-    // An open claim forbids both.
-    for reason in [CLOSE_VOID, CLOSE_RELEASED] {
-        assert_mutav_err(
-            f.close_guarantee_reason(g.id, reason),
-            MutavError::OpenClaims,
-        );
-    }
-    f.pay_claim(c).unwrap();
-    assert_mutav_err(
-        f.close_guarantee_reason(g.id, CLOSE_VOID),
-        MutavError::GuaranteeHasPayments,
-    );
-    f.close_guarantee_reason(g.id, CLOSE_RELEASED)
-        .expect("released");
-    assert_eq!(f.guarantee(&g.id).close_reason, CLOSE_RELEASED);
-
-    // A payment on the exit leg forbids VOID too.
-    let g = guarantee_args(unique_hash(), 1_000 * BRL, 1_000 * BRL);
-    f.register(g.clone()).unwrap();
-    let c = Claim::on(&g, 500 * BRL).leg(LEG_EXIT);
-    f.file_claim(c).unwrap();
-    f.pay_claim(c).unwrap();
-    assert_mutav_err(
-        f.close_guarantee_reason(g.id, CLOSE_VOID),
-        MutavError::GuaranteeHasPayments,
-    );
-}
+// close_guarantee's reasons and status matrix live in `lifecycle.rs`.
 
 #[test]
 fn registration_events_carry_the_totals() {
@@ -595,7 +517,10 @@ fn lifetime_capital_counters_and_fill_events() {
     let s = f.state();
     assert_eq!(
         (s.deposited_assets_total, s.minted_shares_total),
-        (5_000 * BRL, 5_000 * BRL)
+        (
+            5_000 * BRL + LOCKED_MIN_SHARES,
+            5_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     let fills = events::<DepositFilled>(&meta);
     assert_eq!(fills.len(), 2);
@@ -606,11 +531,19 @@ fn lifetime_capital_counters_and_fill_events() {
             fills[0].shares_outstanding_after,
             fills[0].net_assets_after
         ),
-        (d0, 3_000 * BRL, 3_000 * BRL, 3_000 * BRL)
+        (
+            d0,
+            3_000 * BRL,
+            3_000 * BRL + LOCKED_MIN_SHARES,
+            3_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     assert_eq!(
         (fills[1].shares_outstanding_after, fills[1].net_assets_after),
-        (5_000 * BRL, 5_000 * BRL)
+        (
+            5_000 * BRL + LOCKED_MIN_SHARES,
+            5_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     let batch = events::<DepositsFulfilled>(&meta);
     assert_eq!(
@@ -618,7 +551,10 @@ fn lifetime_capital_counters_and_fill_events() {
             batch[0].deposited_assets_total,
             batch[0].minted_shares_total
         ),
-        (5_000 * BRL, 5_000 * BRL)
+        (
+            5_000 * BRL + LOCKED_MIN_SHARES,
+            5_000 * BRL + LOCKED_MIN_SHARES
+        )
     );
     f.claim_shares(&inv[0], d0).unwrap();
     let (_, r0) = f.request_redeem(&inv[0], &list, 1_000 * BRL);
@@ -636,7 +572,10 @@ fn lifetime_capital_counters_and_fill_events() {
     // Monotonic: a second deposit adds to the totals.
     let (_, d2) = f.request_deposit(&inv[1], &list, 1_000 * BRL);
     f.fulfil_deposits(1, &[d2]).unwrap();
-    assert_eq!(f.state().deposited_assets_total, 6_000 * BRL);
+    assert_eq!(
+        f.state().deposited_assets_total,
+        6_000 * BRL + LOCKED_MIN_SHARES
+    );
 }
 
 #[test]
@@ -687,7 +626,7 @@ fn refresh_publishes_the_guard_inputs_and_raises_the_halt_once() {
             0,
             st.nav_per_share,
             st.shares_outstanding,
-            5_000 * BRL,
+            (10_000 * BRL + LOCKED_MIN_SHARES) / 2,
             true
         )
     );

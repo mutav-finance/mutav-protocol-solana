@@ -44,7 +44,7 @@ export type ExpectedRaw = {
   reason: string;
 };
 /** Programs an intent may never list raw: their instructions always decode, or the check fails. */
-const NEVER_RAW = (mutavProgramId: Address) => new Set<string>([BPF_LOADER_UPGRADEABLE, MUTAV_PROGRAM_ADDRESS, mutavProgramId]);
+const NEVER_RAW = (...ids: (Address | undefined)[]) => new Set<string>([BPF_LOADER_UPGRADEABLE, MUTAV_PROGRAM_ADDRESS, ...ids.filter((x) => x !== undefined)]);
 export type ExpectedInstruction = ExpectedDecoded | ExpectedRaw;
 export type ExpectedConfigAction = { name: ConfigAction['name']; args: Record<string, Json> };
 export type Upgrade = { programId: Address; buffer: Address; spill: Address; expectedHash: string };
@@ -77,8 +77,11 @@ const CONFIG_ACTIONS = ['AddMember', 'RemoveMember', 'ChangeThreshold', 'SetTime
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** Validates an intent; throws one error listing every problem. Never echoes whole values (a mistaken path may point at a key file). */
-export function parseIntent(raw: unknown): Intent {
+/**
+ * Validates an intent; throws one error listing every problem. Never echoes whole values (a mistaken path may point at a key file).
+ * `expectedProgramId` is `program.id` from governance/expected-state.<cluster>.json (audit #145): the intent's `mutavProgramId` defaults to it and must equal it.
+ */
+export function parseIntent(raw: unknown, expectedProgramId?: Address): Intent {
   const errs: string[] = [];
   const err = (m: string) => errs.push(m);
   if (!isObj(raw)) throw new Error('invalid intent: must be a JSON object');
@@ -139,7 +142,8 @@ export function parseIntent(raw: unknown): Intent {
   } else err('intent.index: must be a positive integer (Squads transaction indexes start at 1)');
   if (typeof raw.title !== 'string' || !raw.title.trim()) err('intent.title: required, describe what the proposal does');
   if (raw.notes !== undefined && typeof raw.notes !== 'string') err('intent.notes: must be a string');
-  const mutavProgramId = raw.mutavProgramId === undefined ? MUTAV_PROGRAM_ADDRESS : addr(raw.mutavProgramId, 'intent.mutavProgramId');
+  const mutavProgramId = raw.mutavProgramId === undefined ? (expectedProgramId ?? MUTAV_PROGRAM_ADDRESS) : addr(raw.mutavProgramId, 'intent.mutavProgramId');
+  if (expectedProgramId && mutavProgramId !== expectedProgramId) err(`intent.mutavProgramId: ${mutavProgramId} is not the program in expected-state (${expectedProgramId})`);
   const minTimeLockSecs = int(raw.minTimeLockSecs, 'intent.minTimeLockSecs', 0xffffffff);
 
   let transaction: Intent['transaction'] = { kind: 'config', actions: [] };
@@ -171,7 +175,7 @@ export function parseIntent(raw: unknown): Intent {
               })
             : (err(`${w}.accounts: must be an array`), []);
           const programId = addr(ix.programId, `${w}.programId`);
-          if (NEVER_RAW(mutavProgramId).has(programId)) err(`${w}.programId: ${programId} is the BPF Loader Upgradeable or the MUTAV program; its instructions must be named, never listed raw`);
+          if (NEVER_RAW(mutavProgramId, expectedProgramId).has(programId)) err(`${w}.programId: ${programId} is the BPF Loader Upgradeable or the MUTAV program; its instructions must be named, never listed raw`);
           instructions.push({ program: 'raw', programId, dataSha256: String(ix.dataSha256).toLowerCase(), accounts, reason: String(ix.reason) });
           return;
         }
@@ -225,7 +229,7 @@ export function parseIntent(raw: unknown): Intent {
     }
   }
 
-  // Upgrade consistency (audit S9): one Upgrade, described by `upgrade`, and no authority change beside it.
+  // Upgrade consistency (audit S9, #146): one Upgrade, described by `upgrade`, and beside it at most one ExtendProgram(Checked), nothing else.
   if (transaction.kind === 'vault') {
     const loader = transaction.instructions.filter((x): x is ExpectedDecoded => x.program === 'loader');
     const ups = loader.filter((x) => x.name === 'Upgrade');
@@ -237,7 +241,8 @@ export function parseIntent(raw: unknown): Intent {
       if (a.program !== upgrade.programId) err('the Upgrade accounts.program must equal upgrade.programId');
       if (a.buffer !== upgrade.buffer) err('the Upgrade accounts.buffer must equal upgrade.buffer');
       if (a.spill !== upgrade.spill && !(a.spill === VAULT)) err('the Upgrade accounts.spill must equal upgrade.spill');
-      if (loader.some((x) => ['SetAuthority', 'SetAuthorityChecked', 'Close'].includes(x.name))) err('an upgrade intent may not also change or close a loader account (audit S9)');
+      const extend = loader.filter((x) => x.name === 'ExtendProgram' || x.name === 'ExtendProgramChecked');
+      if (transaction.instructions.length !== 1 + extend.length || extend.length > 1) err('an upgrade intent may hold only the loader Upgrade and at most one ExtendProgram or ExtendProgramChecked (audit S9, #146)');
     }
   } else if (upgrade) err('"upgrade" applies to vault transactions only');
 
@@ -303,14 +308,14 @@ function compareAccounts(where: string, want: Record<string, string>, got: Decod
   for (const a of got) if (!(a.name in want)) out.push(`${where} account ${a.name}: ${a.address} is not in the intent (every account must be named)`);
 }
 
-/** Differences between one expected and one decoded instruction. */
-export function compareInstruction(where: string, want: ExpectedInstruction, got: DecodedInstruction, vault: Address): string[] {
+/** Differences between one expected and one decoded instruction. `mutavProgramId`: expected-state's program, never accepted raw. */
+export function compareInstruction(where: string, want: ExpectedInstruction, got: DecodedInstruction, vault: Address, mutavProgramId?: Address): string[] {
   const out: string[] = [];
   if (want.program === 'raw') {
     if (got.family !== 'raw') return [`${where}: decodes as ${label(got)}; name it in the intent instead of listing it raw`];
     // Only a genuinely unknown program, or an undecoded tag of a native program, may be pinned by hash.
     if (got.fatal) return [`${where}: ${got.fatal}; it cannot be pinned raw`];
-    if (got.programId === BPF_LOADER_UPGRADEABLE || got.programId === MUTAV_PROGRAM_ADDRESS) return [`${where}: a raw instruction for ${got.programId} is never accepted`];
+    if (NEVER_RAW(mutavProgramId).has(got.programId)) return [`${where}: a raw instruction for ${got.programId} is never accepted`];
     if (familyOf(got.programId) !== 'raw' && !got.unknownTag) return [`${where}: ${got.programId} is a known program and this instruction did not decode (${got.error}); it cannot be pinned raw`];
     if (got.programId !== want.programId) out.push(`${where} program: expected ${want.programId}, got ${got.programId}`);
     if (got.dataSha256 !== want.dataSha256) out.push(`${where} data sha256: expected ${want.dataSha256}, got ${got.dataSha256}`);
@@ -339,17 +344,17 @@ export function compareInstruction(where: string, want: ExpectedInstruction, got
 }
 
 /** Differences between an intent's instruction list and the decoded vault message, in order. */
-export function compareVault(want: ExpectedInstruction[], got: DecodedInstruction[], vault: Address): string[] {
+export function compareVault(want: ExpectedInstruction[], got: DecodedInstruction[], vault: Address, mutavProgramId?: Address): string[] {
   const out: string[] = [];
   const n = Math.min(want.length, got.length);
-  for (let i = 0; i < n; i++) out.push(...compareInstruction(`instruction #${i}`, want[i]!, got[i]!, vault));
+  for (let i = 0; i < n; i++) out.push(...compareInstruction(`instruction #${i}`, want[i]!, got[i]!, vault, mutavProgramId));
   for (let i = n; i < got.length; i++) out.push(`instruction #${i}: unexpected extra ${label(got[i]!)}`);
   for (let i = n; i < want.length; i++) out.push(`instruction #${i}: missing ${want[i]!.program}.${want[i]!.program === 'raw' ? want[i]!.programId : (want[i] as ExpectedDecoded).name}`);
   if (out.length && want.length === got.length) {
     // Same instructions, other order? Each actual one must match a distinct expected one.
     const free = want.map((_, i) => i);
     const permuted = got.every((g) => {
-      const k = free.findIndex((j) => compareInstruction('', want[j]!, g, vault).length === 0);
+      const k = free.findIndex((j) => compareInstruction('', want[j]!, g, vault, mutavProgramId).length === 0);
       if (k < 0) return false;
       free.splice(k, 1);
       return true;

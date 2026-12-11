@@ -26,20 +26,19 @@ fn set_frozen(f: &mut Fixture, account: &anchor_lang::prelude::Pubkey, frozen: b
 fn frozen_reserve_fails_pay_claim_cleanly_and_retry_succeeds_after_thaw() {
     let mut f = Fixture::new();
     f.fund_reserve(10_000 * BRL);
-    let g = guarantee_args(unique_hash(), 10_000 * BRL, 0);
-    f.register(g.clone()).unwrap();
+    let g = f.registered(guarantee_args(unique_hash(), 10_000 * BRL, 0));
     let c = Claim::on(&g, 3_000 * BRL);
     f.file_claim(c).unwrap();
 
     let reserve = f.pdas.reserve;
     set_frozen(&mut f, &reserve, true);
     let state = f.raw(&f.pdas.state);
-    let guarantee = f.raw(&guarantee_pda(&f.pdas.config, &g.id));
+    let guarantee = f.raw(&record_pda(&f.pdas.config, &g.k, g.seq()));
     assert_mutav_err(f.pay_claim(c), MutavError::ReserveFrozen);
     assert_eq!(f.raw(&f.pdas.state), state);
-    assert_eq!(f.raw(&guarantee_pda(&f.pdas.config, &g.id)), guarantee);
+    assert_eq!(f.raw(&record_pda(&f.pdas.config, &g.k, g.seq())), guarantee);
     assert_eq!(f.claim_filing(&c).status, mutav::constants::CLAIM_FILED);
-    assert_eq!(f.claim_filing(&c).paid_at, 0, "no payment recorded");
+    assert_eq!(f.record(&c.k, c.s).legs[0].paid, 0, "no payment recorded");
 
     set_frozen(&mut f, &reserve, false);
     f.pay_claim(c).expect("retry after thaw");
@@ -115,4 +114,44 @@ fn frozen_escrow_fails_cancel_deposit_cleanly() {
     set_frozen(&mut f, &escrow, false);
     f.cancel_deposit(&a, d).expect("after thaw");
     assert_eq!(f.balance(&a.brs), 10_000 * BRL);
+}
+
+/// Layout pass (plan step 4.2): a frozen `reserve` refuses the instructions
+/// that add liability (`register_guarantee`, `adjust_cover`,
+/// `finalize_cover_adjustment`) with `ReserveFrozen`, changing nothing; each
+/// passes after the thaw (`pay_claim`'s case is above).
+#[test]
+fn frozen_reserve_refuses_new_liability_cleanly_and_retry_succeeds_after_thaw() {
+    let gated = [
+        "register_guarantee",
+        "adjust_cover",
+        "finalize_cover_adjustment",
+    ];
+    let mut f = Fixture::new();
+    let mut lc = f.lifecycle();
+    let reserve = f.pdas.reserve;
+    let mut refused = 0;
+    for (name, build) in Fixture::layout_steps() {
+        let (ix, signer) = build(&mut f, &mut lc);
+        if gated.contains(&name) {
+            set_frozen(&mut f, &reserve, true);
+            // Every account but the signers and the fee payer.
+            let fee_payer = f.payer.pubkey();
+            let read = |f: &Fixture| -> Vec<_> {
+                ix.accounts
+                    .iter()
+                    .filter(|m| !m.is_signer && m.pubkey != fee_payer)
+                    .map(|m| f.svm.get_account(&m.pubkey))
+                    .collect()
+            };
+            let before = read(&f);
+            assert_mutav_err(f.send(ix.clone(), &signer), MutavError::ReserveFrozen);
+            assert!(read(&f) == before, "{name} moved an account");
+            refused += 1;
+            set_frozen(&mut f, &reserve, false);
+        }
+        f.send(ix, &signer)
+            .unwrap_or_else(|e| panic!("{name}: {:?}", e.err));
+    }
+    assert_eq!(refused, 4, "register and two adjustments, one finalize");
 }

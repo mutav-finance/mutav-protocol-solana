@@ -44,13 +44,14 @@ import {
   findIncomeInboxAddress,
 } from '@mutav-finance/mutav-protocol-solana';
 
+const program = { programAddress: address('<the deployment's program id>') };
 const reserveMint = address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4');
-const a = await findReserveAddresses(reserveMint);
+const a = await findReserveAddresses(0, program); // reserve_index 0
 // a.config, a.state, a.vaultAuthority, a.shareMint, a.reserve,
 // a.pendingDeposits, a.pendingRedemptions, a.claims, a.unsolicited, a.eventAuthority
 
-const [deposit] = await findDepositRequestPda({ config: a.config, seq: 0n });
-const [redeem] = await findRedeemRequestPda({ config: a.config, seq: 0n });
+const [deposit] = await findDepositRequestPda({ config: a.config, seq: 0n }, program);
+const [redeem] = await findRedeemRequestPda({ config: a.config, seq: 0n }, program);
 
 const inbox = await findIncomeInboxAddress({
   vaultAuthority: a.vaultAuthority,
@@ -59,7 +60,11 @@ const inbox = await findIncomeInboxAddress({
 });
 ```
 
-The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"` and `"fee"` seed prefixes) come from the generated `pdas` module. Every function takes an optional `{ programAddress }` to target another deployment, for example a local validator.
+The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"` and `"fee"` seed prefixes) come from the generated `pdas` module.
+
+**`{ programAddress }` is required** by every hand-written PDA, read, event-decode and `initialize_protocol` helper (since 0.4.0, #151): a call without it throws `programAddress is required` instead of deriving under the declared id, which no cluster has to run. The generated builders, `find*Pda` functions and `isMutavError` still default to `MUTAV_PROGRAM_ADDRESS`: pass `{ programAddress }` to the builders and PDA functions, and use `isProgramError(error, message, programAddress, code)` from `@solana/kit` for errors of another deployment.
+
+32-byte hashes, roots and seeds (`noticeRefHash`, `refHash`, allowlist roots and nodes, record and document hashes) are checked by the hand-written helpers and throw `<name> must be 32 bytes`; the generated encoders would zero-pad or truncate them. `expectBytes32(bytes, name)` applies the same check to an argument you pass straight to a generated builder.
 
 ## Reads
 
@@ -70,7 +75,7 @@ The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"
 | `fetchClaimFilingsForGuarantee(rpc, guarantee)` | Every `ClaimFiling` of a guarantee, with its status (`FILED`, `PAID`, `SETTLED`; `WITHDRAWN` is reserved for a later upgrade), payment and settlement fields. `approved_amount` (0 until the admin's `approve_claim`) and `revision`. |
 | `getDepositQueuePosition(rpc, config, seq)`, `getRedeemQueuePosition(rpc, config, seq)` | A request's place in its FIFO queue. |
 | `fetchIncomeInbox(rpc, { vaultAuthority, config })` | The income inbox address, whether it exists, and its balance. Untracked: it never counts toward NAV. |
-| `fetchIncomeReceiptsForReserve(rpc, config)` | One receipt per booked inflow, with its `kind`: issuer statement (0) or guarantee fee (1). Kinds 2 (unsolicited) and 3 (backstop) are reserved for a later upgrade. |
+| `fetchIncomeReceiptsForReserve(rpc, config)` | One receipt per booked inflow, with its `kind`: issuer statement (0), guarantee fee (1), unsolicited (2) or backstop (3) (`INCOME_KIND_*`). |
 
 Scans use `getProgramAccounts` with a discriminator filter, so they need an RPC that serves it. Per-agency figures are derived from the `agency_id` of guarantee accounts; the program keeps no per-agency account.
 
@@ -79,7 +84,7 @@ import { createSolanaRpc, address } from '@solana/kit';
 import { fetchReserve, previewDepositFulfil } from '@mutav-finance/mutav-protocol-solana';
 
 const rpc = createSolanaRpc('https://api.devnet.solana.com');
-const r = await fetchReserve(rpc, address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4'));
+const r = await fetchReserve(rpc, 0, { programAddress: address('<the deployment's program id>') }); // reserve_index 0
 console.log(r.coverage.freeCapital, r.state.data.navPerShare);
 const { fills, stoppedBy } = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n]);
 ```
@@ -119,15 +124,14 @@ The generated builders return an unsigned instruction. The `Async` variants reso
 
 ```ts
 import {
-  MUTAV_PROGRAM_ADDRESS,
   findDepositRequestPda,
   getRequestDepositInstructionAsync,
 } from '@mutav-finance/mutav-protocol-solana';
 
-// r = await fetchReserve(...), wallet = the connected wallet's TransactionSigner,
+// programAddress = the deployment's program id, r = await fetchReserve(...), wallet = the connected wallet's TransactionSigner,
 // ownerBrsAccount = the owner's BRS token account, proof = the owner's allowlist proof.
 const seq = r.state.data.nextDepositSeq;
-const [depositRequest] = await findDepositRequestPda({ config: r.addresses.config, seq });
+const [depositRequest] = await findDepositRequestPda({ config: r.addresses.config, seq }, { programAddress });
 
 const ix = await getRequestDepositInstructionAsync({
   owner: wallet,
@@ -136,11 +140,11 @@ const ix = await getRequestDepositInstructionAsync({
   source: ownerBrsAccount,
   reserveMint: r.config.data.reserveMint,
   eventAuthority: r.addresses.eventAuthority,
-  program: MUTAV_PROGRAM_ADDRESS,
+  program: programAddress,
   assets: 1_000_000_000n, // R$1,000
   minSharesOut: 0n, // the owner's price limit; 0 = none
   eligibility: { __kind: 'Merkle', proof },
-});
+}, { programAddress });
 // Build a transaction message with ix and hand it to the wallet to sign and send.
 ```
 
@@ -158,7 +162,7 @@ Admin instructions are signed by the admin multisig's vault, so they are wrapped
 - `set_payments_account`, `set_treasury_account`, `set_allowlist_root`, the role handover (`propose_role`, `propose_admin`, `cancel_pending`, `revoke_pauser`) and `set_guardians` are separate instructions, never part of `set_config`.
 - `fulfil_deposits`, `fulfil_redeems` and `clear_fulfil_halt`: compose `nav_bounds` from the NAV the signers see when the proposal is created (`navBoundsAround(nav, toleranceBps)`).
 - `approve_claim(notice_ref_hash, amount, expected_revision)`: `amount` is the filing's provision and `expected_revision` its current `revision`, read when the proposal is created. Bundle a `set_config` raise of `max_claim_per_period` when the payment would not fit in the 31-day window.
-- Planned for a later upgrade, not in this binary: `return_unsolicited` (with its `Source` and the original transfer's signature in `ref_hash`).
+- Unsolicited money (ADR 0024): `getSkimInstruction` (`SKIM_*`), `getClassifyUnsolicitedInstruction`, `getBookUnsolicitedInstruction` (receipt at `findIncomeReceiptPda`), `getReturnUnsolicitedInstruction` (`UnsolicitedSource`; the original transfer's signature in `ref_hash`); `untrackedSurplus(state, balances)` previews what `skim` would move.
 
 ### Allowlist proofs
 
@@ -213,6 +217,6 @@ After a deliberate program change, the vectors are regenerated from the program 
 - [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md) (claim statuses, 31-day window)
 - [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016)
 - [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md) (`nav_bounds` composed by the admin console, sequence retry)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (receipt kinds; `Source` is future work)
+- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (receipt kinds, `UnsolicitedSource`)
 - [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (sparse `set_config`)
 - [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`isUnderwater`, `redeemSizeError`, preview stop reasons)

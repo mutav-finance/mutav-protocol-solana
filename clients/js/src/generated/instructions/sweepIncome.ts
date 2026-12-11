@@ -67,8 +67,9 @@ export function getSweepIncomeDiscriminatorBytes(): ReadonlyUint8Array {
 export type SweepIncomeInstruction<
   TProgram extends string = typeof MUTAV_PROGRAM_ADDRESS,
   TAccountOperator extends string | AccountMeta<string> = string,
-  TAccountConfig extends string | AccountMeta<string> = string,
+  TAccountReserveConfig extends string | AccountMeta<string> = string,
   TAccountState extends string | AccountMeta<string> = string,
+  TAccountShareMint extends string | AccountMeta<string> = string,
   TAccountIncomeReceipt extends string | AccountMeta<string> = string,
   TAccountIncomeInbox extends string | AccountMeta<string> = string,
   TAccountReserve extends string | AccountMeta<string> = string,
@@ -90,12 +91,15 @@ export type SweepIncomeInstruction<
         ? ReadonlySignerAccount<TAccountOperator> &
             AccountSignerMeta<TAccountOperator>
         : TAccountOperator,
-      TAccountConfig extends string
-        ? ReadonlyAccount<TAccountConfig>
-        : TAccountConfig,
+      TAccountReserveConfig extends string
+        ? ReadonlyAccount<TAccountReserveConfig>
+        : TAccountReserveConfig,
       TAccountState extends string
         ? WritableAccount<TAccountState>
         : TAccountState,
+      TAccountShareMint extends string
+        ? ReadonlyAccount<TAccountShareMint>
+        : TAccountShareMint,
       TAccountIncomeReceipt extends string
         ? WritableAccount<TAccountIncomeReceipt>
         : TAccountIncomeReceipt,
@@ -177,8 +181,10 @@ export function getSweepIncomeInstructionDataCodec(): FixedSizeCodec<
 
 export type SweepIncomeAsyncInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountIncomeInbox extends InstructionAccountInput = InstructionAccountInput,
@@ -200,8 +206,13 @@ export type SweepIncomeAsyncInput<
    * signs both transfers.
    */
   operator: TAccountOperator;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state?: TAccountState;
+  /**
+   * The reserve's share mint, read-only: its supply counts the shares
+   * holders still hold (audit #5 F-P2-1).
+   */
+  shareMint: TAccountShareMint;
   /** One per statement: a second sweep of the same reference fails here. */
   incomeReceipt?: TAccountIncomeReceipt;
   /**
@@ -228,8 +239,9 @@ export type SweepIncomeAsyncInput<
 
 export async function getSweepIncomeInstructionAsync<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput,
   TAccountIncomeInbox extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -244,8 +256,9 @@ export async function getSweepIncomeInstructionAsync<
 >(
   input: SweepIncomeAsyncInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountShareMint,
     TAccountIncomeReceipt,
     TAccountIncomeInbox,
     TAccountReserve,
@@ -266,12 +279,16 @@ export async function getSweepIncomeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountIncomeReceipt,
@@ -328,8 +345,17 @@ export async function getSweepIncomeInstructionAsync<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    shareMint: {
+      value: input.shareMint ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     incomeReceipt: {
       value: input.incomeReceipt ?? null,
       isSigner: false,
@@ -389,9 +415,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.state.value) {
     accounts.state.value = await findStatePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -400,9 +426,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.incomeReceipt.value) {
     accounts.incomeReceipt.value = await findIncomeReceiptPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
         incomeRefHash: getNonNullResolvedInstructionInput(
           "incomeRefHash",
@@ -415,9 +441,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.reserve.value) {
     accounts.reserve.value = await findReservePda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -426,9 +452,9 @@ export async function getSweepIncomeInstructionAsync<
   if (!accounts.vaultAuthority.value) {
     accounts.vaultAuthority.value = await findVaultAuthorityPda(
       {
-        config: getAddressFromResolvedInstructionAccount(
-          "config",
-          accounts.config.value,
+        reserveConfig: getAddressFromResolvedInstructionAccount(
+          "reserveConfig",
+          accounts.reserveConfig.value,
         ),
       },
       { programAddress },
@@ -446,8 +472,9 @@ export async function getSweepIncomeInstructionAsync<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("incomeReceipt", accounts.incomeReceipt),
       getAccountMeta("incomeInbox", accounts.incomeInbox),
       getAccountMeta("reserve", accounts.reserve),
@@ -470,12 +497,16 @@ export async function getSweepIncomeInstructionAsync<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountIncomeReceipt,
@@ -522,8 +553,10 @@ export async function getSweepIncomeInstructionAsync<
 
 export type SweepIncomeInput<
   TAccountOperator extends InstructionSignerInput = InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput = InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput =
+    InstructionAccountInput,
   TAccountState extends InstructionAccountInput = InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput = InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput =
     InstructionAccountInput,
   TAccountIncomeInbox extends InstructionAccountInput = InstructionAccountInput,
@@ -545,8 +578,13 @@ export type SweepIncomeInput<
    * signs both transfers.
    */
   operator: TAccountOperator;
-  config: TAccountConfig;
+  reserveConfig: TAccountReserveConfig;
   state: TAccountState;
+  /**
+   * The reserve's share mint, read-only: its supply counts the shares
+   * holders still hold (audit #5 F-P2-1).
+   */
+  shareMint: TAccountShareMint;
   /** One per statement: a second sweep of the same reference fails here. */
   incomeReceipt: TAccountIncomeReceipt;
   /**
@@ -573,8 +611,9 @@ export type SweepIncomeInput<
 
 export function getSweepIncomeInstruction<
   TAccountOperator extends InstructionSignerInput,
-  TAccountConfig extends InstructionAccountInput,
+  TAccountReserveConfig extends InstructionAccountInput,
   TAccountState extends InstructionAccountInput,
+  TAccountShareMint extends InstructionAccountInput,
   TAccountIncomeReceipt extends InstructionAccountInput,
   TAccountIncomeInbox extends InstructionAccountInput,
   TAccountReserve extends InstructionAccountInput,
@@ -589,8 +628,9 @@ export function getSweepIncomeInstruction<
 >(
   input: SweepIncomeInput<
     TAccountOperator,
-    TAccountConfig,
+    TAccountReserveConfig,
     TAccountState,
+    TAccountShareMint,
     TAccountIncomeReceipt,
     TAccountIncomeInbox,
     TAccountReserve,
@@ -610,12 +650,16 @@ export function getSweepIncomeInstruction<
     InstructionAccountInputAddress<TAccountOperator>
   >,
   ResolvedInstructionAccountMeta<
-    TAccountConfig,
-    InstructionAccountInputAddress<TAccountConfig>
+    TAccountReserveConfig,
+    InstructionAccountInputAddress<TAccountReserveConfig>
   >,
   ResolvedInstructionAccountMeta<
     TAccountState,
     InstructionAccountInputAddress<TAccountState>
+  >,
+  ResolvedInstructionAccountMeta<
+    TAccountShareMint,
+    InstructionAccountInputAddress<TAccountShareMint>
   >,
   ResolvedInstructionAccountMeta<
     TAccountIncomeReceipt,
@@ -671,8 +715,17 @@ export function getSweepIncomeInstruction<
       isSigner: true,
       isWritable: false,
     },
-    config: { value: input.config ?? null, isSigner: false, isWritable: false },
+    reserveConfig: {
+      value: input.reserveConfig ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     state: { value: input.state ?? null, isSigner: false, isWritable: true },
+    shareMint: {
+      value: input.shareMint ?? null,
+      isSigner: false,
+      isWritable: false,
+    },
     incomeReceipt: {
       value: input.incomeReceipt ?? null,
       isSigner: false,
@@ -741,8 +794,9 @@ export function getSweepIncomeInstruction<
   return Object.freeze({
     accounts: [
       getAccountMeta("operator", accounts.operator),
-      getAccountMeta("config", accounts.config),
+      getAccountMeta("reserveConfig", accounts.reserveConfig),
       getAccountMeta("state", accounts.state),
+      getAccountMeta("shareMint", accounts.shareMint),
       getAccountMeta("incomeReceipt", accounts.incomeReceipt),
       getAccountMeta("incomeInbox", accounts.incomeInbox),
       getAccountMeta("reserve", accounts.reserve),
@@ -765,12 +819,16 @@ export function getSweepIncomeInstruction<
       InstructionAccountInputAddress<TAccountOperator>
     >,
     ResolvedInstructionAccountMeta<
-      TAccountConfig,
-      InstructionAccountInputAddress<TAccountConfig>
+      TAccountReserveConfig,
+      InstructionAccountInputAddress<TAccountReserveConfig>
     >,
     ResolvedInstructionAccountMeta<
       TAccountState,
       InstructionAccountInputAddress<TAccountState>
+    >,
+    ResolvedInstructionAccountMeta<
+      TAccountShareMint,
+      InstructionAccountInputAddress<TAccountShareMint>
     >,
     ResolvedInstructionAccountMeta<
       TAccountIncomeReceipt,
@@ -826,27 +884,32 @@ export type ParsedSweepIncomeInstruction<
      * signs both transfers.
      */
     operator: TAccountMetas[0];
-    config: TAccountMetas[1];
+    reserveConfig: TAccountMetas[1];
     state: TAccountMetas[2];
+    /**
+     * The reserve's share mint, read-only: its supply counts the shares
+     * holders still hold (audit #5 F-P2-1).
+     */
+    shareMint: TAccountMetas[3];
     /** One per statement: a second sweep of the same reference fails here. */
-    incomeReceipt: TAccountMetas[3];
+    incomeReceipt: TAccountMetas[4];
     /**
      * The income inbox. Its address must be the vault authority's associated
      * token account for the reserve mint (checked in the handler).
      */
-    incomeInbox: TAccountMetas[4];
-    reserve: TAccountMetas[5];
+    incomeInbox: TAccountMetas[5];
+    reserve: TAccountMetas[6];
     /**
      * The vault authority: owns the inbox and `reserve` and signs the
      * transfers.
      */
-    vaultAuthority: TAccountMetas[6];
-    reserveMint: TAccountMetas[7];
-    tokenProgram: TAccountMetas[8];
-    payer: TAccountMetas[9];
-    systemProgram: TAccountMetas[10];
-    eventAuthority: TAccountMetas[11];
-    program: TAccountMetas[12];
+    vaultAuthority: TAccountMetas[7];
+    reserveMint: TAccountMetas[8];
+    tokenProgram: TAccountMetas[9];
+    payer: TAccountMetas[10];
+    systemProgram: TAccountMetas[11];
+    eventAuthority: TAccountMetas[12];
+    program: TAccountMetas[13];
   };
   data: SweepIncomeInstructionData;
 };
@@ -859,12 +922,12 @@ export function parseSweepIncomeInstruction<
     InstructionWithAccounts<TAccountMetas> &
     InstructionWithData<ReadonlyUint8Array>,
 ): ParsedSweepIncomeInstruction<TProgram, TAccountMetas> {
-  if (instruction.accounts.length < 13) {
+  if (instruction.accounts.length < 14) {
     throw new SolanaError(
       SOLANA_ERROR__PROGRAM_CLIENTS__INSUFFICIENT_ACCOUNT_METAS,
       {
         actualAccountMetas: instruction.accounts.length,
-        expectedAccountMetas: 13,
+        expectedAccountMetas: 14,
       },
     );
   }
@@ -878,8 +941,9 @@ export function parseSweepIncomeInstruction<
     programAddress: instruction.programAddress,
     accounts: {
       operator: getNextAccount(),
-      config: getNextAccount(),
+      reserveConfig: getNextAccount(),
       state: getNextAccount(),
+      shareMint: getNextAccount(),
       incomeReceipt: getNextAccount(),
       incomeInbox: getNextAccount(),
       reserve: getNextAccount(),

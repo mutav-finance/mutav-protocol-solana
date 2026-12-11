@@ -44,7 +44,8 @@ export function getFulfilHaltRaisedEventDiscriminatorBytes(): ReadonlyUint8Array
 }
 
 export type FulfilHaltRaisedEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
   prevNavPerShare: bigint;
   guardNav: bigint;
@@ -54,7 +55,8 @@ export type FulfilHaltRaisedEvent = {
 };
 
 export type FulfilHaltRaisedEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
   prevNavPerShare: number | bigint;
   guardNav: number | bigint;
@@ -67,7 +69,8 @@ export type FulfilHaltRaisedEventArgs = {
 export function getFulfilHaltRaisedEventEncoder(): FixedSizeEncoder<FulfilHaltRaisedEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
       ["prevNavPerShare", getU64Encoder()],
       ["guardNav", getU64Encoder()],
@@ -83,7 +86,8 @@ export function getFulfilHaltRaisedEventEncoder(): FixedSizeEncoder<FulfilHaltRa
 export function getFulfilHaltRaisedEventDecoder(): FixedSizeDecoder<FulfilHaltRaisedEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
       ["prevNavPerShare", getU64Decoder()],
       ["guardNav", getU64Decoder()],

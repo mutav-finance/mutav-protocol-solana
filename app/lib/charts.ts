@@ -145,7 +145,7 @@ export function coverageCeiling(i: CoverageCeilingInput): CoverageCeiling {
 }
 
 /** {@link coverageCeiling} from the accounts the /reserve views read. */
-export const coverageCeilingOf = (r: Pick<ReserveView, "config" | "state" | "coverage" | "token">) =>
+export const coverageCeilingOf = (r: Pick<ReserveView, "config" | "protocol" | "state" | "coverage" | "token">) =>
   coverageCeiling({
     stableAssets: r.coverage.stableAssets,
     coverageRatioBps: r.config.coverageRatioBps,
@@ -153,7 +153,7 @@ export const coverageCeilingOf = (r: Pick<ReserveView, "config" | "state" | "cov
     stressBuffer: r.config.caps.stressBuffer,
     remainingCoverTotal: r.state.remainingCoverTotal,
     mode: r.state.mode,
-    paused: r.config.paused,
+    paused: r.protocol.paused !== 0,
     frozen: r.token.reserveFrozen,
   });
 
