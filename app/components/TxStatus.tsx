@@ -29,7 +29,6 @@ export function TxStatus({ state, showAccounts = true, refusal }: { state: TxSta
         <span aria-hidden="true" style={{ width: 6, height: 6, background: color, flexShrink: 0 }} />
         <span className="font-body" style={{ fontSize: 12, color }}>
           {state.phase === "failed" && state.errorName ? "Refused" : PHASE[state.phase]}
-          {state.proposalIndex !== null && state.phase === "confirmed" ? ` — Squads proposal #${state.proposalIndex} created and approved by you` : ""}
         </span>
         {state.signature && <Explorer kind="tx" value={state.signature} />}
       </div>

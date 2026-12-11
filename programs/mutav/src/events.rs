@@ -1,5 +1,5 @@
 //! Events (spec §9), emitted as `emit_cpi!`-format self-CPIs (`emit_event!`)
-//! for the mutav-app indexer and the public transparency page. Every event carries `config` and `ts`.
+//! for the mutav-app indexer and the public transparency page. Most events carry `reserve` and `ts`.
 //!
 //! The event set is frozen for the pilot (spec §14.2): existing events never
 //! change fields; new information goes in a new event.
@@ -13,6 +13,10 @@ use anchor_lang::{
     },
     Discriminator,
 };
+
+use crate::constants::MAX_LEGS;
+use crate::hashing::{FILING_RECORD_LEN, GUARANTEE_RECORD_LEN};
+use crate::state::{Caps, ProtocolConfig, VaultState};
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated` value encoding
@@ -76,15 +80,165 @@ impl ConfigChanges {
 // Emitting
 // ---------------------------------------------------------------------------
 
-/// Emits `$event` through the event-authority self-CPI, in the exact wire
-/// format of `emit_cpi!`: this program, one readonly signer account (the
-/// event authority, signed by its seeds), data = event-ix tag ++
+/// Emits a reserve event through the event-authority self-CPI, in the exact
+/// wire format of `emit_cpi!`: this program, one readonly signer account
+/// (the event authority, signed by its seeds), data = event-ix tag ++
 /// discriminator ++ Borsh body. Unlike `emit_cpi!`, the CPI is built once in
 /// the shared, non-inlined `emit_event_ix` instead of at every call site.
+///
+/// The event takes the next `ctx.accounts.state.event_seq` and is folded
+/// into `event_hash` (ADR 0036 decision 14). A struct literal gets
+/// `event_seq: 0` added here; any other expression must set it (to 0).
 macro_rules! emit_event {
-    ($ctx:expr, $event:expr) => {
-        $crate::events::emit_event(&$ctx.accounts.event_authority, &$event)?
+    (@send $ctx:expr, $event:expr) => {{
+        let event = $event;
+        $crate::events::emit_logged(
+            &$ctx.accounts.event_authority,
+            &mut **$ctx.accounts.state,
+            event,
+        )?
+    }};
+    ($ctx:expr, $name:ident { $($body:tt)* }) => {
+        emit_event!(@send $ctx, $name { event_seq: 0, $($body)* })
     };
+    ($ctx:expr, $event:expr) => {
+        emit_event!(@send $ctx, $event)
+    };
+}
+
+/// `emit_event!` for a protocol-level event: it takes the next
+/// `ctx.accounts.protocol.config_seq`.
+macro_rules! emit_protocol_event {
+    (@send $ctx:expr, $event:expr) => {{
+        let event = $event;
+        $crate::events::emit_logged(
+            &$ctx.accounts.event_authority,
+            &mut **$ctx.accounts.protocol,
+            event,
+        )?
+    }};
+    ($ctx:expr, $name:ident { $($body:tt)* }) => {
+        emit_protocol_event!(@send $ctx, $name { config_seq: 0, $($body)* })
+    };
+    ($ctx:expr, $event:expr) => {
+        emit_protocol_event!(@send $ctx, $event)
+    };
+}
+
+/// The account that numbers an event (ADR 0036 decision 14a): `VaultState`
+/// for reserve events (`event_seq`, hashed), `ProtocolConfig` for
+/// protocol-level ones (`config_seq`, not hashed).
+pub trait EventLog {
+    /// `seq += 1`; returns the new value.
+    fn next_seq(&mut self) -> u64;
+    /// Folds the emitted bytes of event `seq` into the running hash.
+    fn fold(&mut self, seq: u64, data: &[u8]);
+    /// Appends this log's `ConfigUpdated` body to `out`.
+    fn config_updated(
+        out: &mut Vec<u8>,
+        account: Pubkey,
+        seq: u64,
+        ts: i64,
+        field: u16,
+        old: [u8; 32],
+        new: [u8; 32],
+    ) -> Result<()>;
+}
+
+impl EventLog for VaultState {
+    fn next_seq(&mut self) -> u64 {
+        // Overflow checks are on; 2^64 events are out of reach.
+        self.event_seq += 1;
+        self.event_seq
+    }
+
+    fn fold(&mut self, seq: u64, data: &[u8]) {
+        self.event_hash = crate::hashing::fold_event(&self.event_hash, seq, data);
+    }
+
+    fn config_updated(
+        out: &mut Vec<u8>,
+        reserve: Pubkey,
+        event_seq: u64,
+        ts: i64,
+        field: u16,
+        old: [u8; 32],
+        new: [u8; 32],
+    ) -> Result<()> {
+        out.extend_from_slice(ConfigUpdated::DISCRIMINATOR);
+        ConfigUpdated {
+            reserve,
+            event_seq,
+            ts,
+            field,
+            old,
+            new,
+        }
+        .serialize(out)?;
+        Ok(())
+    }
+}
+
+impl EventLog for ProtocolConfig {
+    fn next_seq(&mut self) -> u64 {
+        self.config_seq += 1;
+        self.config_seq
+    }
+
+    fn fold(&mut self, _seq: u64, _data: &[u8]) {}
+
+    fn config_updated(
+        out: &mut Vec<u8>,
+        protocol: Pubkey,
+        config_seq: u64,
+        ts: i64,
+        field: u16,
+        old: [u8; 32],
+        new: [u8; 32],
+    ) -> Result<()> {
+        out.extend_from_slice(ProtocolConfigUpdated::DISCRIMINATOR);
+        ProtocolConfigUpdated {
+            protocol,
+            config_seq,
+            ts,
+            field,
+            old,
+            new,
+        }
+        .serialize(out)?;
+        Ok(())
+    }
+}
+
+/// An event numbered by `Log` (ADR 0036 decision 14a).
+pub trait Sequenced: AnchorSerialize + Discriminator {
+    type Log: EventLog;
+    fn set_seq(&mut self, seq: u64);
+}
+
+macro_rules! sequenced {
+    ($log:ty, $field:ident: $($e:ty),* $(,)?) => {$(
+        impl Sequenced for $e {
+            type Log = $log;
+            fn set_seq(&mut self, seq: u64) {
+                self.$field = seq;
+            }
+        }
+    )*};
+}
+
+/// Numbers `event` from `log`, folds its bytes and sends it.
+#[inline(never)]
+pub fn emit_logged<E: Sequenced>(
+    event_authority: &AccountInfo,
+    log: &mut E::Log,
+    mut event: E,
+) -> Result<()> {
+    let seq = log.next_seq();
+    event.set_seq(seq);
+    let data = event_ix_data(&event)?;
+    log.fold(seq, &data);
+    emit_event_ix(event_authority, data)
 }
 
 /// The self-CPI data of `event`: event-ix tag ++ discriminator ++ Borsh body,
@@ -129,16 +283,19 @@ fn invoke_event(event_authority: &AccountInfo, ix: &Instruction) -> Result<()> {
     Ok(())
 }
 
-/// Emits one `ConfigUpdated` per recorded change through the event authority
-/// self-CPI, in the same wire format as `emit_event!`.
+/// Emits one `ConfigUpdated` (`ProtocolConfigUpdated` when `log` is the
+/// `ProtocolConfig`) per recorded change through the event authority
+/// self-CPI, in the same wire format as `emit_event!`, numbered and folded
+/// like any other event of `log`.
 ///
 /// A fresh instruction per event would exhaust the heap (the program's bump
 /// allocator never frees), so a `set_config` touching ~40 fields ran out of
 /// the 32 KiB heap. This reuses one instruction buffer; each CPI then only
 /// costs the runtime's copy of the ~110-byte instruction.
-pub fn emit_config_changes(
+pub fn emit_config_changes<L: EventLog>(
     event_authority: &AccountInfo,
-    config: Pubkey,
+    log: &mut L,
+    account: Pubkey,
     ts: i64,
     changes: &ConfigChanges,
 ) -> Result<()> {
@@ -147,17 +304,11 @@ pub fn emit_config_changes(
     }
     let mut ix = event_ix(event_authority, Vec::with_capacity(128));
     for &(field, old, new) in &changes.0 {
+        let seq = log.next_seq();
         ix.data.clear();
         ix.data.extend_from_slice(EVENT_IX_TAG_LE);
-        ix.data.extend_from_slice(ConfigUpdated::DISCRIMINATOR);
-        ConfigUpdated {
-            config,
-            ts,
-            field,
-            old,
-            new,
-        }
-        .serialize(&mut ix.data)?;
+        L::config_updated(&mut ix.data, account, seq, ts, field, old, new)?;
+        log.fold(seq, &ix.data);
         invoke_event(event_authority, &ix)?;
     }
     Ok(())
@@ -168,20 +319,93 @@ pub fn emit_config_changes(
 // ---------------------------------------------------------------------------
 
 #[event]
-pub struct VaultInitialized {
-    pub config: Pubkey,
+pub struct ProtocolInitialized {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub admin: Pubkey,
-    pub operator: Pubkey,
     pub pauser: Pubkey,
-    pub reserve_mint: Pubkey,
-    pub share_mint: Pubkey,
+    pub fee_take_bps: u16,
+    pub min_coverage_ratio_bps: u16,
+    pub max_cover_adjust_bps_ceiling: u16,
+    pub rent_collector: Pubkey,
 }
 
-/// One per changed `VaultConfig` field. `field` ids: `constants::field`.
+/// The whole config of a new reserve (ADR 0033), in its sandbox.
+#[event]
+pub struct ReserveInitialized {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub reserve_index: u32,
+    pub jurisdiction: [u8; 2],
+    pub status_flags: u8,
+    pub operator: Pubkey,
+    pub reserve_mint: Pubkey,
+    pub reserve_token_program: Pubkey,
+    pub share_mint: Pubkey,
+    pub coverage_ratio_bps: u16,
+    pub payments_account: Pubkey,
+    pub treasury_account: Pubkey,
+    pub mutav_capital_wallet: Pubkey,
+    pub caps: Caps,
+    pub product_mask: u64,
+    pub risk_band_min: u8,
+    pub risk_band_max: u8,
+    pub close_delay_secs: i64,
+    pub settle_grace_secs: i64,
+    /// Shares minted to `["locked_shares", reserve]` and BRS booked at par
+    /// (ADR 0038 d1).
+    pub locked_shares: u64,
+}
+
+/// `promote_reserve` cleared the sandbox (ADR 0033 §7).
+#[event]
+pub struct ReservePromoted {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+}
+
+/// `create_product`: every rule of the new product, in `DRAFT`.
+#[event]
+pub struct ProductCreated {
+    pub product: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub rules: crate::instructions::admin::CreateProductArgs,
+}
+
+/// `activate_product` (`status` = `PRODUCT_ACTIVE`) or `retire_product`
+/// (`PRODUCT_RETIRED`).
+#[event]
+pub struct ProductStatusChanged {
+    pub product: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub product_id: u16,
+    pub product_version: u16,
+    pub status: u8,
+    pub by: Pubkey,
+}
+
+/// One per changed `ReserveConfig` field (`ProtocolConfigUpdated` for
+/// `ProtocolConfig`). `field` ids: `constants::field`.
 #[event]
 pub struct ConfigUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub field: u16,
+    pub old: [u8; 32],
+    pub new: [u8; 32],
+}
+
+/// `ConfigUpdated` for a `ProtocolConfig` field.
+#[event]
+pub struct ProtocolConfigUpdated {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub field: u16,
     pub old: [u8; 32],
@@ -193,17 +417,44 @@ pub struct ConfigUpdated {
 /// `expires_at`.
 #[event]
 pub struct RoleProposed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub role: u8,
     pub key: Pubkey,
     pub expires_at: i64,
 }
 
+/// `RoleProposed` for a protocol role (`ROLE_PAUSER`, `ROLE_ADMIN`). `key`
+/// may accept from `ready_at` (`ts` for the pauser, `ts` + 24 h for the
+/// admin, ADR 0034 decision 7) until `expires_at`.
+#[event]
+pub struct ProtocolRoleProposed {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub role: u8,
+    pub key: Pubkey,
+    pub ready_at: i64,
+    pub expires_at: i64,
+}
+
 /// The proposed key accepted its role: `old` is replaced by `new`.
 #[event]
 pub struct RoleAccepted {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub role: u8,
+    pub old: Pubkey,
+    pub new: Pubkey,
+}
+
+/// `RoleAccepted` for a protocol role.
+#[event]
+pub struct ProtocolRoleAccepted {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub role: u8,
     pub old: Pubkey,
@@ -213,24 +464,39 @@ pub struct RoleAccepted {
 /// The admin cleared a pending handover (`cancel_pending`).
 #[event]
 pub struct HandoverCancelled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub role: u8,
     pub key: Pubkey,
+}
+
+/// `HandoverCancelled` for a protocol role; `by` is the admin, or the
+/// pauser or a guardian vetoing a pending admin.
+#[event]
+pub struct ProtocolHandoverCancelled {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub role: u8,
+    pub key: Pubkey,
+    pub by: Pubkey,
 }
 
 /// The admin set the pause-only guardian keys (ADR 0020). Default = empty
 /// slot.
 #[event]
 pub struct GuardiansUpdated {
-    pub config: Pubkey,
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub guardians: [Pubkey; 3],
 }
 
 #[event]
 pub struct OperatorRevoked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub by: Pubkey,
 }
@@ -238,44 +504,105 @@ pub struct OperatorRevoked {
 /// The admin removed the pauser in one step (ADR 0020).
 #[event]
 pub struct PauserRevoked {
-    pub config: Pubkey,
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub by: Pubkey,
 }
 
+/// The admin proposed a new money destination of the reserve (ADR 0034
+/// decision 7): `kind` `DEST_PAYMENTS` or `DEST_TREASURY`. Anyone may
+/// activate it from `effective_at` until `expires_at`; the admin, the pauser
+/// or a guardian may cancel it before.
 #[event]
-pub struct PaymentsAccountUpdated {
-    pub config: Pubkey,
+pub struct DestinationProposed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub effective_at: i64,
+    /// `effective_at` + 72 h: activation after it is refused.
+    pub expires_at: i64,
+}
+
+/// A proposed destination took effect: `old` is replaced by `new`.
+#[event]
+pub struct DestinationActivated {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
     pub old: Pubkey,
     pub new: Pubkey,
 }
 
+/// `by` (the admin, the pauser or a guardian) cancelled the proposed `key`.
 #[event]
-pub struct TreasuryAccountUpdated {
-    pub config: Pubkey,
+pub struct DestinationCancelled {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub by: Pubkey,
+}
+
+/// `DestinationProposed` for a protocol destination (`DEST_RENT_COLLECTOR`).
+#[event]
+pub struct ProtocolDestinationProposed {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub effective_at: i64,
+    /// `effective_at` + 72 h: activation after it is refused.
+    pub expires_at: i64,
+}
+
+/// `DestinationActivated` for a protocol destination.
+#[event]
+pub struct ProtocolDestinationActivated {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
     pub old: Pubkey,
     pub new: Pubkey,
+}
+
+/// `DestinationCancelled` for a protocol destination.
+#[event]
+pub struct ProtocolDestinationCancelled {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub kind: u8,
+    pub key: Pubkey,
+    pub by: Pubkey,
 }
 
 #[event]
 pub struct AllowlistRootUpdated {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub root: [u8; 32],
 }
 
 #[event]
 pub struct Paused {
-    pub config: Pubkey,
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub by: Pubkey,
 }
 
 #[event]
 pub struct Unpaused {
-    pub config: Pubkey,
+    pub protocol: Pubkey,
+    pub config_seq: u64,
     pub ts: i64,
     pub by: Pubkey,
 }
@@ -284,28 +611,153 @@ pub struct Unpaused {
 // Guarantees, fees, claims and payouts
 // ---------------------------------------------------------------------------
 
+/// `open_agency_book` (ADR 0036): `books_opened` is the count after it.
+#[event]
+pub struct AgencyBookOpened {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub books_opened: u32,
+}
+
+/// `register_guarantee` (ADR 0036): maps the opaque `guarantee_id` to the
+/// record's `(agency_key, agency_seq)`. `creation_index` is the reserve's
+/// `guarantees_created` before this one (plan D24). `risk_band` is
+/// event-only.
 #[event]
 pub struct GuaranteeRegistered {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
-    pub id: [u8; 32],
-    pub agency_id: [u8; 32],
-    pub refs_hash: [u8; 32],
-    pub default_cover: u64,
-    pub exit_cover: u64,
+    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub creation_index: u64,
+    pub product_id: u16,
+    pub product_version: u16,
+    pub risk_band: u8,
+    pub refs_root: [u8; 32],
+    pub covers: [u64; MAX_LEGS],
     /// Running totals after the registration.
     pub remaining_cover_total: u64,
     pub coverage_required: u64,
     pub active_guarantees: u32,
 }
 
-/// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020).
+/// The full record after every guarantee mutation (ADR 0036): `record` is
+/// the account data after the discriminator, `state_hash` its
+/// `hashing::state_hash`, `mutation_seq` the reserve's counter after it,
+/// `event_seq` its place in the reserve's event sequence.
+#[event]
+pub struct GuaranteeState {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub record: [u8; GUARANTEE_RECORD_LEN],
+    pub state_hash: [u8; 32],
+    pub mutation_seq: u64,
+    /// The agency book's totals after the change (ADR 0036 decision 14c).
+    pub remaining_cover_sum: u64,
+    pub provisions_sum: u64,
+    pub guarantee_count: u32,
+}
+
+/// `finalize_cover_adjustment` raised a guarantee's covers after the lease's
+/// yearly rent adjustment (ADR 0032). `refs_root` is the new commitment.
+#[event]
+pub struct CoverAdjusted {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub old_refs_root: [u8; 32],
+    pub refs_root: [u8; 32],
+    pub old_covers: [u64; MAX_LEGS],
+    pub covers: [u64; MAX_LEGS],
+    /// Running totals after the adjustment.
+    pub remaining_cover_total: u64,
+    pub coverage_required: u64,
+    /// The proposal time, which dates the window this step used (up to the
+    /// product's proposal lifetime before `ts`), and the anniversary anchor
+    /// after the step.
+    pub cover_adjusted_at: i64,
+    pub cover_anniversary_at: i64,
+}
+
+/// `adjust_cover` proposed new covers (ADR 0032 decision A). Nothing moves
+/// until `finalize_cover_adjustment`, from `ready_at` on.
+#[event]
+pub struct CoverAdjustmentProposed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    /// The proposed new commitment.
+    pub refs_root: [u8; 32],
+    pub old_covers: [u64; MAX_LEGS],
+    pub covers: [u64; MAX_LEGS],
+    pub ready_at: i64,
+}
+
+/// A pending adjustment was dropped by `cancel_cover_adjustment` (`by` is
+/// the operator, the pauser or a guardian; ADR 0032 decision A).
+/// `refs_root` is the dropped proposal's.
+#[event]
+pub struct CoverAdjustmentCancelled {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub by: Pubkey,
+    pub refs_root: [u8; 32],
+}
+
+/// `record_liability_end` (ADR 0036; plan §3.3): the guarantee's liability
+/// end after it (only ever moved earlier), the end of its claims tail, and
+/// whether the asset is back.
+#[event]
+pub struct LiabilityEnded {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub reason: u8,
+    pub liability_end_ts: u32,
+    pub claims_tail_until: i64,
+    pub returned: bool,
+    pub status: u8,
+}
+
+/// `amend_refs` (ADR 0036 decision 15c): the guarantee's documents changed
+/// with no cover or money effect. `reason`: `AMEND_*`.
+#[event]
+pub struct RefsAmended {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub old_refs_root: [u8; 32],
+    pub new_refs_root: [u8; 32],
+    pub reason: u8,
+}
+
+/// `reason`: `CLOSE_RELEASED` or `CLOSE_VOID` (ADR 0020); `from_status` the
+/// status it was closed from (ADR 0012).
 #[event]
 pub struct GuaranteeClosed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
-    pub id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub reason: u8,
+    pub from_status: u8,
     pub released_cover: u64,
     /// Running totals after the close.
     pub remaining_cover_total: u64,
@@ -315,7 +767,8 @@ pub struct GuaranteeClosed {
 
 #[event]
 pub struct FeesContributed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub invoice_ref_hash: [u8; 32],
     pub gross: u64,
@@ -331,7 +784,8 @@ pub struct FeesContributed {
 /// `inbox_after` is what stays in the inbox, untracked and outside NAV.
 #[event]
 pub struct IncomeSwept {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub income_ref_hash: [u8; 32],
     pub period: u32,
@@ -342,14 +796,22 @@ pub struct IncomeSwept {
     pub brs_balance: u64,
 }
 
+/// `file_claim` (plan §3.4). `request_complete_ts` and `debt_calc_hash` are
+/// event only.
 #[event]
 pub struct ClaimFiled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub leg: u8,
+    pub category: u8,
     pub amount: u64,
     pub notice_ref_hash: [u8; 32],
+    pub accrued_until_ts: u32,
+    pub request_complete_ts: u32,
+    pub debt_calc_hash: [u8; 32],
     /// `VaultState.provisions` and the cached `coverage_required` after the
     /// filing.
     pub provisions_after: u64,
@@ -358,9 +820,11 @@ pub struct ClaimFiled {
 
 #[event]
 pub struct ClaimPaid {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub leg: u8,
     pub amount: u64,
     pub notice_ref_hash: [u8; 32],
@@ -375,13 +839,85 @@ pub struct ClaimPaid {
     pub claims_paid_total: u64,
 }
 
+/// `pay_claim` clamped a book total at zero instead of failing (ADR 0036
+/// F-T2-3 option (a)): the book had drifted below `state`. `field`:
+/// `BOOK_DRIFT_COVER` (`remaining_cover_sum`) or `BOOK_DRIFT_PROVISIONS`
+/// (`provisions_sum`); `book_before` is the value before, `delta` the
+/// amount the payment subtracted. The governance watch alerts on it.
+#[event]
+pub struct AgencyBookDrift {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub field: u8,
+    pub book_before: u64,
+    pub delta: u64,
+    pub mutation_seq: u64,
+}
+
+/// `settle_payout`: the off-chain settlement of a paid claim, committed.
 #[event]
 pub struct PayoutSettled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub notice_ref_hash: [u8; 32],
-    pub pix_e2e_hash: [u8; 32],
+    pub settlement_hash: [u8; 32],
+}
+
+/// `record_late_settlement`: a settlement recorded after its filing was
+/// closed (plan §3.4). Event only.
+#[event]
+pub struct LateSettlementRecorded {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub notice_ref_hash: [u8; 32],
+    pub settlement_hash: [u8; 32],
+}
+
+/// `close_claim_filing` (ADR 0036 §6): the filing's final record (its data
+/// after the discriminator), its `hashing::filing_hash`, and the reserve's
+/// closed-history root and count after folding it in.
+#[event]
+pub struct ClaimFilingFinalized {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub notice_ref_hash: [u8; 32],
+    pub record: [u8; FILING_RECORD_LEN],
+    pub final_state_hash: [u8; 32],
+    pub closed_history_root: [u8; 32],
+    pub closed_history_count: u64,
+}
+
+/// `close_guarantee_account` (ADR 0036 §6, decision 14d): the guarantee's
+/// final record, its `hashing::state_hash`, and the reserve's
+/// closed-history root and count after folding it in.
+#[event]
+pub struct GuaranteeFinalized {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub record: [u8; GUARANTEE_RECORD_LEN],
+    pub final_state_hash: [u8; 32],
+    pub closed_history_root: [u8; 32],
+    pub closed_history_count: u64,
+}
+
+/// `withdraw_excess_rent`: `amount` lamports above the rent-exempt minimum
+/// of `account` moved to the rent collector.
+#[event]
+pub struct RentWithdrawn {
+    pub account: Pubkey,
+    pub amount: u64,
 }
 
 // ---------------------------------------------------------------------------
@@ -390,7 +926,8 @@ pub struct PayoutSettled {
 
 #[event]
 pub struct DepositRequested {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -402,7 +939,8 @@ pub struct DepositRequested {
 /// `by` is the signer: the owner, or the admin (ADR 0023).
 #[event]
 pub struct DepositCancelled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -412,7 +950,8 @@ pub struct DepositCancelled {
 
 #[event]
 pub struct SharesClaimed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -421,7 +960,8 @@ pub struct SharesClaimed {
 
 #[event]
 pub struct DepositsFulfilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub from_seq: u64,
     pub to_seq: u64,
@@ -436,7 +976,8 @@ pub struct DepositsFulfilled {
 /// One per deposit fill, with the totals after it.
 #[event]
 pub struct DepositFilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -449,7 +990,8 @@ pub struct DepositFilled {
 
 #[event]
 pub struct RedeemRequested {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -461,7 +1003,8 @@ pub struct RedeemRequested {
 /// One per fill.
 #[event]
 pub struct RedeemFilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -473,7 +1016,8 @@ pub struct RedeemFilled {
 /// One per `fulfil_redeems` batch.
 #[event]
 pub struct RedeemsFulfilled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub from_seq: u64,
     pub to_seq: u64,
@@ -488,7 +1032,8 @@ pub struct RedeemsFulfilled {
 
 #[event]
 pub struct RedeemCancelled {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -499,7 +1044,8 @@ pub struct RedeemCancelled {
 
 #[event]
 pub struct AssetsClaimed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -508,7 +1054,8 @@ pub struct AssetsClaimed {
 
 #[event]
 pub struct QueueHeadsAdvanced {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub redeem_head: u64,
     pub deposit_head: u64,
@@ -520,7 +1067,8 @@ pub struct QueueHeadsAdvanced {
 
 #[event]
 pub struct StateRefreshed {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub stable_assets: u64,
     pub coverage_required: u64,
@@ -544,7 +1092,8 @@ pub struct StateRefreshed {
 /// measured it (`HALT_SOURCE_*`).
 #[event]
 pub struct FulfilHaltRaised {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub prev_nav_per_share: u64,
     pub guard_nav: u64,
@@ -555,7 +1104,8 @@ pub struct FulfilHaltRaised {
 
 #[event]
 pub struct ModeChanged {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub from: u8,
     pub to: u8,
@@ -564,7 +1114,8 @@ pub struct ModeChanged {
 
 #[event]
 pub struct ReserveFrozenDetected {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub token_account: Pubkey,
 }
@@ -573,7 +1124,8 @@ pub struct ReserveFrozenDetected {
 /// the NAV-move guard (ADR 0015).
 #[event]
 pub struct FulfilHaltCleared {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub nav_per_share: u64,
 }
@@ -583,7 +1135,8 @@ pub struct FulfilHaltCleared {
 /// collects it with `cancel_deposit` (`DepositCancelled`).
 #[event]
 pub struct DepositParked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -596,7 +1149,8 @@ pub struct DepositParked {
 /// owner, who collects them with `cancel_redeem` (`RedeemCancelled`).
 #[event]
 pub struct RedeemParked {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
     pub owner: Pubkey,
     pub seq: u64,
@@ -610,9 +1164,11 @@ pub struct RedeemParked {
 /// `max_claim_per_call` is the cap at approval time.
 #[event]
 pub struct ClaimApproved {
-    pub config: Pubkey,
+    pub reserve: Pubkey,
+    pub event_seq: u64,
     pub ts: i64,
-    pub guarantee_id: [u8; 32],
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
     pub leg: u8,
     pub notice_ref_hash: [u8; 32],
     pub amount: u64,
@@ -621,6 +1177,238 @@ pub struct ClaimApproved {
     pub previous_amount: u64,
     pub max_claim_per_call: u64,
 }
+
+// ---------------------------------------------------------------------------
+// ADR 0038 (layout pass step 2.12)
+// ---------------------------------------------------------------------------
+
+/// `withdraw_filing` released a filing's provision exactly (d5).
+#[event]
+pub struct ClaimWithdrawn {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub leg: u8,
+    pub notice_ref_hash: [u8; 32],
+    pub amount: u64,
+    pub revision: u16,
+    /// The protocol admin.
+    pub by: Pubkey,
+    pub provisions_after: u64,
+}
+
+/// An agency's exposure limit changed (d3).
+#[event]
+pub struct AgencyExposureLimitSet {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub old_limit: u64,
+    pub new_limit: u64,
+}
+
+/// A loosening change of a reserve's config was proposed (d7), with its
+/// full params, so the guardians can read what they may veto.
+#[event]
+pub struct ConfigChangeProposed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub ready_at: i64,
+    pub expires_at: i64,
+    pub params: Vec<crate::state::PendingParam>,
+}
+
+#[event]
+pub struct ConfigChangeActivated {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+}
+
+#[event]
+pub struct ConfigChangeCancelled {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub by: Pubkey,
+}
+
+/// `ConfigChangeProposed` for the `ProtocolConfig`.
+#[event]
+pub struct ProtocolConfigChangeProposed {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub ready_at: i64,
+    pub expires_at: i64,
+    pub params: Vec<crate::state::PendingParam>,
+}
+
+#[event]
+pub struct ProtocolConfigChangeActivated {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+}
+
+#[event]
+pub struct ProtocolConfigChangeCancelled {
+    pub protocol: Pubkey,
+    pub config_seq: u64,
+    pub ts: i64,
+    pub by: Pubkey,
+}
+
+/// `skim(account)` (ADR 0024 §2): the untracked surplus of `source`
+/// (`reserve`, `pending_deposits` or `claims`) moved to `unsolicited`.
+#[event]
+pub struct UnsolicitedSkimmed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    /// `SKIM_RESERVE`, `SKIM_PENDING_DEPOSITS` or `SKIM_CLAIMS`.
+    pub account: u8,
+    pub source: Pubkey,
+    pub amount: u64,
+    pub unsolicited_after: u64,
+}
+
+/// `classify_unsolicited` (ADR 0024 §3): BRS from the income inbox to
+/// `unsolicited`.
+#[event]
+pub struct UnsolicitedClassified {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub amount: u64,
+    pub inbox_after: u64,
+    pub unsolicited_after: u64,
+}
+
+/// `book_unsolicited` (ADR 0024 §3): BRS from `unsolicited` into `reserve`,
+/// no shares minted, no take.
+#[event]
+pub struct UnsolicitedBooked {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub ref_hash: [u8; 32],
+    /// `INCOME_KIND_UNSOLICITED` or `INCOME_KIND_BACKSTOP`.
+    pub kind: u8,
+    pub amount: u64,
+    /// Running totals after the booking.
+    pub unsolicited_total: u64,
+    pub backstop_total: u64,
+    pub brs_balance: u64,
+}
+
+/// `return_unsolicited` (ADR 0024 §3). `mint` is the default key for a
+/// `Lamports` return; `destination` is the default key when surplus shares
+/// were burned.
+#[event]
+pub struct UnsolicitedReturned {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    /// `UnsolicitedSource` as `u8`: 0 `Unsolicited`, 1
+    /// `PendingRedemptionsSurplus`, 2 `Foreign`, 3 `Lamports`.
+    pub source: u8,
+    pub from: Pubkey,
+    pub mint: Pubkey,
+    pub amount: u64,
+    pub destination: Pubkey,
+    pub ref_hash: [u8; 32],
+    /// `VaultState.burned_surplus_shares_total` after the instruction
+    /// (audit #5 R5P-4): moves only on a burn.
+    pub burned_surplus_shares_total: u64,
+}
+
+sequenced!(
+    VaultState,
+    event_seq:
+    ReserveInitialized,
+    ReservePromoted,
+    ConfigUpdated,
+    RoleProposed,
+    RoleAccepted,
+    HandoverCancelled,
+    OperatorRevoked,
+    DestinationProposed,
+    DestinationActivated,
+    DestinationCancelled,
+    AllowlistRootUpdated,
+    AgencyBookOpened,
+    GuaranteeRegistered,
+    GuaranteeState,
+    CoverAdjusted,
+    CoverAdjustmentProposed,
+    CoverAdjustmentCancelled,
+    LiabilityEnded,
+    RefsAmended,
+    GuaranteeClosed,
+    FeesContributed,
+    IncomeSwept,
+    ClaimFiled,
+    ClaimPaid,
+    AgencyBookDrift,
+    PayoutSettled,
+    LateSettlementRecorded,
+    ClaimFilingFinalized,
+    GuaranteeFinalized,
+    DepositRequested,
+    DepositCancelled,
+    SharesClaimed,
+    DepositsFulfilled,
+    DepositFilled,
+    RedeemRequested,
+    RedeemFilled,
+    RedeemsFulfilled,
+    RedeemCancelled,
+    AssetsClaimed,
+    QueueHeadsAdvanced,
+    StateRefreshed,
+    FulfilHaltRaised,
+    ModeChanged,
+    ReserveFrozenDetected,
+    FulfilHaltCleared,
+    DepositParked,
+    RedeemParked,
+    ClaimApproved,
+    ClaimWithdrawn,
+    AgencyExposureLimitSet,
+    ConfigChangeProposed,
+    ConfigChangeActivated,
+    ConfigChangeCancelled,
+    UnsolicitedSkimmed,
+    UnsolicitedClassified,
+    UnsolicitedBooked,
+    UnsolicitedReturned,
+);
+sequenced!(
+    ProtocolConfig,
+    config_seq:
+    ProtocolInitialized,
+    ProductCreated,
+    ProductStatusChanged,
+    ProtocolConfigUpdated,
+    ProtocolRoleProposed,
+    ProtocolRoleAccepted,
+    ProtocolHandoverCancelled,
+    GuardiansUpdated,
+    PauserRevoked,
+    Paused,
+    Unpaused,
+    ProtocolDestinationProposed,
+    ProtocolDestinationActivated,
+    ProtocolDestinationCancelled,
+    ProtocolConfigChangeProposed,
+    ProtocolConfigChangeActivated,
+    ProtocolConfigChangeCancelled,
+);
 
 #[cfg(test)]
 mod tests {

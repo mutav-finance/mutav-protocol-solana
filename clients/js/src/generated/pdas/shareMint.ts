@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type ShareMintSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findShareMintPda(
@@ -31,7 +31,7 @@ export async function findShareMintPda(
       getBytesEncoder().encode(
         new Uint8Array([115, 104, 97, 114, 101, 95, 109, 105, 110, 116]),
       ),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }

@@ -41,7 +41,8 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(views.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     await expect(page.getByRole("status", { name: /Coverage status: COVERED/ })).toBeVisible();
     // The hero splits the figure across spans (smaller decimals, US$ hint), so match the text content.
-    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,500.00");
+    // R$ 29,510 includes the 10 BRS locked at init_reserve (ADR 0038 decision 1).
+    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,510.00");
     await expect(page.getByRole("heading", { name: "Where the capital sits" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Recent activity" })).toBeVisible();
     await expect(page.getByText("Claim payments are never blocked by required coverage.")).toBeVisible();
@@ -59,7 +60,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
       route.fulfill({ status: 503, headers: { "content-type": "application/json", "retry-after": "10" }, body: JSON.stringify({ error: "Chain busy: the RPC is rate limiting, retrying shortly", busy: true, retryAfter: 10 }) }),
     );
     await page.goto("/reserve");
-    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,500.00");
+    await expect(page.locator("main")).toContainText("Reserve balance?R$ 29,510.00");
     await expect(page.getByRole("status", { name: /Coverage status: COVERED/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Where the capital sits" })).toBeVisible();
     // Only the history panel waits, inside the side column.
@@ -76,7 +77,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(page.getByText("Chain busy, retrying…")).toBeVisible();
 
     await page.goto("/capital");
-    await expect(page.getByRole("group", { name: "Reserve figures" })).toContainText("R$ 29,500.00");
+    await expect(page.getByRole("group", { name: "Reserve figures" })).toContainText("R$ 29,510.00");
     await expect(page.getByRole("heading", { name: "Your requests" })).toBeVisible();
   });
 
@@ -170,6 +171,8 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(page.getByText("NO SQUADS MULTISIG CONFIGURED")).toBeVisible();
     await expect(page.locator("#general-coverage")).toContainText("10%");
     await expect(page.locator("#money").getByRole("button", { name: "Sign directly: Fill deposits fulfil_deposits" })).toBeVisible();
+    // No in-app Squads votes on any cluster (#152): members approve and execute in the Squads app.
+    await expect(page.getByRole("button", { name: /^(Approve|Reject|Execute|Cancel)$/ })).toHaveCount(0);
     await expect(page.locator("#allocation-composition")).toContainText("100% BRS (pilot)");
     await expect(page.locator("#allocation-composition")).toContainText("Min in BRS (settlement token): 100%");
     await expect(page.locator("#allocation-expand").getByRole("table", { name: "Planned reserve-allocation instructions" }).locator("tbody tr")).toHaveCount(4);
@@ -214,7 +217,7 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(page.getByText("READ-ONLY · NO WALLET CONNECTED")).toBeVisible();
     const stats = page.getByTestId("reserve-stats");
     for (const label of ["Reserve balance", "Coverage required", "Free capital", "Set aside for claims", "Share price"]) await expect(stats).toContainText(label);
-    await expect(stats).toContainText("R$ 29,500.00");
+    await expect(stats).toContainText("R$ 29,510.00");
     await expect(stats).toContainText("MODE · NORMAL");
     await expect(page.getByRole("button", { name: "Refresh on-chain" })).toBeVisible();
 
@@ -237,8 +240,9 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await expect(console_.getByLabel("Notice reference")).toHaveValue("NTC-PF-0001");
     await expect(console_.getByRole("combobox", { name: "Guarantee" })).toContainText("left");
     await expect(page.getByRole("figure", { name: "Claim-payment caps" })).toContainText("R$ 2,500 / R$ 20,000");
-    // register, close, contribute_fees, sweep_income (ADR 0017), file, pay, settle.
-    await expect(page.getByRole("table", { name: "Operator duties" }).locator("tbody tr")).toHaveCount(7);
+    // open_agency_book, register, adjust_cover, cancel_cover_adjustment, record_liability_end, amend_refs,
+    // close, contribute_fees, sweep_income (ADR 0017), file, pay, settle, record_late_settlement (lib/operator.ts DUTIES).
+    await expect(page.getByRole("table", { name: "Operator duties" }).locator("tbody tr")).toHaveCount(13);
     await expect(page.getByRole("heading", { name: "If the operator key is compromised" })).toBeVisible();
     await noBannedWords(page);
   });
@@ -282,6 +286,41 @@ test.describe("smoke: every route renders against a seeded localnet", () => {
     await page.getByRole("tab", { name: "Method" }).click();
     await expect(page.locator("#pane-method")).toContainText("coverage_required");
     await noBannedWords(page);
+  });
+
+  test("CSP is enforced: every served script carries the per-request nonce, no violations (A-R3-1)", async ({ page, request }) => {
+    const tabs = ["coverage", "claims", "capital", "risks", "verify", "accounts", "queue", "flows", "disclosures"].map((t) => `/reserve/${t}`);
+    const routes = ["/reserve", ...tabs, "/admin", "/operator", "/capital", "/simulator", "/no-such-page"];
+    for (const route of routes) {
+      const res = await request.get(route);
+      expect([route, res.status()]).toEqual([route, route === "/no-such-page" ? 404 : 200]);
+      const h = res.headers();
+      expect([route, h["content-security-policy-report-only"]]).toEqual([route, undefined]);
+      const csp = h["content-security-policy"] ?? "";
+      expect(csp).toMatch(/frame-ancestors 'none'/);
+      const html = await res.text();
+      const tags = html.match(/<script\b[^>]*>/gi) ?? [];
+      expect(tags.length).toBeGreaterThan(0);
+      if (route === "/simulator") {
+        // Static page: no nonce; its inline scripts are allowed by hash.
+        expect(csp).toMatch(/'sha256-/);
+        continue;
+      }
+      const nonce = csp.match(/'nonce-([^']+)'/)?.[1];
+      expect([route, nonce]).not.toEqual([route, undefined]);
+      expect([route, tags.filter((t) => !t.includes(`nonce="${nonce}"`))]).toEqual([route, []]);
+      expect(html).not.toContain('"nonce":"$undefined"');
+    }
+    // The browser enforces it: no violation on load.
+    await page.addInitScript(() => {
+      (window as unknown as { __csp: string[] }).__csp = [];
+      document.addEventListener("securitypolicyviolation", (e) => (window as unknown as { __csp: string[] }).__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
+    });
+    for (const route of routes) {
+      await page.goto(route);
+      await page.waitForLoadState("networkidle");
+      expect([route, await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)]).toEqual([route, []]);
+    }
   });
 
   test("API refuses to relay an unsigned or foreign transaction", async ({ request }) => {

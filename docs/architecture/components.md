@@ -23,10 +23,10 @@ What lives where in this repo, and why it lives there. The split follows two rul
 | Module | Responsibility |
 |---|---|
 | [`lib.rs`](../../programs/mutav/src/lib.rs) | Thin dispatch. Each handler lives under `instructions/`, grouped by the role allowed to call it |
-| [`instructions/admin/`](../../programs/mutav/src/instructions/admin/) | `initialize`, configuration, roles and handover, guardians, payments and treasury accounts, allowlist root, pause and unpause, `revoke_operator`, `revoke_pauser`, `clear_fulfil_halt`, `approve_claim`. The unsolicited-money instructions arrive in later upgrades |
+| [`instructions/admin/`](../../programs/mutav/src/instructions/admin/) | `initialize`, configuration, roles and handover, guardians, payments and treasury accounts, allowlist root, pause and unpause, `revoke_operator`, `revoke_pauser`, `clear_fulfil_halt`, `approve_claim`, and the admin unsolicited-money instructions (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`) |
 | [`instructions/operator/`](../../programs/mutav/src/instructions/operator/) | The guarantee and claim cycle, guarantee fees and issuer income |
 | [`instructions/capital/`](../../programs/mutav/src/instructions/capital/) | Deposit and redemption requests, fills, cancels and claims |
-| [`instructions/public/`](../../programs/mutav/src/instructions/public/) | Permissionless cranks: `refresh`, `advance_queue_head` |
+| [`instructions/public/`](../../programs/mutav/src/instructions/public/) | Permissionless cranks: `refresh`, `advance_queue_head`, `skim` |
 | [`instructions/reserve/`](../../programs/mutav/src/instructions/reserve/) | Reserved for the adapter instructions of the first adapter upgrade (`allocate`, `deallocate` and the emergency actions, [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)). Empty in the devnet release |
 | [`state/`](../../programs/mutav/src/state/) | Account structs, one file per account family, each with a compile-time size assertion |
 | [`coverage.rs`](../../programs/mutav/src/coverage.rs) | Pure functions for coverage required (with the saturating stress term), surplus, liquid budget, net assets, NAV per share and the underwater check |
@@ -49,7 +49,7 @@ The devnet release adds instructions to the existing set and removes a few that 
 | Guarantees, fees, income | Operator | `register_guarantee`, `close_guarantee(id, reason)`, `contribute_fees`, `sweep_income`. *Later:* `reinstate_guarantee` |
 | Claims | Operator | `file_claim(leg, amount, notice_ref_hash)`, `pay_claim(notice_ref_hash, expected_amount)`, `settle_payout`. The admin's `approve_claim` (above) unlocks a payment above the per-call cap. *Later (Wave 2):* `amend_claim`, `refile_claim` and the claim withdrawal (operator) |
 | Capital | Investor, admin | `request_deposit`, `cancel_deposit`, `claim_shares`, `request_redeem`, `cancel_redeem`, `claim_assets` (investor); `fulfil_deposits(count, nav_bounds)`, `fulfil_redeems(count, nav_bounds)`, and `cancel_deposit` or `cancel_redeem` to park a pending request for its owner to collect (admin) |
-| Unsolicited money (*later*) | Anyone, admin | `skim` (anyone); `classify_unsolicited`, `book_unsolicited(kind)` for `UNSOLICITED` or `BACKSTOP`, `return_unsolicited(source, ...)` for BRS, surplus escrowed shares, foreign classic SPL tokens or lamports, and the burn of surplus escrowed shares (admin) |
+| Unsolicited money | Anyone, admin | `skim` (anyone); `classify_unsolicited`, `book_unsolicited(kind)` for `UNSOLICITED` or `BACKSTOP`, `return_unsolicited(source, ...)` for BRS, surplus escrowed shares, foreign classic SPL tokens or lamports, and the burn of surplus escrowed shares (admin) |
 | Public | Anyone | `refresh`, `advance_queue_head(queue, max)` |
 
 See [Roles and trust](roles-and-trust.md) for the full matrix and the pause scope.
@@ -60,6 +60,7 @@ See [Roles and trust](roles-and-trust.md) for the full matrix and the pause scop
 - **Pure math, separate from accounts.** `coverage.rs` and `math.rs` take plain numbers. The client mirrors them exactly in bigint, and shared test vectors keep the two in step.
 - **Handlers grouped by signer.** A reviewer reads one folder to see everything one role can do.
 - **No adapters in the devnet release.** The reserve holds BRS only, and `adapter_count` and the adapter bitmap are 0. Adapters arrive by program upgrade, each described by its own `AdapterState` account. The adapter moves tokens; MUTAV values the position itself from a bounded price and checks every balance after the CPI ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), proposed).
+- **CPI depth budget: 3 top-level, 4 under Squads, of 5.** The runtime allows a stack height of 5 (SIMD-0268's 8 is not active). The deepest path, the owner's associated token account created in `initialize` and the capital claims (MUTAV → ATA program → System / Token), reaches 3 top-level and 4 from a Squads vault transaction; `tests/tests/cpi_depth.rs` pins it at 3. Any new nested CPI (an adapter into a protocol that CPIs, a Token-2022 hook) maps its depth under Squads first (#165).
 
 ## The TypeScript client
 
@@ -91,7 +92,7 @@ A typical integration reads with `fetchReserve`, previews with the math mirror, 
 | `/reserve` | Everyone, no wallet | Health, coverage, claims timeline, money flows, the capital queue, tracked against actual balances per account, an operator-activity feed, every account on the explorer |
 | `/operator` | Operator | One form per operator instruction with its on-chain bound and the gate preview. On devnet MUTAV's team signs by hand with the operator wallet |
 | `/investor` | Investors | Allowlist status, position, queue entries, new requests, "redeem all" |
-| `/admin` | Admin multisig members | Squads proposal builders: create, approve, execute after the time lock, reject and cancel. Includes `nav_bounds` for fills and role handovers with their expiry. `approve_claim` is in the program; its proposal builder is still to come in the console, and the unsolicited-money to-do list comes with its instructions |
+| `/admin` | Admin multisig members | Squads proposal builders: create, then each proposal decoded read-only with a link to approve, reject, cancel and execute in the Squads app (in-app votes on localnet only). Includes `nav_bounds` for fills and role handovers with their expiry. `approve_claim` is in the program; its proposal builder is still to come in the console, and the unsolicited-money to-do list comes with its instructions |
 | `/demo` | Judges, team | A guided walkthrough with the coverage-gate preview |
 | `/simulator` | Everyone | Static reserve simulator (`public/simulator.html`) |
 
@@ -110,7 +111,7 @@ A typical integration reads with `fetchReserve`, previews with the math mirror, 
 - **No keys.** The server composes unsigned transactions. On devnet the connected wallet signs and sends through its own RPC. The relay never signs and accepts only the pilot's programs and the configured multisig.
 - **Read the chain.** Every number comes from on-chain accounts through the client. Previews are labelled as previews.
 - **Cluster by environment.** `localnet` or `devnet`, checked by genesis hash. Mainnet is refused.
-- **Headers.** Clickjacking, sniffing and referrer protections are on. A full content security header runs in report-only mode first.
+- **Headers.** Clickjacking, sniffing and referrer protections are on. A full content security header (CSP) is enforced on every page: only scripts carrying the per-request nonce (or the simulator's known hashes) run.
 
 ## Scripts
 

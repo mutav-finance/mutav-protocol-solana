@@ -11,7 +11,7 @@ use crate::{
     errors::MutavError,
     events::DepositRequested,
     instructions::capital::{require_eligible, require_request_size, Eligibility},
-    state::{DepositRequest, VaultConfig, VaultState},
+    state::{DepositRequest, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 #[event_cpi]
@@ -22,15 +22,23 @@ pub struct RequestDeposit<'info> {
     pub owner: Signer<'info>,
 
     #[account(
-        seeds = [CONFIG_SEED, config.reserve_mint.as_ref()],
-        bump = config.bump,
-        constraint = config.is_supported() @ MutavError::UnsupportedVersion,
+        seeds = [PROTOCOL_SEED],
+        bump = protocol.bump,
+        constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
     )]
-    pub config: Box<Account<'info, VaultConfig>>,
+    pub protocol: Box<Account<'info, ProtocolConfig>>,
+
+    #[account(
+        has_one = protocol,
+        seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
+        bump = reserve_config.bump,
+        constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
+    )]
+    pub reserve_config: Box<Account<'info, ReserveConfig>>,
 
     #[account(
         mut,
-        seeds = [STATE_SEED, config.key().as_ref()],
+        seeds = [STATE_SEED, reserve_config.key().as_ref()],
         bump = state.bump,
         constraint = state.is_supported() @ MutavError::UnsupportedVersion,
     )]
@@ -40,7 +48,7 @@ pub struct RequestDeposit<'info> {
         init,
         payer = owner,
         space = DEPOSIT_REQUEST_SIZE,
-        seeds = [DEPOSIT_SEED, config.key().as_ref(), state.next_deposit_seq.to_le_bytes().as_ref()],
+        seeds = [DEPOSIT_SEED, reserve_config.key().as_ref(), state.next_deposit_seq.to_le_bytes().as_ref()],
         bump,
     )]
     pub deposit_request: Box<Account<'info, DepositRequest>>,
@@ -49,17 +57,17 @@ pub struct RequestDeposit<'info> {
     #[account(
         mut,
         constraint = source.owner == owner.key() @ MutavError::Unauthorized,
-        constraint = source.mint == config.reserve_mint @ MutavError::InvalidMint,
+        constraint = source.mint == reserve_config.reserve_mint @ MutavError::InvalidMint,
     )]
     pub source: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(mut, seeds = [PENDING_DEPOSITS_SEED, config.key().as_ref()], bump)]
+    #[account(mut, seeds = [PENDING_DEPOSITS_SEED, reserve_config.key().as_ref()], bump)]
     pub pending_deposits: Box<InterfaceAccount<'info, TokenAccount>>,
 
-    #[account(address = config.reserve_mint @ MutavError::InvalidMint)]
+    #[account(address = reserve_config.reserve_mint @ MutavError::InvalidMint)]
     pub reserve_mint: Box<InterfaceAccount<'info, Mint>>,
 
-    #[account(address = config.reserve_token_program @ MutavError::InvalidTokenProgram)]
+    #[account(address = reserve_config.reserve_token_program @ MutavError::InvalidTokenProgram)]
     pub token_program: Interface<'info, TokenInterface>,
 
     pub system_program: Program<'info, System>,
@@ -71,11 +79,15 @@ pub fn handle_request_deposit(
     min_shares_out: u64,
     eligibility: Eligibility,
 ) -> Result<()> {
-    let config = &ctx.accounts.config;
+    let reserve_config = &ctx.accounts.reserve_config;
     let owner = ctx.accounts.owner.key();
-    require!(!config.paused, MutavError::Paused);
-    require_eligible(config, &owner, &eligibility)?;
-    require_request_size(config, assets)?;
+    require!(!ctx.accounts.protocol.is_paused(), MutavError::Paused);
+    require!(
+        ctx.accounts.reserve_config.disabled_ops & DISABLED_OP_DEPOSITS == 0,
+        MutavError::DepositsStopped
+    );
+    require_eligible(reserve_config, &owner, &eligibility)?;
+    require_request_size(reserve_config, assets)?;
     // The source's owner is the signer (account constraint).
 
     transfer_checked(
@@ -104,6 +116,7 @@ pub fn handle_request_deposit(
     let r = &mut ctx.accounts.deposit_request;
     r.version = PROGRAM_LAYOUT_VERSION;
     r.bump = ctx.bumps.deposit_request;
+    r.reserve_config = ctx.accounts.reserve_config.key();
     r.owner = owner;
     r.seq = seq;
     r.assets = assets;
@@ -114,7 +127,7 @@ pub fn handle_request_deposit(
     emit_event!(
         ctx,
         DepositRequested {
-            config: ctx.accounts.config.key(),
+            reserve: ctx.accounts.reserve_config.key(),
             ts: now,
             owner,
             seq,

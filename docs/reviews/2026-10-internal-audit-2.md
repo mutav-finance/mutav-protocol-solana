@@ -2,6 +2,8 @@
 
 *Review date: 2026-10-29 (live checks of reserve.mutav.finance on 2026-10-30 00:34 UTC). Commits reviewed: program and client [`46ca747`](https://github.com/mutav-finance/mutav-protocol-solana/commit/46ca747) (audit #1) to [`833c114`](https://github.com/mutav-finance/mutav-protocol-solana/commit/833c114) (deployed as `v1.0.0-devnet`, unchanged at `893f3a9`); app, scripts and CI `46ca747` to [`893f3a9`](https://github.com/mutav-finance/mutav-protocol-solana/commit/893f3a9) (`main`). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
+> **Historical review, published 2026-12-11 as dated history.** This report describes the code at the commits it reviewed (program and client up to `833c114`, app, scripts and CI up to `893f3a9`). The program was later reset by the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), a one-time account-layout reset on a new program ID), so file paths, layouts and instructions named here may no longer match `main`, and the "draft" status below is the status on the review date. The current status of each finding is in the audit package's [known issues](../security/audit-package/known-issues.md) (IDs prefixed `A2-`).
+
 **Status: draft.** Findings are under review and their fixes are pending. Every finding is Open until its fix PR lands.
 
 ## Contents

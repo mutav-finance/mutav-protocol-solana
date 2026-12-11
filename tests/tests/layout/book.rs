@@ -1,42 +1,22 @@
-//! Golden layouts of the guarantee-book and receipt accounts: size pins,
-//! frozen v1 offset tables, v1 bytes decoding under the current structs, and
-//! frozen discriminators.
+//! Golden layouts of the guarantee-book and receipt accounts: frozen v1
+//! offset tables and frozen discriminators.
 
-use anchor_lang::{AccountDeserialize, AnchorDeserialize, Discriminator, Space};
+use anchor_lang::Discriminator;
 use mutav::{
     constants::*,
-    state::{ClaimFiling, Guarantee, IncomeReceipt},
+    state::{Guarantee, IncomeReceipt},
 };
 
-use crate::{pattern, ser, v1::*, zeroed};
-
-/// Re-decodes v1 bytes under the current account type and checks nothing
-/// moved.
-pub fn v1_round_trip<
-    V: AnchorDeserialize + anchor_lang::AnchorSerialize,
-    T: AccountDeserialize + anchor_lang::AnchorSerialize + Discriminator,
->(
-    size: usize,
-) {
-    let bytes = pattern(size - 8, &[]);
-    let v1 = V::deserialize(&mut bytes.as_slice()).unwrap();
-    assert_eq!(ser(&v1), bytes);
-    let mut account = T::DISCRIMINATOR.to_vec();
-    account.extend(&bytes);
-    let cur = T::try_deserialize(&mut account.as_slice()).unwrap();
-    assert_eq!(ser(&cur), bytes, "bytes moved");
-}
+use crate::legacy_v1::*;
 
 #[test]
 fn guarantee_layout_is_frozen() {
-    assert_eq!(8 + Guarantee::INIT_SPACE, GUARANTEE_SIZE);
-    assert_eq!(GUARANTEE_SIZE, 377);
-    assert_eq!(8 + GUARANTEE_V1_LEN, GUARANTEE_SIZE);
-    assert_eq!(8 + ser(&zeroed::<Guarantee>()).len(), GUARANTEE_SIZE);
+    // The pilot guarantee struct is gone (layout pass 2.7); its frozen v1
+    // table stays for the pilot layout history until step 4.7.
+    assert_eq!(8 + GUARANTEE_V1_LEN, 377);
     assert_eq!(guarantee_fields!(GuaranteeV1), GUARANTEE_V1.to_vec());
-    assert_eq!(guarantee_fields!(Guarantee), GUARANTEE_V1.to_vec());
-    v1_round_trip::<GuaranteeV1, Guarantee>(GUARANTEE_SIZE);
-    // sha256("account:Guarantee")[..8], computed independently and committed.
+    // sha256("account:Guarantee")[..8], computed independently and committed:
+    // the layout `Guarantee` keeps the pilot name and so its discriminator.
     assert_eq!(
         Guarantee::DISCRIMINATOR,
         &[198, 16, 124, 172, 230, 249, 200, 37]
@@ -44,53 +24,15 @@ fn guarantee_layout_is_frozen() {
 }
 
 #[test]
-fn claim_filing_layout_is_frozen() {
-    assert_eq!(8 + ClaimFiling::INIT_SPACE, CLAIM_FILING_SIZE);
-    assert_eq!(CLAIM_FILING_SIZE, 380);
-    assert_eq!(8 + CLAIM_FILING_V1_LEN, CLAIM_FILING_SIZE);
-    assert_eq!(8 + ser(&zeroed::<ClaimFiling>()).len(), CLAIM_FILING_SIZE);
-    assert_eq!(
-        claim_filing_fields!(ClaimFilingV1),
-        CLAIM_FILING_V1.to_vec()
-    );
-    // `revision` is carved from the front of the v1 `_reserved` (ADR 0021
-    // decision 8): every v1 field keeps its offset, live v1 filings read
-    // `revision = 0`, and the size is unchanged.
-    let mut current = CLAIM_FILING_V1.to_vec();
-    let (name, at, n) = current.pop().unwrap();
-    assert_eq!(name, "_reserved");
-    current.push(("revision", at, 2));
-    current.push(("_reserved", at + 2, n - 2));
-    assert_eq!(claim_filing_current_fields!(ClaimFiling), current);
-    v1_round_trip::<ClaimFilingV1, ClaimFiling>(CLAIM_FILING_SIZE);
-    let mut v1_bytes = ClaimFiling::DISCRIMINATOR.to_vec();
-    v1_bytes.extend(ser(&zeroed::<ClaimFilingV1>()));
-    let x = ClaimFiling::try_deserialize(&mut v1_bytes.as_slice()).unwrap();
-    assert_eq!(x.revision, 0);
-    assert_eq!(
-        ClaimFiling::DISCRIMINATOR,
-        &[177, 42, 215, 113, 249, 140, 198, 201]
-    );
-}
-
-#[test]
 fn income_receipt_layout_is_frozen() {
-    assert_eq!(8 + IncomeReceipt::INIT_SPACE, INCOME_RECEIPT_SIZE);
-    assert_eq!(INCOME_RECEIPT_SIZE, 143);
-    assert_eq!(8 + INCOME_RECEIPT_V1_LEN, INCOME_RECEIPT_SIZE);
-    assert_eq!(
-        8 + ser(&zeroed::<IncomeReceipt>()).len(),
-        INCOME_RECEIPT_SIZE
-    );
+    // The pilot receipt is gone (layout pass 2.9, plan D11); its frozen v1
+    // table stays for the pilot layout history until step 4.7. The current
+    // layout is pinned in `v1.rs`.
+    assert_eq!(8 + INCOME_RECEIPT_V1_LEN, 143);
     assert_eq!(
         income_receipt_fields!(IncomeReceiptV1),
         INCOME_RECEIPT_V1.to_vec()
     );
-    assert_eq!(
-        income_receipt_fields!(IncomeReceipt),
-        INCOME_RECEIPT_V1.to_vec()
-    );
-    v1_round_trip::<IncomeReceiptV1, IncomeReceipt>(INCOME_RECEIPT_SIZE);
     // sha256("account:IncomeReceipt")[..8], computed independently.
     assert_eq!(
         IncomeReceipt::DISCRIMINATOR,

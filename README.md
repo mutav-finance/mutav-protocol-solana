@@ -11,7 +11,7 @@ MUTAV is an institutional *fiador*: it gives Brazilian tenants a rental guarante
 | [`/reserve`](https://reserve.mutav.finance/reserve) | The app's front page (`/` redirects here; MUTAV's landing is [mutav.finance](https://www.mutav.finance)). Public transparency: health, coverage, claims timeline, money flows, capital queue, disclosures, every account on Solana Explorer. No wallet needed |
 | [`/operator`](https://reserve.mutav.finance/operator) | Operator console. During the pilot MUTAV's team signs by hand with the operator wallet; later mutav-app's backend sends the same instructions with a KMS-held key |
 | [`/capital`](https://reserve.mutav.finance/capital) | Capital queue (`/investment` and `/investor` redirect here). Demo: the request form is visible to every visitor; on-chain actions stay allowlist-gated (holders can always redeem, ADR 0023). Before launch, set `CAPITAL_FORMS_PUBLIC` false to show the form only to allowlisted wallets (holders get redeem only). The pilot runs on MUTAV's own capital and is not open to public investment |
-| [`/admin`](https://reserve.mutav.finance/admin) | Reserve Admin: Squads v4 proposals (create, approve, execute after the time lock) |
+| [`/admin`](https://reserve.mutav.finance/admin) | Reserve Admin: creates Squads v4 proposals and shows them decoded, read-only; members approve and execute in the Squads app after the time lock |
 | [`/simulator`](https://reserve.mutav.finance/simulator) | Reserve simulator: size the reserve, coverage, yield against Selic |
 
 > **Status:** the program is live on devnet as [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet), with its upgrade authority and reserve admin held by Squads v4 multisigs. It runs the pilot demo reserve on devnet; test activity is visible, and the live pages read it. Addresses: [Devnet addresses](#devnet-addresses). To run every page against a seeded local validator instead, see [Pilot app](#pilot-app).
@@ -64,14 +64,14 @@ mutav-protocol-solana/
 
 | Tool | Version |
 |---|---|
-| Anchor CLI (via `avm`) | 1.2.0 |
+| Anchor CLI (via `avm`) | 1.2.2 |
 | Solana CLI (Agave) | 4.1.2 |
-| Rust | ≥ 1.89 (pinned to 1.94.1 in `rust-toolchain.toml`) |
+| Rust | ≥ 1.89 (pinned to 1.95.0 in `rust-toolchain.toml`) |
 | Surfpool | 1.6.0 |
 | Bun | current stable |
 
 ```sh
-avm install 1.2.0 && avm use 1.2.0
+avm install 1.2.2 && avm use 1.2.2
 agave-install init 4.1.2
 ```
 
@@ -147,12 +147,22 @@ bun scripts/devnet/deploy.ts --config $CFG --url $RPC --confirm-cluster devnet \
 # 3. Proposals. init.json is for the upgrade multisig (fund its vault with ~0.1 SOL
 #    first: it pays rent for initialize); the others are for the admin multisig.
 #    init.ts refuses a reserve mint without 6 decimals or under another token program.
-bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --out init.json
+#    One step per proposal, in order; execute each before the next.
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step protocol --out init.json
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step product  --out product.json  # twice: create, then activate after the config delay
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step reserve  --out reserve.json  # in its sandbox
 bun scripts/devnet/allowlist.ts --config $CFG --proofs allowlist-proofs.json --out allowlist.json
-#    … execute both, then if needed:
-#    roles.ts also cancels any pending operator or pauser handover the config does not ask for.
+#    roles.ts sets the roles and the guardians (two vetoers besides the admin off localnet), and cancels any
+#    pending operator or pauser handover the config does not ask for.
 #    A pending admin is kept if the config names it as `nextAdmin`; otherwise roles.ts refuses unless --cancel-admin is passed.
-bun scripts/devnet/roles.ts     --config $CFG --out roles.json
+bun scripts/devnet/roles.ts     --config $CFG --url $RPC --confirm-cluster devnet --out roles.json
+#    The compliance account (required on devnet) goes through the 48 h destination delay, which the
+#    short-delays build does not shorten: propose it, wait 48 h, then activate it (anyone, unsigned tx).
+bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --out destinations.json
+bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --activate --fee-payer <ADDRESS>  # after 48 h
+#    … execute them, then promote: it runs the sandbox verify first (roles, root, compliance_account …)
+#    and refuses until it passes (audit #5 S-R4-5).
+bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step promote  --out promote.json
 bun scripts/devnet/caps.ts      --config $CFG --url $RPC --confirm-cluster devnet --out caps.json
 
 # 4. Post-deploy checks. initialize does not set the allowlist root: run this only after
@@ -235,7 +245,7 @@ The program runs on **devnet only** and is **pre-pilot**. It has had internal re
 ## License
 
 - **Code:** MIT, Copyright (c) 2026 MUTAV. See [LICENSE](LICENSE). Versions up to commit `9c883d5` were published under Apache-2.0 and remain available under those terms.
-- **Brand:** the MUTAV name, logo (`app/public/brand/logo-mutav.svg`) and brand assets are not licensed under MIT.
+- **Brand:** the MUTAV name, logo (`app/public/brand/`, from the brand kit) and brand assets are not licensed under MIT.
 - **Fonts:** the app and the simulator use Geist, Inter and JetBrains Mono under the SIL Open Font License 1.1.
 
 ### Acknowledgements

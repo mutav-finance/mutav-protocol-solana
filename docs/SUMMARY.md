@@ -49,9 +49,17 @@
 * [Authority model and security baseline](security/baseline.md)
 * [Invariants](security/invariants.md)
 * [Governance and keys](security/governance-and-keys.md)
+* [Verify a proposal](security/verify-proposal.md)
+* [Signing ceremony](security/signing-ceremony.md)
+* [Governance watch](security/governance-watch.md)
 * [Incident response](security/incident-response.md)
 * [Reviews and audits](security/reviews-and-audits.md)
 * [Known limitations](security/known-limitations.md)
+* [Prior-audit checklist](security/prior-audit-checklist.md)
+* [Audit package](security/audit-package/README.md)
+  * [Scope](security/audit-package/scope.md)
+  * [Threat model](security/audit-package/threat-model.md)
+  * [Known issues](security/audit-package/known-issues.md)
 
 ## Technical resources
 
@@ -76,6 +84,7 @@
   * [Eviction and exit costs in South Brazil](research/brazil-eviction-and-exit-costs.md)
   * [Function-by-function vault comparison](research/vault-function-comparison.md)
   * [On-chain exposure and claims registries](research/onchain-exposure-and-claims-registries.md)
+  * [Coverage-gated reserve benchmarks](research/coverage-gate-benchmarks.md)
 
 ## Decisions and sources
 

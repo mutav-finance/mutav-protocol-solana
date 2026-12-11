@@ -22,12 +22,12 @@ Looks after the reserve's financial health and security through ceilings. It nev
 |---|---|
 | Set the limits: reserve cap, per-guarantee cap, claim caps per call and per window, request minimum and maximum, coverage ratio, stress buffer, NAV-move guard, fee take, queue wait and reinstatement age | Register or close guarantees, file or pay claims |
 | Propose a new operator, pauser or admin (two-step handover with an expiring pending key) and cancel a pending handover | Act without its time lock. Every admin action waits it out, the admin's own pause included |
-| Appoint the guardians in one step; remove the pauser at once | Move reserve money to any destination outside the program's fixed list |
+| Fill an empty guardian slot, or appoint a pauser into an empty seat, in one step; remove or replace a guardian or the pauser only after the config delay, vetoable by the other vetoers but not by the key being removed (audit #5 NEW-P2-1) | Move reserve money to any destination outside the program's fixed list |
 | Set the payments account, the treasury account and the capital-provider allowlist | Change program code. That is the upgrade authority |
 | Fill the deposit and redemption queues within NAV bounds it sets; park a pending request for its owner to collect; clear a NAV halt | Be held by a single key at L1 or above |
 | Pause and unpause; revoke the operator | Sign anything it has not decoded, or pre-sign a transaction that stays valid for later use (the Drift lesson, [litepaper §6](../litepaper.md#6-governance-and-separation-of-powers)) |
 | Approve the exact amount of a claim above the per-call cap | |
-| Later: book and return unsolicited money; move assets between the reserve and adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | |
+| Book and return unsolicited money and book MUTAV's backstop. Later: move assets between the reserve and adapters ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | |
 
 ### Upgrade authority
 
@@ -55,6 +55,8 @@ Runs contracts, agencies and the guarantee and claim cycle. It holds the contrac
 
 Every operator registry action can be reversed by another operator action. Only the claim payment is irreversible, so the worst case of a lost operator key is the admin-set claim caps.
 
+**Single-registrant assumption.** The pilot platform holds an offer's required coverage off-chain for a hold period before signatures (mutav-app ADR 0010). That is sound only because one operator is the sole caller of `register_guarantee` on a reserve, so the platform sees every consumer of free capital. **A reserve with more than one operator or registrant must move that hold on-chain** (a reservation with an expiry, by ADR and spec change) before the second registrant goes live.
+
 ### Pauser
 
 A separate key for emergencies. It acts at once.
@@ -65,6 +67,8 @@ A separate key for emergencies. It acts at once.
 | Revoke the operator | Be the same key as the admin, the operator or a guardian |
 | Later: the risk-reducing adapter actions listed for guardians | Be held by the same custodian as the operator key at L1 or above **(proposed)** |
 
+Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): a tighten-only set (lower some caps, zero the cover-adjustment cap, stop new deposits), a pause that expires, and a veto of pending destination and protocol-admin changes.
+
 ### Guardians
 
 Up to three keys, appointed by the protocol admin in one step.
@@ -73,6 +77,8 @@ Up to three keys, appointed by the protocol admin in one step.
 |---|---|
 | Pause | Revoke, unpause, change limits, or appoint |
 | After the first adapter upgrade: disable an adapter, raise its haircut, and pull an impaired adapter's value back into the reserve | Move value anywhere except back into the reserve; lower a haircut or raise a limit |
+
+Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): the same tighten-only set and expiring pause as the pauser, and a veto of pending destination and protocol-admin changes.
 
 ### Off-chain: MUTAV staff and the admin app
 
@@ -102,7 +108,7 @@ Each level includes every requirement of the level below. L1 collects what the r
 - **Operator.** A separate key, stored outside the repository with owner-only permissions. Claim caps are set to the values planned for L1.
 - **Builds.** The deployed executable's hash is recorded with the commit and the build method.
 - **Review.** Internal review before each deploy.
-- **Pauser.** A separate pauser key and at least one guardian.
+- **Pauser.** A separate pauser key and at least one guardian: two vetoers besides the admin (audit #5 NEW-P2-1).
 - **Limits.** The reserve cap and claim caps are set to the L1 values.
 - **Keys.** No signing key in the program, the client or the app; tooling refuses mainnet.
 
@@ -122,7 +128,7 @@ Each level includes every requirement of the level below. L1 collects what the r
   - An internal security audit of the exact release commit.
   - An independent security review by reviewers outside MUTAV. Whether it is a full audit is open.
 - **Pauser.**
-  - A pauser key distinct from every other role, plus at least one guardian.
+  - A pauser key distinct from every other role, plus at least two guardians, so a rotation never drops below two vetoers besides the admin (audit #5 NEW-P2-1).
   - A published incident runbook covering operator, pauser and admin compromise, a frozen reserve and an upgrade rollback ([Incident response](incident-response.md)).
   - A drill of that runbook before capital goes in **(proposed)**.
 - **Limits.**
@@ -170,7 +176,7 @@ Status on 2026-10-25 against the devnet test deploy ([`deployments/devnet.json`]
 | 4 | Admin time lock ≥ 24 h | Squads time lock, checked against a floor by the deploy scripts | 60 s (test exception; ADR 0020 floor is 300 s) | **Not met** |
 | 5 | Upgrade time lock ≥ 7 d | Squads time lock on the upgrade multisig | 120 s (test exception; ADR 0020 floor is 3,600 s) | **Not met** |
 | 6 | Multisig settings change only through their own proposals | Squads `configAuthority` unset, checked by `scripts/devnet/lib/squads.ts` | Checked | Met |
-| 7 | Decode before signing; no durable-nonce pre-signing | Signer practice; `/admin` decodes proposals | Practice | Practice, not enforceable |
+| 7 | Decode before signing; no durable-nonce pre-signing | Signer practice; `/admin` decodes proposals read-only, members approve in the Squads app after `bun run verify-proposal` ([Verify a proposal](verify-proposal.md)) | Practice | Practice, not enforceable |
 | 8 | Operator key in a KMS | mutav-app KMS, used from Convex actions | Key file used by hand from the operator console | **Not met** |
 | 9 | Claim caps per call and per window; approval above | `caps.max_claim_per_call`, `caps.max_claim_per_period` (31 days), `approve_claim` | R$15k / R$20k, locked by `verify.ts` | Met |
 | 10 | Distinct roles; two-step handover | Program checks (`RolesNotDistinct`, 72 h pending keys) | In the binary | Met |
@@ -183,8 +189,10 @@ Status on 2026-10-25 against the devnet test deploy ([`deployments/devnet.json`]
 | 17 | Reserve cap | `caps.max_tvl` | R$1M | Met |
 | 18 | NAV-move guard below 100% | `caps.max_nav_move_bps` | `10_000` (100%, guard off in effect) | **Not met** |
 | 19 | Monitoring | Operator-activity feed in the app; payments-owner watcher; `ModeChanged` alert via the mutav-app indexer | Activity feed in the app; watcher and alerts not confirmed | **Not met** |
-| 20 | No keys in the audited surface; mainnet refused by tooling | `check-no-keys.sh` in CI; `lib/cluster.ts` and script genesis checks | Enforced | Met |
+| 20 | No keys in the audited surface; mainnet refused by tooling | `check-no-keys.sh` in CI (a grep lint, not a proof: it skips binary files and simple renames evade it, [#149](https://github.com/mutav-finance/mutav-protocol-solana/issues/149)); `lib/cluster.ts` and script genesis checks | Linted in CI; mainnet refusal enforced | Met |
 | 21 | Issuer freeze authority disclosed and raised | Disclosure pages; issuer conversation | Disclosed | **Not met** (not yet raised) |
+
+Proposed in [ADR 0034](../decisions/0034-role-split-hardening.md): an on-chain advance-nonce refusal for row 7, and a no-spending-limit check next to row 6.
 
 L1 is reached when rows 3, 4, 5, 8, 12, 14, 15, 18, 19 and 21 turn green on the mainnet deploy, and the start conditions outside security (counsel, instruments, payment provider, capital) are met.
 
@@ -202,7 +210,7 @@ L1 is reached when rows 3, 4, 5, 8, 12, 14, 15, 18, 19 and 21 turn green on the 
 
 ## Adding a chain
 
-1. **Map the roles.** For each role above, name the account or contract that holds it on the new chain, and confirm the program refuses a key holding two roles.
+1. **Map the roles.** For each role above, name the account or contract that holds it on the new chain, and confirm the program refuses a key holding two roles. State how many operators can register against each reserve; more than one breaks the [single-registrant assumption](#operator).
 2. **Check the program rules.** Confirm the coverage gate, claim caps, pause scope (claims never stopped), fixed outflow destinations and internal accounting hold as on the reference implementation, with tests.
 3. **Pick the custody mechanisms.** A threshold multisig with a time lock for the admin, a second for upgrades, and a locked configuration for both. Record the floors the deploy tooling checks.
 4. **Pick the build path.** A verifiable, reproducible build and a way for anyone to compare the deployed hash.

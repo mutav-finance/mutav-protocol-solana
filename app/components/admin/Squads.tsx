@@ -2,23 +2,23 @@
 
 /**
  * The Squads v4 multisig behind the Reserve Admin: its status, time lock,
- * every live proposal and the last finished ones, with approve, reject,
- * cancel and execute from the member's own wallet (A3). Execute refuses a
- * set_config built against values that have moved since (stale carry).
+ * every live proposal and the last finished ones, each decoded with every
+ * argument open and red flags marked (A3, A-R3-3, NEW-R3-2). Read-only on
+ * every cluster: members create, approve, reject, cancel and execute in the
+ * Squads app, after `bun run verify-proposal` prints MATCH (NEW-R3-1;
+ * founder decisions 2026-10-29 and 2026-12-06, #152).
  */
 import { useEffect, useState } from "react";
 import { ReadError } from "@/components/Section";
 import { Explorer } from "@/components/Explorer";
 import { Mono } from "@/components/Mono";
 import { StatusBadge } from "@/components/StatusBadge";
-import { TxStatus } from "@/components/TxStatus";
-import { Button } from "@/components/ui/button";
-import { useWallet } from "@/components/WalletProvider";
 import { Note } from "@/components/demo/shared";
-import { postJson } from "@/lib/client/api";
-import { useTx } from "@/lib/client/use-tx";
+import { CLUSTER } from "@/lib/client/env";
+import type { Cluster } from "@/lib/cluster";
+import { squadsApproval, VERIFY_BEFORE_APPROVING, VERIFY_PROPOSAL_DOC_URL } from "@/lib/squads-link";
 import { fmtDuration, fmtTime } from "@/lib/format";
-import { SQUADS_CONFIG_CHANGE, type DecodedInstruction } from "@/lib/proposal-decode";
+import { EMPTY_VAULT_TRANSACTION, SQUADS_CONFIG_CHANGE, squadsPermissions, UNKNOWN_TRANSACTION_ACCOUNT, type DecodedInstruction } from "@/lib/proposal-decode";
 
 export type ProposalView = {
   index: bigint;
@@ -57,9 +57,10 @@ function useNow(serverNow: bigint | null) {
   return now;
 }
 
-type Act = "approve" | "reject" | "cancel" | "execute";
-
 const isConfigChange = (p: ProposalView) => p.decoded.some((d) => d.name === SQUADS_CONFIG_CHANGE);
+/** The transaction account itself is a red flag: unknown, or a vault transaction with no instruction. */
+const isUnreadable = (p: ProposalView) => p.decoded.some((d) => d.name === UNKNOWN_TRANSACTION_ACCOUNT || d.name === EMPTY_VAULT_TRANSACTION);
+const flagLabel = (p: ProposalView) => (isConfigChange(p) ? "SQUADS CONFIG CHANGE" : isUnreadable(p) ? "UNREADABLE PROPOSAL" : "FOREIGN INSTRUCTION");
 
 function DetailList({ items, warn = false }: { items: DecodedInstruction["details"]; warn?: boolean }) {
   return (
@@ -78,7 +79,7 @@ function ProposalInstructions({ p }: { p: ProposalView }) {
   if (p.decoded.length === 0) return <Mono style={{ fontSize: 12 }}>{p.instructions.join(", ") || "—"}</Mono>;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      {p.foreign.length > 0 && <StatusBadge bordered color="var(--color-error)" label={isConfigChange(p) ? "SQUADS CONFIG CHANGE" : "FOREIGN INSTRUCTION"} />}
+      {p.foreign.length > 0 && <StatusBadge bordered color="var(--color-error)" label={flagLabel(p)} />}
       <ol aria-label={`instructions in proposal ${p.index}`} style={{ margin: 0, paddingLeft: 16, display: "flex", flexDirection: "column", gap: 4 }}>
         {p.decoded.map((d, k) => (
           <li key={k}>
@@ -87,14 +88,9 @@ function ProposalInstructions({ p }: { p: ProposalView }) {
             ) : (
               <Mono style={{ fontSize: 12 }}>{d.name}</Mono>
             )}
-            {/* Red flags stay in view; the raw arguments (keys, bounds) fold behind Details. */}
+            {/* Every argument stays open; red flags first (A-R3-3). */}
             {d.details.some((x) => x.warn) && <DetailList items={d.details.filter((x) => x.warn)} warn />}
-            {d.details.some((x) => !x.warn) && (
-              <details>
-                <summary className="font-mono" style={{ fontSize: 11, color: "var(--color-text-3)", cursor: "pointer" }}>Details</summary>
-                <DetailList items={d.details.filter((x) => !x.warn)} />
-              </details>
-            )}
+            {d.details.some((x) => !x.warn) && <DetailList items={d.details.filter((x) => !x.warn)} />}
           </li>
         ))}
       </ol>
@@ -102,22 +98,31 @@ function ProposalInstructions({ p }: { p: ProposalView }) {
   );
 }
 
-function ProposalRow({ p, threshold, now, onDone }: { p: ProposalView; threshold: number; now: bigint; onDone: () => void }) {
-  const { address } = useWallet();
-  const tx = useTx(onDone);
-  const [last, setLast] = useState<Act | null>(null);
+const statusText = (p: ProposalView, left: bigint | null) =>
+  p.status === "Approved" ? (left !== null && left <= 0n ? "Executable" : "Approved · time lock") : p.stale && (p.status === "Active" || p.status === "Draft") ? `${p.status} · stale` : p.status;
+
+/** Where and how members approve: the Squads app, after `bun run verify-proposal`. */
+function ApproveElsewhere({ p, multisig, cluster }: { p: ProposalView; multisig: string; cluster: Cluster }) {
+  const link = squadsApproval(cluster, multisig, p.index);
+  const open = p.status === "Active" || p.status === "Approved" || p.status === "Draft";
+  if (!link || !open) return <Mono dim>—</Mono>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <a href={link.href} target="_blank" rel="noopener noreferrer" className="font-mono ext-link" style={{ fontSize: 12 }}>
+        {link.label} ↗
+      </a>
+      <Mono style={{ fontSize: 11, color: "var(--color-text-3)" }}>{link.steps}</Mono>
+      <Mono style={{ fontSize: 11, color: "var(--color-error)" }}>{VERIFY_BEFORE_APPROVING}</Mono>
+      <a href={VERIFY_PROPOSAL_DOC_URL} target="_blank" rel="noopener noreferrer" className="font-mono ext-link" style={{ fontSize: 11 }}>
+        How to verify a proposal ↗
+      </a>
+    </div>
+  );
+}
+
+function ProposalRow({ p, threshold, now, multisig, cluster }: { p: ProposalView; threshold: number; now: bigint; multisig: string; cluster: Cluster }) {
   const left = p.executableAt !== null ? p.executableAt - now : null;
-  const voted = !!address && (p.approvals.includes(address) || p.rejections.includes(address));
-  const status =
-    p.status === "Approved" ? (left !== null && left <= 0n ? "Executable" : "Approved · time lock") : p.stale && (p.status === "Active" || p.status === "Draft") ? `${p.status} · stale` : p.status;
-  const send = (action: Act) => {
-    setLast(action);
-    return tx.runWith(() => postJson<{ tx: string }>("/api/squads", { action, index: p.index, member: address }));
-  };
-  const busy = !["idle", "confirmed", "failed"].includes(tx.state.phase);
-  const canVote = p.status === "Active" && !p.stale && !!address && !voted;
-  const canCancel = p.status === "Approved" && !!address && !p.cancellations.includes(address);
-  const canExecute = p.status === "Approved" && left !== null && left <= 0n && !!address;
+  const status = statusText(p, left);
   return (
     <tr>
       <td className="num"><Mono>#{p.index.toString()}</Mono></td>
@@ -132,30 +137,29 @@ function ProposalRow({ p, threshold, now, onDone }: { p: ProposalView; threshold
       </td>
       <td><Mono dim>{left === null ? "—" : left > 0n ? `${fmtDuration(left)} left` : `since ${fmtTime(p.executableAt!)}`}</Mono></td>
       <td style={{ whiteSpace: "normal" }}>
-        {(canVote || canExecute) && p.foreign.length > 0 && (
+        {isUnreadable(p) && (
           <Mono style={{ display: "block", marginBottom: 6, fontSize: 11, color: "var(--color-error)" }}>
-            {isConfigChange(p)
-              ? "Squads config change: members/threshold — review in the Squads UI."
-              : `Foreign instruction (${p.foreign.join(", ")}): the vault would sign it. Approve only if you know what it does.`}
+            Unreadable proposal: its transaction account could not be read as a vault transaction with instructions. Do not approve it.
           </Mono>
         )}
-        {(canVote || canExecute) && p.foreign.length === 0 && p.decoded.some((d) => d.details.some((x) => x.warn)) && (
-          <Mono style={{ display: "block", marginBottom: 6, fontSize: 11, color: "var(--color-error)" }}>Red flags above: read them before approving.</Mono>
+        {p.foreign.length > 0 && !isConfigChange(p) && !isUnreadable(p) && (
+          <Mono style={{ display: "block", marginBottom: 6, fontSize: 11, color: "var(--color-error)" }}>
+            Foreign instruction ({p.foreign.join(", ")}): the vault would sign it. Approve only if you know what it does.
+          </Mono>
         )}
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {canVote && <Button size="sm" variant="outline" disabled={busy} onClick={() => send("approve")}>Approve</Button>}
-          {canVote && <Button size="sm" variant="outline" disabled={busy} onClick={() => send("reject")}>Reject</Button>}
-          {canExecute && <Button size="sm" variant={busy ? "outline" : "default"} disabled={busy} onClick={() => send("execute")}>Execute</Button>}
-          {canCancel && <Button size="sm" variant="outline" disabled={busy} onClick={() => send("cancel")} title="Approved proposals: threshold cancel votes make it Cancelled">Cancel</Button>}
-        </div>
-        {last && <TxStatus state={tx.state} showAccounts={false} />}
+        {isConfigChange(p) && (
+          <Mono style={{ display: "block", marginBottom: 6, fontSize: 11, color: "var(--color-error)" }}>
+            Squads config change: it changes the multisig itself. Every action and argument is listed in red.
+          </Mono>
+        )}
+        <ApproveElsewhere p={p} multisig={multisig} cluster={cluster} />
       </td>
       <td><Explorer value={p.proposal} /></td>
     </tr>
   );
 }
 
-export function SquadsPanel({ sq, error, onDone }: { sq: SquadsResp | null; error: Error | null; onDone: () => void }) {
+export function SquadsPanel({ sq, error, cluster = CLUSTER }: { sq: SquadsResp | null; error: Error | null; cluster?: Cluster }) {
   const now = useNow(sq && sq.configured ? sq.now : null);
   if (error && !sq) return <ReadError error={error} />;
   if (!sq) return <Note>Reading the multisig…</Note>;
@@ -164,8 +168,7 @@ export function SquadsPanel({ sq, error, onDone }: { sq: SquadsResp | null; erro
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <StatusBadge bordered color="var(--color-copper)" label="NO SQUADS MULTISIG CONFIGURED" />
         <Note>
-          SQUADS_MULTISIG is not set, so no proposal can be built.{" "}
-          {sq.cluster === "localnet" ? <>On localnet the admin is a plain key (<Explorer value={sq.admin} />): actions below are signed directly.</> : <>Set it to the multisig whose vault is VaultConfig.admin.</>}
+          SQUADS_MULTISIG is not set, so no proposal can be exported. Set it to the multisig whose vault is VaultConfig.admin (<Explorer value={sq.admin} />).
         </Note>
       </div>
     );
@@ -179,6 +182,13 @@ export function SquadsPanel({ sq, error, onDone }: { sq: SquadsResp | null; erro
           threshold {ms.threshold} of {ms.members.length} · time lock {fmtDuration(BigInt(ms.timeLock))} · multisig <Explorer value={ms.address} /> · vault <Explorer value={ms.vault} />
         </Mono>
       </div>
+      <Mono style={{ fontSize: 11, color: "var(--color-text-3)", overflowWrap: "anywhere" }}>
+        members: {ms.members.map((m) => `${m.key} (${squadsPermissions(m.permissions)})`).join(" · ") || "none"}
+      </Mono>
+      <Note>
+        Read-only: this page never asks a wallet to sign a proposal. Members create a proposal by importing its export into the Squads app, then approve, reject, cancel and execute there. {VERIFY_BEFORE_APPROVING}{" "}
+        <a href={VERIFY_PROPOSAL_DOC_URL} target="_blank" rel="noopener noreferrer" className="ext-link">How to verify a proposal</a>. Before executing a set_config, confirm its diff still holds: a field another proposal changed since would be overwritten.
+      </Note>
       {ms.proposals.length === 0 ? (
         <Note>No live proposal, and none finished recently.</Note>
       ) : (
@@ -191,13 +201,13 @@ export function SquadsPanel({ sq, error, onDone }: { sq: SquadsResp | null; erro
                 <th>Status</th>
                 <th className="num">Approvals</th>
                 <th>Time lock</th>
-                <th>Actions</th>
+                <th>Approve in Squads</th>
                 <th>Proposal</th>
               </tr>
             </thead>
             <tbody>
               {ms.proposals.map((p) => (
-                <ProposalRow key={p.index.toString()} p={p} threshold={ms.threshold} now={now} onDone={onDone} />
+                <ProposalRow key={p.index.toString()} p={p} threshold={ms.threshold} now={now} multisig={ms.address} cluster={cluster} />
               ))}
             </tbody>
           </table>

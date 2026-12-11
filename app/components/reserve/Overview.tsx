@@ -40,7 +40,7 @@ const ACTIVITY_DAYS = 60n;
 const NUM = { fontVariantNumeric: "tabular-nums" } as const;
 const share = fmtPctOf;
 
-/** Inter Medium 12px caps label (STYLE.md card label), with an optional definition tooltip. */
+/** DM Sans Medium 12px caps label (STYLE.md card label), with an optional definition tooltip. */
 function Label({ children, tip }: { children: string; tip?: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
@@ -103,7 +103,7 @@ const ALL_OPS = ["guarantees", "deposits", "redemptions"] as const;
 function programLine(r: ReserveView): { text: string; fine: boolean } {
   const stopped = new Set<string>();
   const why: string[] = [];
-  if (r.config.paused) {
+  if (r.protocol.paused !== 0) {
     ALL_OPS.forEach((x) => stopped.add(x));
     why.push("paused");
   }

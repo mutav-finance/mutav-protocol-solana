@@ -55,7 +55,24 @@ export type Caps = {
   maxQueueWaitSecs: bigint;
   /** How long after closing a guarantee may be reinstated. `0` = never. */
   maxReinstateAge: bigint;
-  /** Zeroed. Later caps (PC-43) are carved here. */
+  /**
+   * The most one `adjust_cover` may raise each leg, in bps: the higher of
+   * the IGP-M and IPCA 12-month variation, posted by the protocol admin
+   * (ADR 0032).
+   * `0` = adjustments off. Carved from the front of `_reserved`.
+   */
+  maxCoverAdjustBps: number;
+  /**
+   * New cover per `CLAIM_WINDOW_DAYS` (ADR 0038 d2, PC-43): `register_guarantee`
+   * and `finalize_cover_adjustment` refuse beyond it. `0` = off.
+   */
+  maxNewCoverPerPeriod: bigint;
+  /**
+   * Open claim provisions (ADR 0038 d5): `file_claim` refuses beyond it;
+   * never gates `pay_claim`. `0` = off.
+   */
+  maxOpenProvisions: bigint;
+  /** Zeroed. Later caps are carved here. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -87,7 +104,24 @@ export type CapsArgs = {
   maxQueueWaitSecs: number | bigint;
   /** How long after closing a guarantee may be reinstated. `0` = never. */
   maxReinstateAge: number | bigint;
-  /** Zeroed. Later caps (PC-43) are carved here. */
+  /**
+   * The most one `adjust_cover` may raise each leg, in bps: the higher of
+   * the IGP-M and IPCA 12-month variation, posted by the protocol admin
+   * (ADR 0032).
+   * `0` = adjustments off. Carved from the front of `_reserved`.
+   */
+  maxCoverAdjustBps: number;
+  /**
+   * New cover per `CLAIM_WINDOW_DAYS` (ADR 0038 d2, PC-43): `register_guarantee`
+   * and `finalize_cover_adjustment` refuse beyond it. `0` = off.
+   */
+  maxNewCoverPerPeriod: number | bigint;
+  /**
+   * Open claim provisions (ADR 0038 d5): `file_claim` refuses beyond it;
+   * never gates `pay_claim`. `0` = off.
+   */
+  maxOpenProvisions: number | bigint;
+  /** Zeroed. Later caps are carved here. */
   reserved: ReadonlyUint8Array;
 };
 
@@ -103,7 +137,10 @@ export function getCapsEncoder(): FixedSizeEncoder<CapsArgs> {
     ["stressBuffer", getU64Encoder()],
     ["maxQueueWaitSecs", getI64Encoder()],
     ["maxReinstateAge", getI64Encoder()],
-    ["reserved", fixEncoderSize(getBytesEncoder(), 32)],
+    ["maxCoverAdjustBps", getU16Encoder()],
+    ["maxNewCoverPerPeriod", getU64Encoder()],
+    ["maxOpenProvisions", getU64Encoder()],
+    ["reserved", fixEncoderSize(getBytesEncoder(), 14)],
   ]);
 }
 
@@ -119,7 +156,10 @@ export function getCapsDecoder(): FixedSizeDecoder<Caps> {
     ["stressBuffer", getU64Decoder()],
     ["maxQueueWaitSecs", getI64Decoder()],
     ["maxReinstateAge", getI64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 32)],
+    ["maxCoverAdjustBps", getU16Decoder()],
+    ["maxNewCoverPerPeriod", getU64Decoder()],
+    ["maxOpenProvisions", getU64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 14)],
   ]);
 }
 

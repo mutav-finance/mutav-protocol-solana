@@ -15,16 +15,16 @@ import {
   fetchEncodedAccounts,
   fixDecoderSize,
   fixEncoderSize,
+  getArrayDecoder,
+  getArrayEncoder,
   getBytesDecoder,
   getBytesEncoder,
-  getI64Decoder,
-  getI64Encoder,
   getStructDecoder,
   getStructEncoder,
   getU16Decoder,
   getU16Encoder,
-  getU64Decoder,
-  getU64Encoder,
+  getU32Decoder,
+  getU32Encoder,
   getU8Decoder,
   getU8Encoder,
   transformEncoder,
@@ -40,6 +40,7 @@ import {
   type MaybeEncodedAccount,
   type ReadonlyUint8Array,
 } from "@solana/kit";
+import { getLegDecoder, getLegEncoder, type Leg, type LegArgs } from "../types";
 
 export const GUARANTEE_DISCRIMINATOR: ReadonlyUint8Array = new Uint8Array([
   198, 16, 124, 172, 230, 249, 200, 37,
@@ -53,50 +54,43 @@ export type Guarantee = {
   discriminator: ReadonlyUint8Array;
   version: number;
   bump: number;
-  /**
-   * Opaque random id assigned by the operator platform. Never a contract
-   * number or any other personal or commercial reference (spec §3.5).
-   */
-  id: ReadonlyUint8Array;
-  /**
-   * Opaque per-agency id assigned by the operator platform. Never a CNPJ or
-   * a name; the mapping stays with the operator (spec §3.5).
-   */
-  agencyId: ReadonlyUint8Array;
-  /**
-   * Salted commitment to the lease, guarantee contract and landlord
-   * mandate; the salt stays with the operator (spec §3.5).
-   */
-  refsHash: ReadonlyUint8Array;
-  /** Absolute default (rent-arrears) cover. */
-  defaultCover: bigint;
-  /** Absolute exit (property-recovery) cover. */
-  exitCover: bigint;
-  defaultPaid: bigint;
-  exitPaid: bigint;
-  /** Open provisions on the default leg. */
-  provisionDefault: bigint;
-  /** Open provisions on the exit leg. */
-  provisionExit: bigint;
-  /** Filed, unpaid claims. */
-  openClaims: number;
-  /** `GUARANTEE_ACTIVE` / `GUARANTEE_CLOSED`. */
+  /** `GUARANTEE_ACTIVE` / `CLOSED` / `ENDING` / `ENDED` / `EXHAUSTED`. */
   status: number;
-  registeredAt: bigint;
-  /** `0` while active. */
-  closedAt: bigint;
-  /**
-   * `CLOSE_RELEASED` or `CLOSE_VOID`, written by `close_guarantee`
-   * (ADR 0020). `0` while active.
-   */
+  /** The status before `close_guarantee`. */
+  prevStatus: number;
+  /** `CLOSE_RELEASED` / `CLOSE_VOID`; `0` while not closed. */
   closeReason: number;
+  /** The product's end reason that set `liability_end_ts`. */
+  endReason: number;
+  /** `G_FLAG_RETURNED`, `G_FLAG_PENDING_ADJ`. */
+  flags: number;
+  openClaims: number;
+  /** `ClaimFiling` accounts not yet closed. */
+  liveFilings: number;
+  productId: number;
+  productVersion: number;
+  /** Extension accounts (none in v1). */
+  extensions: number;
+  agencySeq: number;
+  /** Leg id `n` (`1..=MAX_LEGS`) is `legs[n − 1]`. */
+  legs: Array<Leg>;
+  /** Merkle root of the salted lease references. */
+  refsRoot: ReadonlyUint8Array;
+  /** `0` until a liability end is recorded. */
+  liabilityEndTs: number;
+  closedAt: number;
+  coverAnniversaryAt: number;
+  coverAdjustedAt: number;
   /**
-   * Zeroed. Never read or written by logic. The pilot budget (spec §14.2)
-   * holds the ADR 0012 lifecycle fields (88 bytes) without a migration; it
-   * was grown from 64 before the layout freeze, the 12 bytes of the
-   * removed display fields (`rent`, `default_multiplier_bps`,
-   * `exit_multiplier_bps`) returned to it, and `close_reason` took one
-   * (ADR 0019).
+   * UTC day (`unix_ts / 86_400`) the current liability end was recorded,
+   * `0` until then (audit #5 L-P1-1). The claims tail never starts before
+   * the next UTC day, so a backdated end cannot release at once. A day,
+   * not a second, so R9 keeps 16 bytes after the `payer_slot` earmark.
+   */
+  endRecordedDay: number;
+  /**
+   * Zeroed. Never read or written by logic. The last byte is earmarked
+   * for `payer_slot`.
    */
   reserved: ReadonlyUint8Array;
 };
@@ -104,50 +98,43 @@ export type Guarantee = {
 export type GuaranteeArgs = {
   version: number;
   bump: number;
-  /**
-   * Opaque random id assigned by the operator platform. Never a contract
-   * number or any other personal or commercial reference (spec §3.5).
-   */
-  id: ReadonlyUint8Array;
-  /**
-   * Opaque per-agency id assigned by the operator platform. Never a CNPJ or
-   * a name; the mapping stays with the operator (spec §3.5).
-   */
-  agencyId: ReadonlyUint8Array;
-  /**
-   * Salted commitment to the lease, guarantee contract and landlord
-   * mandate; the salt stays with the operator (spec §3.5).
-   */
-  refsHash: ReadonlyUint8Array;
-  /** Absolute default (rent-arrears) cover. */
-  defaultCover: number | bigint;
-  /** Absolute exit (property-recovery) cover. */
-  exitCover: number | bigint;
-  defaultPaid: number | bigint;
-  exitPaid: number | bigint;
-  /** Open provisions on the default leg. */
-  provisionDefault: number | bigint;
-  /** Open provisions on the exit leg. */
-  provisionExit: number | bigint;
-  /** Filed, unpaid claims. */
-  openClaims: number;
-  /** `GUARANTEE_ACTIVE` / `GUARANTEE_CLOSED`. */
+  /** `GUARANTEE_ACTIVE` / `CLOSED` / `ENDING` / `ENDED` / `EXHAUSTED`. */
   status: number;
-  registeredAt: number | bigint;
-  /** `0` while active. */
-  closedAt: number | bigint;
-  /**
-   * `CLOSE_RELEASED` or `CLOSE_VOID`, written by `close_guarantee`
-   * (ADR 0020). `0` while active.
-   */
+  /** The status before `close_guarantee`. */
+  prevStatus: number;
+  /** `CLOSE_RELEASED` / `CLOSE_VOID`; `0` while not closed. */
   closeReason: number;
+  /** The product's end reason that set `liability_end_ts`. */
+  endReason: number;
+  /** `G_FLAG_RETURNED`, `G_FLAG_PENDING_ADJ`. */
+  flags: number;
+  openClaims: number;
+  /** `ClaimFiling` accounts not yet closed. */
+  liveFilings: number;
+  productId: number;
+  productVersion: number;
+  /** Extension accounts (none in v1). */
+  extensions: number;
+  agencySeq: number;
+  /** Leg id `n` (`1..=MAX_LEGS`) is `legs[n − 1]`. */
+  legs: Array<LegArgs>;
+  /** Merkle root of the salted lease references. */
+  refsRoot: ReadonlyUint8Array;
+  /** `0` until a liability end is recorded. */
+  liabilityEndTs: number;
+  closedAt: number;
+  coverAnniversaryAt: number;
+  coverAdjustedAt: number;
   /**
-   * Zeroed. Never read or written by logic. The pilot budget (spec §14.2)
-   * holds the ADR 0012 lifecycle fields (88 bytes) without a migration; it
-   * was grown from 64 before the layout freeze, the 12 bytes of the
-   * removed display fields (`rent`, `default_multiplier_bps`,
-   * `exit_multiplier_bps`) returned to it, and `close_reason` took one
-   * (ADR 0019).
+   * UTC day (`unix_ts / 86_400`) the current liability end was recorded,
+   * `0` until then (audit #5 L-P1-1). The claims tail never starts before
+   * the next UTC day, so a backdated end cannot release at once. A day,
+   * not a second, so R9 keeps 16 bytes after the `payer_slot` earmark.
+   */
+  endRecordedDay: number;
+  /**
+   * Zeroed. Never read or written by logic. The last byte is earmarked
+   * for `payer_slot`.
    */
   reserved: ReadonlyUint8Array;
 };
@@ -159,21 +146,25 @@ export function getGuaranteeEncoder(): FixedSizeEncoder<GuaranteeArgs> {
       ["discriminator", fixEncoderSize(getBytesEncoder(), 8)],
       ["version", getU8Encoder()],
       ["bump", getU8Encoder()],
-      ["id", fixEncoderSize(getBytesEncoder(), 32)],
-      ["agencyId", fixEncoderSize(getBytesEncoder(), 32)],
-      ["refsHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["defaultCover", getU64Encoder()],
-      ["exitCover", getU64Encoder()],
-      ["defaultPaid", getU64Encoder()],
-      ["exitPaid", getU64Encoder()],
-      ["provisionDefault", getU64Encoder()],
-      ["provisionExit", getU64Encoder()],
-      ["openClaims", getU16Encoder()],
       ["status", getU8Encoder()],
-      ["registeredAt", getI64Encoder()],
-      ["closedAt", getI64Encoder()],
+      ["prevStatus", getU8Encoder()],
       ["closeReason", getU8Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 203)],
+      ["endReason", getU8Encoder()],
+      ["flags", getU8Encoder()],
+      ["openClaims", getU16Encoder()],
+      ["liveFilings", getU16Encoder()],
+      ["productId", getU16Encoder()],
+      ["productVersion", getU16Encoder()],
+      ["extensions", getU16Encoder()],
+      ["agencySeq", getU32Encoder()],
+      ["legs", getArrayEncoder(getLegEncoder(), { size: 4 })],
+      ["refsRoot", fixEncoderSize(getBytesEncoder(), 32)],
+      ["liabilityEndTs", getU32Encoder()],
+      ["closedAt", getU32Encoder()],
+      ["coverAnniversaryAt", getU32Encoder()],
+      ["coverAdjustedAt", getU32Encoder()],
+      ["endRecordedDay", getU16Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 17)],
     ]),
     (value) => ({ ...value, discriminator: GUARANTEE_DISCRIMINATOR }),
   );
@@ -185,21 +176,25 @@ export function getGuaranteeDecoder(): FixedSizeDecoder<Guarantee> {
     ["discriminator", fixDecoderSize(getBytesDecoder(), 8)],
     ["version", getU8Decoder()],
     ["bump", getU8Decoder()],
-    ["id", fixDecoderSize(getBytesDecoder(), 32)],
-    ["agencyId", fixDecoderSize(getBytesDecoder(), 32)],
-    ["refsHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["defaultCover", getU64Decoder()],
-    ["exitCover", getU64Decoder()],
-    ["defaultPaid", getU64Decoder()],
-    ["exitPaid", getU64Decoder()],
-    ["provisionDefault", getU64Decoder()],
-    ["provisionExit", getU64Decoder()],
-    ["openClaims", getU16Decoder()],
     ["status", getU8Decoder()],
-    ["registeredAt", getI64Decoder()],
-    ["closedAt", getI64Decoder()],
+    ["prevStatus", getU8Decoder()],
     ["closeReason", getU8Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 203)],
+    ["endReason", getU8Decoder()],
+    ["flags", getU8Decoder()],
+    ["openClaims", getU16Decoder()],
+    ["liveFilings", getU16Decoder()],
+    ["productId", getU16Decoder()],
+    ["productVersion", getU16Decoder()],
+    ["extensions", getU16Decoder()],
+    ["agencySeq", getU32Decoder()],
+    ["legs", getArrayDecoder(getLegDecoder(), { size: 4 })],
+    ["refsRoot", fixDecoderSize(getBytesDecoder(), 32)],
+    ["liabilityEndTs", getU32Decoder()],
+    ["closedAt", getU32Decoder()],
+    ["coverAnniversaryAt", getU32Decoder()],
+    ["coverAdjustedAt", getU32Decoder()],
+    ["endRecordedDay", getU16Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 17)],
   ]);
 }
 
@@ -262,5 +257,5 @@ export async function fetchAllMaybeGuarantee(
 }
 
 export function getGuaranteeSize(): number {
-  return 377;
+  return 192;
 }

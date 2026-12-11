@@ -23,6 +23,10 @@ import {
   getI64Encoder,
   getStructDecoder,
   getStructEncoder,
+  getU32Decoder,
+  getU32Encoder,
+  getU64Decoder,
+  getU64Encoder,
   type Address,
   type FixedSizeCodec,
   type FixedSizeDecoder,
@@ -40,30 +44,36 @@ export function getPayoutSettledEventDiscriminatorBytes(): ReadonlyUint8Array {
 }
 
 export type PayoutSettledEvent = {
-  config: Address;
+  reserve: Address;
+  eventSeq: bigint;
   ts: bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
-  pixE2eHash: ReadonlyUint8Array;
+  settlementHash: ReadonlyUint8Array;
 };
 
 export type PayoutSettledEventArgs = {
-  config: Address;
+  reserve: Address;
+  eventSeq: number | bigint;
   ts: number | bigint;
-  guaranteeId: ReadonlyUint8Array;
+  agencyKey: ReadonlyUint8Array;
+  agencySeq: number;
   noticeRefHash: ReadonlyUint8Array;
-  pixE2eHash: ReadonlyUint8Array;
+  settlementHash: ReadonlyUint8Array;
 };
 
 /** Gets the encoder for {@link PayoutSettledEventArgs} event data. */
 export function getPayoutSettledEventEncoder(): FixedSizeEncoder<PayoutSettledEventArgs> {
   return getHiddenPrefixEncoder(
     getStructEncoder([
-      ["config", getAddressEncoder()],
+      ["reserve", getAddressEncoder()],
+      ["eventSeq", getU64Encoder()],
       ["ts", getI64Encoder()],
-      ["guaranteeId", fixEncoderSize(getBytesEncoder(), 32)],
+      ["agencyKey", fixEncoderSize(getBytesEncoder(), 16)],
+      ["agencySeq", getU32Encoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["pixE2eHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ["settlementHash", fixEncoderSize(getBytesEncoder(), 32)],
     ]),
     [getConstantEncoder(PAYOUT_SETTLED_EVENT_DISCRIMINATOR)],
   );
@@ -73,11 +83,13 @@ export function getPayoutSettledEventEncoder(): FixedSizeEncoder<PayoutSettledEv
 export function getPayoutSettledEventDecoder(): FixedSizeDecoder<PayoutSettledEvent> {
   return getHiddenPrefixDecoder(
     getStructDecoder([
-      ["config", getAddressDecoder()],
+      ["reserve", getAddressDecoder()],
+      ["eventSeq", getU64Decoder()],
       ["ts", getI64Decoder()],
-      ["guaranteeId", fixDecoderSize(getBytesDecoder(), 32)],
+      ["agencyKey", fixDecoderSize(getBytesDecoder(), 16)],
+      ["agencySeq", getU32Decoder()],
       ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
-      ["pixE2eHash", fixDecoderSize(getBytesDecoder(), 32)],
+      ["settlementHash", fixDecoderSize(getBytesDecoder(), 32)],
     ]),
     [getConstantDecoder(PAYOUT_SETTLED_EVENT_DISCRIMINATOR)],
   );

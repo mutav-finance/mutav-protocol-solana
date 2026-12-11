@@ -1,14 +1,57 @@
-import type { VaultConfig, VaultState } from "@mutav-finance/mutav-protocol-solana";
+import type { ProtocolConfig, ReserveConfig, VaultState } from "@mutav-finance/mutav-protocol-solana";
 
 export const BRL = 1_000_000n;
 
-/** A pilot-shaped config: c = 100%, 20% take, devnet example caps. */
-export function config(over: Partial<VaultConfig> = {}): VaultConfig {
+const NONE = "11111111111111111111111111111111";
+
+/** A pilot-shaped protocol config: 20% take, 10% floor, nothing pending. */
+export function protocol(over: Partial<ProtocolConfig> = {}): ProtocolConfig {
   return {
-    paused: false,
-    coverageRatioBps: 10_000,
+    paused: 0,
     feeTakeBps: 2_000,
+    minCoverageRatioBps: 1_000,
+    maxCoverAdjustBpsCeiling: 0,
+    admin: NONE,
+    pauser: NONE,
+    guardians: [NONE, NONE, NONE],
+    pendingAdmin: NONE,
+    pendingAdminReadyAt: 0n,
+    pendingAdminExpiresAt: 0n,
+    pendingPauser: NONE,
+    pendingPauserExpiresAt: 0n,
+    rentCollector: NONE,
+    pendingRentCollector: NONE,
+    pendingRentCollectorAt: 0n,
+    pendingRentCollectorExpiresAt: 0n,
+    complianceAccount: NONE,
+    pendingComplianceAccount: NONE,
+    pendingComplianceAt: 0n,
+    pendingComplianceExpiresAt: 0n,
+    reserveCount: 1,
+    ...over,
+  } as unknown as ProtocolConfig;
+}
+
+/** A pilot-shaped reserve config: c = 100%, devnet example caps. */
+export function config(over: Partial<ReserveConfig> = {}): ReserveConfig {
+  return {
+    coverageRatioBps: 10_000,
+    productMask: 1n,
+    riskBandMin: 0,
+    riskBandMax: 255,
+    closeDelaySecs: 0n,
+    settleGraceSecs: 0n,
+    disabledOps: 0,
+    pendingOperator: NONE,
+    pendingOperatorExpiresAt: 0n,
+    pendingPaymentsAccount: NONE,
+    pendingPaymentsAt: 0n,
+    pendingPaymentsExpiresAt: 0n,
+    pendingTreasuryAccount: NONE,
+    pendingTreasuryAt: 0n,
+    pendingTreasuryExpiresAt: 0n,
     featureFlags: 0n,
+    maxCoverAdjustUntil: 0n,
     caps: {
       maxTvl: 100_000n * BRL,
       maxCoverPerGuarantee: 30_000n * BRL,
@@ -20,10 +63,14 @@ export function config(over: Partial<VaultConfig> = {}): VaultConfig {
       stressBuffer: 0n,
       maxQueueWaitSecs: 0n,
       maxReinstateAge: 0n,
-      reserved: new Uint8Array(32),
+      maxCoverAdjustBps: 0,
+      // Off (0); every decoded config carries them, and configParamsDiff checks each field (#151).
+      maxNewCoverPerPeriod: 0n,
+      maxOpenProvisions: 0n,
+      reserved: new Uint8Array(30),
     },
     ...over,
-  } as unknown as VaultConfig;
+  } as unknown as ReserveConfig;
 }
 
 export function state(over: Partial<VaultState> = {}): VaultState {

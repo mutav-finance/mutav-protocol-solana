@@ -10,6 +10,22 @@ How the `mutav` program is deployed to devnet, how the deployment is verified, h
 | Devnet | The hackathon release, demonstrated by hand | `scripts/devnet/*` with every guard below. Proposals go through two Squads v4 multisigs. |
 | Real pilot and mainnet | Capped pilot with real guarantees | Not by the devnet scripts. Through the release workflow (`.github/workflows/release.yml`) and the upgrade runbook in [spec §14.5](../spec.md#145-upgrade-runbook), after an independent audit. |
 
+### The `short-delays` build (localnet and devnet only)
+
+Localnet and devnet test builds enable the `mutav` cargo feature `short-delays`. It changes one thing: the ADR 0038 config delay, the wait before a loosening config change can be activated. Its program floor (`MIN_CONFIG_DELAY_SECS`) and the value `initialize_protocol` writes (`DEFAULT_CONFIG_DELAY_SECS`) drop from 24 h and 48 h to 60 s, so a seeded localnet and a devnet rehearsal can propose and activate a loosening in a minute. Every other delay (destinations, admin handover, cover adjustments, claims tail, Squads time locks) is unchanged.
+
+```bash
+anchor build --ignore-keys -p mutav -- --features short-delays          # localnet: app/scripts, the Playwright smoke
+solana-verify build -- --features short-delays                           # devnet: the hash passed to deploy.ts --expected-hash
+anchor build --ignore-keys                                               # the default build: what cargo test -p mutav-tests loads
+```
+
+- `-p mutav` is needed with `anchor build`: the feature exists only in `mutav`, and `mutav-adapter-mock` refuses it.
+- **Devnet runs the `short-delays` build** (decided once, audit #5 S-R4-6): `configDelaySecs` is 60 in `devnet.example.json` and `governance/expected-state.devnet.json`. The pilot and mainnet build never enables it. The release workflow's `features` input is `default` unless a devnet release asks for `short-delays`, and any other cluster refuses it. The executable hash is the gate: `verify-proposal` compares the buffer with the intent's `expectedHash` and your own reproduced build, so the flavour is whatever binary that hash names; the IDL carries no flavour marker. A deploy off localnet and devnet must hold `config_delay_secs ≥ 86,400` (`verify.ts`, audit #5 D-P2-1).
+- The release workflow builds the default features unless told otherwise. A `short-delays` binary hashes differently from the default one, so `solana-verify get-program-hash` tells them apart, and `ProtocolConfig.config_delay_secs` reads 60 on a `short-delays` deploy.
+- Both builds write `target/deploy/mutav.so`. The Rust suite tests the 24 h default, so rebuild without the feature before `cargo test -p mutav-tests` (a `short-delays` binary fails `gate_limits` on the default delay). `cargo test -p mutav --lib --features short-delays` checks the 60 s constants.
+- The app's seed refuses a binary whose `config_delay_secs` is above 60 s and names the build command.
+
 ## Keys and custody
 
 The scripts compose instructions and never open a key file, with one exception: `deploy.ts` passes keypair **paths** to the Solana CLI.
@@ -35,7 +51,7 @@ Copy [`scripts/devnet/devnet.example.json`](../../scripts/devnet/devnet.example.
 | `squads` | Admin multisig: address, vault index, exact members, threshold 2, time-lock floor 300 s |
 | `upgradeSquads` | Upgrade multisig: same members, threshold 2, time-lock floor 3,600 s |
 | Roles and accounts | `admin` and `upgradeAuthority` (the two vaults), `operator`, `pauser`, `mutavCapitalWallet`, `treasuryAccount`, `paymentsAccount`. Guardians are not in the config: the admin sets them with `set_guardians` after `initialize`. |
-| Parameters | `coverageRatioBps` 2,500, `feeTakeBps` 2,000, `caps` per [ADR 0028](../decisions/0028-pilot-parameters.md): `maxTvl` R$1M, `maxCoverPerGuarantee` R$120k, `maxClaimPerCall` R$15k, `maxClaimPerPeriod` R$20k, `minRequest` R$1k, `maxRequest` R$100k, `maxNavMoveBps` 10,000, `stressBuffer` R$19k. `maxQueueWaitSecs` and `maxReinstateAge` are optional and default to 0. There is no price section and no dust threshold: the R$10 dust threshold is a runbook value. |
+| Parameters | `coverageRatioBps` 2,500, `feeTakeBps` 2,000, `caps` per [ADR 0028](../decisions/0028-pilot-parameters.md): `maxTvl` R$1M, `maxCoverPerGuarantee` R$120k, `maxClaimPerCall` R$15k, `maxClaimPerPeriod` R$20k, `minRequest` R$1k, `maxRequest` R$100k, `maxNavMoveBps` 10,000, `stressBuffer` R$19k; `maxNewCoverPerPeriod` R$1.35M per 31 days (ADR 0038 d2, founder decision 2026-12-08), required: `init_reserve` has no field for it, so `init.ts --step reserve` adds a `set_reserve_config` of it to the same proposal (a tightening from 0, applied at once). `maxQueueWaitSecs` and `maxReinstateAge` are optional and default to 0. There is no price section and no dust threshold: the R$10 dust threshold is a runbook value. |
 | `allowlist` | The capital wallet and any devnet capital-provider wallets |
 
 Values without `<FILL>` are the locked devnet values. `verify.ts` checks them on-chain. See [Configuration and reference](configuration-and-reference.md#devnet-parameters).
@@ -53,25 +69,32 @@ sequenceDiagram
   Dev->>Dev: dry-run.ts on a local validator
   Dev->>Chain: deploy.ts: guards, program deploy
   Dev->>Chain: set upgrade authority to the upgrade vault
-  Dev->>Up: init.ts: initialize proposal
+  Dev->>Up: init.ts --step protocol: initialize proposal
   Up->>Chain: execute after 1 h time lock
+  Dev->>Ad: init.ts --step product, then --step reserve (sandbox)
   Dev->>Ad: allowlist.ts: set_allowlist_root proposal
-  Dev->>Ad: roles, caps and set_guardians proposals
+  Dev->>Ad: roles.ts: roles and set_guardians proposals
   Ad->>Chain: execute after 5 min time lock
   Keys->>Chain: accept_role, if roles were proposed
+  Dev->>Ad: destinations.ts (compliance): propose_destination(4)
+  Ad->>Chain: execute; wait 48 h (destination delay)
+  Dev->>Chain: destinations.ts --activate (anyone)
+  Dev->>Ad: init.ts --step promote (runs the sandbox verify first)
+  Dev->>Ad: caps.ts: caps out of the sandbox
   Dev->>Chain: verify.ts: read-only checks
 ```
 
 | Step | Command | What it does |
 |---|---|---|
-| 0. Rehearse | `bun scripts/devnet/dry-run.ts --program-keypair <path>` | Full flow on a throwaway local validator, plus one allowlisted `request_deposit` that proves the root and proofs match the program. The validator always stops and its temp dir is deleted. |
+| 0. Rehearse | `bun scripts/devnet/dry-run.ts --program-keypair <path>` | Full flow on a throwaway local validator, plus one allowlisted `request_deposit` that proves the root and proofs match the program. It runs init.ts's real promote step twice, as a devnet config with one guardian: refused before the roles, the guardian and the root, passing after them (audit #5 S-R4-5). Before the second run it proposes the compliance account (`propose_destination(4)`, a never-funded wallet) and asserts that activation is not yet composable and that promote is refused on `compliance_account`; the 48 h destination delay cannot pass on a local validator, so the passing promote carries the file without a compliance account. The validator always stops and its temp dir is deleted. |
 | 1. Deploy | `bun scripts/devnet/deploy.ts --config <cfg> --url <rpc> --confirm-cluster devnet --payer <path> --upgrade-authority <upgrade vault> --expected-hash <hash>` | Refuses a `.so` whose executable hash (`solana-verify get-executable-hash`) is not `--expected-hash`. Runs the guards below, then `solana program deploy` with the deployer as temporary upgrade authority, then `set-upgrade-authority` to the upgrade vault. If the handover fails, it prints the exact retry command and exits non-zero. It re-reads ProgramData to confirm. Build with `solana-verify build` first so the hash is reproducible. |
-| 2. Initialize | `bun scripts/devnet/init.ts --config <cfg> --url <rpc> --confirm-cluster devnet --out init.json` | Writes `initialize` as an unsigned proposal for the upgrade multisig, whose vault signs and pays rent. Send the vault about 0.1 SOL first. Reads the chain first: the reserve mint must be owned by the configured token program and have 6 decimals. |
+| 2. Initialize | `bun scripts/devnet/init.ts --config <cfg> --url <rpc> --confirm-cluster devnet --step <protocol\|product\|reserve\|promote> --out init.json` | One proposal per step, in that order. `protocol`: `initialize_protocol` for the upgrade multisig, whose vault signs and pays rent (send it about 0.1 SOL first; the rent collector must not be an account of the program). `product`: `create_product`, then, after the config delay, `activate_product`. `reserve`: `init_reserve` in its sandbox (the reserve mint must be owned by the configured token program and have 6 decimals). `promote`: only after steps 3, 4 and 4b have executed: it runs the sandbox verify (roles, guardians and the two-vetoer floor, allowlist root, config including `compliance_account`) and refuses until it passes (audit #5 S-R4-5). |
 | 3. Allowlist | `bun scripts/devnet/allowlist.ts --config <cfg> --proofs proofs.json --out allowlist.json` | Builds the Merkle tree, writes every owner's proof for the app to serve, and the `set_allowlist_root` proposal. |
-| 4. Roles and caps | `roles.ts`, `caps.ts` | Optional. Role changes are two-step: the admin proposes (`propose_role`, with `cancel_pending` first when another handover is pending), the new key accepts with `accept_role` within 72 hours. `roles.ts` also cancels a pending operator or pauser handover the config does not ask for. A pending admin handover is kept if the config names it as `nextAdmin`; otherwise `roles.ts` refuses unless `--cancel-admin` is passed. Every cancellation is logged and named in the proposal title. `set_config` proposals are sparse: they carry only the fields they change, and are wrapped as `refresh, set_config, refresh` when `c`, the NAV-move bound or the stress buffer changes, and the proposal memo lists them. The config's optional `guardians` (up to 3; none when empty) are applied by `roles.ts`, which appends `set_guardians` when the chain differs. |
+| 4. Roles and caps | `roles.ts`, `caps.ts` | Optional. Role changes are two-step: the admin proposes (`propose_role`, with `cancel_pending` first when another handover is pending), the new key accepts with `accept_role` within 72 hours. A set pauser is replaced in two runs (audit #5 NEW-P2-1): the first proposes `propose_config_change([RevokePauser])`, which activates after the config delay unless a guardian or the admin vetoes it; once it has, the next run proposes the new key. `roles.ts` also cancels a pending operator or pauser handover the config does not ask for. A pending admin handover is kept if the config names it as `nextAdmin`; otherwise `roles.ts` refuses unless `--cancel-admin` is passed. Every cancellation is logged and named in the proposal title. `set_config` proposals are sparse: they carry only the fields they change, and are wrapped as `refresh, set_config, refresh` when `c`, the NAV-move bound or the stress buffer changes, and the proposal memo lists them. The config's optional `guardians` (up to 3; none when empty) are applied by `roles.ts`, which appends `set_guardians` when the chain differs. |
+| 4b. Compliance account | `bun scripts/devnet/destinations.ts --config <cfg> --url <rpc> --confirm-cluster devnet --out destinations.json`, then after 48 h `… --activate --fee-payer <address>` | Required before promote on devnet: promote checks `compliance_account` against the file's `complianceAccount`. It is set only through `propose_destination(4)`, under the fixed 48 h `DESTINATION_DELAY_SECS` (the short-delays build does not shorten it), then `activate_pending_destination` by anyone within 72 h. The account must be a wallet (a Squads vault qualifies) that was never an operator key. Start it as soon as `init.ts --step reserve` has executed (the three instructions take the reserve's accounts), so the wait overlaps steps 3 and 4. |
 | 5. Verify | `bun scripts/devnet/verify.ts --config <cfg> --url <rpc> --confirm-cluster devnet --expected-hash <hash>` | Read-only post-deploy checks, below. `initialize` does not set the allowlist root, so run it only after the allowlist proposal (step 3) has executed, or the root check fails. |
 
-Members create, approve and execute each proposal from the admin console or the Squads app. The time lock counts from approval. Each payload names `executeComputeUnitLimit`: the execute transaction starts with `SetComputeUnitLimit` of that value, because a large proposal such as `initialize` passes the 200,000-CU default at `opt-level = "z"` (see [Compute units](compute-units.md)).
+Members create each proposal in the admin console (or the Squads app) and approve and execute it in the Squads app, after checking it locally with `bun run verify-proposal` ([Verify a proposal](../security/verify-proposal.md)); the admin console shows it decoded, read-only. The time lock counts from approval. Each payload names `executeComputeUnitLimit`: the execute transaction starts with `SetComputeUnitLimit` of that value, because a large proposal such as `initialize` passes the 200,000-CU default at `opt-level = "z"` (see [Compute units](compute-units.md)).
 
 ### Guards before anything is sent
 
@@ -90,7 +113,11 @@ Members create, approve and execute each proposal from the admin console or the 
 - Upgrade authority equals the configured upgrade vault.
 - `feature_flags == 0`.
 - Admin, operator, pauser and the allowlist root are as configured. No operator, pauser or admin handover is pending. The guardians are exactly the config's `guardians` (none when the list is empty or absent).
-- Every other `VaultConfig` field equals the config file: `c`, fee take, every cap including `max_nav_move_bps` and the stress buffer, decimals 6, mint, token program, money accounts, capital wallet.
+- Off localnet (devnet, and mainnet when it comes), at least two vetoers besides the admin are set: the pauser and a guardian, or two guardians (audit #5 NEW-P2-1). A vetoer may not veto its own removal and filling an empty seat is instant, so with one vetoer left a compromised admin fills the vacated seat with its own key and removes the last honest vetoer after one delay. The program cannot know its cluster, so `verify.ts`, `verify-proposal` and the governance watch enforce the floor, not the program. Appoint the replacement before proposing any removal ([runbook](../security/incident-response.md#rotating-a-vetoer)).
+- No pending config change is owned by the program (an account another program owns at the pending-config PDA is printed as a NOTE, not a failure; audit #5 S-R4-4).
+- The rent collector and the compliance account are not accounts of the program (audit #5 AV-P2-4); the compliance account equals the file's `complianceAccount` (required on devnet, audit #5 R5T-2), set after init with `destinations.ts`.
+- `config_delay_secs` equals the file, and off localnet and devnet is at least 86,400 s (audit #5 D-P2-1).
+- Every other `VaultConfig` field equals the config file, the three ADR 0019 carves (`stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age`, 0 when the file leaves them out) included; a test requires every cap to be compared: `c`, fee take, every cap including `max_nav_move_bps` and the stress buffer, decimals 6, mint, token program, money accounts, capital wallet.
 - On devnet, the locked devnet values of ADR 0028 (`DEVNET_LOCKED` in `scripts/devnet/lib/compare.ts`).
 - The reserve mint is owned by the configured token program and has 6 decimals.
 - Treasury and payments accounts hold the reserve mint and are not owned by the operator.
@@ -147,7 +174,7 @@ The exit fallback (any signer may fill the head redemption after `max_queue_wait
 |---|---|---|
 | `refresh` | Anyone; the MUTAV app in practice | Regularly, so the published NAV, mode and coverage stay current. The cadence is not yet set ([open questions](../meta/open-questions.md#possible-improvements)). Fills evaluate the NAV guard inline, so they do not depend on a fresh `refresh`. |
 | `advance_queue_head(queue, max)` | Anyone; the MUTAV app in practice | Before every admin fill, once per queue, so the batch starts at a live head. Moves no money. |
-| `skim` (later upgrade) | Anyone; a monitor | Not in this binary. Once it ships: whenever a tracked account holds more than its tracked total, it moves the surplus into `unsolicited`. |
+| `skim(account)` | Anyone; a monitor | Whenever `reserve`, `pending_deposits` or `claims` holds more than its tracked total (the governance watch alerts above R$10): it moves the surplus into `unsolicited`, outside NAV ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)). |
 
 ### Monitoring and alerts
 
@@ -156,7 +183,8 @@ The exit fallback (any signer may fill the head redemption after `max_queue_wait
 | Under-coverage | `ModeChanged { to: MODE_UNDER_COVERED, deficit }` | New guarantees and redemption fills stop. Claims keep being paid. Deposit fills still run. The admin decides on capital or a backstop. |
 | NAV halt | `FulfilHaltRaised`; a fill refused with `FulfilHalted` before any `refresh` latched it | Fills stop. The admin investigates, then runs `clear_fulfil_halt(nav_bounds)`. |
 | Frozen reserve account | `ReserveFrozenDetected { token_account }` | Contact the issuer. A frozen reserve blocks `pay_claim`, so MUTAV pays agencies by Pix from its own bank and the reserve reimburses the payments account later. |
-| Untracked balance | Token balance above the tracked total, or a non-zero inbox outside a statement | Record it. It stays outside NAV until the unsolicited-money instructions ship. |
+| Untracked balance | Token balance above the tracked total, or a non-zero inbox outside a statement; any `unsolicited` balance older than 30 days | Run `skim`; inbox money on no issuer statement is classified; then return or book it ([unsolicited money](#unsolicited-money)). |
+| Unsolicited moves | Every `UnsolicitedClassified` and `UnsolicitedReturned` since the last watch run (HIGH) | Check each against the runbook: classify only after every statement of the period was swept; a return only to the sender of the transfer its `ref_hash` names. |
 | Payments account owner change | Watcher on the payments token account | Investigate before the next `pay_claim`. |
 | Operator activity | Feed of registrations, closes, filings, payments and settlements in the last 24 h | Early detection of unexpected operator actions. |
 | Pending proposals | Scan of every live Squads proposal of both multisigs | Reject or cancel stale or unexpected proposals. A `set_config` proposal must not carry stale values over a newer one. |
@@ -194,20 +222,20 @@ A pauser key can revoke the operator, which stops claim payments until the admin
 
 To settle for less than filed, the operator will amend the claim down first with the later `amend_claim`. An amendment resets the approval.
 
-### Unsolicited money (later upgrade)
+### Unsolicited money
 
-The instructions below are not in this binary. Until they ship, unsolicited BRS stays where it landed, outside NAV and coverage. Planned runbook:
+Built in the layout pass ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), spec §5.3b). Unsolicited money stays outside NAV and coverage until it is returned or booked; the full runbook is in [incident response](../security/incident-response.md#unsolicited-money-and-backstops).
 
-1. Run `skim` on tracked accounts; the admin runs `classify_unsolicited` for inbox money that is on no issuer statement.
+1. Anyone runs `skim` on a tracked account; the admin runs `classify_unsolicited` for inbox money that is on no issuer statement, only after every statement of the period was swept.
 2. Screen the source.
-3. If the sender is identified and asks within 30 days, the admin returns the money to the original source with `return_unsolicited` (source `Unsolicited`).
+3. If the sender is identified and asks within 30 days, the admin sends the money to MUTAV's compliance account with `return_unsolicited` (source `Unsolicited`; audit #5 R5T-2), and MUTAV screens and refunds the sender off-chain. `/admin` takes the original transfer's signature, checks that it brought at least the amount in at most 30 days ago, and sets `ref_hash = sha256(signature bytes)`; every signer checks the same with `verify-proposal --transfer-sig`.
 4. Otherwise the admin books it with `book_unsolicited` (kind `UNSOLICITED`). Amounts below R$10 are booked directly; the threshold is a runbook and app value, not an on-chain field.
-5. Foreign classic SPL tokens go back with `return_unsolicited` (source `Foreign`), SOL above the rent-exempt minimum with source `Lamports`. Foreign tokens are never listed in the app.
-6. Surplus shares in `pending_redemptions` go back with source `PendingRedemptionsSurplus`, or the admin burns them.
+5. Foreign classic SPL tokens go back with `return_unsolicited` (source `Foreign`), SOL above the rent-exempt minimum of this reserve's config, state or vault authority with source `Lamports`. Foreign tokens are never listed in the app.
+6. Surplus shares in `pending_redemptions` go back with source `PendingRedemptionsSurplus`, or the admin burns them (a `refresh` first in the same transaction).
 
 ### Underwater reserve
 
-The reserve is underwater when NAV per share falls below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse with `ReserveUnderwater`; `cancel_deposit` and `cancel_redeem` stay open. Interim recovery ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)): MUTAV recapitalises through `contribute_fees`, signed by the operator with a fresh `invoice_ref_hash` recorded as a backstop. No shares are minted, so the money raises NAV for every holder. The fee take applies, so MUTAV sends `needed / (1 − take)`. Booking backstop money with `book_unsolicited` (kind `BACKSTOP`) comes with a later upgrade.
+The reserve is underwater when NAV per share falls below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse with `ReserveUnderwater`; `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop: the protocol admin books MUTAV's money with `book_unsolicited` (kind `BACKSTOP`, `ref_hash` committing to the founders' signed decision record). No shares are minted and there is no fee take, so the whole amount raises NAV for every holder; it counts as a verified inflow, so the NAV guard does not halt fills. A backstop is accepted even at the locked minimum shares, so a wound-down reserve can pay its last claims. `contribute_fees` is not a backstop path: it takes the fee take and is refused there ([booking a backstop](../security/incident-response.md#booking-a-backstop)).
 
 ### Stuck queue head
 

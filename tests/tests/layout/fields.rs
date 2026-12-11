@@ -19,6 +19,29 @@ macro_rules! caps_fields {
     };
 }
 
+/// The current `Caps`: v1 with `max_cover_adjust_bps` carved from the front
+/// of `_reserved` (ADR 0032).
+macro_rules! caps_current_fields {
+    ($t:ty) => {
+        $crate::spans!($t;
+            "max_tvl" => max_tvl,
+            "max_cover_per_guarantee" => max_cover_per_guarantee,
+            "max_claim_per_call" => max_claim_per_call,
+            "max_claim_per_period" => max_claim_per_period,
+            "min_request" => min_request,
+            "max_request" => max_request,
+            "max_nav_move_bps" => max_nav_move_bps,
+            "stress_buffer" => stress_buffer,
+            "max_queue_wait_secs" => max_queue_wait_secs,
+            "max_reinstate_age" => max_reinstate_age,
+            "max_cover_adjust_bps" => max_cover_adjust_bps,
+            "max_new_cover_per_period" => max_new_cover_per_period,
+            "max_open_provisions" => max_open_provisions,
+            "_reserved" => _reserved,
+        )
+    };
+}
+
 macro_rules! vault_config_fields {
     ($t:ty) => {
         $crate::spans!($t;
@@ -123,53 +146,6 @@ macro_rules! guarantee_fields {
     };
 }
 
-macro_rules! claim_filing_fields {
-    ($t:ty) => {
-        $crate::spans!($t;
-            "version" => version,
-            "bump" => bump,
-            "guarantee" => guarantee,
-            "leg" => leg,
-            "notice_ref_hash" => notice_ref_hash,
-            "provision" => provision,
-            "filed_at" => filed_at,
-            "status" => status,
-            "paid_amount" => paid_amount,
-            "paid_at" => paid_at,
-            "payments_account" => payments_account,
-            "pix_e2e_hash" => pix_e2e_hash,
-            "settled_at" => settled_at,
-            "approved_amount" => approved_amount,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
-/// The current `ClaimFiling`: v1 with `revision` carved from the front of
-/// `_reserved` (ADR 0021 decision 8).
-macro_rules! claim_filing_current_fields {
-    ($t:ty) => {
-        $crate::spans!($t;
-            "version" => version,
-            "bump" => bump,
-            "guarantee" => guarantee,
-            "leg" => leg,
-            "notice_ref_hash" => notice_ref_hash,
-            "provision" => provision,
-            "filed_at" => filed_at,
-            "status" => status,
-            "paid_amount" => paid_amount,
-            "paid_at" => paid_at,
-            "payments_account" => payments_account,
-            "pix_e2e_hash" => pix_e2e_hash,
-            "settled_at" => settled_at,
-            "approved_amount" => approved_amount,
-            "revision" => revision,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
 macro_rules! income_receipt_fields {
     ($t:ty) => {
         $crate::spans!($t;
@@ -182,45 +158,6 @@ macro_rules! income_receipt_fields {
             "take" => take,
             "net" => net,
             "slot" => slot,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
-macro_rules! deposit_request_fields {
-    ($t:ty) => {
-        $crate::spans!($t;
-            "version" => version,
-            "bump" => bump,
-            "owner" => owner,
-            "seq" => seq,
-            "assets" => assets,
-            "shares_out" => shares_out,
-            "nav_at_fulfil" => nav_at_fulfil,
-            "requested_at" => requested_at,
-            "fulfilled_at" => fulfilled_at,
-            "status" => status,
-            "min_shares_out" => min_shares_out,
-            "_reserved" => _reserved,
-        )
-    };
-}
-
-macro_rules! redeem_request_fields {
-    ($t:ty) => {
-        $crate::spans!($t;
-            "version" => version,
-            "bump" => bump,
-            "owner" => owner,
-            "seq" => seq,
-            "shares" => shares,
-            "assets_out" => assets_out,
-            "nav_at_fill" => nav_at_fill,
-            "requested_at" => requested_at,
-            "filled_at" => filled_at,
-            "status" => status,
-            "shares_filled" => shares_filled,
-            "min_assets_out" => min_assets_out,
             "_reserved" => _reserved,
         )
     };

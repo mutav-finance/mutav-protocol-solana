@@ -84,6 +84,23 @@ describe('compareIdl', () => {
     expect(compareIdl(base(), next)).toEqual([]);
   });
 
+  test('a bool or enum carve is refused (rule R3), also nested', () => {
+    const carve = (type: unknown, types: unknown[] = []) => {
+      const next = base();
+      next.types.push(...(types as never[]));
+      typeOf(next, 'VaultState').splice(4, 1, { name: 'flag', type }, { name: '_reserved', type: { array: ['u8', 255] } });
+      return compareIdl(base(), next).join('\n');
+    };
+    expect(carve('bool')).toContain('VaultState.flag: carved as "bool"; rule R3');
+    expect(carve({ defined: { name: 'Mode' } }, [{ name: 'Mode', type: { kind: 'enum', variants: [{ name: 'A' }, { name: 'B' }] } }])).toContain('rule R3');
+    // An option has no fixed size: the size check already throws on it.
+    expect(() => carve({ option: 'u8' })).toThrow('no fixed size');
+    expect(carve({ array: ['bool', 1] })).toContain('rule R3');
+    expect(carve({ defined: { name: 'Inner' } }, [struct('Inner', [['on', 'bool']])])).toContain('rule R3');
+    expect(carve('u8')).toBe('');
+    expect(carve({ defined: { name: 'Inner' } }, [struct('Inner', [['x', 'u8']])])).toBe('');
+  });
+
   test('a carve that changes the size is refused', () => {
     const next = base();
     typeOf(next, 'VaultState').splice(4, 1, { name: 'buffer', type: 'u64' }, { name: '_reserved', type: { array: ['u8', 256] } });
@@ -316,6 +333,54 @@ describe('compareIdl: fails closed on unmodelled types', () => {
     const idl = base();
     idl.types.find((t) => t.name === 'VaultState')!.type.fields!.splice(0, 0, { name: 'o', type: { coption: 'u64' } } as any);
     expect(() => compareIdl(idl, idl)).toThrow('coption');
+  });
+});
+
+describe('compareIdl: encoding, _reserved type and baseline (#149)', () => {
+  const def = (idl: Idl, name: string) => idl.types.find((t) => t.name === name)!;
+
+  test('an account switched to bytemuck / repr(C) fails', () => {
+    const next = base();
+    Object.assign(def(next, 'VaultState'), { serialization: 'bytemuck', repr: { kind: 'c' } });
+    expect(compareIdl(base(), next).join('\n')).toContain('VaultState: encoding');
+  });
+
+  test('a nested struct or an instruction-arg type changing repr fails', () => {
+    const nested = base();
+    def(nested, 'Caps').repr = { kind: 'c', packed: true };
+    expect(compareIdl(base(), nested).join('\n')).toContain('Caps: encoding');
+
+    const args = base();
+    def(args, 'RegisterArgs').serialization = 'bytemuck';
+    expect(compareIdl(base(), args).join('\n')).toContain('register: args changed');
+  });
+
+  test('an explicit borsh serialization is no change', () => {
+    const next = base();
+    def(next, 'VaultState').serialization = 'borsh';
+    expect(compareIdl(base(), next)).toEqual([]);
+  });
+
+  test('_reserved retyped to [bool; n] fails', () => {
+    const next = base();
+    typeOf(next, 'VaultState')[4]!.type = { array: ['bool', 256] };
+    expect(compareIdl(base(), next).join('\n')).toContain('VaultState._reserved: reserved element type changed');
+  });
+
+  test('_reserved shrinking by more or less than the carve fails, even at equal total size', () => {
+    const next = base();
+    // u8 + [u16; 127]: same 255 bytes as [u8; 255], but the padding changed type.
+    typeOf(next, 'VaultState').splice(4, 1, { name: 'flags', type: 'u8' }, { name: '_reserved', type: { array: ['u16', 127] } } as any);
+    expect(compareIdl(base(), next).join('\n')).toContain('reserved element type changed');
+
+    const off = base();
+    typeOf(off, 'VaultState').splice(4, 1, { name: 'buffer', type: 'u64' }, { name: '_reserved', type: { array: ['u8', 240] } });
+    expect(compareIdl(base(), off).join('\n')).toContain('VaultState._reserved: shrank by 16 bytes but the carved fields take 8');
+  });
+
+  test('a baseline with no accounts fails', () => {
+    const empty = { ...base(), accounts: [] };
+    expect(compareIdl(empty, base())).toContain('released IDL has no accounts: wrong or empty baseline');
   });
 });
 
