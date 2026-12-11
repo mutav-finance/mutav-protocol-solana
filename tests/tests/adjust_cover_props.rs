@@ -1317,8 +1317,12 @@ impl<'a> H<'a> {
                 } else {
                     i.index(n)
                 };
+                // One in four sends the reason the operator would not pick
+                // (#161). Read from the index's middle bits, which the picks
+                // above barely use, so no extra draw shifts the sequences.
+                let flip = i.index(1 << 16) % 4 == 1;
                 let pending = self.m.gs[gi].pending.is_some();
-                self.close(gi)?;
+                self.close(gi, flip)?;
                 if pending && !self.m.gs[gi].active {
                     self.stats
                         .borrow_mut()
@@ -1598,7 +1602,7 @@ impl<'a> H<'a> {
         for k in n..self.m.gs.len() {
             if self.m.gs[k].active && self.m.gs[k].open == 0 {
                 let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
-                self.close(k)?;
+                self.close(k, false)?;
                 self.invariants(&before, None)?;
             }
         }
@@ -1608,7 +1612,7 @@ impl<'a> H<'a> {
             match who {
                 Some(who) => self.cancel(gi, who)?,
                 None => {
-                    self.close(gi)?;
+                    self.close(gi, false)?;
                     if !self.m.gs[gi].active {
                         self.stats
                             .borrow_mut()
@@ -1755,28 +1759,41 @@ impl<'a> H<'a> {
     }
 
     /// `close_guarantee` with the reason the operator would pick: `VOID`
-    /// with nothing paid, `RELEASED` otherwise. Only the wind-down records
-    /// liability ends (and runs the clock past the claims tail), so before it
-    /// a paid, unexhausted guarantee is refused (ADR 0012, plan D26).
-    fn close(&mut self, gi: usize) -> R {
+    /// with nothing paid, `RELEASED` otherwise; `flip` sends the other one
+    /// (#161). Only the wind-down records liability ends (and runs the clock
+    /// past the claims tail), so before it a paid, unexhausted guarantee is
+    /// refused (ADR 0012, plan D26): `VOID` from `ACTIVE` only with nothing
+    /// paid, `RELEASED` only once exhausted or ended.
+    fn close(&mut self, gi: usize, flip: bool) -> R {
         let g = &self.m.gs[gi];
         let unpaid = g.dp + g.ep == 0;
-        let reason = if unpaid && !g.exhausted {
-            CLOSE_VOID
-        } else {
-            CLOSE_RELEASED
-        };
+        let void = (unpaid && !g.exhausted) != flip;
         let pred = if g.open > 0 {
             Err((MutavError::OpenClaims, ""))
-        } else if !g.active || !(g.exhausted || g.ended || unpaid) {
+        } else if !g.active {
             Err((MutavError::InvalidGuaranteeStatus, ""))
-        } else {
+        } else if void {
+            if g.exhausted || g.ended {
+                Err((MutavError::InvalidGuaranteeStatus, ""))
+            } else if !unpaid {
+                Err((MutavError::GuaranteeHasPayments, ""))
+            } else {
+                Ok(())
+            }
+        } else if g.exhausted || g.ended {
             Ok(())
+        } else {
+            Err((MutavError::InvalidGuaranteeStatus, ""))
+        };
+        let (what, reason) = if void {
+            ("close_void", CLOSE_VOID)
+        } else {
+            ("close", CLOSE_RELEASED)
         };
         let ((k, s), pending) = (g.ks(), g.pending.is_some());
         let raws = self.raws();
         let res = self.f.close_guarantee(k, s, reason);
-        self.expect("close", pred, res, raws)?;
+        self.expect(what, pred, res, raws)?;
         if pred.is_ok() && pending {
             self.stats.borrow_mut().hit("close_with_pending:ok".into());
         }
@@ -2027,11 +2044,15 @@ impl<'a> H<'a> {
             self.m.now += product_v1().claims_tail_secs + 86_400 + 1;
             set_time(&mut self.f.svm, self.m.now);
         }
+        // Every third guarantee first tries the other reason (refused), then
+        // the operator's (#161).
         for gi in 0..self.m.gs.len() {
-            if self.m.gs[gi].active {
-                let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
-                self.close(gi)?;
-                self.invariants(&before, None)?;
+            for flip in [gi % 3 == 0, false] {
+                if self.m.gs[gi].active {
+                    let before: Vec<_> = self.m.gs.iter().map(|g| (g.d, g.e)).collect();
+                    self.close(gi, flip)?;
+                    self.invariants(&before, None)?;
+                }
             }
         }
         let s = self.f.state();
@@ -2192,6 +2213,16 @@ const REVOKED_CANCELS: &[&str] = &[
 /// guarantees' proposals to the close.
 const CLOSE_PENDING: &[&str] = &["close_with_pending:free"];
 
+/// #161: closes as `CLOSE_VOID`, and the refusals of the reason the operator
+/// would not pick: `VOID` once a leg is paid, `RELEASED` while unpaid and
+/// active, `VOID` once exhausted or ended (the wind-down tries it).
+const CLOSE_VOID_OK: &[&str] = &[
+    "close_void:ok",
+    "close:InvalidGuaranteeStatus",
+    "close_void:InvalidGuaranteeStatus",
+];
+const CLOSE_VOID_PAID: &[&str] = &["close_void:GuaranteeHasPayments"];
+
 /// NEW-R1-1: a filing inside the post-adjustment cooldown is refused without
 /// the protocol admin's approval, and paid with it.
 const COOLDOWN_APPROVAL: &[&str] = &["pay:ClaimNeedsApproval", "pay_after_adjust_approved"];
@@ -2266,6 +2297,7 @@ fn t1_model_short() {
             FINALIZE_RECHECKS,
             REVOKED_CANCELS,
             CLOSE_PENDING,
+            CLOSE_VOID_OK,
             COOLDOWN_APPROVAL,
             &["winddown:close_pending"],
             &[
@@ -2297,6 +2329,8 @@ fn t1_model_long() {
             FINALIZE_RECHECKS,
             REVOKED_CANCELS,
             CLOSE_PENDING,
+            CLOSE_VOID_OK,
+            CLOSE_VOID_PAID,
             COOLDOWN_APPROVAL,
         ],
     );

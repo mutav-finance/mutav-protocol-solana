@@ -30,7 +30,7 @@ Adapted from the "Safe multisig signing on Solana" research report (2026-10-31),
 11. When the time lock has passed, re-run `verify-proposal`, then execute as a separate step.
 12. After an upgrade, check the deployed program hash against the verified build.
 13. **Update the expected state.** In a PR, set `lastKnownTransactionIndex` to the executed index in `governance/expected-state.<cluster>.json` and change whatever the proposal changed (members, threshold, time lock, a role, a cap, the executable hash). Until it merges, the watcher keeps reporting the index. Do the same for a cancelled or rejected proposal (index only).
-14. Reclaim rent and cancel stale proposals older than 7 days.
+14. Reclaim rent and cancel stale proposals older than 7 days. A stale Approved proposal can still be executed until a threshold cancels it; the governance watch alerts on every Active or Approved proposal, whatever its index.
 
 ## Sources
 
