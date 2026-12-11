@@ -4,7 +4,7 @@
 
 ## Context
 
-The program is written with Anchor (1.2.2 since #138). Pinocchio, Anza's zero-dependency program library, and newer frameworks (Quasar, Typhoon, Star Frame, Steel) promise lower compute and smaller binaries. Anchor 2.0, a rewrite on Pinocchio, is at release candidate 4 (2026-11-14). Before the layout reset (ADRs 0033 to 0036) and the external audit, the question is whether to change framework while a change is still cheap. The research behind this ADR was done on 2026-12-02 to 2026-12-04; the figures below are from it.
+The program is written with Anchor (1.2.2 since #138). Pinocchio, Anza's zero-dependency program library, and newer frameworks (Quasar, Typhoon, Star Frame, Steel) promise lower compute and smaller binaries. Anchor 2.0, a rewrite on Pinocchio, is at release candidate 4 (2026-11-14). Before the layout reset (ADRs 0033 to 0036) and the external audit, the question is whether to change framework while a change is still cheap. The research behind this ADR was done on 2026-12-02 to 2026-12-04; the figures below are from it. Three of its reports are in the repo: [MUTAV on Pinocchio](../research/mutav-on-pinocchio-architecture.md) (the port blueprint, if a reopen trigger fires), [Solana TVL and volume by pattern](../research/solana-tvl-and-volume-by-pattern.md) and [Official Solana standards catalogue](../research/official-solana-standards-catalogue.md).
 
 The target this program is audited for is **100,000 active guarantees**, not the pilot's ~100. The choice is judged at that scale.
 
