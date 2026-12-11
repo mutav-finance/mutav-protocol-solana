@@ -64,6 +64,9 @@ export function config(over: Partial<ReserveConfig> = {}): ReserveConfig {
       maxQueueWaitSecs: 0n,
       maxReinstateAge: 0n,
       maxCoverAdjustBps: 0,
+      // Off (0); every decoded config carries them, and configParamsDiff checks each field (#151).
+      maxNewCoverPerPeriod: 0n,
+      maxOpenProvisions: 0n,
       reserved: new Uint8Array(30),
     },
     ...over,

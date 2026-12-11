@@ -45,6 +45,8 @@ import {
   getDepositRequestEncoder,
   getDepositRequestSize,
   DEPOSIT_REQUEST_DISCRIMINATOR,
+  fetchLiveDepositRequests,
+  fetchLiveRedeemRequests,
   verifyAgencyBook,
   type AgencyBook,
   type Guarantee,
@@ -390,6 +392,53 @@ describe('queue positions', () => {
     expect(isQueued({ status: REDEEM_CANCELLED })).toBe(false);
     expect(isParked({ status: DEPOSIT_CANCELLED })).toBe(true);
     expect(isParked({ status: DEPOSIT_FULFILLED })).toBe(false);
+  });
+
+  test('reads a long queue in getMultipleAccounts batches of at most 100 (#151)', async () => {
+    const { rpc, a } = await setup();
+    rpc.set(a.state, encodeState({ ...baseState(), redeemHead: 0n, nextRedeemSeq: 251n }));
+    await putRedeem(rpc, a.config, 0n, 100n, REDEEM_PENDING);
+    await putRedeem(rpc, a.config, 120n, 30n, REDEEM_PENDING);
+    await putRedeem(rpc, a.config, 250n, 50n, REDEEM_PENDING);
+    const sizes: number[] = [];
+    const real = rpc.getMultipleAccounts.bind(rpc);
+    rpc.getMultipleAccounts = (addrs: Address[]) => {
+      if (addrs.length > 100) throw new Error(`getMultipleAccounts with ${addrs.length} addresses`);
+      sizes.push(addrs.length);
+      return real(addrs);
+    };
+    const p = await getRedeemQueuePosition(rpc as never, a.config, 250n);
+    expect(sizes.filter((n) => n > 1)).toEqual([100, 100, 51]);
+    expect(p).toEqual({ seq: 250n, head: 0n, isHead: false, requestsAhead: 2, amountAhead: 130n, open: true });
+  });
+
+  // #150: a closed request PDA is system-owned; anyone can fund it with lamports.
+  const SYSTEM = address('11111111111111111111111111111111');
+
+  test('redeem: a lamport-funded closed PDA in the queue window is skipped as closed (#150)', async () => {
+    const { rpc, a } = await setup();
+    const [closed] = await findRedeemRequestPda({ config: a.config, seq: 0n });
+    rpc.set(closed, new Uint8Array(0), SYSTEM);
+    await putRedeem(rpc, a.config, 1n, 50n, REDEEM_PENDING);
+    const p = await getRedeemQueuePosition(rpc as never, a.config, 1n);
+    expect(p).toEqual({ seq: 1n, head: 0n, isHead: true, requestsAhead: 0, amountAhead: 0n, open: true });
+    expect((await getRedeemQueuePosition(rpc as never, a.config, 0n)).open).toBe(false);
+    const [open] = await findRedeemRequestPda({ config: a.config, seq: 1n });
+    const rows = await fetchLiveRedeemRequests(rpc as never, [closed, open]);
+    expect(rows.map((r) => r.exists)).toEqual([false, true]);
+  });
+
+  test('deposit: closed PDAs, system-owned or not ours, read as closed (#150)', async () => {
+    const { rpc, a } = await setup();
+    const [funded] = await findDepositRequestPda({ config: a.config, seq: 1n });
+    rpc.set(funded, new Uint8Array(0), SYSTEM);
+    const [foreign] = await findDepositRequestPda({ config: a.config, seq: 2n });
+    const d = blank(getDepositRequestSize(), DEPOSIT_REQUEST_DISCRIMINATOR as Uint8Array, (b) => getDepositRequestDecoder().decode(b));
+    rpc.set(foreign, getDepositRequestEncoder().encode({ ...d, assets: 5n }) as Uint8Array, SYSTEM);
+    const rows = await fetchLiveDepositRequests(rpc as never, [funded, foreign]);
+    expect(rows).toEqual([{ exists: false, address: funded }, { exists: false, address: foreign }]);
+    const p = await getDepositQueuePosition(rpc as never, a.config, 2n);
+    expect(p.open).toBe(false);
   });
 
   test('redeem: a seq past the queue end is not open', async () => {

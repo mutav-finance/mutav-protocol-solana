@@ -20,6 +20,7 @@ import {
   configParamsDiff,
   configParamsNeedRefresh,
   findIncomeInboxAddress,
+  findProgramDataAddress,
   findOwnerTokenAddress,
   bookPda,
   filingPda,
@@ -99,13 +100,9 @@ export async function associatedTokenAddress(owner: Address, mint: Address, toke
   return ata;
 }
 
-export async function programDataAddress(programId: Address): Promise<Address> {
-  const [pda] = await getProgramDerivedAddress({
-    programAddress: BPF_LOADER_UPGRADEABLE,
-    seeds: [getAddressEncoder().encode(programId)],
-  });
-  return pda;
-}
+/** The program's `ProgramData` account; the SDK owns the derivation (#151). */
+export const programDataAddress = (programId: Address): Promise<Address> =>
+  findProgramDataAddress({ programAddress: programId });
 
 const opts = (cfg: DeployConfig) => ({ programAddress: cfg.programId });
 const reserveOf = (cfg: DeployConfig) => findReserveAddresses(cfg.reserveIndex, opts(cfg));

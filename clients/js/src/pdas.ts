@@ -192,6 +192,24 @@ export const findRedeemRequestPda = (s: { config: Address; seq: bigint }, o: Pro
 export const TOKEN_PROGRAM_ADDRESS = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA' as Address;
 /** The associated token account program. */
 export const ASSOCIATED_TOKEN_PROGRAM_ADDRESS = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL' as Address;
+/** The upgradeable BPF loader, which owns every upgradeable program's `ProgramData`. */
+export const BPF_LOADER_UPGRADEABLE_ADDRESS = 'BPFLoaderUpgradeab1e11111111111111111111111' as Address;
+
+/**
+ * The `ProgramData` account of the MUTAV program at `programAddress` (default:
+ * the declared id). `initialize_protocol` checks it against the program's own
+ * id; the generated async builder's default bakes in the declared id instead
+ * (Codama cannot seed a loader PDA with the instruction's program id), so use
+ * this, or `getInitializeProtocolInstructionForProgramAsync`, for any other
+ * deployment (#151).
+ */
+export async function findProgramDataAddress(o: ProgramOpt = {}): Promise<Address> {
+  const [pda] = await getProgramDerivedAddress({
+    programAddress: BPF_LOADER_UPGRADEABLE_ADDRESS,
+    seeds: [addr.encode(o.programAddress ?? MUTAV_PROGRAM_ADDRESS)],
+  });
+  return pda;
+}
 
 /**
  * `owner`'s associated token account for `mint` under `tokenProgram`: the

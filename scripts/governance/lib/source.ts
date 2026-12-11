@@ -48,6 +48,8 @@ export interface WatchSource {
   account(a: Address): Promise<{ owner: Address; data: Uint8Array } | null>;
   /** Whether each address holds an account, in order. */
   exist(addrs: Address[]): Promise<boolean[]>;
+  /** Each address's account data, or null, in order. */
+  accounts(addrs: Address[]): Promise<(Uint8Array | null)[]>;
   /** System nonce accounts whose authority is `authority`. */
   nonceAccountsWithAuthority(authority: Address): Promise<Address[]>;
   /** Newest first, as `getSignaturesForAddress` returns them. */
@@ -105,6 +107,15 @@ export function kitSource(url: string): WatchSource {
       if (addrs.length === 0) return [];
       const r = await rpc.getMultipleAccounts(addrs, { encoding: 'base64', dataSlice: { offset: 0, length: 0 } }).send();
       return r.value.map((v) => v !== null);
+    },
+    async accounts(addrs) {
+      const out: (Uint8Array | null)[] = [];
+      // getMultipleAccounts takes at most 100 addresses per call.
+      for (let i = 0; i < addrs.length; i += 100) {
+        const r = await rpc.getMultipleAccounts(addrs.slice(i, i + 100), { encoding: 'base64' }).send();
+        out.push(...r.value.map((v) => (v ? new Uint8Array(Buffer.from(v.data[0], 'base64')) : null)));
+      }
+      return out;
     },
     async nonceAccountsWithAuthority(authority) {
       const rows = (await rpc

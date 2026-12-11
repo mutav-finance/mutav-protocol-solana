@@ -131,6 +131,54 @@ describe('configParamsDiff', () => {
   });
 });
 
+describe('configParamsDiff: every field is type- and range-checked (#151)', () => {
+  const base: SettableConfig = {
+    coverageRatioBps: 1_000,
+    featureFlags: 0n,
+    mutavCapitalWallet: address('11111111111111111111111111111112'),
+    maxCoverAdjustUntil: 0n,
+    productMask: 1n,
+    riskBandMin: 0,
+    riskBandMax: 4,
+    closeDelaySecs: 0n,
+    settleGraceSecs: 0n,
+    disabledOps: 0,
+    caps,
+  };
+  const diff = (over: Record<string, unknown>, capsOver: Record<string, unknown> = {}) => () =>
+    configParamsDiff(base, { ...base, ...over, caps: { ...caps, ...capsOver } } as SettableConfig);
+
+  test.each([
+    ['NaN', { coverageRatioBps: NaN }, {}, 'next.coverageRatioBps'],
+    ['undefined', { coverageRatioBps: undefined }, {}, 'next.coverageRatioBps'],
+    ['a fraction', { coverageRatioBps: 250.9 }, {}, 'next.coverageRatioBps'],
+    ['a negative u16', { coverageRatioBps: -1 }, {}, 'next.coverageRatioBps'],
+    ['a u16 above 65535', {}, { maxNavMoveBps: 65_536 }, 'next.caps.maxNavMoveBps'],
+    ['Number("1,000")', {}, { maxNavMoveBps: Number('1,000') }, 'next.caps.maxNavMoveBps'],
+    ['a bigint for a u16', { coverageRatioBps: 2_000n }, {}, 'next.coverageRatioBps'],
+    ['a u8 above 255', { riskBandMax: 256 }, {}, 'next.riskBandMax'],
+    ['a bigint for a u8', { disabledOps: 1n }, {}, 'next.disabledOps'],
+    ['a number for a u64', {}, { maxTvl: 1 }, 'next.caps.maxTvl'],
+    ['a negative u64', {}, { stressBuffer: -1n }, 'next.caps.stressBuffer'],
+    ['a u64 above 2^64 - 1', { featureFlags: 2n ** 64n }, {}, 'next.featureFlags'],
+    ['an i64 above 2^63 - 1', {}, { maxQueueWaitSecs: 2n ** 63n }, 'next.caps.maxQueueWaitSecs'],
+    ['an i64 below -2^63', { closeDelaySecs: -(2n ** 63n) - 1n }, {}, 'next.closeDelaySecs'],
+    ['a bad address', { mutavCapitalWallet: 'nope' }, {}, 'next.mutavCapitalWallet'],
+  ])('%s throws naming the field', (_label, over, capsOver, field) => {
+    expect(diff(over, capsOver)).toThrow(field);
+  });
+
+  test('a bad current value throws too', () => {
+    expect(() => configParamsDiff({ ...base, coverageRatioBps: NaN }, base)).toThrow('current.coverageRatioBps');
+  });
+
+  test('the type bounds themselves pass', () => {
+    expect(
+      diff({ coverageRatioBps: 65_535, featureFlags: 2n ** 64n - 1n, riskBandMax: 255 }, { maxReinstateAge: -(2n ** 63n) })(),
+    ).toHaveLength(4);
+  });
+});
+
 describe('navBoundsAround', () => {
   test('rounds outward and clamps', () => {
     expect(navBoundsAround(1_000_000_000n, 100)).toEqual({ min: 990_000_000n, max: 1_010_000_000n });
