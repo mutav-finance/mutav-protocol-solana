@@ -136,27 +136,110 @@ function mutavDataLength(key: string, data: Uint8Array): number {
 
 /** Risk of each MUTAV instruction the admin vault signs; any other MUTAV instruction is flagged as unexpected. */
 const MUTAV_RISK: Record<string, Risk> = {
-  propose_admin: { level: 'critical', note: 'hands the reserve admin to a new key once it accepts' },
-  propose_role: { level: 'high', note: 'appoints a new operator or pauser once it accepts' },
-  cancel_pending: { level: 'caution', note: 'clears a pending role handover' },
-  set_payments_account: { level: 'high', note: 'changes where claim payments are sent' },
-  set_treasury_account: { level: 'high', note: 'changes where the treasury share of guarantee fees is sent' },
-  set_config: { level: 'high', note: 'changes reserve parameters or caps' },
+  initialize_protocol: { level: 'critical', note: 'creates the protocol config: names the admin, the pauser, the fee take and the rent collector' },
+  propose_admin: { level: 'critical', note: 'hands the protocol admin to a new key once it accepts (24 h later)' },
+  accept_admin: { level: 'critical', note: 'accepts the protocol admin: the vault becomes the admin' },
+  propose_role: { level: 'high', note: 'appoints a new pauser once it accepts; only when none is set (replacing one is a delayed RevokePauser first)' },
+  cancel_pending: { level: 'caution', note: 'clears a pending pauser or admin handover' },
+  propose_operator: { level: 'high', note: "appoints a new operator of the reserve once it accepts" },
+  cancel_pending_operator: { level: 'caution', note: 'clears a pending operator handover' },
+  propose_destination: { level: 'high', note: 'starts a change of where claim payments, the treasury share or reclaimed rent go (active after 48 h unless vetoed)' },
+  activate_pending_destination: { level: 'high', note: 'installs a pending destination (anyone may send it once ready)' },
+  cancel_pending_destination: { level: 'caution', note: 'vetoes a pending destination' },
+  set_protocol_config: { level: 'high', note: 'changes protocol-wide parameters (fee take, coverage floor, cover-adjust ceiling)' },
+  set_reserve_config: { level: 'high', note: 'changes reserve parameters, caps or eligibility' },
+  init_reserve: { level: 'high', note: 'creates a reserve (in its sandbox): its operator, money accounts, caps and eligibility' },
+  promote_reserve: { level: 'high', note: 'takes a reserve out of its sandbox: guarantees can be registered' },
+  create_product: { level: 'high', note: 'creates a product version (draft): its legs, categories and timing rules are immutable' },
+  activate_product: { level: 'high', note: 'activates a product version for new guarantees' },
+  retire_product: { level: 'caution', note: 'retires a product version: no new guarantees' },
   set_allowlist_root: { level: 'high', note: 'changes who may request deposits' },
-  set_guardians: { level: 'high', note: 'changes the keys that may pause' },
+  set_guardians: { level: 'high', note: 'fills empty guardian slots (removing or replacing a guardian is refused: it is proposed with the config delay)' },
   revoke_operator: { level: 'caution', note: 'removes the operator' },
-  revoke_pauser: { level: 'high', note: 'removes the pauser' },
-  pause: { level: 'caution', note: 'pauses the reserve' },
-  unpause: { level: 'high', note: 'resumes the reserve' },
+  revoke_pauser: { level: 'high', note: 'clears a pending pauser; refused while a pauser is set (its removal is proposed with the config delay)' },
+  pause: { level: 'caution', note: 'pauses the protocol' },
+  unpause: { level: 'high', note: 'resumes the protocol' },
   fulfil_deposits: { level: 'high', note: 'fills deposit requests at NAV within the given bounds' },
   fulfil_redeems: { level: 'high', note: 'fills redemption requests at NAV within the given bounds' },
   clear_fulfil_halt: { level: 'high', note: 'clears a fill halt' },
   approve_claim: { level: 'high', note: 'approves a claim for payment' },
+  withdraw_filing: { level: 'high', note: 'withdraws a filed claim: releases exactly its provision, nothing is paid (ADR 0038 d5)' },
+  set_agency_exposure_limit: { level: 'high', note: "lowers or sets one agency's exposure limit (a raise or a clear is refused here and must be proposed)" },
+  propose_config_change: { level: 'critical', note: 'proposes a risk-increasing config change: active after config_delay_secs unless the pauser, a guardian or the admin vetoes it (ADR 0038 d7)' },
+  activate_config_change: { level: 'high', note: 'applies a pending config change (anyone may send it once ready)' },
+  cancel_config_change: { level: 'caution', note: 'vetoes a pending config change' },
   cancel_deposit: { level: 'caution', note: 'parks a deposit request (ADR 0030)' },
   cancel_redeem: { level: 'caution', note: 'parks a redemption request (ADR 0030)' },
-  accept_admin: { level: 'critical', note: 'accepts the reserve admin: the vault becomes the admin' },
   advance_queue_head: { level: 'caution', note: 'anyone may send it; the admin vault does not normally sign it' },
+  refresh: { level: 'caution', note: 'permissionless; wraps set_reserve_config when a change needs a same-slot refresh' },
+  skim: { level: 'caution', note: 'permissionless; moves untracked BRS above a tracked total into unsolicited (ADR 0024)' },
+  classify_unsolicited: { level: 'high', note: 'moves BRS from the income inbox to unsolicited: only after every issuer statement of the period was swept (ADR 0024)' },
+  book_unsolicited: { level: 'high', note: 'books BRS from unsolicited into the reserve: raises NAV for every holder, no shares, no fee take (ADR 0024)' },
+  return_unsolicited: { level: 'high', note: "sends unsolicited money out of the program, only to MUTAV's compliance account (the program checks it; audit #5 R5T-2): ref_hash must name the original transfer (ADR 0024)" },
 };
+
+/** A return's `to`; `undefined` for a burn (the optional account absent, encoded as the program id). */
+function returnTo(accounts: DecodedAccount[], programId: string): string | undefined {
+  const to = accounts.find((a) => a.name === 'to')?.address;
+  return to === undefined || to === programId ? undefined : to;
+}
+
+/** Arg-dependent notes for the ADR 0024 instructions. */
+function unsolicitedRisk(name: string, args: Record<string, unknown>, to: string | undefined): Risk[] {
+  if (name === 'book_unsolicited' && Number(args.kind) === 3) {
+    return [{ level: 'high', note: `BACKSTOP: MUTAV money, no shares; ref_hash must be sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record)` }];
+  }
+  if (name === 'return_unsolicited') {
+    const src = (args.source as number | { __kind?: string }) ?? '';
+    const kind = typeof src === 'object' ? src.__kind : ['Unsolicited', 'PendingRedemptionsSurplus', 'Foreign', 'Lamports'][src];
+    if (to === undefined) {
+      return [{ level: 'high', note: `burns ${String(args.amount)} surplus shares in pending_redemptions: raises NAV for every holder` }];
+    }
+    return [{ level: 'high', note: `${kind} return of ${String(args.amount)} to ${to}, which the program requires to be the compliance account or its token account; MUTAV screens and refunds the sender off-chain` }];
+  }
+  return [];
+}
+
+/** The instructions sysvar every admin instruction reads for the durable-nonce refusal (ADR 0034 §3). */
+export const INSTRUCTIONS_SYSVAR = address('Sysvar1nstructions1111111111111111111111111');
+
+const DEFAULT_KEY_STR = '11111111111111111111111111111111';
+export type RoleParam = { __kind: string; slot?: number; key?: string; old?: string };
+export const isRoleParam = (p: RoleParam) => p.__kind === 'Guardian' || p.__kind === 'RevokePauser';
+
+/** The program refuses a role param mixed with any other (VetoerChangeMustStandAlone, audit #5 R5P-1). */
+export const MIXED_VETOER_FATAL = 'mixed vetoer change: a Guardian or RevokePauser param must be the only param of its proposal; the program refuses it (VetoerChangeMustStandAlone)';
+
+/**
+ * The vetoers other than the admin left once `params` apply to `p` (audit #5
+ * R5P-1): the pauser unless revoked, and each guardian slot as set. Empty
+ * means only the admin, the key the vetoes guard against, could veto.
+ */
+/**
+ * Two independent vetoers besides the admin (audit #5 NEW-P2-1, ops floor): role fills are instant, so
+ * with one left a compromised admin fills a vacated seat with its own key and removes the last honest
+ * vetoer after one delay. No on-chain count can stop that; verify, verify-proposal and the watch hold it.
+ */
+export const MIN_INDEPENDENT_VETOERS = 2;
+
+export function independentVetoersAfter(p: { admin: string; pauser: string; guardians: readonly string[] }, params: readonly RoleParam[]): string[] {
+  let pauser = p.pauser;
+  const g = [...p.guardians];
+  for (const x of params) {
+    if (x.__kind === 'RevokePauser') pauser = DEFAULT_KEY_STR;
+    if (x.__kind === 'Guardian' && x.slot !== undefined && x.slot < 3) g[x.slot] = x.key!;
+  }
+  return [...new Set([pauser, ...g])].filter((k) => k !== DEFAULT_KEY_STR && k !== p.admin);
+}
+/** A proposal that removes or replaces a guardian or revokes the pauser takes a vetoer away (audit #5 NEW-P2-1). */
+function vetoerRisk(name: string, args: Record<string, unknown>): Risk[] {
+  if (name !== 'propose_config_change') return [];
+  const roles = (args.params as RoleParam[]).flatMap((p) =>
+    p.__kind === 'Guardian' ? [`guardian slot ${p.slot} ${p.old} → ${p.key}`] : p.__kind === 'RevokePauser' ? [`pauser ${p.old} revoked`] : [],
+  );
+  // The removed key may not veto it; the other vetoers and the admin may.
+  return roles.length ? [{ level: 'critical', note: `changes the vetoers of every pending change: ${roles.join(', ')}; the removed key cannot veto it` }] : [];
+}
 
 function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts: Omit<DecodedAccount, 'name'>[]): Body {
   const metas: AccountMeta[] = accounts.map((a) => ({
@@ -171,11 +254,18 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
   const name = snake(key);
   const names = Object.keys(parsed.accounts as Record<string, unknown>);
   const { discriminator: _d, ...args } = (parsed as unknown as { data: Record<string, unknown> }).data;
+  const n = named(accounts, names);
+  const sysvar = n.accounts.find((a) => a.name === 'instructionsSysvar');
+  const params = name === 'propose_config_change' ? (args.params as RoleParam[]) : [];
+  const mixed = params.length > 1 && params.some(isRoleParam);
   return {
     name,
     args: toJson(args) as Record<string, Json>,
-    ...named(accounts, names),
-    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }],
+    ...n,
+    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args, returnTo(n.accounts, ix.programId))],
+    // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
+    ...(mixed ? { fatal: MIXED_VETOER_FATAL } : {}),
+    ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),
   };
 }
 

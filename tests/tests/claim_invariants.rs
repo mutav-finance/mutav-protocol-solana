@@ -1,9 +1,10 @@
 //! Random sequences of `register_guarantee`, `file_claim`, `pay_claim` and
-//! `close_guarantee` with several open filings per leg (spec §4 invariants
+//! `close_guarantee` (`RELEASED` or `VOID`) with several open filings per leg (spec §4 invariants
 //! 2 and 3, §5.4; ADR 0014). After every step the on-chain book must match a
-//! model rebuilt from the accounts.
+//! model rebuilt from the accounts, and the agencies' books must sum to the
+//! reserve (plan §4, writers 1, 3, 4 and 5).
 
-use mutav::{constants::*, errors::MutavError, state::Guarantee};
+use mutav::{constants::*, errors::MutavError, hashing::agency_key, state::Guarantee};
 use mutav_tests::helpers::*;
 
 /// Deterministic xorshift, so a failure names a reproducible seed and step.
@@ -24,16 +25,14 @@ impl Rng {
 
 /// `(cover, paid, provision)` of `leg`.
 fn leg(g: &Guarantee, leg: u8) -> (u64, u64, u64) {
-    match leg {
-        LEG_DEFAULT => (g.default_cover, g.default_paid, g.provision_default),
-        _ => (g.exit_cover, g.exit_paid, g.provision_exit),
-    }
+    let l = g.leg(leg).unwrap();
+    (l.cover, l.paid, l.provision)
 }
 
 struct Book {
     agencies: Vec<[u8; 32]>,
-    /// Active guarantees: (id, agency).
-    active: Vec<([u8; 32], [u8; 32])>,
+    /// Guarantees not closed: (agency key, agency seq).
+    active: Vec<([u8; 16], u32)>,
     /// Open filings, with their filed provision.
     open: Vec<(Claim, u64)>,
 }
@@ -54,8 +53,8 @@ impl Book {
         assert_eq!(s.provisions, sum_prov, "{ctx}: state.provisions");
 
         let mut total = 0u64;
-        for (id, _) in &self.active {
-            let g = f.guarantee(id);
+        for &(k, sq) in &self.active {
+            let g = f.record(&k, sq);
             for l in [LEG_DEFAULT, LEG_EXIT] {
                 let (cover, paid, prov) = leg(&g, l);
                 // Invariant 2, per leg.
@@ -67,19 +66,39 @@ impl Book {
                 let filed: u64 = self
                     .open
                     .iter()
-                    .filter(|(c, _)| c.id == *id && c.leg == l)
+                    .filter(|(c, _)| (c.k, c.s) == (k, sq) && c.leg == l)
                     .map(|(_, p)| p)
                     .sum();
                 assert_eq!(prov, filed, "{ctx}: leg {l} provision vs open filings");
             }
-            let n_open = self.open.iter().filter(|(c, _)| c.id == *id).count();
+            let n_open = self
+                .open
+                .iter()
+                .filter(|(c, _)| (c.k, c.s) == (k, sq))
+                .count();
             assert_eq!(g.open_claims as usize, n_open, "{ctx}: open_claims");
-            total += remaining_cover(&g);
+            total += g.remaining_cover().unwrap();
         }
         assert_eq!(
             s.remaining_cover_total, total,
             "{ctx}: remaining_cover_total"
         );
+        let keys: Vec<[u8; 16]> = self.agencies.iter().map(agency_key).collect();
+        f.assert_book_invariant(&keys, 0);
+    }
+}
+
+/// Closes `(k, s)` the way ADR 0012 allows (plan D26): `VOID` with nothing
+/// paid, `RELEASED` when exhausted, else a liability end and `RELEASED`
+/// after the claims tail (the clock moves on).
+fn close(f: &mut Fixture, k: [u8; 16], s: u32) -> litesvm::types::TransactionResult {
+    let g = f.record(&k, s);
+    if g.total_paid().unwrap() == 0 {
+        f.close_guarantee(k, s, CLOSE_VOID)
+    } else if g.status == GUARANTEE_EXHAUSTED {
+        f.close_guarantee(k, s, CLOSE_RELEASED)
+    } else {
+        f.end_and_release(k, s)
     }
 }
 
@@ -92,6 +111,9 @@ fn run(seed: u64, steps: usize) {
         active: Vec::new(),
         open: Vec::new(),
     };
+    for ag in &book.agencies {
+        f.ready_to_register(agency_key(ag));
+    }
     let mut now = clock(&f.svm).unix_timestamp.max(1_750_000_000);
     // Past the 31-day claim window (ADR 0019).
     let period = 31 * 86_400;
@@ -108,34 +130,44 @@ fn run(seed: u64, steps: usize) {
                 let args = guarantee_args(ag, d, e);
                 f.register(args.clone())
                     .unwrap_or_else(|e| panic!("{ctx} register: {:?}", e.err));
-                book.active.push((args.id, ag));
+                book.active
+                    .push((args.k, f.book(&args.k).next_agency_seq - 1));
             }
-            // Close a guarantee with no open filing.
+            // Close a guarantee with no open filing. Half the time the other
+            // reason goes first (#161): `VOID` once a leg is paid, `RELEASED`
+            // while unpaid and active; it is refused and the guarantee stays.
             2 => {
                 let closable: Vec<usize> = (0..book.active.len())
-                    .filter(|&i| book.open.iter().all(|(c, _)| c.id != book.active[i].0))
+                    .filter(|&i| book.open.iter().all(|(c, _)| (c.k, c.s) != book.active[i]))
                     .collect();
                 if let Some(&i) = closable.get(rng.below(closable.len().max(1) as u64) as usize) {
-                    let (id, _) = book.active.swap_remove(i);
-                    f.close_guarantee(id)
-                        .unwrap_or_else(|e| panic!("{ctx} close: {:?}", e.err));
+                    let (k, sq) = book.active[i];
+                    if rng.below(2) == 0 {
+                        let g = f.record(&k, sq);
+                        let paid = g.total_paid().unwrap() > 0;
+                        let want = if paid && g.status == GUARANTEE_ACTIVE {
+                            MutavError::GuaranteeHasPayments
+                        } else {
+                            MutavError::InvalidGuaranteeStatus
+                        };
+                        let wrong = if paid { CLOSE_VOID } else { CLOSE_RELEASED };
+                        assert_mutav_err(f.close_guarantee(k, sq, wrong), want);
+                        assert_eq!(f.record(&k, sq).status, g.status, "{ctx}: refused close");
+                    }
+                    book.active.swap_remove(i);
+                    close(&mut f, k, sq).unwrap_or_else(|e| panic!("{ctx} close: {:?}", e.err));
+                    now = now.max(clock(&f.svm).unix_timestamp);
                 }
             }
             // File: any amount in the leg's unprovisioned cover.
             3..=5 if !book.active.is_empty() => {
-                let (id, ag) = book.active[rng.below(book.active.len() as u64) as usize];
+                let (k, s) = book.active[rng.below(book.active.len() as u64) as usize];
                 let l = LEG_DEFAULT + rng.below(2) as u8;
-                let (cover, paid, prov) = leg(&f.guarantee(&id), l);
+                let (cover, paid, prov) = leg(&f.record(&k, s), l);
                 let unprov = cover - paid - prov;
                 if unprov > 0 {
                     let amount = 1 + rng.below(unprov);
-                    let c = Claim {
-                        id,
-                        agency_id: ag,
-                        leg: l,
-                        amount,
-                        notice: unique_hash(),
-                    };
+                    let c = Claim::at(k, s, amount).leg(l);
                     f.file_claim(c)
                         .unwrap_or_else(|e| panic!("{ctx} file: {:?}", e.err));
                     book.open.push((c, amount));
@@ -154,6 +186,11 @@ fn run(seed: u64, steps: usize) {
                     3 => (p + 1 + rng.below(p), false),
                     _ => (p, true),
                 };
+                if ok {
+                    // Registration starts the claim cooldown (ADR 0038 d6).
+                    f.approve_claim(c.amount(amount))
+                        .unwrap_or_else(|e| panic!("{ctx} approve: {:?}", e.err));
+                }
                 let res = f.pay_claim(c.amount(amount));
                 if ok {
                     res.unwrap_or_else(|e| panic!("{ctx} pay {amount}: {:?}", e.err));
@@ -172,13 +209,13 @@ fn run(seed: u64, steps: usize) {
     while let Some((c, p)) = book.open.pop() {
         now += period;
         set_time(&mut f.svm, now);
+        f.approve_claim(c.amount(p)).unwrap();
         f.pay_claim(c.amount(p))
             .unwrap_or_else(|e| panic!("seed {seed:#x} drain: {:?}", e.err));
         book.assert_matches(&f, "drain");
     }
-    for (id, _) in std::mem::take(&mut book.active) {
-        f.close_guarantee(id)
-            .unwrap_or_else(|e| panic!("seed {seed:#x} final close: {:?}", e.err));
+    for (k, sq) in std::mem::take(&mut book.active) {
+        close(&mut f, k, sq).unwrap_or_else(|e| panic!("seed {seed:#x} final close: {:?}", e.err));
     }
     let s = f.state();
     assert_eq!((s.provisions, s.remaining_cover_total), (0, 0));

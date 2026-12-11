@@ -33,7 +33,7 @@ use crate::{
     constants::{DEPOSIT_SEED, REDEEM_SEED},
     errors::MutavError,
     pricing::{guard_nav, nav_move_exceeds, published_nav},
-    state::{VaultConfig, VaultState},
+    state::{ReserveConfig, VaultState},
 };
 
 /// The NAV per share range (`NAV_SCALE`) a fill may run at (ADR 0023).
@@ -70,9 +70,9 @@ impl NavBounds {
 }
 
 /// The fills' own NAV-move guard (ADR 0023): the rule `refresh` applies,
-/// evaluated inline at the NAV the fill would use. Measured from the last
-/// published NAV (`state.nav_per_share`, the guard's baseline) to the NAV
-/// now, net of the NAV per share verified inflows added since
+/// evaluated inline at the NAV the fill would use. Measured from the guard's
+/// baseline (`state.nav_guard_baseline`, ADR 0038 d4) to the NAV now, net of
+/// the NAV per share verified inflows added since it was anchored
 /// (`state.inflow_nav`, ADR 0017). A move beyond `max_nav_move_bps` refuses
 /// with `FulfilHalted`: no fill runs across a move the guard would halt,
 /// even before a `refresh` records it. The refusal changes nothing; the next
@@ -85,7 +85,7 @@ pub(crate) fn require_nav_within_guard(
     let published = published_nav(net_assets, state.shares_outstanding)?;
     let moved = guard_nav(published, state.inflow_nav);
     require!(
-        !nav_move_exceeds(state.nav_per_share, moved, max_nav_move_bps),
+        !nav_move_exceeds(state.nav_guard_baseline, moved, max_nav_move_bps),
         MutavError::FulfilHalted
     );
     Ok(())
@@ -108,7 +108,7 @@ pub(crate) fn require_not_underwater(shares_outstanding: u64, net_assets: u64) -
 ///
 /// **Append-only.** Borsh encodes the variant index, so a variant is never
 /// removed or reordered; an attestation variant (`kyc_attester`, carved in
-/// `VaultConfig`) is added at the end when it is built.
+/// `ReserveConfig`) is added at the end when it is built.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Eligibility {
     /// A proof that the owner is a leaf of `investor_allowlist_root`.
@@ -117,13 +117,13 @@ pub enum Eligibility {
 
 /// `owner` is eligible (spec §5.5): on the investor allowlist.
 pub(crate) fn require_eligible(
-    config: &VaultConfig,
+    reserve_config: &ReserveConfig,
     owner: &Pubkey,
     eligibility: &Eligibility,
 ) -> Result<()> {
     match eligibility {
         Eligibility::Merkle { proof } => require!(
-            allowlist::verify(&config.investor_allowlist_root, owner, proof),
+            allowlist::verify(&reserve_config.investor_allowlist_root, owner, proof),
             MutavError::NotAllowlisted
         ),
     }
@@ -131,27 +131,30 @@ pub(crate) fn require_eligible(
 }
 
 /// The remaining accounts of a gate (`refresh`, `fulfil_deposits`,
-/// `fulfil_redeems`): the first `config.adapter_count` are the `AdapterState`
+/// `fulfil_redeems`): the first `reserve_config.adapter_count` are the `AdapterState`
 /// PDAs in bitmap order (ADR 0018, ADR 0027), the rest follow (request PDAs).
 /// This binary values no adapter, so a reserve with adapters fails closed
 /// (`FeatureNotSupported`); with `adapter_count == 0` every remaining
 /// account is passed through unchanged.
 pub(crate) fn split_adapter_accounts<'a, 'info>(
-    config: &VaultConfig,
+    reserve_config: &ReserveConfig,
     remaining: &'a [AccountInfo<'info>],
 ) -> Result<&'a [AccountInfo<'info>]> {
-    require!(config.adapter_count == 0, MutavError::FeatureNotSupported);
+    require!(
+        reserve_config.adapter_count == 0,
+        MutavError::FeatureNotSupported
+    );
     Ok(remaining)
 }
 
 /// `caps.min_request ≤ assets ≤ caps.max_request` (spec §5.5, §8).
-pub(crate) fn require_request_size(config: &VaultConfig, assets: u64) -> Result<()> {
+pub(crate) fn require_request_size(reserve_config: &ReserveConfig, assets: u64) -> Result<()> {
     require!(
-        assets >= config.caps.min_request,
+        assets >= reserve_config.caps.min_request,
         MutavError::RequestTooSmall
     );
     require!(
-        assets <= config.caps.max_request,
+        assets <= reserve_config.caps.max_request,
         MutavError::RequestTooLarge
     );
     Ok(())
@@ -191,18 +194,27 @@ pub(crate) fn create_owner_ata<'info>(
 }
 
 /// `DepositRequest` PDA of `seq`.
-pub fn deposit_request_address(config: &Pubkey, seq: u64) -> Pubkey {
+pub fn deposit_request_address(reserve_config: &Pubkey, seq: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[DEPOSIT_SEED, config.as_ref(), &seq.to_le_bytes()],
+        &[DEPOSIT_SEED, reserve_config.as_ref(), &seq.to_le_bytes()],
         &crate::ID,
     )
     .0
 }
 
+/// Re-anchors the NAV-move guard after a protocol-admin fill that ran inside
+/// its `nav_bounds` (ADR 0038 d4): the baseline becomes the NAV after the
+/// fill, which includes every inflow so far, so `inflow_nav` restarts at 0.
+pub(crate) fn reanchor_guard(state: &mut VaultState, net_assets: u64) -> Result<()> {
+    state.nav_guard_baseline = published_nav(net_assets, state.shares_outstanding)?;
+    state.inflow_nav = 0;
+    Ok(())
+}
+
 /// `RedeemRequest` PDA of `seq`.
-pub fn redeem_request_address(config: &Pubkey, seq: u64) -> Pubkey {
+pub fn redeem_request_address(reserve_config: &Pubkey, seq: u64) -> Pubkey {
     Pubkey::find_program_address(
-        &[REDEEM_SEED, config.as_ref(), &seq.to_le_bytes()],
+        &[REDEEM_SEED, reserve_config.as_ref(), &seq.to_le_bytes()],
         &crate::ID,
     )
     .0

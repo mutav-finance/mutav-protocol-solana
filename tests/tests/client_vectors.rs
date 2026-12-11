@@ -1,7 +1,7 @@
 //! Test vectors shared with the TypeScript client (plan Task 11).
 //!
 //! The Rust program is the reference. This test computes the math, PDA,
-//! allowlist and instruction-encoding vectors from the program crate and
+//! allowlist, record-hash and instruction-encoding vectors from the program crate and
 //! compares them with `tests/fixtures/client/vectors.json`. The client's Bun
 //! tests (`clients/js/test/`) check the TypeScript mirror against the same
 //! file, so the two sides cannot drift apart silently.
@@ -28,9 +28,11 @@ use mutav::{
     constants::*,
     coverage::{is_underwater, nav_per_share, Coverage, CoverageInputs},
     errors::MutavError,
+    hashing,
     math::{assets_for, conversion_nav, mul_div, redeem_size_error, shares_for, Rounding},
     state::CapsInput,
-    ConfigParam, Eligibility, InitializeArgs, NavBounds, RegisterGuaranteeArgs,
+    Eligibility, InitReserveArgs, InitializeProtocolArgs, NavBounds, ProtocolParam,
+    RegisterGuaranteeArgs, ReserveParam,
 };
 use serde_json::{json, Value};
 
@@ -361,21 +363,34 @@ fn pda_vectors(rng: &mut Rng) -> Value {
     let notice = rng.bytes32();
     let seq: u64 = 42;
     let pda = |seeds: &[&[u8]]| Pubkey::find_program_address(seeds, &program).0;
-    let config = pda(&[CONFIG_SEED, reserve_mint.as_ref()]);
+    // ADR 0033: one `ReserveConfig` per index; the mint is no longer a seed.
+    let reserve_index: u32 = 0;
+    let config = pda(&[SEGMENT_SEED, &reserve_index.to_le_bytes()]);
     let c = config.as_ref();
-    let guarantee = pda(&[GUARANTEE_SEED, c, &id]);
+    // The layout record's address inputs (ADR 0036), derived, so no vector
+    // after them moves. `id` doubles as the agency id.
+    let agency_key = mutav::hashing::agency_key(&id);
+    let agency_seq: u32 = 7;
+    let guarantee = pda(&[GUARANTEE_SEED, c, &agency_key, &agency_seq.to_le_bytes()]);
+    let (product_id, product_version): (u16, u16) = (3, 2);
     json!({
         "programAddress": program.to_string(),
         "inputs": {
             "reserveMint": reserve_mint.to_string(),
+            "reserveIndex": reserve_index,
             "owner": owner.to_string(),
             "guaranteeId": hex(&id),
             "invoiceRefHash": hex(&invoice),
             "noticeRefHash": hex(&notice),
+            "agencyKey": hex(&agency_key),
+            "agencySeq": agency_seq,
+            "productId": product_id,
+            "productVersion": product_version,
             "seq": s(seq),
             "incomeRefHash": hex(&INCOME_REF_HASH),
         },
         "expected": {
+            "protocol": pda(&[PROTOCOL_SEED]).to_string(),
             "config": config.to_string(),
             "state": pda(&[STATE_SEED, c]).to_string(),
             "vaultAuthority": pda(&[AUTHORITY_SEED, c]).to_string(),
@@ -385,13 +400,19 @@ fn pda_vectors(rng: &mut Rng) -> Value {
             "pendingRedemptions": pda(&[PENDING_REDEMPTIONS_SEED, c]).to_string(),
             "claims": pda(&[CLAIMS_SEED, c]).to_string(),
             "unsolicited": pda(&[UNSOLICITED_SEED, c]).to_string(),
+            "lockedShares": pda(&[LOCKED_SHARES_SEED, c]).to_string(),
             "eventAuthority": pda(&[b"__event_authority"]).to_string(),
             "guarantee": guarantee.to_string(),
+            "book": pda(&[BOOK_SEED, c, &agency_key]).to_string(),
+            "product": pda(&[PRODUCT_SEED, &product_id.to_le_bytes(), &product_version.to_le_bytes()]).to_string(),
+            "adjustment": pda(&[ADJUSTMENT_SEED, guarantee.as_ref()]).to_string(),
             "feeReceipt": pda(&[FEE_SEED, c, &invoice]).to_string(),
-            "claimFiling": pda(&[CLAIM_SEED, guarantee.as_ref(), &notice]).to_string(),
+            "claimFiling": pda(&[FILING_SEED, c, &agency_key, &agency_seq.to_le_bytes(), &notice]).to_string(),
             "depositRequest": pda(&[DEPOSIT_SEED, c, &seq.to_le_bytes()]).to_string(),
             "redeemRequest": pda(&[REDEEM_SEED, c, &seq.to_le_bytes()]).to_string(),
             "incomeReceipt": pda(&[INCOME_SEED, c, &INCOME_REF_HASH]).to_string(),
+            // Audit #5 AV-P2-2: the permanent marker of a key ever used as an operator.
+            "operatorKey": pda(&[OPERATOR_KEY_SEED, owner.as_ref()]).to_string(),
             // ADR 0017: the vault authority's associated token account for
             // the reserve mint, under the classic SPL Token program.
             "incomeInbox": anchor_spl::associated_token::get_associated_token_address_with_program_id(
@@ -429,11 +450,14 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
     let pix = rng.bytes32();
     let proof = vec![rng.bytes32(), rng.bytes32()];
     let reg = RegisterGuaranteeArgs {
-        id: rng.bytes32(),
-        agency_id: rng.bytes32(),
-        refs_hash: rng.bytes32(),
-        default_cover: 10_500_000_000,
-        exit_cover: 3_500_000_000,
+        guarantee_id: rng.bytes32(),
+        agency_key: mutav::hashing::agency_key(&rng.bytes32()),
+        agency_seq: 7,
+        product_id: 1,
+        product_version: 1,
+        risk_band: 3,
+        refs_root: rng.bytes32(),
+        covers: [10_500_000_000, 3_500_000_000, 0, 0],
     };
     let caps = CapsInput {
         max_tvl: 100_000_000_000,
@@ -447,14 +471,25 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         max_queue_wait_secs: 0,
         max_reinstate_age: 30 * 86_400,
     };
-    let init = InitializeArgs {
+    let protocol_args = InitializeProtocolArgs {
         admin: rng.pubkey(),
-        operator,
         pauser,
+        fee_take_bps: 2_000,
+        min_coverage_ratio_bps: 1_000,
+        max_cover_adjust_bps_ceiling: 500,
+        rent_collector: Pubkey::default(),
+    };
+    let reserve_args = InitReserveArgs {
+        reserve_index: 0,
+        jurisdiction: *b"BR",
+        operator,
         mutav_capital_wallet: rng.pubkey(),
         coverage_ratio_bps: 10_000,
-        fee_take_bps: 2_000,
         caps,
+        product_mask: 0,
+        risk_band_min: 0,
+        risk_band_max: u8::MAX,
+        settle_grace_secs: 30 * 86_400,
     };
     let caps_json = json!({
         "maxTvl": s(caps.max_tvl),
@@ -474,37 +509,85 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
     };
     let nav_json = json!({ "min": s(nav_bounds.min), "max": s(nav_bounds.max) });
     let params = vec![
-        ConfigParam::CoverageRatioBps(1_000),
-        ConfigParam::MaxTvl(300_000_000_000),
-        ConfigParam::MutavCapitalWallet(operator),
-        ConfigParam::MaxReinstateAge(-1),
+        ReserveParam::CoverageRatioBps(1_000),
+        ReserveParam::MaxTvl(300_000_000_000),
+        ReserveParam::MutavCapitalWallet(operator),
+        ReserveParam::MaxReinstateAge(-1),
+        ReserveParam::SettleGraceSecs(7 * 86_400),
+        ReserveParam::DisabledOps(0b101),
     ];
     let params_json = json!([
         { "__kind": "CoverageRatioBps", "fields": [1_000] },
         { "__kind": "MaxTvl", "fields": [s(300_000_000_000)] },
         { "__kind": "MutavCapitalWallet", "fields": [operator.to_string()] },
         { "__kind": "MaxReinstateAge", "fields": ["-1"] },
+        { "__kind": "SettleGraceSecs", "fields": [s(7 * 86_400)] },
+        { "__kind": "DisabledOps", "fields": [0b101] },
+    ]);
+    let protocol_params = vec![
+        ProtocolParam::FeeTakeBps(2_500),
+        ProtocolParam::MinCoverageRatioBps(2_000),
+        ProtocolParam::MaxCoverAdjustBpsCeiling(450),
+    ];
+    let protocol_params_json = json!([
+        { "__kind": "FeeTakeBps", "fields": [2_500] },
+        { "__kind": "MinCoverageRatioBps", "fields": [2_000] },
+        { "__kind": "MaxCoverAdjustBpsCeiling", "fields": [450] },
     ]);
     let guardians = [rng.pubkey(), Pubkey::default(), rng.pubkey()];
     let hexes = |v: &[[u8; 32]]| v.iter().map(|p| hex(p)).collect::<Vec<_>>();
     Value::Array(vec![
         ix(
-            "initialize",
+            "initializeProtocol",
             json!({ "args": {
-                "admin": init.admin.to_string(),
-                "operator": init.operator.to_string(),
-                "pauser": init.pauser.to_string(),
-                "mutavCapitalWallet": init.mutav_capital_wallet.to_string(),
-                "coverageRatioBps": init.coverage_ratio_bps,
-                "feeTakeBps": init.fee_take_bps,
-                "caps": caps_json,
+                "admin": protocol_args.admin.to_string(),
+                "pauser": protocol_args.pauser.to_string(),
+                "feeTakeBps": protocol_args.fee_take_bps,
+                "minCoverageRatioBps": protocol_args.min_coverage_ratio_bps,
+                "maxCoverAdjustBpsCeiling": protocol_args.max_cover_adjust_bps_ceiling,
+                "rentCollector": protocol_args.rent_collector.to_string(),
             }}),
-            mutav::instruction::Initialize { args: init }.data(),
+            mutav::instruction::InitializeProtocol {
+                args: protocol_args.clone(),
+            }
+            .data(),
         ),
         ix(
-            "setConfig",
+            "initReserve",
+            json!({ "args": {
+                "reserveIndex": reserve_args.reserve_index,
+                "jurisdiction": hex(&reserve_args.jurisdiction),
+                "operator": reserve_args.operator.to_string(),
+                "mutavCapitalWallet": reserve_args.mutav_capital_wallet.to_string(),
+                "coverageRatioBps": reserve_args.coverage_ratio_bps,
+                "caps": caps_json,
+                "productMask": s(reserve_args.product_mask),
+                "riskBandMin": reserve_args.risk_band_min,
+                "riskBandMax": reserve_args.risk_band_max,
+                "settleGraceSecs": s(reserve_args.settle_grace_secs as u64),
+            }}),
+            mutav::instruction::InitReserve {
+                args: reserve_args.clone(),
+            }
+            .data(),
+        ),
+        ix(
+            "promoteReserve",
+            json!({}),
+            mutav::instruction::PromoteReserve {}.data(),
+        ),
+        ix(
+            "setReserveConfig",
             json!({ "params": params_json }),
-            mutav::instruction::SetConfig { params }.data(),
+            mutav::instruction::SetReserveConfig { params }.data(),
+        ),
+        ix(
+            "setProtocolConfig",
+            json!({ "params": protocol_params_json }),
+            mutav::instruction::SetProtocolConfig {
+                params: protocol_params,
+            }
+            .data(),
         ),
         ix(
             "proposeRole",
@@ -517,11 +600,23 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "acceptRole",
-            json!({ "role": ROLE_OPERATOR }),
-            mutav::instruction::AcceptRole {
-                role: ROLE_OPERATOR,
-            }
-            .data(),
+            json!({ "role": ROLE_PAUSER }),
+            mutav::instruction::AcceptRole { role: ROLE_PAUSER }.data(),
+        ),
+        ix(
+            "proposeOperator",
+            json!({ "key": operator.to_string() }),
+            mutav::instruction::ProposeOperator { key: operator }.data(),
+        ),
+        ix(
+            "acceptOperator",
+            json!({}),
+            mutav::instruction::AcceptOperator {}.data(),
+        ),
+        ix(
+            "cancelPendingOperator",
+            json!({}),
+            mutav::instruction::CancelPendingOperator {}.data(),
         ),
         ix(
             "proposeAdmin",
@@ -549,18 +644,71 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
             mutav::instruction::RevokePauser {}.data(),
         ),
         ix(
-            "setTreasuryAccount",
-            json!({}),
-            mutav::instruction::SetTreasuryAccount {}.data(),
+            "proposeDestination",
+            json!({ "kind": DEST_TREASURY }),
+            mutav::instruction::ProposeDestination {
+                kind: DEST_TREASURY,
+            }
+            .data(),
         ),
         ix(
             "closeGuarantee",
-            json!({ "id": hex(&reg.id), "reason": CLOSE_VOID }),
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "reason": CLOSE_VOID,
+            }),
             mutav::instruction::CloseGuarantee {
-                id: reg.id,
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
                 reason: CLOSE_VOID,
             }
             .data(),
+        ),
+        ix(
+            "recordLiabilityEnd",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "reason": 1,
+                "ts": 1_700_000_000u32,
+            }),
+            mutav::instruction::RecordLiabilityEnd {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+                reason: 1,
+                ts: 1_700_000_000,
+            }
+            .data(),
+        ),
+        ix(
+            "closeClaimFiling",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+            }),
+            mutav::instruction::CloseClaimFiling {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+            }
+            .data(),
+        ),
+        ix(
+            "closeGuaranteeAccount",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+            }),
+            mutav::instruction::CloseGuaranteeAccount {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+            }
+            .data(),
+        ),
+        ix(
+            "withdrawExcessRent",
+            json!({}),
+            mutav::instruction::WithdrawExcessRent {}.data(),
         ),
         ix(
             "setAllowlistRoot",
@@ -570,13 +718,16 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ix(
             "registerGuarantee",
             json!({ "args": {
-                "id": hex(&reg.id),
-                "agencyId": hex(&reg.agency_id),
-                "refsHash": hex(&reg.refs_hash),
-                "defaultCover": s(reg.default_cover),
-                "exitCover": s(reg.exit_cover),
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "guaranteeId": hex(&reg.guarantee_id),
+                "productId": reg.product_id,
+                "productVersion": reg.product_version,
+                "riskBand": reg.risk_band,
+                "refsRoot": hex(&reg.refs_root),
+                "covers": reg.covers.iter().map(|c| s(*c)).collect::<Vec<_>>(),
             }}),
-            mutav::instruction::RegisterGuarantee { args: reg }.data(),
+            mutav::instruction::RegisterGuarantee { args: reg.clone() }.data(),
         ),
         ix(
             "contributeFees",
@@ -589,18 +740,43 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "fileClaim",
-            json!({ "leg": LEG_DEFAULT, "amount": s(3_500_000_000), "noticeRefHash": hex(&notice) }),
+            json!({ "args": {
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "leg": LEG_DEFAULT,
+                "category": CAT_UNPAID_OBLIGATION,
+                "amount": s(3_500_000_000),
+                "noticeRefHash": hex(&notice),
+                "accruedUntilTs": 1_767_225_600u32,
+                "requestCompleteTs": 1_768_435_200u32,
+                "debtCalcHash": hex(&pix),
+            }}),
             mutav::instruction::FileClaim {
-                leg: LEG_DEFAULT,
-                amount: 3_500_000_000,
-                notice_ref_hash: notice,
+                args: mutav::FileClaimArgs {
+                    agency_key: reg.agency_key,
+                    agency_seq: reg.agency_seq,
+                    leg: LEG_DEFAULT,
+                    category: CAT_UNPAID_OBLIGATION,
+                    amount: 3_500_000_000,
+                    notice_ref_hash: notice,
+                    accrued_until_ts: 1_767_225_600,
+                    request_complete_ts: 1_768_435_200,
+                    debt_calc_hash: pix,
+                },
             }
             .data(),
         ),
         ix(
             "payClaim",
-            json!({ "noticeRefHash": hex(&notice), "expectedAmount": s(MAX) }),
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "noticeRefHash": hex(&notice),
+                "expectedAmount": s(MAX),
+            }),
             mutav::instruction::PayClaim {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
                 notice_ref_hash: notice,
                 expected_amount: MAX,
             }
@@ -608,10 +784,17 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
         ),
         ix(
             "settlePayout",
-            json!({ "noticeRefHash": hex(&notice), "pixE2eHash": hex(&pix) }),
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "noticeRefHash": hex(&notice),
+                "settlementHash": hex(&pix),
+            }),
             mutav::instruction::SettlePayout {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
                 notice_ref_hash: notice,
-                pix_e2e_hash: pix,
+                settlement_hash: pix,
             }
             .data(),
         ),
@@ -694,7 +877,184 @@ fn instruction_vectors(rng: &mut Rng) -> Value {
             }
             .data(),
         ),
+        // ADR 0036 decision 15c: appended, fixed roots, so nothing above moves.
+        ix(
+            "amendRefs",
+            json!({
+                "agencyKey": hex(&reg.agency_key),
+                "agencySeq": reg.agency_seq,
+                "expectedRefsRoot": hex(&[0x15; 32]),
+                "newRefsRoot": hex(&[0x16; 32]),
+                "reason": AMEND_BENEFICIARY_CHANGE,
+            }),
+            mutav::instruction::AmendRefs {
+                agency_key: reg.agency_key,
+                agency_seq: reg.agency_seq,
+                expected_refs_root: [0x15; 32],
+                new_refs_root: [0x16; 32],
+                reason: AMEND_BENEFICIARY_CHANGE,
+            }
+            .data(),
+        ),
     ])
+}
+
+// ---------------------------------------------------------------------------
+// The document layer (ADR 0036 decision 15)
+// ---------------------------------------------------------------------------
+
+/// Leaf format v1 (15b): trees of 1 to 7 documents given out of order, each
+/// with its root and every document's proof; and the 15e attestation data
+/// and envelope commitment.
+fn document_vectors(rng: &mut Rng) -> Value {
+    use mutav_tests::helpers::refs::*;
+    let trees: Vec<Value> = [1usize, 2, 3, 4, 5, 7]
+        .iter()
+        .map(|&n| {
+            let docs: Vec<(u8, u16, [u8; 32], [u8; 32])> = (0..n)
+                .rev()
+                .map(|i| {
+                    // Two revisions of doc_type 1 in the larger trees.
+                    let doc_type = (i % 4) as u8 + 1;
+                    let revision = (i / 4) as u16 * 0x0102 + (rng.next() % 3) as u16;
+                    let doc = rng.bytes32();
+                    (doc_type, revision, rng.bytes32(), sha256(&doc))
+                })
+                .collect();
+            let entries: Vec<RefEntry> = docs
+                .iter()
+                .map(|(t, r, salt, h)| RefEntry {
+                    doc_type: *t,
+                    revision: *r,
+                    leaf: ref_leaf(*t, *r, salt, h),
+                })
+                .collect();
+            let root = refs_root(&entries);
+            json!({
+                "docs": docs.iter().zip(&entries).map(|((t, r, salt, h), e)| json!({
+                    "docType": t, "revision": r, "salt": hex(salt), "docHash": hex(h),
+                    "leaf": hex(&e.leaf),
+                    "proof": ref_proof(&entries, *t, *r).iter().map(|p| hex(p)).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "root": hex(&root),
+            })
+        })
+        .collect();
+    let attestations: Vec<Value> = (0..4)
+        .map(|i| {
+            let (salt, evidence) = (rng.bytes32(), rng.bytes32());
+            let a = ContractSignatureV1 {
+                ref_leaf: rng.bytes32(),
+                reserve: Pubkey::new_from_array(rng.bytes32()),
+                agency_key: rng.bytes32()[..16].try_into().unwrap(),
+                agency_seq: rng.next() as u32,
+                doc_type: 2,
+                revision: i as u16,
+                signer_roles: [0b1111, 0b0001, 0b1010, 0b1101][i],
+                signed_at: [1_765_000_000, 0, -1, i64::MAX][i],
+                method: (i % 3) as u8 + 1,
+                envelope_commitment: envelope_commitment(&salt, &evidence),
+            };
+            json!({
+                "envelopeSalt": hex(&salt), "evidenceHash": hex(&evidence),
+                "data": {
+                    "refLeaf": hex(&a.ref_leaf), "reserve": a.reserve.to_string(),
+                    "agencyKey": hex(&a.agency_key), "agencySeq": a.agency_seq,
+                    "docType": a.doc_type, "revision": a.revision,
+                    "signerRoles": a.signer_roles, "signedAt": a.signed_at.to_string(),
+                    "method": a.method, "envelopeCommitment": hex(&a.envelope_commitment),
+                },
+                "encoded": hex(&a.encode()),
+            })
+        })
+        .collect();
+    json!({ "refTrees": trees, "contractSignature": attestations })
+}
+
+// ---------------------------------------------------------------------------
+// Record hashes (layout pass, ADR 0036 decision 2 and 9)
+// ---------------------------------------------------------------------------
+
+/// `agency_key`, `state_hash`, `filing_hash` and the closed-history fold over
+/// random inputs. `record` is the account data after the discriminator.
+fn record_hash_vectors(rng: &mut Rng) -> Value {
+    let key16 = |rng: &mut Rng| -> [u8; 16] { rng.bytes32()[..16].try_into().unwrap() };
+    let agency_key: Vec<Value> = (0..8)
+        .map(|_| {
+            let id = rng.bytes32();
+            json!({ "agencyId": hex(&id), "agencyDigest": hex(&hashing::agency_key(&id)) })
+        })
+        .collect();
+    let state_hash: Vec<Value> = (0..8)
+        .map(|_| {
+            let reserve = rng.pubkey();
+            let k = key16(rng);
+            let seq = rng.next() as u32;
+            let mut record = [0u8; hashing::GUARANTEE_RECORD_LEN];
+            for chunk in record.chunks_mut(32) {
+                chunk.copy_from_slice(&rng.bytes32()[..chunk.len()]);
+            }
+            json!({
+                "reserve": reserve.to_string(), "agencyDigest": hex(&k), "agencySeq": seq,
+                "record": hex(&record),
+                "hash": hex(&hashing::state_hash(&reserve, &k, seq, &record)),
+            })
+        })
+        .collect();
+    let filing_hash: Vec<Value> = (0..8)
+        .map(|_| {
+            let reserve = rng.pubkey();
+            let k = key16(rng);
+            let seq = rng.next() as u32;
+            let notice = rng.bytes32();
+            let mut record = [0u8; hashing::FILING_RECORD_LEN];
+            for chunk in record.chunks_mut(32) {
+                chunk.copy_from_slice(&rng.bytes32()[..chunk.len()]);
+            }
+            json!({
+                "reserve": reserve.to_string(), "agencyDigest": hex(&k), "agencySeq": seq,
+                "noticeRefHash": hex(&notice), "record": hex(&record),
+                "hash": hex(&hashing::filing_hash(&reserve, &k, seq, &notice, &record)),
+            })
+        })
+        .collect();
+    // A chain of folds from the zero root, as `VaultState` starts.
+    let mut root = [0u8; 32];
+    let history: Vec<Value> = (0..8)
+        .map(|_| {
+            let account = rng.pubkey();
+            let final_state_hash = rng.bytes32();
+            let next = hashing::fold_history(&root, &account, &final_state_hash);
+            let v = json!({
+                "root": hex(&root), "account": account.to_string(),
+                "finalStateHash": hex(&final_state_hash), "next": hex(&next),
+            });
+            root = next;
+            v
+        })
+        .collect();
+    // A chain of event folds from the zero hash, as `VaultState` starts
+    // (decision 14b); `data` is the event's self-CPI instruction data.
+    let mut prev = [0u8; 32];
+    let events: Vec<Value> = (1..=8u64)
+        .map(|event_seq| {
+            let len = (rng.next() % 300) as usize;
+            let data: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            let next = hashing::fold_event(&prev, event_seq, &data);
+            let v = json!({
+                "prev": hex(&prev), "eventSeq": s(event_seq), "data": hex(&data), "next": hex(&next),
+            });
+            prev = next;
+            v
+        })
+        .collect();
+    json!({
+        "agencyDigest": agency_key,
+        "stateHash": state_hash,
+        "filingHash": filing_hash,
+        "history": history,
+        "events": events,
+    })
 }
 
 fn build() -> Value {
@@ -721,6 +1081,10 @@ fn build() -> Value {
         "instructions": instruction_vectors(&mut rng),
         // Own seed, after the others, so the vectors above do not move.
         "capitalRules": capital_rule_vectors(&mut Rng(0x4558_4954_5f52_554c)),
+        // Layout pass (ADR 0036): own seed, so nothing above moves.
+        "records": record_hash_vectors(&mut Rng(0x5245_434f_5244_5331)),
+        // ADR 0036 decision 15: own seed.
+        "documents": document_vectors(&mut Rng(0x444f_4353_5f56_3135)),
     })
 }
 

@@ -7,16 +7,16 @@ import {
   type Address,
 } from '@solana/kit';
 import {
-  getVaultConfigDecoder,
-  getVaultConfigEncoder,
-  getVaultConfigSize,
+  getReserveConfigDecoder,
+  getReserveConfigEncoder,
+  getReserveConfigSize,
   getVaultStateDecoder,
   getVaultStateEncoder,
   getVaultStateSize,
   MUTAV_PROGRAM_ADDRESS,
-  VAULT_CONFIG_DISCRIMINATOR,
+  RESERVE_CONFIG_DISCRIMINATOR,
   VAULT_STATE_DISCRIMINATOR,
-  type VaultConfig,
+  type ReserveConfig,
   type VaultState,
 } from '../src';
 
@@ -79,13 +79,13 @@ function zeroed<T>(size: number, disc: Uint8Array, decode: (b: Uint8Array) => T)
   return decode(bytes);
 }
 
-export const blankConfig = (): VaultConfig =>
-  zeroed(getVaultConfigSize(), VAULT_CONFIG_DISCRIMINATOR as Uint8Array, (b) =>
-    getVaultConfigDecoder().decode(b),
+export const blankConfig = (): ReserveConfig =>
+  zeroed(getReserveConfigSize(), RESERVE_CONFIG_DISCRIMINATOR as Uint8Array, (b) =>
+    getReserveConfigDecoder().decode(b),
   );
 export const blankState = (): VaultState =>
   zeroed(getVaultStateSize(), VAULT_STATE_DISCRIMINATOR as Uint8Array, (b) =>
     getVaultStateDecoder().decode(b),
   );
-export const encodeConfig = (c: VaultConfig) => getVaultConfigEncoder().encode(c) as Uint8Array;
+export const encodeConfig = (c: ReserveConfig) => getReserveConfigEncoder().encode(c) as Uint8Array;
 export const encodeState = (s: VaultState) => getVaultStateEncoder().encode(s) as Uint8Array;

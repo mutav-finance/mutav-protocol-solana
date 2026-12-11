@@ -1,10 +1,10 @@
 # MUTAV reserve program — specification
 
-*Status: draft for the pilot build, 2026-10-01; revised 2026-10-02 for partial fills at the queue head ([ADR 0010](decisions/0010-partial-fills-at-queue-head.md)), the earmark-aware coverage formula, the phase-2 instant exit and upgrade readiness ([ADR 0011](decisions/0011-phase2-instant-exit-and-upgrade-readiness.md)), and the alignment with a limited fiança onerosa, Lei 8.245/91 art. 37 II ([ADR 0012](decisions/0012-fianca-aligned-guarantee-lifecycle.md)); revised 2026-10-07 for the BRS income intake ([ADR 0017](decisions/0017-brs-income-intake.md)) and the BRS-only pilot reserve ([ADR 0018](decisions/0018-brs-only-pilot-reserve.md)); revised 2026-10-10 for the v1 layout of the devnet release ([ADR 0019](decisions/0019-v1-layout-for-the-devnet-release.md)). Derived from the MUTAV project document (§2–§7), the adversarial review and the mutav-app operations review. This file is the source of truth for the program's business rules. Any change to economic behaviour needs an ADR in [`decisions/`](decisions/).*
+*Status: draft for the pilot build, 2026-10-01; revised 2026-10-02 for partial fills at the queue head ([ADR 0010](decisions/0010-partial-fills-at-queue-head.md)), the earmark-aware coverage formula, the phase-2 instant exit and upgrade readiness ([ADR 0011](decisions/0011-phase2-instant-exit-and-upgrade-readiness.md)), and the alignment with a limited fiança onerosa, Lei 8.245/91 art. 37 II ([ADR 0012](decisions/0012-fianca-aligned-guarantee-lifecycle.md)); revised 2026-10-07 for the BRS income intake ([ADR 0017](decisions/0017-brs-income-intake.md)) and the BRS-only pilot reserve ([ADR 0018](decisions/0018-brs-only-pilot-reserve.md)); revised 2026-10-10 for the v1 layout of the devnet release ([ADR 0019](decisions/0019-v1-layout-for-the-devnet-release.md)); revised 2026-12-08 for the layout pass on a new program ID: segmented reserves (ADR 0033), the pre-audit subset of the role-split hardening (ADR 0034: durable-nonce refusal, destination delay with veto, protocol-admin handover delay), products (ADR 0035) and the lean generic guarantee record with agency books, event sequencing and the document layer (ADR 0036, decisions 14 and 15). Those four ADRs are **Proposed**; this spec describes the binary as built, and [Known limitations: accepted deviations of the layout pass](security/known-limitations.md#accepted-deviations-of-the-layout-pass) lists where it departs from the plan. Derived from the MUTAV project document (§2–§7), the adversarial review and the mutav-app operations review. This file is the source of truth for the program's business rules. Any change to economic behaviour needs an ADR in [`decisions/`](decisions/).*
 
-**Pilot assets.** The pilot reserve holds BRS only; more assets can be added through adapters (TESOURO is the first candidate, pending an Etherfuse BRS path; ADR 0018). The pricing (§7) and allocation instructions (§5.7) below define that first adapter. The devnet binary has no adapter instructions, no price fields and no settlement floor (ADR 0019): nothing can leave BRS, `stable_assets = brs_balance`, and no price is read. **Allocation limits (design, ADR 0018, built with the first adapter upgrade):** a floor on the settlement token, `min_settlement_bps` (the minimum share of stable assets held in `reserve_mint`), plus each adapter's own `cap`, `max_share_bps` and price feed in its `AdapterState` PDA (§3.9; seed reserved). `VaultConfig` records which adapters exist through `adapter_count` and `adapter_bitmap`, both `0` in the pilot.
+**Pilot assets.** The pilot reserve holds BRS only; more assets can be added through adapters (TESOURO is the first candidate, pending an Etherfuse BRS path; ADR 0018). The pricing (§7) and allocation instructions (§5.7) below define that first adapter. The devnet binary has no adapter instructions, no price fields and no settlement floor (ADR 0019): nothing can leave BRS, `stable_assets = brs_balance`, and no price is read. **Allocation limits (design, ADR 0018, built with the first adapter upgrade):** a floor on the settlement token, `min_settlement_bps` (the minimum share of stable assets held in `reserve_mint`), plus each adapter's own `cap`, `max_share_bps` and price feed in its `AdapterState` PDA (§3.9; seed reserved). `ReserveConfig` records which adapters exist through `adapter_count` and `adapter_bitmap`, both `0` in the pilot.
 
-**Target design and devnet binary.** This spec describes the target design. Parts of it are built later: the ADR 0012 lifecycle and its fields, claim notices, the Wave 2 instructions other than `approve_claim` (ADRs 0020, 0021, 0024), adapters and pricing, partial fills (ADR 0010) and phase 2 (§13). Their fields are **carves**: they are not in the devnet layout, and the padding sized before the freeze holds every one of them (§14.2, ADR 0019). Where a section describes something the devnet binary does not have, it says so.
+**Target design and devnet binary.** This spec describes the target design. Parts of it are built later: the ADR 0012 lifecycle and its fields, claim notices, the Wave 2 instructions other than `approve_claim` and the ADR 0024 set (ADRs 0020, 0021), adapters and pricing, partial fills (ADR 0010) and phase 2 (§13). Their fields are **carves**: they are not in the devnet layout, and the padding sized before the freeze holds every one of them (§14.2, ADR 0019). Where a section describes something the devnet binary does not have, it says so.
 
 Where a value or behaviour is not yet decided, this spec says **TBD** and lists it under [§12 Open questions](#12-open-questions). Items marked *(derived)* are not named in the project document but follow from a rule it states; they are the minimum the program needs to enforce that rule.
 
@@ -35,8 +35,9 @@ Where a value or behaviour is not yet decided, this spec says **TBD** and lists 
 - **Hashes** are `[u8; 32]`. They are commitments to off-chain records held by MUTAV (salted or HMAC'd where the preimage could identify a person). No personal data is stored on-chain.
 - **Basis points** are `u16`, `10_000` = 100%.
 - **Arithmetic** uses `u128` intermediates with explicit rounding, always in the reserve's favour. Overflow checks are on in release builds. Any overflow is an error, never a wrap.
-- All PDAs include the `VaultConfig` address in their seeds (except `VaultConfig` itself) and use distinct string prefixes and fixed-width seed components.
-- All token transfers use `transfer_checked`, and every instruction constrains the mint and token program against the values stored in `VaultConfig`.
+- Every per-reserve PDA includes the `ReserveConfig` address in its seeds. The exceptions are `ProtocolConfig` (`["protocol"]`), `ReserveConfig` (`["segment", index]`), `Product` (`["product", id, version]`, protocol-wide) and `PendingAdjustment` (`["adjustment", guarantee]`). Seeds use distinct string prefixes, no prefix of another (§14.2), and fixed-width components.
+- **Timestamps on per-lease records** (`Guarantee`, `ClaimFiling`, `PendingAdjustment`) are `u32` Unix seconds; every write checks the conversion (`MathOverflow` past 2106).
+- All token transfers use `transfer_checked`, and every instruction constrains the mint and token program against the values stored in `ReserveConfig`.
 
 ---
 
@@ -49,30 +50,33 @@ Where a value or behaviour is not yet decided, this spec says **TBD** and lists 
    - Losses are recognized early: a filed claim is provisioned immediately.
    - The program's accounting is internal: it tracks the amounts it moved, not raw token-account balances, so a direct transfer into a reserve account does not move NAV. Issuer income enters NAV only when `sweep_income` books a statement (ADR 0017).
    - The remaining trust in issuer backing (Nora for BRS; Etherfuse for TESOURO, once an adapter adds it) is disclosed, not hidden.
-3. **MUTAV operates every chain touchpoint.** Agencies, tenants and landlords never sign on-chain. The operator key is the only writer for guarantees and claims. It pays claims within its caps; a payment above the per-call cap needs the admin's `approve_claim` of the exact amount (ADR 0021).
+3. **MUTAV operates every chain touchpoint.** Agencies, tenants and landlords never sign on-chain. The operator key is the only writer for guarantees and claims. It pays claims within its caps; a payment above the per-call cap needs the protocol admin's `approve_claim` of the exact amount (ADR 0021).
 4. **The coverage gate protects the reserve. It never stops a claim payment.** It gates capital moving in and out, allocations, and new guarantees. `pay_claim` is never coverage-gated.
 5. **No arbitrary outflows.** Reserve funds leave only to (a) investor claim escrows on fulfilled redemptions, (b) the whitelisted MUTAV payments account, (c) a whitelisted adapter's capped sub-authority (once adapters are built), or (d) in phase 2 only, an instant redemption paid from the earmarked buffer to the redeeming holder ([§13](#13-phase-2--instant-exit-designed-disabled-in-the-pilot)). The income inbox (§3.3) is not reserve money; its only program exit is `reserve`: there is no take on issuer income (ADR 0019, amending ADR 0017).
 6. **Bound risk with caps and start tight.** Every outflow and every new liability is capped on-chain. Admins raise caps as the pilot proves itself.
-7. **The covers are the fiança's legal ceiling.** Each guarantee is one limited fiança onerosa (CC 823). Its valor afiançado is `default_cover + exit_cover`, and it includes interest, penalties, charges, court costs and fees. It changes after registration only through a cover adjustment (`adjust_cover`, then `finalize_cover_adjustment` after a 48-hour delay), which follows the lease's yearly readjustment clause within the protocol admin's dated cap (ADR 0032). The signed instrument and the on-chain amounts are bound by `contract_cap_hash`. The operator caps limit what a compromised key can move. They never limit what MUTAV owes the landlord, so a payment above them has its own path ([§5.4](#54-claims-and-payouts-operator)).
+7. **The covers are the fiança's legal ceiling.** Each guarantee is one limited fiança onerosa (CC 823). Its valor afiançado is the sum of its legs' covers (`Σ legs[i].cover`, up to four legs whose meaning the product defines), and it includes interest, penalties, charges, court costs and fees. It changes after registration only through a cover adjustment (`adjust_cover`, then `finalize_cover_adjustment` after a 48-hour delay), which follows the lease's yearly readjustment clause within the protocol admin's dated cap (ADR 0032). The signed instrument and its cap schedule are leaves of the guarantee's `refs_root` (§3.5.3). The operator caps limit what a compromised key can move. They never limit what MUTAV owes the landlord, so a payment above them has its own path ([§5.4](#54-claims-and-payouts-operator)).
 
 ## 2. Roles and keys
 
 | Role | Key | May call |
 |---|---|---|
-| **Admin** | Squads v4 multisig vault (the admin multisig, short time lock; ADR 0020) | `initialize` (signed by the upgrade authority), `set_config`, `propose_role`, `propose_admin`, `cancel_pending`, `set_guardians`, `revoke_pauser`, `set_payments_account`, `set_treasury_account`, `set_allowlist_root`, `clear_fulfil_halt`, `whitelist_adapter`, `remove_adapter`, `pause`, `unpause`, `revoke_operator`, `cancel_deposit` and `cancel_redeem` (any owner's), `fulfil_deposits`, `fulfil_redeems`, `allocate`, `deallocate`, `approve_claim` |
-| **Operator** | Hot key held by mutav-app in KMS, used from Convex actions | `register_guarantee`, `adjust_cover`, `cancel_cover_adjustment`, `notify_exoneration`, `record_keys_returned`, `close_guarantee`, `contribute_fees`, `sweep_income`, `flag_claim_notice`, `close_claim_notice`, `file_claim`, `pay_claim`, `settle_payout` |
-| **Pauser** | Separate key | `pause`, `revoke_operator`, `cancel_cover_adjustment` |
-| **Guardian** | Up to 3 keys set by the admin in one step (ADR 0020) | `pause`, `cancel_cover_adjustment` (ADR 0032) |
-| **Proposed key** | The key named in a pending handover | `accept_role` (operator or pauser), `accept_admin` |
+| **Protocol admin** | Squads v4 multisig vault (the admin multisig, short time lock; ADR 0020), `ProtocolConfig.admin`, one for every reserve (ADR 0033 §6 option (a)) | `initialize_protocol` (signed by the upgrade authority), `init_reserve`, `promote_reserve`, `set_protocol_config`, `set_reserve_config`, `create_product`, `activate_product`, `retire_product`, `propose_role`, `propose_admin`, `cancel_pending`, `set_guardians`, `revoke_pauser`, `propose_operator`, `cancel_pending_operator`, `propose_destination`, `cancel_pending_destination`, `set_allowlist_root`, `clear_fulfil_halt`, `whitelist_adapter`, `remove_adapter`, `pause`, `unpause`, `revoke_operator`, `cancel_deposit` and `cancel_redeem` (any owner's), `fulfil_deposits`, `fulfil_redeems`, `allocate`, `deallocate`, `approve_claim` |
+| **Operator** | Hot key held by mutav-app in KMS, used from Convex actions; one per reserve (`ReserveConfig.operator`) | `open_agency_book`, `register_guarantee`, `adjust_cover`, `cancel_cover_adjustment`, `record_liability_end`, `amend_refs`, `close_guarantee`, `contribute_fees`, `sweep_income`, `file_claim`, `pay_claim`, `settle_payout`, `record_late_settlement` (`flag_claim_notice`, `close_claim_notice` later) |
+| **Pauser** | Separate key, `ProtocolConfig.pauser` | `pause`, `revoke_operator`, `cancel_cover_adjustment`, `retire_product`, `cancel_pending(ROLE_ADMIN)`, `cancel_pending_destination` |
+| **Guardian** | Up to 3 keys set by the protocol admin in one step (ADR 0020) | `pause`, `cancel_cover_adjustment` (ADR 0032), `retire_product`, `cancel_pending(ROLE_ADMIN)`, `cancel_pending_destination` (ADR 0034 §7) |
+| **Proposed key** | The key named in a pending handover | `accept_role` (pauser), `accept_operator`, `accept_admin` (24 hours after the proposal at the earliest) |
 | **Investor** | Own wallet, on the allowlist (KYC done off-chain) | `request_deposit`, `cancel_deposit`, `claim_shares`, `request_redeem`, `cancel_redeem`, `claim_assets` |
-| **Anyone** | — | `refresh`, `advance_queue_head`, `finalize_cover_adjustment` (ADR 0032) |
+| **Anyone** | — | `refresh`, `advance_queue_head`, `finalize_cover_adjustment` (ADR 0032), `activate_pending_destination` (after the delay), `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent` (the caller earns nothing: rent goes to `rent_collector`, §5.9) |
 
-Phase-2 instructions ([§13](#13-phase-2--instant-exit-designed-disabled-in-the-pilot)), not in the pilot binary: operator `fund_exit_buffer`; admin or operator `defund_exit_buffer`; investor `instant_redeem`; anyone `release_starved_buffer`, `quote_instant_redeem`.
+Phase-2 instructions ([§13](#13-phase-2--instant-exit-designed-disabled-in-the-pilot)), not in the pilot binary: operator `fund_exit_buffer`; protocol admin or operator `defund_exit_buffer`; investor `instant_redeem`; anyone `release_starved_buffer`, `quote_instant_redeem`.
 
-- **Two multisigs** (ADR 0020, closing §12 Q15 with option (b)): the **admin multisig** is `config.admin`, with a short time lock (devnet 5 minutes; real pilot 24 hours); the **upgrade multisig** is the program's upgrade authority, with a long time lock (devnet 1 hour; real pilot 7 days). Both have the same members. Every admin action is time-locked except `pause` and `revoke_operator` by the pauser and `pause` by a guardian.
-- **Two-step handover for every role** (ADR 0020): the admin proposes (`propose_role(role, key)` for the operator or the pauser, `propose_admin(key)` for the admin) and the proposed key accepts by signing (`accept_role(role)`, `accept_admin()`) within `HANDOVER_WINDOW_SECS` (72 hours). `accept_admin` also clears the pending operator and pauser handovers: proposals by the old admin do not survive it. Role ids start at 1: `ROLE_OPERATOR = 1`, `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3` (the last only for `cancel_pending`); `0` and unknown values fail with `InvalidParameter`. Proposal and acceptance both check that the key is set, distinct from the other two role keys and not a guardian (`RolesNotDistinct`); a new operator may not own the treasury or the payments account. A new proposal is refused while an unexpired one waits for the same role (`HandoverPending`); `cancel_pending(role)` clears it, in the same proposal if needed.
-- The pauser (or the admin) revokes the operator at once (`revoke_operator`), which also clears the pending operator key. The admin removes a pauser at once with `revoke_pauser`. Appointing a replacement is always an admin proposal followed by the new key's acceptance; the pauser never appoints.
-- Guardians (`set_guardians`, one step) may only `pause` and veto a pending cover adjustment (`cancel_cover_adjustment`, ADR 0032). The default key marks an empty slot and is never a guardian; a guardian may not be a role key or repeat another slot (`RolesNotDistinct`).
+- **Two multisigs** (ADR 0020, closing §12 Q15 with option (b)): the **admin multisig** is `ProtocolConfig.admin`, with a short time lock (devnet 5 minutes; real pilot 24 hours); the **upgrade multisig** is the program's upgrade authority, with a long time lock (devnet 1 hour; real pilot 7 days). Both have the same members. Every protocol-admin action is time-locked except `pause` and `revoke_operator` by the pauser and `pause` by a guardian.
+- **No durable nonces on protocol-admin instructions** (ADR 0034 §3). Every instruction the protocol admin signs (the **N** list, §5) takes the instructions sysvar and fails with `DurableNonceRefused` if any top-level instruction of the transaction is System `AdvanceNonceAccount`. The scan covers every top-level instruction, so a protocol-admin call made by CPI from a Squads vault transaction is covered.
+- **Two-step handover for every role** (ADR 0020, ADR 0034 §7). The protocol admin proposes (`propose_role(ROLE_PAUSER, key)` for the pauser, `propose_operator(key)` for a reserve's operator, `propose_admin(key)` for the admin) and the proposed key accepts by signing (`accept_role(ROLE_PAUSER)`, `accept_operator`, `accept_admin`) within `HANDOVER_WINDOW_SECS` (72 hours). **`accept_admin` waits 24 hours** after the proposal (`HandoverNotReady`; `ADMIN_HANDOVER_DELAY_SECS`), and the window runs from then. Role ids: `ROLE_OPERATOR = 1` (operator handovers have their own instructions), `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3`; `0` and unknown values fail with `InvalidParameter`. The pauser and the admin keys are distinct from each other and from the default key, and none is a guardian (`RolesNotDistinct`); an operator is distinct from the admin and the pauser. A new operator may not own the reserve's treasury or payments account. A new proposal is refused while an unexpired one waits for the same role (`HandoverPending`).
+- **Cancelling a pending handover.** `cancel_pending(ROLE_ADMIN)`: the protocol admin, the pauser or a guardian (a veto of an admin handover during its delay). `cancel_pending(ROLE_PAUSER)`: the protocol admin only, so a pauser never cancels its own replacement. `cancel_pending_operator`: the protocol admin.
+- The pauser (or the protocol admin) revokes a reserve's operator at once (`revoke_operator`), which also clears its pending operator. The protocol admin removes a pauser after the config delay (`propose_config_change` with `RevokePauser { old }`, audit #5 NEW-P2-1); a guardian or the admin may veto it, the pauser itself may not. `propose_role(ROLE_PAUSER)` appoints only into an empty seat (`LooseningNeedsDelay` while a pauser is set): replacing the pauser is that delayed revocation, then the proposal and the new key's acceptance. Appointing is always a protocol-admin proposal followed by the new key's acceptance; the pauser never appoints.
+- **Others veto, not self** (audit #5 NEW-P2-1): a pending change that removes or replaces a vetoer (a guardian slot, the pauser) binds the key it removes (`old`). The protocol admin and every other vetoer may cancel it; that key may not (`CannotVetoOwnRemoval`). Activation refuses it once that key is no longer in place (`StaleRoleTarget`). With no other vetoer set, it activates after the delay. The program cannot know its cluster, so "at least two vetoers besides the admin off localnet" is a deploy, verify-proposal and watch check, not a program rule; role fills are instant, so no on-chain count could hold it (audit #5 NEW-P2-1).
+- Guardians (`set_guardians`, one step for an empty slot; removing or replacing one waits the config delay, audit #5 NEW-P2-1) may only `pause`, veto a pending cover adjustment, a pending protocol-admin handover or a pending destination, and retire a product. The default key marks an empty slot and is never a guardian; a guardian may not be a role key or repeat another slot (`RolesNotDistinct`).
 
 ### 2.1 Three separate MUTAV money flows (ADR 0009), and issuer income (ADR 0017)
 
@@ -81,12 +85,12 @@ MUTAV touches the program in three roles. They never mix:
 | Flow | What it is | Instruction | Destination | Shares |
 |---|---|---|---|---|
 | **Guarantee fees → reserve** | The net guarantee fee from each contract after MUTAV's take. It belongs to the reserve and raises NAV for **all** shareholders pro rata | `contribute_fees` (operator) | `reserve` | **Never minted** |
-| **MUTAV operation** | MUTAV's take (`fee_take_bps`): operating revenue | Same `contribute_fees` call, as a separate transfer | `treasury_account` (whitelisted) | None; never part of the reserve or NAV |
+| **MUTAV operation** | MUTAV's take (`fee_take_bps`): operating revenue | Same `contribute_fees` call, as a separate transfer | `ReserveConfig.treasury_account` (whitelisted) | None; never part of the reserve or NAV |
 | **MUTAV's share of the reserve** | MUTAV as a capital provider | `request_deposit` / `request_redeem` from MUTAV's allowlisted capital wallet | `pending_deposits` → `reserve` | Minted at NAV at fulfil, like any investor |
 | **Issuer income → reserve** (ADR 0017) | Nora's monthly BRS revenue share, paid under a commercial agreement to the income inbox (§3.3). MUTAV routes it into the reserve; it raises NAV for **all** shareholders pro rata | `sweep_income` (operator), one call per Nora statement. No take: all of it builds the reserve (ADR 0019) | income inbox → `reserve` | **Never minted** |
 
 Rules:
-- **Three different accounts.** `treasury_account`, `payments_account` (claim payouts) and MUTAV's capital wallet are three different accounts. `set_config`, `set_payments_account` and `set_treasury_account` reject `treasury_account == payments_account`. The capital wallet is an ordinary allowlisted investor wallet. Its address is recorded in `config.mutav_capital_wallet` for public disclosure and so the phase-2 instant exit can bar it (ADR 0011, amending ADR 0009); it gets no other special treatment. Because `mutav_capital_wallet` is a wallet and the other two are token accounts, the check compares owners: `initialize`, `set_config`, `set_payments_account` and `set_treasury_account` receive the treasury and payments token accounts and reject `mutav_capital_wallet` equal to either account's `owner` field. Neither may be one of the reserve's own token accounts (§3.3): they reject a treasury or payments account whose `owner` is the vault authority PDA (`InvalidParameter`). **Neither may be controlled by the operator** (ADR 0020): an account owned by the operator is refused (`InvalidTreasuryAccount` / `InvalidPaymentsAccount`), here and when a new operator accepts its role. **The account being installed may not have a delegate or a close authority, or be frozen** (same errors): someone other than the owner could move or close it, and a frozen payments account stops `pay_claim` until it is replaced (runbook). This plainness check applies only to the account being installed (`initialize`: both; `set_payments_account`: the new payments account; `set_treasury_account`: the new treasury account); the account already in place is checked only for the mint, the key separation and the owner rules, and `set_config` re-checks only the owner rules, so an issuer freeze or a delegate on a current account never blocks replacing either account or changing the config. **A closed current account** (no data; it may still hold lamports) has no owner to compare: its rules are skipped, so a closed treasury or payments account never blocks `set_config`, `accept_role` or replacing either account. Those instructions take the current accounts address-bound and decode them leniently; data owned by another program at that address is refused (`InvalidTreasuryAccount` / `InvalidPaymentsAccount`).
+- **Three different accounts.** `treasury_account`, `payments_account` (claim payouts) and MUTAV's capital wallet are three different accounts. `init_reserve` and the destination instructions (`propose_destination`, `activate_pending_destination`, kinds 1 and 2) reject `treasury_account == payments_account`. The capital wallet is an ordinary allowlisted investor wallet. Its address is recorded in `ReserveConfig.mutav_capital_wallet` for public disclosure and so the phase-2 instant exit can bar it (ADR 0011, amending ADR 0009); it gets no other special treatment. Because `mutav_capital_wallet` is a wallet and the other two are token accounts, the check compares owners: `init_reserve`, `set_reserve_config` and the destination instructions receive the treasury and payments token accounts and reject `mutav_capital_wallet` equal to either account's `owner` field. Neither may be one of the reserve's own token accounts (§3.3): they reject a treasury or payments account whose `owner` is the vault authority PDA (`InvalidParameter`). **Neither may be controlled by the operator** (ADR 0020): an account owned by the operator is refused (`InvalidTreasuryAccount` / `InvalidPaymentsAccount`), here and when a new operator accepts its role (`accept_operator`). **The account being installed may not have a delegate or a close authority, or be frozen** (same errors): someone other than the owner could move or close it, and a frozen payments account stops `pay_claim` until it is replaced (runbook). This plainness check applies only to the account being installed (`init_reserve`: both; a destination proposal and its activation: the new account, re-checked at activation); the account already in place is checked only for the mint, the key separation and the owner rules, and `set_reserve_config` re-checks only the owner rules, so an issuer freeze or a delegate on a current account never blocks replacing either account or changing the config. **A closed current account** (no data; it may still hold lamports) has no owner to compare: its rules are skipped, so a closed treasury or payments account never blocks `set_reserve_config`, `accept_operator` or replacing either account. Those instructions take the current accounts address-bound and decode them leniently; data owned by another program at that address is refused (`InvalidTreasuryAccount` / `InvalidPaymentsAccount`).
 - **Fees never mint shares and never count as MUTAV capital.** MUTAV benefits from fees only through the shares it bought with its own capital, like every holder.
 - **Separate on-chain accounting:** `fees_in_total` (net fees into the reserve), `fee_take_total` (to the treasury), `income_total` (issuer income, ADR 0017) and the deposit/redeem totals are tracked separately. Each has its own event (`FeesContributed`, `IncomeSwept`, `DepositsFulfilled`, `RedeemsFulfilled`).
 - **Issuer income is not a guarantee fee.** It never counts in `fees_in_total`, and public copy labels it "issuer partnership revenue", a separate, removable line that never enters the base yield or the coverage math (ADR 0017).
@@ -97,246 +101,283 @@ MUTAV Brasil is the fiador of each lease under a **limited fiança onerosa** (Le
 
 | Duty | Rule | What MUTAV does | On-chain trace |
 |---|---|---|---|
-| **The landlord is the creditor** | CC 818, 820 | The landlord signs the fiança instrument with MUTAV, or the agency signs under a special power from the landlord. The tenant's fee contract is separate | `refs_hash` (lease and instrument) |
-| **Limited fiança** | CC 819, 822, 823 | The instrument states the valor afiançado, the leg sub-limits and the guaranteed categories, and says that accessories are **inside** the ceiling. Anything not listed is excluded. mutav-app refuses to register when the arguments differ from the signed schedule | `contract_cap_hash`, `default_cover`, `exit_cover` |
-| **Principal pagador** | CC 827–828 | MUTAV waives the benefício de ordem. It pays within N days of a **complete payment request**, which means the agency's request together with the evidence list the instrument defines | `ClaimFiling.request_complete_ts`, `config.payment_term_secs` |
-| **No mora from our own caps** | CC 395, 397 | Within the term, a payment above `max_claim_per_call` needs the admin's `approve_claim` of the exact amount (ADR 0021). If the program cannot pay in time because of a cap, the time lock, low liquid BRS or a freeze, MUTAV advances the payment from its own funds, and the reserve then reimburses MUTAV's `payments_account` | `ClaimFiling.flags` (ADR 0012 carve) |
-| **Pay the creditor's representative** | CC 308 | MUTAV pays the agency under the landlord's mandate to receive payments and give quitação. The agency forwards the payment within K days, and MUTAV may pay the landlord directly. Settlement waits for the quitação | `landlord_mandate_hash`, `ClaimFiling.quitacao_hash` (ADR 0012 carve) |
-| **Liquidated debts only** | CC 821 | Every exit-leg payment needs a liquidated amount: a comparison of the move-in and move-out inspections, invoices or quotes, a cost bill, or a judgment | `ClaimFiling.debt_calc_hash`, `category` |
+| **The landlord is the creditor** | CC 818, 820 | The landlord signs the fiança instrument with MUTAV, or the agency signs under a special power from the landlord. The tenant's fee contract is separate | A leaf of `refs_root` (lease and instrument, §3.5.3) |
+| **Limited fiança** | CC 819, 822, 823 | The instrument states the valor afiançado, the leg sub-limits and the guaranteed categories, and says that accessories are **inside** the ceiling. Anything not listed is excluded. mutav-app refuses to register when the arguments differ from the signed schedule | `legs[i].cover`; the cap schedule is a leaf of `refs_root` |
+| **Principal pagador** | CC 827–828 | MUTAV waives the benefício de ordem. It pays within N days of a **complete payment request**, which means the agency's request together with the evidence list the instrument defines | `ClaimFiled.request_complete_ts` (event), `Product.payment_term_secs` |
+| **No mora from our own caps** | CC 395, 397 | Within the term, a payment above `max_claim_per_call` needs the protocol admin's `approve_claim` of the exact amount (ADR 0021). If the program cannot pay in time because of a cap, the time lock, low liquid BRS or a freeze, MUTAV advances the payment from its own funds, and the reserve then reimburses MUTAV's `payments_account` | `ClaimFiling.flags` (`PAYOUT_BACKSTOP_REIMBURSEMENT` reserved) |
+| **Pay the creditor's representative** | CC 308 | MUTAV pays the agency under the landlord's mandate to receive payments and give quitação. The agency forwards the payment within K days, and MUTAV may pay the landlord directly. Settlement waits for the quitação | The mandate is a leaf of `refs_root`; `ClaimFiling.settlement_hash` |
+| **Liquidated debts only** | CC 821 | Every exit-leg payment needs a liquidated amount: a comparison of the move-in and move-out inspections, invoices or quotes, a cost bill, or a judgment | `ClaimFiled.debt_calc_hash` (event), `ClaimFiling.category` |
 | **No unconsented moratória** | CC 838 I; Súmula 214 | A payment plan, grace period, waiver or addendum agreed with the tenant needs MUTAV's prior consent in the platform. Without that consent, MUTAV is released for the affected amounts. Agencies see this rule before they negotiate | None (off-chain consent record) |
 | **Preserve subrogation** | CC 838 II, 831–833 | The landlord and the agency deliver the debt file and cooperate in recovery. MUTAV keeps a receivables ledger | None (PC-3, §12 Q5) |
-| **Exoneration and keys** | LI 39, 40 X | MUTAV notifies the landlord in writing before an exoneration. The agency reports the key handover or the repossession, with evidence | `notify_exoneration`, `record_keys_returned` |
-| **Extinction at exhaustion** | CC 823; LI 59 §1º IX | When the valor afiançado is exhausted, MUTAV notifies the landlord that the fiança is extinguished | `GuaranteeExhausted` |
-| **Reserve health is not solvency** | CC 826, 955; LI 40 II | Public copy says "reserve below target; MUTAV backstop active", never "insolvent" or "uncovered". The instrument states that the coverage ratio is an operational metric and that the landlord's claim is against MUTAV Brasil's whole patrimony. The backstop is disclosed | `backstop_commitment_hash`, `backstop_amount` |
+| **Exoneration and keys** | LI 39, 40 X | MUTAV notifies the landlord in writing before an exoneration. The agency reports the key handover or the repossession, with evidence | `record_liability_end` (end reasons 2 and 1 of the rental product) |
+| **Extinction at exhaustion** | CC 823; LI 59 §1º IX | When the valor afiançado is exhausted, MUTAV notifies the landlord that the fiança is extinguished | `Guarantee.status = EXHAUSTED` (in `GuaranteeState`) |
+| **Reserve health is not MUTAV's patrimony** | CC 826, 955; LI 40 II | Public copy says "reserve below target; MUTAV backstop active", never "insolvent" or "uncovered". The instrument states that the coverage ratio is an operational metric and that the landlord's claim is against MUTAV Brasil's whole patrimony. The backstop is disclosed | `backstop_commitment_hash`, `backstop_amount` (`ReserveConfig` carves, built later) |
 
 ## 3. Accounts
 
 All program-owned accounts carry `version: u8`, `bump: u8` as their first fields and a zeroed `_reserved` padding array as their last field, and follow the layout rules in [§14](#14-upgrade-readiness) so that later versions add fields without migrating or re-initializing live accounts. The tables below list these three fields only where they are discussed; every account has them. Padding sizes per account are listed in §14.2. Status and mode fields are stored as `u8` with explicit constants; a value the binary does not know fails closed with `UnsupportedVersion` (§14.2 R1b).
 
-### 3.1 `VaultConfig`
+### 3.1 `ProtocolConfig` and `ReserveConfig`
 
-Seeds: `["config", reserve_mint]`. One per reserve. Written only by admin instructions.
+The layout pass (ADRs 0033 to 0036, Proposed) replaced the pilot `VaultConfig` (`["config", reserve_mint]`, one reserve per mint) with two accounts: one protocol-wide `ProtocolConfig` and one `ReserveConfig` per reserve, addressed by an opaque index. The roles, the global pause, the fee take and the hard bounds moved to `ProtocolConfig`; everything that belongs to one reserve stays on its `ReserveConfig`. The `"config"` seed is retired (§14.2). Offsets below include the 8-byte discriminator.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `version`, `bump` | `u8`, `u8` | Layout version (pilot = `1`, [§14](#14-upgrade-readiness)) and PDA bump |
-| `authority_bump` | `u8` | Bump of the vault authority PDA ([§3.3](#33-vault-authority-and-token-accounts)), stored so signing CPIs need no `find_program_address`. Fixed at `initialize` |
-| `admin` | `Pubkey` | Squads vault address (the admin multisig). Changes only through `propose_admin` / `accept_admin` |
-| `operator` | `Pubkey` | Operator key. `Pubkey::default()` when revoked |
-| `pauser` | `Pubkey` | Pauser key |
-| `reserve_mint` | `Pubkey` | BRS mint. **Immutable after `initialize`** |
-| `reserve_token_program` | `Pubkey` | Token program owning `reserve_mint`. Immutable |
-| `reserve_decimals` | `u8` | Immutable |
-| `share_mint` | `Pubkey` | Share mint (authority = vault authority PDA) |
-| `coverage_ratio_bps` | `u16` | `c`. Program bounds `MIN_COVERAGE_RATIO_BPS = 1_000` (0.10; ADR 0016) to `MAX_COVERAGE_RATIO_BPS = 10_000` (1.0; ADR 0022). Starts at `2_500` (0.25) on devnet (ADR 0028, §8) |
-| `fee_take_bps` | `u16` | MUTAV's take from each guarantee fee. `≤ MAX_FEE_TAKE_BPS = 3_000`. Starts at **2_000** (20%, ADR 0028) |
-| `payments_account` | `Pubkey` | The whitelisted MUTAV payments token account (BRS) |
-| `treasury_account` | `Pubkey` | The whitelisted MUTAV treasury token account (BRS) that receives MUTAV's take. Changed only by the admin through `set_treasury_account` |
-| `investor_allowlist_root` | `[u8; 32]` | Merkle root of allowlisted investor wallets |
-| `caps` | `Caps` | See [§8](#8-caps). Includes `max_nav_move_bps` (§7) and ends with its own `_reserved` (`[u8; 30]` since the `max_cover_adjust_bps` carve, ADR 0032), so later caps (PC-43) are carved inside it |
-| `paused` | `bool` | Global pause flag. Granular flags **TBD** (PC-24) |
-| `feature_flags` | `u64` | Bitmask of optional features. Bit 0 = `INSTANT_EXIT` ([§13](#13-phase-2--instant-exit-designed-disabled-in-the-pilot)); other bits reserved. **`0` in the pilot.** `set_config` rejects any bit outside the binary's `SUPPORTED_FEATURES` (pilot: `0`) with `FeatureNotSupported` ([§14.3](#143-feature-flags)). "`instant_exit_enabled`" means `feature_flags & INSTANT_EXIT != 0` |
-| `mutav_capital_wallet` | `Pubkey` | MUTAV's allowlisted capital wallet, disclosed on-chain (PC-34). Barred from instant exit in phase 2. Gets no other special treatment |
-| `adapter_count` | `u8` | *Carve (ADR 0019), `0`.* Number of whitelisted adapters, each described by its `AdapterState` PDA ([§3.9](#39-adapters)). `0` = BRS only |
-| `adapter_bitmap` | `u8` | *Carve, `0`.* Enabled adapter slots, one bit per slot (`MAX_ADAPTERS = 8`). `0` = none |
-| `pending_admin`, `pending_admin_expires_at` | `Pubkey`, `i64` | *Carve (ADR 0019).* Two-step admin handover (ADR 0020): the proposed admin and when the proposal expires (`HANDOVER_WINDOW_SECS` = 72 h after it). Default / `0` = nothing pending |
-| `pending_operator`, `pending_operator_expires_at` | `Pubkey`, `i64` | *Carve.* Two-step operator handover, with its own expiry. Cleared by `accept_role`, `cancel_pending` and `revoke_operator` |
-| `pending_pauser`, `pending_pauser_expires_at` | `Pubkey`, `i64` | *Carve.* Two-step pauser handover, with its own expiry. Cleared by `accept_role`, `cancel_pending` and `revoke_pauser` (not by `revoke_operator`) |
-| `guardians` | `[Pubkey; 3]` | *Carve.* Pause-only guardian keys, set in one step by the admin (`set_guardians`). `Pubkey::default()` = empty slot |
-| `disabled_ops` | `u8` | *Carve, `0`.* Capital-flow directions stopped one by one (for example deposits but not redemptions), separate from `paused`. Read by no instruction of the devnet binary |
-| `kyc_attester`, `attestation_program` | `Pubkey`, `Pubkey` | *Carve, zero.* The attestation block for investor KYC attestations, a later `Eligibility` variant (ADR 0023): the attester key and the program that holds the attestations |
-| `required_attestation_type` | `[u8; 32]` | *Carve, zero.* The attestation type (schema id) an investor must hold |
-| `attester_epoch` | `u32` | *Carve, `0`.* Bumped to invalidate every attestation issued before |
-| `max_cover_adjust_until` | `i64` | *Carve (ADR 0032 decision C), settable (field 114), `0 ≤ until ≤ now + MAX_COVER_ADJUST_VALIDITY_SECS` (45 days).* Until when `caps.max_cover_adjust_bps` may be used. `0` = undated, so adjustments are off |
-| `_reserved` | `[u8; 403]` | Zeroed. Holds the planned carves without a migration ([§14.2](#142-padding-and-version)): phase-2 `ExitParams` (275 bytes, [§13.2](#132-parameters-exitparams)) and the ADR 0012 fields below (57 bytes), with 71 bytes to spare |
+**`ProtocolConfig`** — seeds `["protocol"]`, one per program. Created by `initialize_protocol`; written by the protocol-admin, role, pause and destination instructions, `init_reserve` (`reserve_count`) and `create_product` (`product_count`). Never closed. **624 bytes.**
 
-Size: **1,181 bytes** including the 8-byte discriminator (the fields before `caps` 296, `Caps` 106, `paused` to `mutav_capital_wallet` 41, the ADR 0019 carves 319, `max_cover_adjust_until` 8, `_reserved` 403), pinned in `constants.rs` (§14.2 R7). Instructions take it boxed (R8).
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `paused` | `u8` | Global pause, `0` or `1` (a `u8`, so the version guard refuses any other value). The only pause in this binary (ADR 0033 §5; the per-reserve pause is a planned carve, ADR 0034 d2) |
+| 11 | `fee_take_bps` | `u16` | MUTAV's take from each guarantee fee, `≤ MAX_FEE_TAKE_BPS = 3_000`. Starts at **2_000** (ADR 0028) |
+| 13 | `min_coverage_ratio_bps` | `u16` | Protocol floor of every reserve's `c`, settable within `[MIN_COVERAGE_RATIO_BPS = 1_000, 10_000]`. Init `1_000` |
+| 15 | `max_cover_adjust_bps_ceiling` | `u16` | Protocol ceiling of every reserve's `caps.max_cover_adjust_bps`, `≤ MAX_COVER_ADJUST_BPS = 5_000` |
+| 17 | `product_count` | `u16` | Products created at version 1; the next product id is `product_count + 1`, `≤ MAX_PRODUCTS = 64` |
+| 19 | `reserve_count` | `u32` | The next reserve index |
+| 23 | `admin` | `Pubkey` | The protocol admin: the Squads vault of the admin multisig |
+| 55 | `pauser` | `Pubkey` | |
+| 87 | `guardians` | `[Pubkey; 3]` | `Pubkey::default()` = empty slot |
+| 183 | `pending_admin` | `Pubkey` | Two-step admin handover (ADR 0020, ADR 0034 §7) |
+| 215 | `pending_admin_ready_at` | `i64` | Proposal + `ADMIN_HANDOVER_DELAY_SECS` (24 h): the earliest `accept_admin` |
+| 223 | `pending_admin_expires_at` | `i64` | `ready_at + HANDOVER_WINDOW_SECS` (72 h). `0` = nothing pending |
+| 231 | `pending_pauser`, `pending_pauser_expires_at` | `Pubkey`, `i64` | Pauser handover (no delay, 72-hour window) |
+| 271 | `rent_collector` | `Pubkey` | Where reclaimed rent goes (ADR 0036 §6). Default = unset: every reclaim instruction refuses (`RentCollectorNotSet`) |
+| 303 | `pending_rent_collector` | `Pubkey` | Proposed under the destination delay (destination kind 3, §5.1) |
+| 335 | `pending_rent_collector_at` | `i64` | When it may be activated (proposal + 48 h). `0` = none pending |
+| 343 | `config_seq` | `u64` | Protocol event sequence (ADR 0036 decision 14a): `+= 1` per protocol-level event, in emission order; every such event carries it (§9) |
+| 351 | `pending_rent_collector_expires_at` | `i64` | `pending_rent_collector_at + 72 h`: activation after it is refused |
+| 359 | `config_delay_secs` | `i64` | Delay of a loosening config change (ADR 0038 d7, spec §12 Q15): `DEFAULT_CONFIG_DELAY_SECS = 48 h` at `initialize_protocol`; within `[MIN_CONFIG_DELAY_SECS = 24 h, MAX_CONFIG_DELAY_SECS = 30 d]`; lowering it is itself a loosening |
+| 367 | `_reserved` | `[u8; 177]` | Zeroed |
+| 544 | `compliance_account` | `Pubkey` | MUTAV's compliance account, the only destination of `return_unsolicited` (audit #5 R5T-2, design B; destination kind 4). Default = unset: every return is refused (`ComplianceAccountNotSet`). Appended after `_reserved`, so the R9 floor stays |
+| 576 | `pending_compliance_account` | `Pubkey` | Proposed under the destination delay (kind 4) |
+| 608 | `pending_compliance_at`, `pending_compliance_expires_at` | `i64`, `i64` | As for the rent collector: proposal + 48 h, then + 72 h. `0` = none pending |
 
-Every field from `adapter_count` to `attester_epoch` is written zero by `initialize`; zero is the pilot behaviour. The handover and guardian fields are written by the role instructions (§5.1); `adapter_count` is read by the gates (a non-zero count fails closed, §5.8); the others are read by no instruction of the devnet binary.
+**`ReserveConfig`** — seeds `["segment", reserve_index: u32 LE]`, one per reserve. Created by `init_reserve` with `reserve_index == ProtocolConfig.reserve_count`, so indexes are dense, never reused and say nothing about the reserve. Written by `set_reserve_config`, `promote_reserve`, the operator handover, the destination instructions and `set_allowlist_root`. Never closed. Every instruction that passes both checks `reserve_config.protocol == ProtocolConfig`. **1,256 bytes.**
 
-**Built later (ADR 0012), carved from the front of `_reserved`.** These fields are not in the devnet layout:
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump`, `authority_bump` | `u8` ×3 | `authority_bump`: bump of the vault authority (§3.3), fixed at `init_reserve` |
+| 11 | `status_flags` | `u8` | Bit 0 `RESERVE_SANDBOX` (ADR 0033 §7): set by `init_reserve`, cleared by `promote_reserve`. While set, `register_guarantee`, `adjust_cover` and `finalize_cover_adjustment` refuse (`ReserveSandboxed`). Any other bit fails the version guard |
+| 12 | `reserve_index` | `u32` | Equals the seed |
+| 16 | `protocol` | `Pubkey` | The `ProtocolConfig` it belongs to |
+| 48 | `operator` | `Pubkey` | Operator key. Default = revoked |
+| 80 | `reserve_admin` | `Pubkey` | Written zero and read by no instruction (ADR 0033 §6 option (a): one protocol admin for every reserve). Kept so a per-reserve admin is a carve-free upgrade |
+| 112 | `reserve_mint`, `reserve_token_program` | `Pubkey` ×2 | Immutable |
+| 176 | `reserve_decimals` | `u8` | Immutable |
+| 177 | `share_mint` | `Pubkey` | |
+| 209 | `coverage_ratio_bps` | `u16` | `c`, `≥ ProtocolConfig.min_coverage_ratio_bps`. The gates read `c_eff = max(c, P.min_coverage_ratio_bps)` |
+| 211 | `payments_account`, `treasury_account` | `Pubkey` ×2 | The whitelisted MUTAV token accounts (§2.1). Changed only through the destination delay (§5.1) |
+| 275 | `investor_allowlist_root` | `[u8; 32]` | |
+| 307 | `caps` | `Caps` (106) | [§8](#8-caps). The gates read `cap_eff = min(caps.max_cover_adjust_bps, P.max_cover_adjust_bps_ceiling)` |
+| 413 | `feature_flags` | `u64` | `SUPPORTED_FEATURES = 0` ([§14.3](#143-feature-flags)) |
+| 421 | `mutav_capital_wallet` | `Pubkey` | Disclosed on-chain (PC-34) |
+| 453 | `adapter_count`, `adapter_bitmap` | `u8` ×2 | `0` (no adapters, §3.9) |
+| 455 | `pending_operator`, `pending_operator_expires_at` | `Pubkey`, `i64` | Operator handover (no delay, 72-hour window) |
+| 495 | `disabled_ops` | `u8` | Bit 0 `DISABLED_OP_DEPOSITS`, the per-reserve deposit stop (`request_deposit`, `fulfil_deposits`; audit #5 AV-P2-3); bit 1 redeems, refused until a redemption stop is designed; bit 2 `DISABLED_OP_RECLAIM` (read by the reclaim instructions, §5.9) |
+| 496 | `kyc_attester`, `attestation_program`, `required_attestation_type`, `attester_epoch` | | The investor attestation block (ADR 0023), zero |
+| 596 | `max_cover_adjust_until` | `i64` | ADR 0032 decision C: `0 ≤ until ≤ now + 45 days` |
+| 604 | `jurisdiction` | `[u8; 2]` | ISO 3166-1 alpha-2, `A`–`Z` |
+| 606 | `product_mask` | `u64` | Bit `product_id − 1` set = the product is eligible on this reserve (ADR 0033, ADR 0035) |
+| 614 | `risk_band_min`, `risk_band_max` | `u8` ×2 | Eligible bands, `min ≤ max` |
+| 616 | `agency_root` | `[u8; 32]` | Must be zero: the agency proof is not built, so no field claims a check the binary does not run |
+| 648 | `close_delay_secs` | `i64` | `0` = record reclaim off. Otherwise in `[max(30 d, caps.max_reinstate_age), 365 d]` (§5.9) |
+| 656 | `settle_grace_secs` | `i64` | `[7 d, 365 d]`: how long a `PAID` filing waits before it may be closed unsettled (§5.9) |
+| 664 | `pending_payments_account`, `pending_payments_at` | `Pubkey`, `i64` | Destination kind 1 under the delay |
+| 704 | `pending_treasury_account`, `pending_treasury_at` | `Pubkey`, `i64` | Destination kind 2 under the delay |
+| 744 | `pending_payments_expires_at`, `pending_treasury_expires_at` | `i64` ×2 | `at + 72 h`. A proposal past its expiry cannot be activated, and a new one may replace it |
+| 760 | `_reserved` | `[u8; 496]` | Zeroed. Planned: phase-2 `ExitParams` 275, the backstop amount and commitment 40, the ADR 0034 d2 per-reserve pause 33 (348), leaving 148. The d4 new-cover budget lives in `Caps` |
 
-| Field | Type | Meaning |
-|---|---|---|
-| `claims_tail_secs` | `i64` | Length of the claims tail after the lease ends or an exoneration takes effect (ADR 0012). Value **TBD** (§12 Q35). `0` = not set: `notify_exoneration` and `record_keys_returned` fail with `ClaimsTailNotSet`, so no guarantee leaves `ACTIVE` except by exhaustion or `VOID` |
-| `payment_term_secs` | `i64` | Contractual term N from a complete payment request to payment (principal pagador, §2.2). Disclosure only: the program never refuses a payment because of it. Value **TBD** (§12 Q36). `0` = not disclosed |
-| `optional_categories` | `u8` | Bitmask of claim categories that are off by default. Bit 0 = `CAT_TERMINATION_PENALTY`. `0` = all optional categories disabled. `set_config` rejects bits outside `SUPPORTED_OPTIONAL_CATEGORIES` (`0b1`) with `InvalidParameter` |
-| `backstop_amount` | `u64` | MUTAV Brasil's disclosed backstop commitment, in BRS base units (PC-34). A separate layer: never counted in `stable_assets`, `coverage_required` or NAV. `0` = none disclosed |
-| `backstop_commitment_hash` | `[u8; 32]` | Commitment to the signed backstop commitment and its latest attestation (e.g. quarterly: MUTAV Brasil's assets exceed its guarantee liabilities). Zero = none disclosed |
-
-Removed before the freeze (ADR 0019): `adapters` (the inline `AdapterEntry` array), `price` (`PriceParams`), `payout_sla_secs`, `exit` (`ExitParams`, returns as a phase-2 carve) and `income_take_bps`.
+**Not built in this binary, carved later from `ReserveConfig._reserved`:** `backstop_amount` (`u64`) and `backstop_commitment_hash` (`[u8; 32]`), MUTAV Brasil's disclosed backstop commitment (PC-34). A separate layer: never counted in `stable_assets`, `coverage_required` or NAV. The ADR 0012 fields that sat on `VaultConfig` (`claims_tail_secs`, `payment_term_secs`, `optional_categories`) are not carved: they live on the product (§3.15).
 
 ### 3.2 `VaultState`
 
-Seeds: `["state", config]`. Internal accounting. Written by every state-changing instruction; recomputed by `refresh`.
+Seeds: `["state", reserve_config]`. One reserve's internal accounting. Created by `init_reserve`; written by every instruction that changes the reserve or emits a reserve event (`event_seq` lives here); recomputed by `refresh`. The name is kept from the pilot. **1,184 bytes.**
 
-| Field | Type | Meaning |
-|---|---|---|
-| `version`, `bump` | `u8`, `u8` | |
-| `mode` | `u8` (`MODE_NORMAL = 0`, `MODE_UNDER_COVERED = 1`) | [§6](#6-under-coverage-mode) |
-| `brs_balance` | `u64` | Tracked BRS in `reserve` (internal accounting). In the BRS-only pilot this is `stable_assets` (§4); it is not cached separately |
-| `remaining_cover_total` | `u64` | `Σ` remaining cover of every guarantee that is not `CLOSED` (before applying `c`; §4 invariant 18) |
-| `coverage_required` | `u64` | `max(ceil(c × remaining_cover_total), provisions + min(stress_buffer, unprovisioned))` (§4, ADR 0016, ADR 0022) |
-| `provisions` | `u64` | `Σ` open claim provisions |
-| `shares_outstanding` | `u64` | Minted shares plus shares owed on fulfilled, unclaimed deposits |
-| `nav_per_share` | `u64` | Last published NAV per share (scaled by `NAV_SCALE`). `0` exactly when no shares are outstanding; otherwise floored at `1`, so `0` is never a real NAV ([§7](#7-price-safety)). It is the NAV-move guard's baseline: besides `refresh` and `clear_fulfil_halt`, the fill that mints the first shares seeds it, and the fill that burns the last shares clears it to `0` (ADR 0023, ADR 0029) |
-| `pending_deposits_total` | `u64` | BRS in `pending_deposits`. Excluded from `stable_assets` |
-| `pending_redeem_shares` | `u64` | Shares in `pending_redemptions`. Counted in `shares_outstanding` until fulfilled (confirm, §12) |
-| `claimable_assets_total` | `u64` | BRS in `claims` awaiting `claim_assets` (`Σ assets_out` over filled, unclaimed redeem requests). Excluded from `stable_assets` |
-| `active_guarantees` | `u32` | Guarantees not yet `CLOSED` (with ADR 0012: any of `ACTIVE`, `EXONERATING`, `LEASE_ENDED`, `EXHAUSTED`) |
-| `next_deposit_seq`, `deposit_head` | `u64`, `u64` | FIFO sequence and head of the deposit queue |
-| `next_redeem_seq`, `redeem_head` | `u64`, `u64` | FIFO sequence and head of the redemption queue. A head may lag over dead seqs until `fulfil_*` or `advance_queue_head` moves it ([§5.8](#58-public)) |
-| `fees_in_total`, `fee_take_total` | `u64`, `u64` | Lifetime net fees into the reserve; lifetime take sent to the treasury |
-| `claims_paid_total` | `u64` | Lifetime claim payments |
-| `fulfil_halted` | `bool` | Set when the NAV-move guard trips ([§7](#7-price-safety)) |
-| `last_refresh_ts`, `last_refresh_slot` | `i64`, `u64` | |
-| `income_total` | `u64` | Lifetime issuer income swept into the reserve (ADR 0017) |
-| `inflow_nav` | `u64` | NAV per share (`NAV_SCALE`) added by verified inflows (`contribute_fees`, `sweep_income`) since the last `refresh`: the sum of `ceil(net × NAV_SCALE / shares_outstanding)` at each inflow, `0` for an inflow while no shares are outstanding, saturating. Per share, so fills in the window leave it exact. The NAV-move guard measures net of it ([§7](#7-price-safety)); `refresh` and `clear_fulfil_halt` reset it to `0` (ADR 0017) |
-| `claim_day_buckets` | `[u64; 31]` | Claim payments per UTC day over the last 31 days (`CLAIM_WINDOW_DAYS`), a ring indexed by `day % 31`, `day = unix_ts / 86_400` (ADR 0019). `pay_claim` keeps their sum, plus the payment, within `caps.max_claim_per_period` |
-| `claim_day_anchor` | `i64` | The day the ring was last rolled to. `0` = never. A clock step back keeps the anchor, so a bucket is never reused early |
-| `deposited_assets_total`, `minted_shares_total` | `u64`, `u64` | *Carve (ADR 0019), written from the first fill.* Lifetime BRS moved into `reserve` by deposit fills, and shares they created |
-| `redeemed_shares_total`, `redeemed_assets_total` | `u64`, `u64` | *Carve, written from the first fill.* Lifetime shares burned and BRS moved to `claims` by redemption fills |
-| `_reserved` | `[u8; 224]` | Zeroed. Holds the planned carves without a migration ([§14.2](#142-padding-and-version)): phase-2 `InstantExitState` (88 bytes) and the buffer earmark (8), the claim-notice counter `pending_notices` (4) and the ADR 0012 counters below (16), with 108 bytes to spare |
-
-Size: **688 bytes** including the discriminator (the fields before the claim window 168, the window 256, the capital counters 32, `_reserved` 224), pinned in `constants.rs`.
-
-**Built later, carved from the front of `_reserved`** (not in the devnet layout):
-
-| Field | Type | Carve | Meaning |
+| Off | Field | Type | Meaning |
 |---|---|---|---|
-| `pending_notices` | `u32` | Claim notices, before outside capital | Open claim notices ([§5.4](#54-claims-and-payouts-operator)). While `> 0`, `fulfil_deposits`, `fulfil_redeems` and (phase 2) `instant_redeem` refuse |
-| `backstop_reimbursed_total` | `u64` | ADR 0012 | Lifetime payments flagged `PAYOUT_BACKSTOP_REIMBURSEMENT`: the reserve reimbursing MUTAV for payments it advanced from its own funds |
-| `buffer_earmark` | `u64` | Phase 2 | Stored level of the instant-exit buffer earmark ([§4](#4-invariants-and-formulas), [§13.3](#133-the-buffer-earmark)). BRS inside `reserve`, reserved out of surplus |
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `mode` | `u8` (`MODE_NORMAL = 0`, `MODE_UNDER_COVERED = 1`) | [§6](#6-under-coverage-mode) |
+| 11 | `reserve_config` | `Pubkey` | The reserve it belongs to |
+| 43 | `brs_balance` | `u64` | Tracked BRS in `reserve`. In the BRS-only pilot this is `stable_assets` (§4) |
+| 51 | `remaining_cover_total` | `u64` | `Σ` remaining cover of every guarantee that is not `CLOSED` (§4 invariant 18) |
+| 59 | `coverage_required` | `u64` | `max(c_eff × remaining_cover_total rounded up, provisions + …)` (§4) |
+| 67 | `provisions` | `u64` | `Σ` open claim provisions |
+| 75 | `shares_outstanding`, `nav_per_share` | `u64` ×2 | `shares_outstanding >= LOCKED_MIN_SHARES` always (ADR 0038 d1); `nav_per_share` is the published NAV, saturating at `u64::MAX` |
+| 91 | `pending_deposits_total`, `pending_redeem_shares`, `claimable_assets_total` | `u64` ×3 | Escrows, excluded from `stable_assets` |
+| 115 | `active_guarantees` | `u32` | Guarantees not `CLOSED` (`ACTIVE`, `ENDING`, `ENDED`, `EXHAUSTED`) |
+| 119 | `next_deposit_seq`, `deposit_head`, `next_redeem_seq`, `redeem_head` | `u64` ×4 | FIFO sequences and heads ([§5.8](#58-public)) |
+| 151 | `fees_in_total`, `fee_take_total`, `claims_paid_total` | `u64` ×3 | Lifetime totals |
+| 175 | `fulfil_halted` | `bool` | Set when the NAV-move guard trips ([§7](#7-price-safety)) |
+| 176 | `last_refresh_ts`, `last_refresh_slot` | `i64`, `u64` | |
+| 192 | `income_total`, `inflow_nav` | `u64` ×2 | ADR 0017 |
+| 208 | `claim_day_buckets` | `[u64; 31]` | Claim payments per UTC day over the last 31 days (ADR 0019) |
+| 456 | `claim_day_anchor` | `i64` | |
+| 464 | `deposited_assets_total`, `minted_shares_total`, `redeemed_shares_total`, `redeemed_assets_total` | `u64` ×4 | Lifetime capital counters |
+| 496 | `books_opened` | `u32` | `AgencyBook`s opened on this reserve (ADR 0036) |
+| 500 | `guarantees_created` | `u64` | Guarantees ever registered: `Σ book.next_agency_seq` |
+| 508 | `closed_history_root` | `[u8; 32]` | Fold of every reclaimed record's final hash (§5.9) |
+| 540 | `closed_history_count` | `u64` | Records folded into it |
+| 548 | `mutation_seq` | `u64` | `+= 1` on every guarantee mutation; carried by `GuaranteeState` |
+| 564 | `new_cover_day_buckets`, `new_cover_day_anchor` | `[u32; 31]`, `u32` | ADR 0038 d2: new cover per UTC day over the last 31 days, in **whole reserve-mint units**, each addition rounded **up**; the anchor is a Unix day. The claim window's ring (one generic `roll_ring`). Recorded always; checked when `caps.max_new_cover_per_period ≠ 0` |
+| 556 | `nav_guard_baseline` | `u64` | The NAV-move guard's baseline (ADR 0038 d4): `NAV_SCALE` at `init_reserve`; re-anchored only by a protocol-admin fill inside its `nav_bounds` and by `clear_fulfil_halt`; `refresh` never writes it (§7) |
+| 692 | `unsolicited_total` | `u64` | Unsolicited money booked by `book_unsolicited` (kind `UNSOLICITED`), lifetime (ADR 0024; carved in layout pass 2.13) |
+| 700 | `backstop_total` | `u64` | MUTAV backstops booked (kind `BACKSTOP`), lifetime (ADR 0022, ADR 0024) |
+| 708 | `burned_surplus_shares_total` | `u64` | Surplus shares burned by `return_unsolicited`, lifetime (audit #5 R5P-4), so `minted_shares_total − redeemed_shares_total − burned_surplus_shares_total` reconciles with `shares_outstanding` |
+| 716 | `unclaimed_shares` | `u64` | Shares of fulfilled deposits not yet claimed: `fulfil_deposits` adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share mint's supply it is the holders' side of the inflow gate and makes invariant 5 checkable |
+| 724 | `_reserved` | `[u8; 396]` | Zeroed. Planned: phase-2 `InstantExitState` 88 and the buffer earmark 8, `pending_notices` 4, the ADR 0012 counters 16, the registry tree and root 64 (180), leaving 224 |
+| 1120 | `event_seq` | `u64` | Reserve event sequence (ADR 0036 decision 14a): `+= 1` per reserve event, in emission order; every reserve event carries it (§9). Appended after `_reserved` so the earmarks above and the R9 floor stay |
+| 1128 | `event_hash` | `[u8; 32]` | Running hash of the reserve's events (decision 14b): `event_hash = sha256("mutav:events:v1" ‖ event_hash ‖ event_seq_le ‖ sha256(event bytes))`, where the event bytes are the self-CPI instruction data `emit_cpi!` sends: Anchor's event tag, the event discriminator and the Borsh body |
+| 1160 | `_reserved_tail` | `[u8; 24]` | Zeroed |
 
-Removed before the freeze (ADR 0019): `tesouro_units`, `tesouro_price`, `tesouro_price_ts`, the cached `stable_assets`, `buffer_earmark`, `pending_notices`, `claim_period_start`, `claim_period_paid` (replaced by the 31-day ring), `late_payouts` and `income_take_total`.
+**Built later, carved from the front of `_reserved`:** `pending_notices: u32` (claim notices, §3.12), `backstop_reimbursed_total: u64` (ADR 0012), `buffer_earmark: u64` (phase 2).
+
+The pilot's `VaultState` (688 bytes) is gone with the pilot program ID; ADR 0019's removals still stand (`tesouro_*`, the cached `stable_assets`, the tumbling claim window, `late_payouts`, `income_take_total`).
 
 ### 3.3 Vault authority and token accounts
 
-- **Vault authority**: PDA `["authority", config]`, no data. Owns every reserve token account and is the share mint's mint authority. It is never passed as a signer into an adapter CPI.
-- **Share mint**: PDA `["share_mint", config]`, a classic SPL Token mint with 6 decimals, created by `initialize`. Mint authority and freeze authority are the vault authority; no pilot instruction uses the freeze authority (it keeps share-transfer gating, PC-32, possible without a new mint).
+- **Vault authority**: PDA `["authority", reserve_config]`, no data. Owns every reserve token account and is the share mint's mint authority. It is never passed as a signer into an adapter CPI.
+- **Share mint**: PDA `["share_mint", reserve_config]`, a classic SPL Token mint with 6 decimals, created by `init_reserve`. Mint authority and freeze authority are the vault authority; no pilot instruction uses the freeze authority (it keeps share-transfer gating, PC-32, possible without a new mint).
 - **Token accounts** (each a PDA owned by the vault authority, so one issuer freeze does not trap every balance):
 
 | Account | Seeds | Mint | Holds |
 |---|---|---|---|
-| `reserve` | `["reserve", config]` | BRS | The liquid reserve |
-| `pending_deposits` | `["pending_deposits", config]` | BRS | Escrowed deposit requests |
-| `pending_redemptions` | `["pending_redemptions", config]` | share | Escrowed redeem requests |
-| `claims` | `["claims", config]` | BRS | Assets owed to investors on fulfilled redemptions |
-| `unsolicited` | `["unsolicited", config]` | BRS | Money sent to the reserve unasked, until the admin books or returns it (ADR 0024). Created by `initialize`; untracked and outside NAV; the instructions that move money in and out of it come later |
+| `reserve` | `["reserve", reserve_config]` | BRS | The liquid reserve |
+| `pending_deposits` | `["pending_deposits", reserve_config]` | BRS | Escrowed deposit requests |
+| `pending_redemptions` | `["pending_redemptions", reserve_config]` | share | Escrowed redeem requests |
+| `claims` | `["claims", reserve_config]` | BRS | Assets owed to investors on fulfilled redemptions |
+| `locked_shares` | `["locked_shares", reserve_config]` | share | `LOCKED_MIN_SHARES` (10^7 base units, 10 shares) minted at `init_reserve` (ADR 0038 d1). Its **token authority is its own PDA**, not the vault authority, and only `init_reserve` signs for it, to create it: no instruction moves, burns or redeems these shares. 165 bytes, rent paid by `init_reserve`'s payer |
+| `unsolicited` | `["unsolicited", reserve_config]` | BRS | Money sent to the reserve unasked, until the protocol admin books or returns it (ADR 0024). Created by `init_reserve`; untracked and outside NAV. In: `skim` (from `reserve`, `pending_deposits`, `claims`) and `classify_unsolicited` (from the income inbox). Out: `book_unsolicited` (to `reserve`) and `return_unsolicited` (to MUTAV's compliance account only, audit #5 R5T-2) ([§5.3b](#53b-unsolicited-money-and-backstops-adr-0024)) |
 
-- **Income inbox** (ADR 0017): the vault authority's **associated token account** for `reserve_mint` under `reserve_token_program`, created idempotently by `initialize` (it succeeds if a third party created it first). It is the address MUTAV gives Nora for the monthly revenue share. It is **not tracked**: nothing in it counts toward `stable_assets`, NAV or coverage, and `refresh` does not read it. `sweep_income` is its only program exit. `reserve` stays a PDA rather than the associated token account, so a mistaken send to the vault authority's "wallet" lands in the inbox, outside NAV.
+- **Income inbox** (ADR 0017): the vault authority's **associated token account** for `reserve_mint` under `reserve_token_program`, created idempotently by `init_reserve` (it succeeds if a third party created it first). It is the address MUTAV gives Nora for the monthly revenue share. It is **not tracked**: nothing in it counts toward `stable_assets`, NAV or coverage, and `refresh` does not read it. `sweep_income` (to `reserve`) and `classify_unsolicited` (to `unsolicited`, protocol admin, ADR 0024) are its only program exits; nothing is ever returned from it. `reserve` stays a PDA rather than the associated token account, so a mistaken send to the vault authority's "wallet" lands in the inbox, outside NAV.
 
 TESOURO is held in each adapter's own staging/position accounts under the adapter's sub-authority ([§3.9](#39-adapters)), not by the vault authority.
 
-### 3.4 `AgencyExposure` *(removed)*
+### 3.4 `AgencyBook`
 
-Removed before the freeze with the per-agency cap (ADR 0019, amending ADR 0016). `Guarantee.agency_id` stays; per-agency figures (outstanding cover, active guarantees, claims paid) are derived off-chain from the guarantee accounts and events. A concentration limit, if ever needed (PC-43), returns as a new account. The `"agency"` seed is retired and never reused (§14.2).
+Seeds: `["book", reserve_config, agency_key]`. One per agency per reserve (ADR 0036 §2, reversing for verification only the removal of `AgencyExposure` by ADR 0019; there is still no per-agency cap). Created by `open_agency_book` (operator; a separate rent payer) with an explicit `init`, so a second open fails. Written by the five book writers of §4. **Never closed, never reallocated; an `agency_key` is never reassigned.** **256 bytes.**
+
+`agency_key` is 16 bytes: `sha256("mutav:agency_key:v1" ‖ agency_id_32)[..16]`, computed off-chain by the operator platform from the agency's opaque 128-bit random id (golden vectors in Rust and TS). The program never derives it; it is an instruction argument.
+
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `agency_key` | `[u8; 16]` | The full key; every writer checks it against its argument (`ConstraintSeeds`) |
+| 26 | `guarantee_count` | `u32` | Guarantees of this agency not `CLOSED` |
+| 30 | `next_agency_seq` | `u32` | The next `agency_seq`: the agency's registrations so far. Monotonic, never reset, so a guarantee address is never reused. `u32`, the width of the seed (audit #4 L-4) |
+| 34 | `remaining_cover_sum` | `u64` | Same delta as `VaultState.remaining_cover_total`, in the same instruction |
+| 42 | `provisions_sum` | `u64` | Same delta as `VaultState.provisions` |
+| 50 | `claims_filed_count` | `u32` | Claims filed against this agency's guarantees (`file_claim`) |
+| 54 | `claims_paid_sum` | `u64` | Claim payments made (`pay_claim`, saturating) |
+| 62 | `exposure_limit` | `u64` | ADR 0038 d3: `register_guarantee` and `finalize_cover_adjustment` refuse when `remaining_cover_sum + added > exposure_limit` (`AgencyExposureLimitExceeded`); `0` = off. May sit below the current exposure (stops new cover for the agency, touches nothing existing); never gates `file_claim`, `pay_claim` or a close. Set by `set_agency_exposure_limit` (protocol admin; a lowering at once) or, for a raise or a clear, a pending config change |
+| 62 | `_reserved` | `[u8; 194]` | Zeroed |
+
+The book lets an agency prove its list of guarantees complete, with the right totals, on any RPC and without trusting the operator: the guarantee addresses over `0..next_agency_seq` are exactly its guarantees, live or closed (a closed one matches a `GuaranteeFinalized` event), and the sums equal the book (ADR 0036 §5; client `verifyAgencyBook`). The book publishes the agency's count, remaining cover and provisions under an opaque key (ADR 0036 D2, K0); split books for small agencies (K2) are not built.
 
 ### 3.5 `Guarantee`
 
-Seeds: `["guarantee", config, id]`. One per lease: a second registration with the same `id` fails at account creation. Each `Guarantee` is the on-chain record of **one limited fiança onerosa** (ADR 0012). Its ceiling, the **valor afiançado**, is `default_cover + exit_cover`. The two legs are **sub-limits** of that one ceiling, not separate coverages.
+Seeds: `["guarantee", reserve_config, agency_key, agency_seq: u32 LE]` (ADR 0036). One per lease. `agency_seq` is assigned by the agency's book: `register_guarantee` requires `agency_seq == book.next_agency_seq` (`AgencySeqMismatch`). The account stores neither the key nor the reserve; the seeds bind both, and every context re-derives the address from the instruction arguments. The opaque lease id (`guarantee_id`) is carried only by `GuaranteeRegistered`; its uniqueness is kept by the operator platform (id → `(agency_key, agency_seq)`), not on-chain. Each `Guarantee` is the on-chain record of **one limited fiança onerosa** (ADR 0012); its ceiling, the **valor afiançado**, is `Σ legs[i].cover`, and the legs are **sub-limits** of that one ceiling. Created by `register_guarantee`; closed for rent by `close_guarantee_account` after the reserve's close delay (§5.9). **192 bytes.**
 
-| Field | Type | Meaning |
-|---|---|---|
-| `version`, `bump` | `u8`, `u8` | |
-| `id` | `[u8; 32]` | Opaque random id assigned by the operator platform. Never a contract number, lease reference or anything derived from personal data; the link to the lease stays with the operator |
-| `agency_id` | `[u8; 32]` | Opaque per-agency id assigned by the operator platform. Never a CNPJ, a name or a hash of either; the mapping to the agency stays with the operator |
-| `refs_hash` | `[u8; 32]` | Salted commitment to the lease and the signed fiança instrument. The salt stays with the operator, so the hash cannot be matched against a guessed document |
-| `default_cover` | `u64` | Absolute default-leg sub-limit: rent and charges in arrears while the lease runs |
-| `exit_cover` | `u64` | Absolute exit-leg sub-limit: the tenant's liquidated debts up to and at the end of occupation ([§3.13](#313-claim-categories)) |
-| `default_paid` | `u64` | |
-| `exit_paid` | `u64` | |
-| `provision_default` | `u64` | Open provisions on the default leg |
-| `provision_exit` | `u64` | Open provisions on the exit leg |
-| `open_claims` | `u16` | Filed, unpaid claims |
-| `status` | `u8` (`ACTIVE = 0`, `CLOSED = 1`; ADR 0012 adds `EXONERATING = 2`, `LEASE_ENDED = 3`, `EXHAUSTED = 4`) | Lifecycle of [§3.5.1](#351-lifecycle). The devnet binary knows `0` and `1` only; an unknown value fails closed (R1b) |
-| `registered_at` | `i64` | |
-| `closed_at` | `i64` | `0` until `CLOSED` |
-| `close_reason` | `u8` | *Carve (ADR 0019).* `CLOSE_RELEASED = 1` or `CLOSE_VOID = 2`, written by `close_guarantee` (ADR 0020). `0` while active |
-| `cover_adjusted_at` | `i64` | *Carve (ADR 0032).* The proposal time of the last finalized adjustment. `0` until the first one |
-| `cover_anniversary_at` | `i64` | *Carve (ADR 0032).* The first finalized adjustment's proposal time: the anchor of the yearly anniversary windows (§5.2 `adjust_cover`). `0` until then |
-| `pending_default_cover`, `pending_exit_cover` | `u64`, `u64` | *Carve (ADR 0032 decision A).* The proposed covers, applied by `finalize_cover_adjustment`. `0` when none is pending |
-| `pending_refs_hash` | `[u8; 32]` | *Carve.* The proposed commitment. Zero when none is pending |
-| `pending_at` | `i64` | *Carve.* When the pending adjustment was proposed. `0` = none pending |
-| `_reserved` | `[u8; 131]` | Zeroed. Grown from 64 bytes before the freeze (ADR 0019, L-1), plus the 12 bytes of the removed display fields, less the `close_reason` carve and the ADR 0032 carves (72), so the five ADR 0012 fields below (88 bytes) are carved from its front without a migration, leaving 43 |
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `status` | `u8`: `ACTIVE = 0`, `CLOSED = 1`, `ENDING = 2`, `ENDED = 3`, `EXHAUSTED = 4` | [§3.5.1](#351-lifecycle). An unknown value fails closed (R1b) |
+| 11 | `prev_status` | `u8` | The status before `close_guarantee` (for a later `reinstate_guarantee`, ADR 0020) |
+| 12 | `close_reason` | `u8` | `CLOSE_RELEASED = 1`, `CLOSE_VOID = 2`; `0` while not closed |
+| 13 | `end_reason` | `u8` | The product end reason (1–7) that set `liability_end_ts` |
+| 14 | `flags` | `u8` | Bit 0 `G_FLAG_RETURNED` (the asset was returned: keys handed over or unit repossessed), bit 1 `G_FLAG_PENDING_ADJ` (a `PendingAdjustment` exists) |
+| 15 | `open_claims` | `u16` | Filed, unpaid claims |
+| 17 | `live_filings` | `u16` | `ClaimFiling` accounts not yet closed |
+| 19 | `product_id`, `product_version` | `u16` ×2 | The product version it was registered under (§3.15). Immutable |
+| 23 | `extensions` | `u16` | Extension accounts; `0` in v1 (the `"extension"` seed is reserved) |
+| 25 | `agency_seq` | `u32` | Equals the seed |
+| 29 | `legs` | `[Leg; 4]`, `Leg { cover: u64, paid: u64, provision: u64 }` (24 bytes each, leg *i* at `29 + 24·i`) | Leg id `n ∈ 1..=4` is `legs[n − 1]`; `0` or `> 4` fails `InvalidParameter`. Meaning and allowed claim categories come from the product's `legs[n − 1]`. For the rental product, leg 1 is the default leg (rent and charges in arrears) and leg 2 the exit leg (liquidated debts at the end of occupation) |
+| 125 | `refs_root` | `[u8; 32]` | Merkle root of the salted lease documents (§3.5.3). Changed by `finalize_cover_adjustment` and `amend_refs` |
+| 157 | `liability_end_ts` | `u32` | `0` until a liability end is recorded |
+| 161 | `closed_at` | `u32` | `0` until `CLOSED` |
+| 165 | `cover_anniversary_at` | `u32` | The first finalized adjustment's proposal time: anchor of the yearly windows (ADR 0032). `0` until then |
+| 169 | `cover_adjusted_at` | `u32` | When the cover was last set: the registration time (ADR 0038 d6, #143), then the proposal time of each finalized adjustment |
+| 173 | `end_recorded_day` | `u16` | UTC day the current liability end was recorded, `now / 86_400`, `0` until then (audit #5 L-P1-1): the claims tail never starts before the next UTC day. A day, not a second, so R9 keeps 16 bytes after the `payer_slot` earmark |
+| 175 | `_reserved` | `[u8; 17]` | Zeroed. The last byte is earmarked for `payer_slot` (ADR 0036 §6) |
 
-Size: **377 bytes** including the discriminator, pinned in `constants.rs`.
+Timestamps are `u32` Unix seconds: every write is `u32::try_from(now)` (`MathOverflow` past 2106). `remaining_cover(g) = Σ (cover − paid)`, checked. `valor_afiancado(g) = Σ cover`; only `finalize_cover_adjustment` changes it after registration, and only upward (ADR 0032).
 
-**Data minimization (ADR 0019).** Only the guarantee financial data the reserve maths needs is on-chain: the covers, what was paid and provisioned, the status and the timestamps. Personal and commercial data (tenant, landlord, agency identity, address, rent, contract numbers) stays with the operator platform. The identifiers are opaque (`id`, `agency_id`), and every hash that commits to an off-chain document or payment (`refs_hash`, `notice_ref_hash`, `pix_e2e_hash`, and the ADR 0012 hashes) is **salted or keyed, domain-separated per field**, with the salts and keys held by the operator: anyone given the document and its salt can verify the commitment, nobody can test a guess without the salt. The display fields `rent`, `default_multiplier_bps` and `exit_multiplier_bps` were removed before the freeze for this reason; their 12 bytes returned to `_reserved`.
+**Data minimization (ADR 0019, ADR 0036).** Only the reserve maths is on-chain: covers, payments, provisions, status and timestamps. Identifiers are opaque (`agency_key`, `agency_seq`, `guarantee_id` in an event only); every document is a salted leaf of `refs_root`, with the salts held by the operator. History lives in events: every mutation emits `GuaranteeState` with the whole 184-byte record and its `state_hash` (§9), so a reclaimed account can be rebuilt byte for byte.
 
-**Built later (ADR 0012), carved from the front of `_reserved`** (not in the devnet layout):
+**`state_hash`** = `sha256("mutav:guarantee:v1" ‖ reserve_config ‖ agency_key ‖ agency_seq_le ‖ data[8..192])`. The per-reserve creation index (`guarantees_created` at registration) is **not** in the preimage: the record does not store it and the account close could not recompute it; it is carried by `GuaranteeRegistered.creation_index`.
 
-| Field | Type | Meaning |
-|---|---|---|
-| `contract_cap_hash` | `[u8; 32]` | Commitment to the signed instrument's cap schedule: the valor afiançado, the leg sub-limits, the guaranteed categories and any sub-limits for them, the clause that keeps accessories inside the ceiling, the waiver of the benefício de ordem, and a salt. Links the on-chain covers to the contract. Never zero after registration |
-| `landlord_mandate_hash` | `[u8; 32]` | Commitment to the landlord's mandate for the agency to receive guarantee payments and give quitação (CC 308). Never zero after registration |
-| `exoneration_effective_ts` | `i64` | `notice + EXONERATION_NOTICE_SECS` (120 days, LI 40 X). `0` = no exoneration notified |
-| `keys_returned_ts` | `i64` | When the keys were returned or the unit was repossessed (LI 39). `0` = still occupied |
-| `claims_tail_until_ts` | `i64` | Last moment a claim may be filed. Set by the transition to `EXONERATING` or `LEASE_ENDED`. `0` = no tail running |
-
-`provision = provision_default + provision_exit`. `valor_afiancado(g) = default_cover + exit_cover`. Only `finalize_cover_adjustment` changes it after registration, and only upward: the lease's yearly readjustment, proposed by `adjust_cover`, one capped step per anniversary window (ADR 0032). Any other change (a negotiated raise above the index, a renewal, a new cap schedule) needs a signed addendum and an instruction that is not yet specified (ADR 0006, §12 Q22). **Liability end:** `liability_end(g)` is the earlier of the non-zero values of `keys_returned_ts` and `exoneration_effective_ts`, or "none" while both are `0`. The account is kept after closing so the public claims history stays readable. Whether and when it may be closed for rent is **TBD**.
+The ADR 0012 rental fields of the pilot design (`contract_cap_hash`, `landlord_mandate_hash`, `exoneration_effective_ts`, `keys_returned_ts`, `claims_tail_until_ts`) are not carved: the documents are leaves of `refs_root`, the end is `liability_end_ts` with `end_reason` and `G_FLAG_RETURNED`, and the tail is `max(liability_end_ts, (end_recorded_day + 1) × 86_400) + product.claims_tail_secs`.
 
 #### 3.5.1 Lifecycle
 
-*Built with ADR 0012.* The devnet binary has two states only: `ACTIVE`, and `CLOSED` through `close_guarantee` once no claim is open.
+ADR 0012 as generalised by ADR 0036 decision 1. `notify_exoneration` and `record_keys_returned` are one instruction, `record_liability_end(reason, ts)`, whose effect comes from the product's `end_reason_rules[reason]`: `END_BY_GUARANTOR_NOTICE` sets the end to `now + product.guarantor_notice_secs` (`ts` ignored), any other defined reason takes `0 < ts ≤ now`; whenever the end moves, `end_recorded_day = now / 86_400` (audit #5 L-P1-1: the tail starts no earlier than the next UTC day, so a backdated end cannot release the guarantee at once); `END_RETURNS_ASSET` sets `RETURNED`.
 
 ```text
-ACTIVE                              ── notify_exoneration ─────────────────────────────▶ EXONERATING
-ACTIVE                              ── record_keys_returned ───────────────────────────▶ LEASE_ENDED
-EXONERATING                         ── record_keys_returned (keys_ts < effective_ts) ──▶ LEASE_ENDED
-ACTIVE | EXONERATING | LEASE_ENDED  ── pay_claim(_admin) reaches the valor afiançado ──▶ EXHAUSTED
-EXONERATING | LEASE_ENDED           ── close_guarantee(RELEASED), after the tail ──────▶ CLOSED
-EXHAUSTED                           ── close_guarantee(RELEASED) ──────────────────────▶ CLOSED
-ACTIVE                              ── close_guarantee(VOID), nothing ever paid ───────▶ CLOSED
+ACTIVE | ENDING | ENDED          ── record_liability_end (end > now) ───────────────▶ ENDING
+ACTIVE | ENDING | ENDED          ── record_liability_end (end ≤ now) ───────────────▶ ENDED
+ACTIVE | ENDING | ENDED          ── pay_claim reaches the valor afiançado ──────────▶ EXHAUSTED
+ENDING | ENDED                   ── close_guarantee(RELEASED), once now ≥ end + tail ▶ CLOSED
+EXHAUSTED                        ── close_guarantee(RELEASED) ──────────────────────▶ CLOSED
+ACTIVE                           ── close_guarantee(VOID), nothing ever paid ───────▶ CLOSED
+CLOSED                           ── close_guarantee_account, after the close delay ─▶ (account closed; record in events)
 ```
 
 | State | Meaning | New claims (`file_claim`) | Cover counted in `remaining_cover_total` | Leaves by |
 |---|---|---|---|---|
-| `ACTIVE` | The lease is running and the fiança is live | Yes | All remaining cover | `notify_exoneration`, `record_keys_returned`, exhaustion, `close_guarantee(VOID)` |
-| `EXONERATING` | MUTAV gave notice (LI 40 X). It stays liable for 120 days, then for debts accrued before `exoneration_effective_ts` | Yes, for debts accrued up to `exoneration_effective_ts`, until `claims_tail_until_ts` | All remaining cover | `record_keys_returned` (keys before the effective date), exhaustion, `close_guarantee(RELEASED)` after the tail |
-| `LEASE_ENDED` | Keys returned or unit repossessed (LI 39) | Yes, for debts accrued up to `keys_returned_ts`, until `claims_tail_until_ts` | All remaining cover | Exhaustion, `close_guarantee(RELEASED)` after the tail |
-| `EXHAUSTED` | Total paid equals the valor afiançado, so the fiança is extinguished (CC 823). `GuaranteeExhausted` was emitted | No (`InvalidGuaranteeStatus`) | `0` (nothing remains) | `close_guarantee(RELEASED)` |
-| `CLOSED` | Final | No | `0` | — |
+| `ACTIVE` | The lease is running and the fiança is live | Yes | All remaining cover | `record_liability_end`, exhaustion, `close_guarantee(VOID)` |
+| `ENDING` | An end is scheduled in the future (a guarantor notice: liable for `guarantor_notice_secs` more, LI 40 X) | Yes, until `liability_end_ts + claims_tail_secs`; accrual categories only up to `liability_end_ts` | All remaining cover | `record_liability_end` (an earlier end), exhaustion, `close_guarantee(RELEASED)` after the tail |
+| `ENDED` | Liability has ended (keys returned, unit repossessed, or another defined reason) | As `ENDING` | All remaining cover | Exhaustion, `close_guarantee(RELEASED)` after the tail |
+| `EXHAUSTED` | Total paid equals the valor afiançado: the fiança is extinguished (CC 823). `GuaranteeState` carries the status; there is no separate `GuaranteeExhausted` event | No (`GuaranteeNotActive`) | `0` (nothing remains) | `close_guarantee(RELEASED)` |
+| `CLOSED` | Final | No | `0` | `close_guarantee_account` (rent reclaim, §5.9) |
 
+- **No `ACTIVE → RELEASED`** (plan D26, strict ADR 0012). A lease that ends takes `record_liability_end`, then `close_guarantee(RELEASED)` once the claims tail has run (`ClaimsTailOpen` before). `VOID` is only for a registration reversed with nothing paid. Pilot runbooks that released an `ACTIVE` guarantee now record the end first.
+- **The end only moves earlier.** A later `record_liability_end` sets `liability_end_ts = min(old, new)`; a later end is a no-op that still counts as a mutation (`mutation_seq`, events). `end_reason` changes only when the end moved. `RETURNED` may be set after the end.
+- **The tail is the product's.** `claims_tail_until = max(liability_end_ts, (end_recorded_day + 1) × 86_400) + product.claims_tail_secs` (audit #5 L-P1-1: from the end, or from the day after it was recorded, whichever is later), from the immutable product version, so no config change shortens a running tail. A product with `claims_tail_secs = 0` refuses `record_liability_end` (`ClaimsTailNotSet`), since an ended guarantee could then never be released.
 - **Filed claims always stay payable.** No transition and no tail expiry stops `pay_claim` of a claim filed in time, and `close_guarantee` requires `open_claims == 0`.
-- **The tail is fixed at the transition.** `claims_tail_until_ts = liability_end + config.claims_tail_secs`, using the config value at that moment. A later `set_config` changes only later transitions, so the admin cannot shorten a tail that is already running. When `record_keys_returned` follows `notify_exoneration`, the liability end moves earlier, and the tail is recomputed from `keys_ts`.
-- **EXHAUSTED is reached only by payment.** The transition happens inside the `pay_claim` that brings `default_paid + exit_paid` to `valor_afiancado`. Because a filed provision never exceeds the remaining cover, no claim can be open at that point.
+- **EXHAUSTED is reached only by payment**, inside the `pay_claim` that brings `Σ paid` to `Σ cover`; that branch only writes, it never refuses.
+- **Close, then reclaim.** A `CLOSED` guarantee keeps its account until `close_guarantee_account` (permissionless, after `close_delay_secs`, with no live filing and no pending adjustment) closes it to the rent collector. The record survives in events and in `closed_history_root` (§5.9).
+
+#### 3.5.2 `PendingAdjustment`
+
+Seeds: `["adjustment", guarantee]` (the guarantee's address: it lives at most the proposal lifetime). A proposed cover adjustment (ADR 0032 as moved by ADR 0036). Created by `adjust_cover` (a separate rent payer); closed to its stored `payer` by `finalize_cover_adjustment`, `cancel_cover_adjustment` or `close_guarantee`. Transient, so it has no `_reserved` (R9). **142 bytes.**
+
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `guarantee` | `Pubkey` | The guarantee it adjusts (audit #4 NEW-4) |
+| 42 | `covers` | `[u64; 4]` | The proposed covers, by leg |
+| 74 | `refs_root` | `[u8; 32]` | The proposed `refs_root` |
+| 106 | `pending_at` | `u32` | When it was proposed |
+| 110 | `payer` | `Pubkey` | Who paid the rent; it is returned there |
+
+#### 3.5.3 Lease documents (`refs_root`)
+
+The document layer is an off-chain spec versioned by `Product.ref_schema` (ADR 0036 decision 15, options A and C). Schema 1 (`REF_SCHEMA_V1`):
+
+- **Document leaf** = `sha256("mutav:ref:v1" ‖ doc_type ‖ revision_le ‖ salt ‖ sha256(document))`; the salt is held by the operator.
+- **Tree:** leaves sorted by `(doc_type, revision)`; each node is `sha256("mutav:ref-node:v1" ‖ min(a, b) ‖ max(a, b))` (sorted pair); an odd node is carried up. `refs_root` is the root.
+- Rust test helpers and the client (`refLeaf`, `refsRoot`, `refProof`, `verifyRefProof`) share golden vectors; the client verifier opens one document against a guarantee's `refs_root`.
+- `amend_refs` replaces the root without a cover change (an addendum, a correction, a beneficiary change, other; §5.2).
+- **Contract-signature attestation** (`mutav.contract-signature.v1`, decision 15e): a fixed 129-byte data layout (little-endian, arrays unprefixed): the document leaf, `reserve`, `agency_key`, `agency_seq`, `doc_type`, `revision`, `signer_roles` (role bits only, never names or tax ids), `signed_at`, the signature `method` (Lei 14.063 classes) and `envelope_commitment = sha256("mutav:envelope:v1" ‖ salt ‖ sha256(e-signature evidence))`. The client encodes and decodes it with golden vectors; no attestation program is called yet (when to issue them is open, D13).
 
 ### 3.6 `ClaimFiling` *(derived)*
 
-Seeds: `["claim", guarantee, notice_ref_hash]`. One per claim notice, from filing to PIX settlement. Created by `file_claim`, which books the provision; `pay_claim` releases the provision and records the payment; `settle_payout` records the settlement. The account carries the provision so that `pay_claim` can release it and so that the program can refuse to close a guarantee with an open claim. Its status makes payment **idempotent per notice**: a filing that is no longer `FILED` cannot be paid again. Never closed, so the public claims history stays readable. It absorbs the former `Payout` account (ADR 0019).
+Seeds: `["filing", reserve_config, agency_key, agency_seq: u32 LE, notice_ref_hash]` (ADR 0036; the prefix is `"filing"`, not `"claim"`, because `"claim"` prefixes the live `"claims"` token-account seed, §14.2). One per claim notice, from filing to settlement. Created by `file_claim` (a separate rent payer), which books the provision; `pay_claim` releases it and records the payment; `settle_payout` records the settlement; `close_claim_filing` closes it to the rent collector after the reserve's close delay (§5.9). Its status makes payment **idempotent per notice**. It absorbs the former `Payout` account (ADR 0019). **160 bytes.**
 
-| Field | Type | Meaning |
-|---|---|---|
-| `version`, `bump` | `u8`, `u8` | |
-| `guarantee` | `Pubkey` | |
-| `leg` | `u8` (`LEG_DEFAULT = 1`, `LEG_EXIT = 2`) | Ids start at 1 so a zeroed field names no leg; `0` and any other value fail with `InvalidParameter` wherever a leg is an argument |
-| `notice_ref_hash` | `[u8; 32]` | Keyed hash of the operator's claim-notice reference (key held by the operator, domain-separated; §3.5) |
-| `provision` | `u64` | Booked by `file_claim`, released by `pay_claim` |
-| `filed_at` | `i64` | |
-| `status` | `u8`: `FILED = 0`, `PAID = 1`, `WITHDRAWN = 2`, `SETTLED = 3` | Append-only constants. `PAID` and `SETTLED` are terminal. `WITHDRAWN` is reserved for the claim withdrawal of a later upgrade, and returns to `FILED` only through an explicit re-file; the devnet binary neither writes nor accepts it, so a withdrawn filing fails closed with `UnsupportedVersion` (R1b) |
-| `paid_amount` | `u64` | Amount paid by `pay_claim`. `0` until paid |
-| `paid_at` | `i64` | `0` until paid |
-| `payments_account` | `Pubkey` | Destination at payment time. Default until paid |
-| `pix_e2e_hash` | `[u8; 32]` | Keyed hash of the PIX end-to-end ID (key held by the operator, domain-separated; §3.5). Zero until settled |
-| `settled_at` | `i64` | `0` until settled |
-| `approved_amount` | `u64` | *Carved by ADR 0019.* The exact amount the reserve admin approved for a claim above `max_claim_per_call`. `0` = not approved. Written by `approve_claim` (always the filing's provision); read by `pay_claim` above the per-call cap (ADR 0021) |
-| `revision` | `u16` | *Carved from `_reserved` (ADR 0021 decision 8); the v1 offset of `_reserved`, size unchanged.* The filing's version: `0` as `file_claim` creates it (a real revision, not "unset"; v1 filings read `0`). `amend_claim` and `refile_claim` (later upgrades) increment it and reset `approved_amount`. `approve_claim` must name it (`expected_revision`) |
-| `_reserved` | `[u8; 190]` | Zeroed. Holds the ADR 0012 claim fields (49 bytes) and the settlement fields the filing does not already carry (65 bytes) below without a migration, with about 76 bytes to spare (§14.2) |
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `leg` | `u8` | Leg id `1..=4`; anything else fails the version guard |
+| 11 | `category` | `u8` | The guaranteed debt ([§3.13](#313-claim-categories)), a bit of the leg's `category_mask` |
+| 12 | `status` | `u8`: `FILED = 0`, `PAID = 1`, `WITHDRAWN = 2`, `SETTLED = 3` | `WITHDRAWN`: released by the protocol admin's `withdraw_filing` (ADR 0038 d5), nothing paid; terminal, reclaimable like `SETTLED` |
+| 13 | `flags` | `u8` | Bit 0 `PAYOUT_ADMIN_PATH`: paid with an `approve_claim` approval equal to the amount. Bit 1 `PAYOUT_BACKSTOP_REIMBURSEMENT`: reserved |
+| 14 | `revision` | `u16` | `0` at filing; a later `amend_claim` / `refile_claim` increments it. `approve_claim` must name it (ADR 0021 decision 8) |
+| 16 | `provision` | `u64` | Booked by `file_claim`, released by `pay_claim` or `withdraw_filing` |
+| 24 | `approved_amount` | `u64` | The exact amount the protocol admin approved. `0` = not approved |
+| 32 | `filed_at`, `accrued_until_ts` | `u32` ×2 | `accrued_until_ts`: the latest date the debt relates to |
+| 40 | `guarantee` | `Pubkey` | |
+| 72 | `notice_ref_hash` | `[u8; 32]` | Keyed hash of the operator's claim-notice reference |
+| 104 | `settlement_hash` | `[u8; 32]` | Commitment to the settlement (the PIX end-to-end id and the landlord's receipt, salted). Zero until settled |
+| 136 | `_reserved` | `[u8; 24]` | Zeroed |
 
-Size: **380 bytes** including the discriminator, pinned in `constants.rs`.
-
-**Built later (ADR 0012), carved from the front of `_reserved`** (not in the devnet layout). `category` and `request_complete_ts` were budgeted once per former account; the merged account needs them once:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `category` | `u8` | The guaranteed debt ([§3.13](#313-claim-categories)). `0` = unspecified, never accepted by `file_claim` |
-| `accrued_until_ts` | `i64` | The latest date the debt relates to (the last rent month or charge covered, the inspection date, the cost bill date). Must not be later than the guarantee's liability end |
-| `request_complete_ts` | `i64` | When the agency's payment request became complete. Starts MUTAV's contractual payment clock (principal pagador, §2.2); the transparency page measures the term from it to `settled_at` |
-| `debt_calc_hash` | `[u8; 32]` | Commitment to the liquidated amount, such as an itemised calculation, an inspection comparison, invoices or a judgment (CC 821) |
-| `flags` | `u8` | Bit 0 `PAYOUT_ADMIN_PATH`: paid above `max_claim_per_call` with an `approve_claim` approval. Bit 1 `PAYOUT_BACKSTOP_REIMBURSEMENT`: MUTAV had already paid the landlord from its own funds, and this payment reimburses MUTAV's `payments_account`. `0` = an operator payment that MUTAV forwards after the offramp |
-| `landlord_mandate_hash` | `[u8; 32]` | The guarantee's mandate in force at settlement. Zero until settled |
-| `quitacao_hash` | `[u8; 32]` | The landlord's receipt (quitação), given by the agency under the mandate. Zero until settled |
+`request_complete_ts` and `debt_calc_hash` are arguments of `file_claim` and fields of `ClaimFiled` only (event-only, ADR 0036); the paid amount, time and destination are in `ClaimPaid`. `filing_hash = sha256("mutav:filing:v1" ‖ reserve_config ‖ agency_key ‖ agency_seq_le ‖ notice_ref_hash ‖ data[8..160])` is the filing's final hash at reclaim.
 
 ### 3.7 `Payout` *(merged into `ClaimFiling`)*
 
@@ -344,13 +385,14 @@ Merged into `ClaimFiling` before the freeze (ADR 0019): the payment and settleme
 
 ### 3.8 `DepositRequest` and `RedeemRequest`
 
-Seeds: `["deposit", config, seq]` and `["redeem", config, seq]`, `seq: u64` taken from `VaultState`. Rent is paid by the owner and returned to the owner on close.
+Seeds: `["deposit", reserve_config, seq]` and `["redeem", reserve_config, seq]`, `seq: u64` taken from the reserve's `VaultState`. The layout is the pilot's; the request does not store its reserve (the seeds bind it; the 187-byte layout with a `reserve_config` field, plan §2.10, is defined but not wired). Rent is paid by the owner and returned to the owner on close.
 
 **`DepositRequest`** (closed on `claim_shares` or the owner's `cancel_deposit`):
 
 | Field | Type | Meaning |
 |---|---|---|
 | `version`, `bump` | `u8`, `u8` | |
+| `reserve_config` | `Pubkey` | The reserve it queues in; equals the seed, checked by `has_one` and on every queue read (ADR 0033) |
 | `owner` | `Pubkey` | |
 | `seq` | `u64` | FIFO position |
 | `assets` | `u64` | BRS escrowed |
@@ -366,6 +408,7 @@ Seeds: `["deposit", config, seq]` and `["redeem", config, seq]`, `seq: u64` take
 | Field | Type | Meaning |
 |---|---|---|
 | `version`, `bump` | `u8`, `u8` | |
+| `reserve_config` | `Pubkey` | The reserve it queues in; equals the seed, checked by `has_one` and on every queue read (ADR 0033) |
 | `owner` | `Pubkey` | |
 | `seq` | `u64` | FIFO position. Never changes |
 | `shares` | `u64` | Shares escrowed in `pending_redemptions` by `request_redeem`. Immutable |
@@ -377,24 +420,24 @@ Seeds: `["deposit", config, seq]` and `["redeem", config, seq]`, `seq: u64` take
 | `min_assets_out` | `u64` | *Carve (ADR 0019).* The owner's price limit: the least BRS this request accepts (ADR 0023). `0` = no limit |
 | `_reserved` | `[u8; 48]` | Zeroed. Holds the rest of the ADR 0010 partial-fill fields (18 bytes) without a migration |
 
-Both are **155 bytes** including the discriminator, pinned in `constants.rs`.
+Both are **187 bytes** including the discriminator, pinned in `constants.rs` (`DEPOSIT_REQUEST_SIZE`, `REDEEM_REQUEST_SIZE`).
 
 - **Close rule:** a `PENDING` or `CANCELLED` request closes on the owner's `cancel_redeem` (shares back to the owner); a `FILLED` request closes on `claim_assets`. The admin's cancel never closes: it parks a `PENDING` request as `CANCELLED` (ADR 0030). A fill never closes the account, because it always leaves `assets_out > 0`.
 - **Partial fills (ADR 0010, a later carve).** `shares_filled` is already a v1 field, written `= shares` on every whole fill. The first post-hackathon upgrade carves the rest (`assets_claimed: u64`, `fill_count: u16`, `last_fill_at: i64`, 18 bytes) from `_reserved`, adds a `PARTIALLY_FILLED` status constant and lets `claim_assets` collect between fills. The remainder `shares − shares_filled` and the claimable amount are derived, never stored, so a request live at that upgrade decodes as it is: a pending request with every share remaining, a filled one with none, and no stored remainder can disagree with `shares`. Until then a head that does not fit the budget stops the batch (§5.5).
 
 ### 3.9 Adapters
 
-*Not in the devnet binary (ADR 0018, ADR 0019).* An adapter is described by its own `AdapterState` PDA, not by an entry inside `VaultConfig`. `VaultConfig` keeps only a count and a bitmap of enabled slots (`adapter_count`, `adapter_bitmap`, both `0` in the pilot; `MAX_ADAPTERS = 8`, the bitmap's width). The inline `AdapterEntry` array (8 × 177 bytes) was removed before the freeze. Per-adapter pinning (PC-27: deployed slot and upgrade authority), if adopted, goes in `AdapterState` too.
+*Not in the devnet binary (ADR 0018, ADR 0019).* An adapter is described by its own `AdapterState` PDA, not by an entry inside the reserve's config. `ReserveConfig` keeps only a count and a bitmap of enabled slots (`adapter_count`, `adapter_bitmap`, both `0` in the pilot; `MAX_ADAPTERS = 8`, the bitmap's width). The inline `AdapterEntry` array (8 × 177 bytes) was removed before the freeze. Per-adapter pinning (PC-27: deployed slot and upgrade authority), if adopted, goes in `AdapterState` too.
 
-**`AdapterState` (design; built with the first adapter upgrade).** One PDA per adapter at `["adapter_state", config, adapter_program_id]`, created by `whitelist_adapter` and closed by `remove_adapter` (which requires a zero position). Its seed prefix is reserved now (§14.2), so no pilot PDA can take it. It holds the adapter's limits, price feed and position; `stable_assets = brs_balance + Σ adapter value`. `max_nav_move_bps` stays global in `Caps`: it guards NAV, not a price. `refresh` and the gated instructions pass each enabled adapter's `AdapterState`. Fields, all zero-safe (a zeroed account values nothing and allows nothing):
+**`AdapterState` (design; built with the first adapter upgrade).** One PDA per adapter at `["adapter_state", reserve_config, adapter_program_id]`, created by `whitelist_adapter` and closed by `remove_adapter` (which requires a zero position). Its seed prefix is reserved now (§14.2), so no pilot PDA can take it. It holds the adapter's limits, price feed and position; `stable_assets = brs_balance + Σ adapter value`. `max_nav_move_bps` stays global in `Caps`: it guards NAV, not a price. `refresh` and the gated instructions pass each enabled adapter's `AdapterState`. Fields, all zero-safe (a zeroed account values nothing and allows nothing):
 
 | Field | Type | Meaning |
 |---|---|---|
 | `version`, `bump` | `u8`, `u8` | As every account (§14.2 R1) |
-| `config` | `Pubkey` | The reserve it belongs to |
+| `reserve_config` | `Pubkey` | The reserve it belongs to |
 | `adapter_program` | `Pubkey` | The adapter program it describes |
-| `slot` | `u8` | Its bit in `VaultConfig.adapter_bitmap`; the bit set means enabled |
-| `sub_authority` | `Pubkey` | PDA `["adapter", config, program_id]` of the core program. Owns only this adapter's staging account |
+| `slot` | `u8` | Its bit in `ReserveConfig.adapter_bitmap`; the bit set means enabled |
+| `sub_authority` | `Pubkey` | PDA `["adapter", reserve_config, program_id]` of the core program. Owns only this adapter's staging account |
 | `asset_mint` | `Pubkey` | Position asset (e.g. TESOURO) |
 | `cap` | `u64` | Maximum BRS-equivalent value allocated through this adapter |
 | `allocated` | `u64` | Current BRS-equivalent value allocated |
@@ -416,11 +459,11 @@ Removed before the freeze, with its `init_if_needed` in `request_deposit` and `c
 
 ### 3.11 `FeeReceipt` *(folded into `IncomeReceipt`)*
 
-Folded into `IncomeReceipt` with `kind = FEE` (ADR 0019, [§3.14](#314-incomereceipt)). The seed `["fee", config, invoice_ref_hash]` is unchanged, so each invoice still counts exactly once.
+Folded into `IncomeReceipt` with `kind = FEE` (ADR 0019, [§3.14](#314-incomereceipt)). The seed `["fee", reserve_config, invoice_ref_hash]` keeps its prefix, so each invoice still counts exactly once.
 
 ### 3.12 `ClaimNotice`
 
-Seeds: `["notice", guarantee, notice_ref_hash]`. Created by `flag_claim_notice` at the first missed-rent signal; closed by `close_claim_notice` (rent to the operator). It gates the redemption and deposit queues ([§5.4](#54-claims-and-payouts-operator)). **Built later**, before outside capital: not in the devnet binary (ADR 0019); the counter `VaultState.pending_notices` is carved with it.
+Seeds: `["notice", …]` (prefix reserved, §14.2; the full seeds are fixed when it ships). Created by `flag_claim_notice` at the first missed-rent signal; closed by `close_claim_notice` (rent to the operator). It gates the redemption and deposit queues ([§5.4](#54-claims-and-payouts-operator)). **Built later**, before outside capital: not in the devnet binary (ADR 0019); the counter `VaultState.pending_notices` is carved with it.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -432,40 +475,77 @@ Seeds: `["notice", guarantee, notice_ref_hash]`. Created by `flag_claim_notice` 
 
 ### 3.13 Claim categories
 
-Each claim names the tenant debt it pays (ADR 0012). One limited fiança guarantees the categories listed in the instrument, and the program enforces which leg may pay each category. `category` is a `u8` constant on `file_claim`, `pay_claim` and `ClaimFiling`. Categories are built with ADR 0012 (a `ClaimFiling` carve, §3.6); the devnet binary does not take them yet. The amount is always inside the valor afiançado, accessories included.
+Each claim names the debt it pays (ADR 0012), as a generic code (ADR 0035). Which leg may pay which category, and the rules each category carries, come from the guarantee's product version (§3.15): `file_claim` requires `category ≠ 0` and its bit set in `product.legs[leg − 1].category_mask` (`CategoryNotAllowed`), then applies the rule bits of `product.category_rules[category]`. The amount is always inside the valor afiançado, accessories included.
 
-| Code | Constant | Debt (Lei 8.245/91) | Legs | Extra rule |
+| Code | Constant | Debt (rental product, Lei 8.245/91) | Rental product v1: legs | Rule bits (rental product v1) |
 |---|---|---|---|---|
-| `0` | `CAT_UNSPECIFIED` | — | none | Never accepted (`CategoryNotAllowed`). Zero-means-off |
-| `1` | `CAT_RENT_ARREARS` | Rent until the keys are returned (art. 23 I) | default, exit | `accrued_until_ts ≤ liability_end` |
-| `2` | `CAT_CHARGES` | Encargos passed to the tenant: ordinary condomínio, IPTU, utilities in the landlord's name (arts. 23 I, VIII, XII; 25) | default, exit | `accrued_until_ts ≤ liability_end` |
-| `3` | `CAT_DAMAGE` | Damage beyond normal wear, including restoration of unauthorized alterations, proven against the move-in inspection (art. 23 III, V, VI) | exit | `keys_returned_ts != 0` (`KeysNotReturned`) |
-| `4` | `CAT_COURT_COSTS` | Court costs and attorney fees **owed by the tenant**: sucumbência, or fees the lease charges to the tenant (CC 822; LI 62 II). Not the landlord's own costs | exit | — |
-| `5` | `CAT_TERMINATION_PENALTY` | Early-termination penalty (art. 4) | exit | **Disabled by default.** Accepted only while `config.optional_categories & 1 != 0`; inclusion is undecided (§12 Q40) |
-| `6` | `CAT_ABANDONMENT` | Abandonment and repossession costs owed by the tenant: lock change, cleaning, removal and storage of belongings (art. 66) | exit | `keys_returned_ts != 0` (the repossession is recorded as the key handover) |
-| `7` | `CAT_OTHER` | Other tenant debts listed in the instrument | default, exit | `accrued_until_ts ≤ liability_end` |
+| `0` | — | — | none | Never accepted (zero means off) |
+| `1` | `CAT_UNPAID_OBLIGATION` | Rent until the keys are returned (art. 23 I) | 1, 2 | `RULE_ACCRUAL_WITHIN_LIABILITY` |
+| `2` | `CAT_CHARGES` | Encargos passed to the tenant: condomínio, IPTU, utilities (arts. 23, 25) | 1, 2 | `RULE_ACCRUAL_WITHIN_LIABILITY` |
+| `3` | `CAT_DAMAGE` | Damage beyond normal wear, proven against the move-in inspection (art. 23 III, V, VI) | 2 | `RULE_REQUIRES_RETURN` |
+| `4` | `CAT_LEGAL_COSTS` | Court costs and attorney fees **owed by the tenant** (CC 822; LI 62 II) | 2 | — |
+| `5` | `CAT_EARLY_TERMINATION` | Early-termination penalty (art. 4) | none (in no mask; inclusion undecided, §12 Q40) | — |
+| `6` | `CAT_RECOVERY_COSTS` | Abandonment and repossession costs owed by the tenant (art. 66) | 2 | `RULE_REQUIRES_RETURN` |
+| `7` | `CAT_OTHER` | Other tenant debts listed in the instrument | 1, 2 | `RULE_ACCRUAL_WITHIN_LIABILITY` |
 
-- A category outside this table, or one used on a leg the table does not list, fails with `CategoryNotAllowed`.
-- Any sub-limits per category live in the instrument and in `contract_cap_hash`. mutav-app enforces them. On-chain sub-limits per category are not adopted for the pilot.
-- `debt_calc_hash` must be non-zero for every category. Exit-leg payments are therefore always tied to a liquidated amount (CC 821).
+- `RULE_ACCRUAL_WITHIN_LIABILITY`: when `liability_end_ts ≠ 0`, `accrued_until_ts ≤ liability_end_ts` (`AccruedAfterLiabilityEnd`).
+- `RULE_REQUIRES_RETURN`: the guarantee has `G_FLAG_RETURNED` (`AssetNotReturned`).
+- `debt_calc_hash ≠ 0` for every category, so every payment is tied to a liquidated amount (CC 821). Sub-limits per category live in the instrument; mutav-app enforces them.
 
 ### 3.14 `IncomeReceipt`
 
-Seeds: `["income", config, income_ref_hash]` for an issuer statement (created by `sweep_income`, ADR 0017) and `["fee", config, invoice_ref_hash]` for a guarantee fee (created by `contribute_fees`, ADR 0009). The separate prefixes mean an invoice and a statement can never collide. Its existence makes each statement or invoice count exactly once. Never closed. One account type for every booked inflow, told apart by `kind` (ADR 0019).
+Seeds: `["income", reserve_config, income_ref_hash]` for an issuer statement (created by `sweep_income`, ADR 0017) and `["fee", reserve_config, invoice_ref_hash]` for a guarantee fee (created by `contribute_fees`, ADR 0009). `book_unsolicited` writes kinds `UNSOLICITED` and `BACKSTOP` at `["unasked", reserve_config, ref_hash]` (ADR 0024; its own seed since audit #5 R5P-7, so a booking and an issuer statement never block each other's reference), so a reference books once whatever its kind. The separate prefixes mean an invoice and a statement can never collide. Its existence makes each statement or invoice count exactly once. **Never closed, written once** at creation. **143 bytes.**
 
-| Field | Type | Meaning |
-|---|---|---|
-| `version`, `bump` | `u8`, `u8` | |
-| `kind` | `u8`: `ISSUER_STATEMENT = 0`, `FEE = 1`, `UNSOLICITED = 2`, `BACKSTOP = 3` | `sweep_income` writes `ISSUER_STATEMENT`, `contribute_fees` writes `FEE`. `UNSOLICITED` and `BACKSTOP` are reserved for later instructions; the devnet binary accepts only `0` and `1` (R1b) |
-| `ref_hash` | `[u8; 32]` | Commitment to Nora's statement (amount and reference) or to the fee invoice |
-| `period` | `u32` | The statement's month, `YYYYMM`. `0` for a fee |
-| `gross`, `take`, `net` | `u64` ×3 | Amount received, MUTAV's take (fees only; `0` for income), net into `reserve` |
-| `slot` | `u64` | |
-| `_reserved` | `[u8; 64]` | |
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `kind` | `u8`: `ISSUER_STATEMENT = 0`, `FEE = 1`, `UNSOLICITED = 2`, `BACKSTOP = 3` | All four are written and accepted (R1b); `2` and `3` by `book_unsolicited` (ADR 0024, layout pass 2.13) |
+| 11 | `reserve_config` | `Pubkey` | The reserve it was booked to (ADR 0033) |
+| 43 | `ref_hash` | `[u8; 32]` | Commitment to the issuer's statement, the fee invoice, the unsolicited transfer's signature, or the founders' backstop decision record. Each kind hashes a domain-separated input (`"mutav:income:"`, `"mutav:invoice:"`, `"mutav:unsolicited:"`, `"mutav:backstop:"`), so one kind's reference never takes another's receipt under the shared `"income"` seed (audit #5 R5P-7; the forms are in the incident-response runbook, *Reference hashes*) |
+| 75 | `period` | `u32` | The statement's month, `YYYYMM`. `0` for a fee |
+| 79 | `gross`, `take`, `net` | `u64` ×3 | Amount received, MUTAV's take (fees only), net into `reserve` |
+| 103 | `slot` | `u64` | |
+| 111 | `_reserved` | `[u8; 32]` | Zeroed. An accepted exception to R9 (write-once; plan D11) |
 
-Size: **143 bytes** including the discriminator, pinned in `constants.rs`.
+### 3.15 `Product`
+
+Seeds: `["product", product_id: u16 LE, product_version: u16 LE]`. A guarantee type and version (ADR 0035), protocol-wide: no reserve in the seeds, since several reserves may back one product (`ReserveConfig.product_mask`). Created by `create_product` (protocol admin) in `DRAFT`; `activate_product` (protocol admin) moves it to `ACTIVE`; `retire_product` (protocol admin, pauser or a guardian) to `RETIRED`. `RETIRED → ACTIVE` does not exist: a change is a new version. **Immutable after creation** except `status` and `activated_at`, so a guarantee's rules never change under it. Never closed. **353 bytes.**
+
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `product_id` | `u16` | `1..=64`, from `ProtocolConfig.product_count` (version 1 only). `0` is never valid |
+| 12 | `product_version` | `u16` | `1`, or the previous version + 1 (the previous account is passed in) |
+| 14 | `kind` | `u8` | `≠ 0`. `PRODUCT_KIND_RESIDENTIAL_LEASE = 1` |
+| 15 | `status` | `u8`: `DRAFT = 0`, `ACTIVE = 1`, `RETIRED = 2` | Only `ACTIVE` products register new guarantees; existing guarantees of a retired product keep filing and paying |
+| 16 | `created_at`, `activated_at` | `i64` ×2 | |
+| 32 | `legs` | `[LegRules; 4]`, `LegRules { meaning: u8, category_mask: u32, _reserved: [u8; 11] }` (16 bytes) | `meaning = 0`: leg unused (its cover must be 0). A used leg has a non-zero mask within `KNOWN_CATEGORIES`, bit 0 clear |
+| 96 | `category_rules` | `[u8; 32]` | Indexed by category code: `RULE_*` bits; `0` for a category in no mask |
+| 128 | `adjust_enabled` | `u8` | Cover adjustments allowed (ADR 0032) |
+| 129 | `adjust_interval_secs`, `adjust_window_secs`, `adjust_delay_secs`, `adjust_proposal_lifetime_secs` | `i64` ×4 | When enabled: `0 < window ≤ interval`; `delay ≥ 24 h`; `delay < lifetime ≤ window`; `lifetime + 30 d ≤ 60 d` (the claim cooldown still runs ≥ 30 days past any finalize). All `0` when disabled |
+| 161 | `claims_tail_secs` | `i64` | `≤ 3 years` |
+| 169 | `payment_term_secs` | `i64` | `≤ 365 d`. Disclosure only (principal pagador, §2.2) |
+| 177 | `guarantor_notice_secs` | `i64` | `≤ 365 d`; `> 0` if any end reason uses `END_BY_GUARANTOR_NOTICE` |
+| 185 | `terms_hash` | `[u8; 32]` | The product's contract template, or zero |
+| 217 | `end_reason_rules` | `[u8; 8]` | Indexed by end reason (1–7; slot 0 is 0): `END_DEFINED`, `END_RETURNS_ASSET`, `END_BY_GUARANTOR_NOTICE` (not both of the last two) |
+| 225 | `ref_schema` | `u8` | The `refs_root` leaf format (§3.5.3), `REF_SCHEMA_V1 = 1` |
+| 226 | `_reserved` | `[u8; 127]` | Zeroed. One byte below the 128-byte singleton floor: accepted, because the account is never carved in place (a new rule is a new version) |
+
+**Rental product v1** (`product_id = 1`, version 1, kind 1; plan D10): leg 1 meaning 1 (default), mask cat 1, 2, 7; leg 2 meaning 2 (exit), mask cat 1, 2, 3, 4, 6, 7; legs 3 and 4 unused; adjustments on with interval 365 d, window 30 d, delay 48 h, lifetime 30 d; `claims_tail_secs` 365 d; `payment_term_secs` 0; `guarantor_notice_secs` 120 d (LI 40 X); end reason 1 `END_DEFINED | END_RETURNS_ASSET` (keys returned or repossessed), 2 `END_DEFINED | END_BY_GUARANTOR_NOTICE` (exoneration notice); `ref_schema` 1.
 
 ---
+
+### 3.16 `OperatorKey`
+
+Seeds: `["operator_key", key]` (audit #5 AV-P2-2, decision b1). A permanent marker that `key` has been the operator, or a proposed operator, of some reserve. Created, if absent, by `init_reserve` (the operator; its payer pays) and `propose_operator` (the proposed key; a `payer` signer, the admin vault, pays); created the way Anchor `init` does, so a pre-funded address does not block it. **Never closed, never rewritten.** It exists when this program owns the address: a system-owned address, funded or not, is no marker. **70 bytes.**
+
+| Off | Field | Type | Meaning |
+|---|---|---|---|
+| 8 | `version`, `bump` | `u8`, `u8` | |
+| 10 | `key` | `Pubkey` | The marked key |
+| 42 | `first_reserve_index` | `u32` | The reserve that first named it |
+| 46 | `created_at` | `i64` | |
+| 54 | `_reserved` | `[u8; 16]` | Zeroed (R9) |
 
 ## 4. Invariants and formulas
 
@@ -474,10 +554,11 @@ In the devnet binary (BRS only, no phase 2; ADR 0018, ADR 0019):
 ```text
 stable_assets      = brs_balance                                                   // internal accounting; computed at every gate, not cached
                      // excludes pending_deposits_total and claimable_assets_total
-remaining_cover(g) = (g.default_cover − g.default_paid) + (g.exit_cover − g.exit_paid)
+remaining_cover(g) = Σ_{i=1..4} (g.legs[i].cover − g.legs[i].paid)
 remaining_cover_total = Σ_{g.status != CLOSED} remaining_cover(g)                 // ADR 0012: every open state
 unprovisioned      = max(0, remaining_cover_total − provisions)
-coverage_required  = max(ceil(c × remaining_cover_total / 10_000),                 // c = coverage_ratio_bps; ADR 0016
+c_eff              = max(R.coverage_ratio_bps, P.min_coverage_ratio_bps)            // ADR 0033 §5: never below the protocol floor
+coverage_required  = max(ceil(c_eff × remaining_cover_total / 10_000),             // ADR 0016
                          provisions + min(stress_buffer, unprovisioned))           // stress_buffer = caps.stress_buffer; ADR 0022, saturating
 surplus            = max(0, stable_assets − coverage_required)                     // capital above required coverage
 free_capital       = surplus
@@ -506,12 +587,12 @@ earmark_eff  = 0                                    if feature_flags & INSTANT_E
 
 - **No headroom term in the gates.** The headroom (`exit.buffer_headroom_bps`) applies only to instant-exit availability and to funding ([§13.5](#135-instructions)). A term that falls with surplus would let every outflow re-derive a smaller earmark, so the queue and new guarantees could consume the earmark step by step. With this formula, every gated outflow or new liability is bounded by `free_capital` computed **before** it, which leaves `surplus_after ≥ earmark_eff_before`, so the earmark is unchanged (invariant 16). Only ungated events lower it: claim payments and filed provisions (through the liquidity term), price mark-downs (through the surplus term), the starvation release and an explicit defund.
 - **The queue head** is the `RedeemRequest` at `seq == redeem_head` that is still `PENDING`, after skipping dead seqs ([§5.5](#55-investor-capital-async), [§5.8](#58-public)). Only instructions that receive the head apply the starvation term: `fulfil_redeems`, phase-2 `release_starved_buffer`, and phase-2 `instant_redeem` / `quote_instant_redeem` whenever the queue is non-empty. `register_guarantee` and `allocate` do not; `release_starved_buffer`, cranked by mutav-app, is the canonical path that stores the release.
-- **Ratchet:** `state.buffer_earmark := earmark_eff`. In phase 2, applied only by instructions that already read the price and `free_capital`: `register_guarantee`, `fulfil_redeems`, `allocate`, `deallocate`, `refresh`, and in phase 2 `instant_redeem`, `fund_exit_buffer`, `defund_exit_buffer`, `release_starved_buffer`. Every other instruction (`pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `notify_exoneration`, `record_keys_returned`, `close_guarantee`, `fulfil_deposits`, `flag_claim_notice`, `close_claim_notice`, `advance_queue_head`, `request_*`, `cancel_*`, `claim_*`) neither reads nor writes `buffer_earmark` and so needs no price for it. This is safe because `earmark_eff` is recomputed on every read.
+- **Ratchet:** `state.buffer_earmark := earmark_eff`. In phase 2, applied only by instructions that already read the price and `free_capital`: `register_guarantee`, `fulfil_redeems`, `allocate`, `deallocate`, `refresh`, and in phase 2 `instant_redeem`, `fund_exit_buffer`, `defund_exit_buffer`, `release_starved_buffer`. Every other instruction (`pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `record_liability_end`, `amend_refs`, `close_guarantee`, the reclaim instructions, `fulfil_deposits`, `flag_claim_notice`, `close_claim_notice`, `advance_queue_head`, `request_*`, `cancel_*`, `claim_*`) neither reads nor writes `buffer_earmark` and so needs no price for it. This is safe because `earmark_eff` is recomputed on every read.
 - The pilot binary has no earmark: it was removed before the freeze (ADR 0019), so `free_capital = surplus` and `liquid_budget = brs_balance − provisions` by construction. Phase 2 carves `buffer_earmark` (8 bytes) into `VaultState`, adds this function and the instructions that raise the stored level. With `INSTANT_EXIT` clear the function returns `0`, so clearing the flag releases any earmark at once.
 - **`pay_claim` never reads or writes `buffer_earmark`.** The liquidity term clamps the effective earmark after a claim payment, and the next ratcheting instruction stores it. Phase 2 therefore needs no change to the claim path.
 - The stored level only moves down through the ratchet, `instant_redeem`, `defund_exit_buffer` and `release_starved_buffer`. It moves up only through the phase-2 `fund_exit_buffer`.
 
-**Share conversion** (virtual offset `V = 10^k` with `k = 0`, so `V = 1`; decided 2026-10-06, [§12 Q20](#12-open-questions)). With the 6-decimal share mint, one share is worth 1 BRS at launch. No seed deposit is minted at `initialize`. A larger offset is not needed against first-depositor inflation: NAV uses internal accounting and ignores direct token transfers (invariant 1), so only the operator's `contribute_fees` and `sweep_income` (ADR 0017) can raise `net_assets` without minting shares, and deposits are allowlisted and fulfilled by the admin. At `V = 1` an inflation attempt is never profitable for the attacker.
+**Share conversion** (virtual offset `V = 10^k` with `k = 0`, so `V = 1`; decided 2026-10-06, [§12 Q20](#12-open-questions)). With the 6-decimal share mint, one share is worth 1 BRS at launch. No seed deposit is minted at `init_reserve`. A larger offset is not needed against first-depositor inflation: NAV uses internal accounting and ignores direct token transfers (invariant 1), so only the operator's `contribute_fees` and `sweep_income` (ADR 0017) can raise `net_assets` without minting shares, and deposits are allowlisted and fulfilled by the protocol admin. At `V = 1` an inflation attempt is never profitable for the attacker.
 
 ```text
 shares_for(assets) = floor(assets × (shares_outstanding + V) / (net_assets + 1))     // deposit: round down
@@ -521,10 +602,10 @@ assets_for(shares) = floor(shares × (net_assets + 1) / (shares_outstanding + V)
 **Invariants** (asserted in tests after every instruction):
 
 1. `stable_assets` uses only tracked balances (and, once adapters exist, their bounded prices), never raw token balances or unverifiable inputs.
-2. For every guarantee: `default_paid ≤ default_cover`, `exit_paid ≤ exit_cover`, `provision_default ≤ default_cover − default_paid`, `provision_exit ≤ exit_cover − exit_paid`. These hold with several open filings on one leg too, because a payment never takes cover that another open filing has provisioned (§5.4 `pay_claim` rule 2).
+2. For every guarantee and every leg: `paid ≤ cover` and `provision ≤ cover − paid`; an unused leg of the product has `cover = 0`. These hold with several open filings on one leg too, because a payment pays exactly its own filing's provision (§5.4 `pay_claim` rule 2, ADR 0021), never cover another open filing has provisioned.
 3. `remaining_cover_total = Σ remaining_cover(g)` over guarantees that are not `CLOSED`; `provisions = Σ` open `ClaimFiling.provision`.
 4. Token-account balances are at least the tracked amounts: `reserve ≥ brs_balance`, `pending_deposits ≥ pending_deposits_total`, `claims ≥ claimable_assets_total`, `pending_redemptions ≥ pending_redeem_shares`. The income inbox tracks nothing, so all of its balance is untracked until `sweep_income` moves a statement into `reserve` (ADR 0017).
-5. `share_mint.supply + Σ shares_out of fulfilled, unclaimed deposits = shares_outstanding`. Shares escrowed in `pending_redemptions` are still minted, so they stay in `shares_outstanding` until a fill burns them (see §12, NAV denominator).
+5. `share_mint.supply + unclaimed_shares ≤ shares_outstanding`, where `unclaimed_shares = Σ shares_out` of fulfilled, unclaimed deposits; the difference is the shares holders burned themselves with the token program, which stay in `shares_outstanding` (a burn never moves NAV; audit #5 F-P2-1). Shares escrowed in `pending_redemptions` are still minted, so they stay in `shares_outstanding` until a fill burns them (see §12, NAV denominator).
 6. A provision reduces NAV only. It never reduces `stable_assets`, so nothing is counted twice against coverage: a filed-but-unpaid claim is already inside `remaining_cover_total`. `coverage_required` is never below `provisions` (ADR 0016): at `c ≥ 1` this always holds through the ratio term; below 1 the provisions term keeps filed claims fully covered.
 7. Paying a claim reduces `stable_assets` and `remaining_cover_total` by the same amount `a`, and releases its provision. While the ratio term binds, `surplus` changes by `(c − 1) × a` (up to rounding): unchanged at `c = 1.0`, higher above it, and lower below it. Below 1 a claim payment can therefore move the reserve into under-coverage; it is still never refused (§5.4 rule 7), and the next `refresh` records the mode (ADR 0016). The payment amount `a` may differ from the filing's provision (ADR 0014: `pay_claim` releases the filing's whole provision and may pay up to that provision plus the leg's unprovisioned cover). The result still holds: while the ratio term binds, provisions do not enter `coverage_required`, so only `a` moves `stable_assets` and `remaining_cover_total`, whatever provision is released (the property test `claim_payment_moves_surplus_by_c_minus_one` takes the provision equal to `a`, the common case).
 
@@ -546,28 +627,46 @@ In the devnet binary, a `PENDING` request has `shares_filled = 0` and a `FILLED`
 16. **Gated changes never consume the earmark.** `register_guarantee`, every fill of `fulfil_redeems`, `allocate` and `deallocate` must fit in `free_capital` (or, for `allocate`, the liquidity check) computed **before** the change, so `earmark_eff` after the change equals `earmark_eff` before it, unless a starvation release applies. With an injected earmark `E` and the flag set, their capacity shrinks by exactly `min(E, surplus, brs_balance − provisions)`, and any number of sequential fills in one batch takes at most `surplus − earmark_eff` in total.
 17. In the pilot: `feature_flags == 0` and there is no earmark, so `free_capital == surplus`.
 
-**Lifecycle invariants** (ADR 0012; [§3.5.1](#351-lifecycle)):
+**Lifecycle invariants** (ADR 0012 as generalised by ADR 0036; [§3.5.1](#351-lifecycle)):
 
-18. **Coverage release by state.** A guarantee in `ACTIVE`, `EXONERATING` or `LEASE_ENDED` contributes its full `remaining_cover(g)` to `remaining_cover_total`. Notifying an exoneration, recording the keys or the passing of `exoneration_effective_ts` releases nothing. Cover enters `remaining_cover_total` only by `register_guarantee` or `finalize_cover_adjustment` (ADR 0032; a pending proposal adds nothing), and leaves it only by payment (`pay_claim`) or by `close_guarantee`. An `EXHAUSTED` guarantee contributes `0` because nothing remains, and a `CLOSED` one contributes `0` by definition.
-19. **The ceiling only rises, and only by a finalized adjustment.** `default_cover` and `exit_cover` change after registration only through `finalize_cover_adjustment`, which never lowers either leg (ADR 0032). `contract_cap_hash`, once built, changes only with them, proposed with the adjustment and rotated at finalize. Always `default_paid + exit_paid ≤ valor_afiancado(g)`.
-20. `status == EXHAUSTED` exactly when `default_paid + exit_paid == valor_afiancado(g)` and the guarantee is not `CLOSED`. An `EXHAUSTED` guarantee has `open_claims == 0` and both provisions at `0`.
-21. `close_guarantee` succeeds only when `open_claims == 0` and one of these holds: the status is `LEASE_ENDED` or `EXONERATING` and `now > claims_tail_until_ts`; the status is `EXHAUSTED`; or the status is `ACTIVE`, the reason is `VOID`, and `default_paid + exit_paid == 0`.
-22. A `ClaimFiling` on a guarantee whose `liability_end` is set has `accrued_until_ts ≤ liability_end` (for the rent, charges and other categories) and `filed_at ≤ claims_tail_until_ts`. A `CAT_DAMAGE` or `CAT_ABANDONMENT` filing was made with `keys_returned_ts != 0`.
-23. `exoneration_effective_ts`, `keys_returned_ts` and `claims_tail_until_ts` are written only by the transitions of §3.5.1. `claims_tail_until_ts` is non-zero exactly when the status is `EXONERATING`, `LEASE_ENDED`, or `EXHAUSTED`/`CLOSED` reached from one of them.
+18. **Coverage release by state.** A guarantee in `ACTIVE`, `ENDING` or `ENDED` contributes its full `remaining_cover(g)` to `remaining_cover_total`. Recording a liability end, or its passing, releases nothing. Cover enters `remaining_cover_total` only by `register_guarantee` or `finalize_cover_adjustment` (ADR 0032; a pending proposal adds nothing), and leaves it only by payment (`pay_claim`) or by `close_guarantee`. An `EXHAUSTED` guarantee contributes `0` because nothing remains; a `CLOSED` one contributes `0` by definition.
+19. **The ceiling only rises, and only by a finalized adjustment.** Each leg's `cover` changes after registration only through `finalize_cover_adjustment`, which never lowers a leg (ADR 0032). `refs_root` changes only with it or through `amend_refs`, which moves no money and no cover. Always `Σ paid ≤ valor_afiancado(g)`.
+20. `status == EXHAUSTED` exactly when `Σ paid == Σ cover` and the guarantee is not `CLOSED`. An `EXHAUSTED` guarantee has `open_claims == 0` and every provision at `0`.
+21. `close_guarantee` succeeds only when `open_claims == 0` and one of these holds: the status is `ENDING` or `ENDED` and `now ≥ liability_end_ts + product.claims_tail_secs`; the status is `EXHAUSTED` (reason `RELEASED`); or the status is `ACTIVE`, the reason is `VOID`, and every leg has `paid == 0`. There is no `ACTIVE → RELEASED`.
+22. A `ClaimFiling` whose category carries `RULE_ACCRUAL_WITHIN_LIABILITY`, on a guarantee whose `liability_end_ts` was set at filing, has `accrued_until_ts ≤ liability_end_ts`; one filed in `ENDING`/`ENDED` has `filed_at ≤ liability_end_ts + claims_tail_secs`; one whose category carries `RULE_REQUIRES_RETURN` was filed with `G_FLAG_RETURNED` set.
+23. `liability_end_ts` is written only by `record_liability_end` and only moves earlier once set. `G_FLAG_PENDING_ADJ` is set exactly when the guarantee's `PendingAdjustment` account exists. `live_filings` equals the number of its `ClaimFiling` accounts not yet closed.
 
 **Income invariants** (ADR 0017):
 
 24. NAV and `stable_assets` rise from issuer income only through `sweep_income`, by exactly the swept amount; a transfer into the inbox or into `reserve` moves neither. `income_total = Σ IncomeReceipt.net` over receipts of kind `ISSUER_STATEMENT`.
 25. With no outside transfers into `reserve`, `reserve.amount == brs_balance` after any sequence of pilot instructions (no drift).
-26. `inflow_nav` is the sum, over every `contribute_fees` and `sweep_income` since the last `refresh` or `clear_fulfil_halt`, of `ceil(net × NAV_SCALE / shares_outstanding)` at that inflow (`0` while no shares are outstanding), saturating at `u64::MAX`.
+26. `inflow_nav` is the sum, over every `contribute_fees` and `sweep_income` since the last re-anchor (a protocol-admin fill or `clear_fulfil_halt`, ADR 0038 d4), of `ceil(net × NAV_SCALE / shares_outstanding)` at that inflow (`0` while no shares are outstanding), saturating at `u64::MAX`.
 
 **Claim-window invariant** (ADR 0019):
 
 27. After every `pay_claim`, `Σ claim_day_buckets` (the payments of the last 31 UTC days, this one included) `≤ caps.max_claim_per_period`. Because the window slides by UTC day, the payments of **any 31 consecutive UTC days** stay within the cap, and so do those of **any 30 × 24 h span** (which touches at most 31 UTC days); a 31 × 24 h span can touch 32 days. The former tumbling window allowed up to twice the cap across a boundary.
 
-**Gated on `free_capital` (and `mode == Normal`):** `register_guarantee`, `fulfil_redeems`, `allocate`, `deallocate` (with the under-coverage exception in [§6](#6-under-coverage-mode)); in phase 2, `fund_exit_buffer`.
+**Agency-book invariants** (ADR 0036 §4; per reserve, after every instruction; by construction, checked by the property suite and the governance watch, never at runtime):
 
-**Never coverage-gated:** `pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `fulfil_deposits`, `notify_exoneration`, `record_keys_returned`, `close_guarantee`, `flag_claim_notice`, `close_claim_notice`, investor `cancel_*` and `claim_*`, `refresh`, `advance_queue_head`.
+28. Σ `AgencyBook.remaining_cover_sum` = `VaultState.remaining_cover_total`.
+29. Σ `AgencyBook.provisions_sum` = `VaultState.provisions`.
+30. Σ `AgencyBook.next_agency_seq` = `VaultState.guarantees_created`.
+31. Σ `AgencyBook.guarantee_count` = `VaultState.active_guarantees`.
+32. The number of books = `VaultState.books_opened`.
+
+They hold because exactly six instructions write a book's sums, each with the same delta as `VaultState` in the same instruction (`set_agency_exposure_limit` and `activate_config_change` write only `exposure_limit`, ADR 0038 d3): `register_guarantee` (`next_agency_seq`, `guarantee_count`, `remaining_cover_sum` up), `finalize_cover_adjustment` (`remaining_cover_sum` up by the delta), `file_claim` (`provisions_sum` up, `claims_filed_count` up), `pay_claim` (`provisions_sum` and `remaining_cover_sum` down, `claims_paid_sum` up) `close_guarantee` (`remaining_cover_sum` down by the released cover, `guarantee_count` down) and `withdraw_filing` (`provisions_sum` down by the released provision, ADR 0038 d5). Every writer derives the book and the guarantee from the **same** `agency_key` argument, so a wrong book can only pair with a guarantee of that same agency (the same-key lint over the writer contexts). `pay_claim` writes the book with **saturating** subtractions and emits `AgencyBookDrift` on a clamp, so the book can never refuse a claim payment (plan D9); every other writer is checked. `EXHAUSTED` does not change `guarantee_count` (the count is "not `CLOSED`"). The reclaim instructions do not write books (the records are already at zero). **Enumeration:** for each agency, the guarantee PDAs over `0..next_agency_seq` are exactly its guarantees, live or closed (each closed one matched by a `GuaranteeFinalized`), and closed + live = `guarantees_created`.
+
+**Event invariants** (ADR 0036 decision 14):
+
+33. Every event of a reserve carries `event_seq`, and the reserve's events form a gap-free sequence `1, 2, …` in emission order; `VaultState.event_seq` is the last one. Every protocol-level event carries `config_seq`, gap-free on `ProtocolConfig.config_seq`. `RentWithdrawn` is the one unsequenced event (§9).
+34. `VaultState.event_hash` equals the fold `h_n = sha256("mutav:events:v1" ‖ h_{n−1} ‖ n_le ‖ sha256(bytes_n))` over all reserve events from `h_0 = [0; 32]`, where `bytes_n` is event `n`'s self-CPI instruction data (event tag, discriminator, Borsh body). A reader replaying the events proves it saw all of them.
+35. Every guarantee mutation increments `VaultState.mutation_seq` once and emits one `GuaranteeState` carrying the record after the change, its `state_hash`, the new `mutation_seq` and the agency book's totals after the change.
+36. `VaultState.closed_history_root` equals the fold of `sha256("mutav:closed-history:v1" ‖ root ‖ account ‖ final_state_hash)` over every reclaimed record, in close order; `closed_history_count` is their number.
+37. `shares_outstanding ≥ LOCKED_MIN_SHARES` and the `locked_shares` account holds exactly `LOCKED_MIN_SHARES`, from `init_reserve` on (ADR 0038 d1): no instruction moves, burns or redeems the locked shares, so the supply is never zero (ADR 0029's guard baseline across an empty supply is unreachable).
+
+**Gated on `free_capital` (and `mode == Normal`):** `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment`, `fulfil_redeems`, `allocate`, `deallocate` (with the under-coverage exception in [§6](#6-under-coverage-mode)); in phase 2, `fund_exit_buffer`.
+
+**Never coverage-gated:** `pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `record_late_settlement`, `contribute_fees`, `sweep_income`, `fulfil_deposits`, `record_liability_end`, `amend_refs`, `close_guarantee`, `cancel_cover_adjustment`, the reclaim instructions, `flag_claim_notice`, `close_claim_notice`, investor `cancel_*` and `claim_*`, `refresh`, `advance_queue_head`.
 
 **Claim-notice gate** (ADR 0011; **built later**, before outside capital, with the notice instructions and the `pending_notices` carve; the devnet binary has no gate, ADR 0019): while `pending_notices > 0`, `fulfil_deposits` and `fulfil_redeems` (and in phase 2 `instant_redeem`) refuse with `ClaimNoticePending`, so nobody enters or leaves at a NAV that misses a known, unprovisioned loss. The gate never touches `file_claim`, `pay_claim` or any other claim-path instruction.
 
@@ -575,191 +674,222 @@ In the devnet binary, a `PENDING` request has `shares_filled = 0` and a `FILLED`
 
 ## 5. Instructions
 
-Each instruction lists its signer, main accounts, arguments, rules (checked in this order) and effects. The devnet binary reads no price: the reserve is BRS only (ADR 0018, ADR 0019). Once adapters exist, every instruction that reads `stable_assets` requires a non-stale price for each adapter that holds value ([§7](#7-price-safety)), except `pay_claim`. Where an instruction below names an argument, account or rule that comes with a later carve (ADR 0012, claim notices, adapters, phase 2), it says so; the devnet binary's arguments are those of the IDL.
+Each instruction lists its signer, main accounts, arguments, rules (checked in this order) and effects. The devnet binary reads no price: the reserve is BRS only (ADR 0018, ADR 0019). Once adapters exist, every instruction that reads `stable_assets` requires a non-stale price for each adapter that holds value ([§7](#7-price-safety)), except `pay_claim`. Where an instruction below names an argument, account or rule that comes with a later carve (claim notices, adapters, phase 2), it says so; the devnet binary's arguments are those of the IDL.
 
 Common account rules:
-- `u8` selectors taken as arguments (roles, close reasons, queues) start at `1`; `0` and unknown values fail with `InvalidParameter`.
-- **Admin instructions** check the `config` account's seeds (`["config", config.reserve_mint]`) as well as `config.admin`.
-- Every instruction rejects a program-owned account whose `version` is above the binary's `PROGRAM_LAYOUT_VERSION` (`UnsupportedVersion`, §14.2 R1b).
-- **Config seeds.** Every instruction checks `config` against its seeds (`["config", reserve_mint]`, with the stored bump), so an account of the right type at another address is refused.
-- **Owner, never delegate.** In every investor instruction the token account the program debits (`request_deposit`, `request_redeem`, phase-2 `instant_redeem`) must have `owner == signer`, `mint` equal to the configured mint and the token program equal to that mint's program; the program transfers or burns with the signer as owner authority only, never as an approved delegate. The request's `owner` is that same owner. A delegate approved by another wallet therefore cannot redeem that wallet's shares under its own name.
+- `P` is `ProtocolConfig` (`["protocol"]`), `R` the `ReserveConfig` the instruction acts on (`["segment", index]`), `S` that reserve's `VaultState`. Every context checks each account against its seeds with the stored bump, `R.protocol == P` when both are passed, and `S.reserve_config == R`. Children of a reserve are derived under `R`.
+- `u8` selectors taken as arguments (roles, close reasons, queues, destination kinds, end and amendment reasons) start at `1`; `0` and unknown values fail with `InvalidParameter`.
+- Every instruction rejects a program-owned account whose `version` is above the binary's `PROGRAM_LAYOUT_VERSION`, or whose status, mode, leg or kind is unknown (`UnsupportedVersion`, §14.2 R1b).
+- **Guarantee instructions** take `agency_key: [u8; 16]` and `agency_seq: u32` as their **first two arguments** and derive both the guarantee (`["guarantee", R, agency_key, agency_seq_le]`) and, where passed, the book (`["book", R, agency_key]`, with `book.agency_key == agency_key`, else `ConstraintSeeds`) from that one argument (§4).
+- **Rent payer.** `open_agency_book`, `register_guarantee`, `adjust_cover` and `file_claim` take a separate `payer` signer for the new account's rent; `payer == R.operator` is refused (`InvalidParameter`).
+- **N** marks a protocol-admin instruction that also takes the instructions sysvar (address-checked) and refuses `DurableNonceRefused` if **any** top-level instruction of the transaction is System `AdvanceNonceAccount` (ADR 0034 §3). The N list: `init_reserve`, `promote_reserve`, `set_protocol_config`, `set_reserve_config`, `create_product`, `activate_product`, `retire_product` (when the signer is the protocol admin), `propose_role`, `propose_admin`, `accept_admin`, `cancel_pending` (protocol admin), `set_guardians`, `revoke_pauser`, `propose_operator`, `cancel_pending_operator`, `unpause`, `propose_destination`, `cancel_pending_destination` (protocol admin), `set_allowlist_root`, `clear_fulfil_halt`, `approve_claim`, `fulfil_deposits`, `fulfil_redeems`, and the protocol admin's `cancel_deposit` / `cancel_redeem`. Not on fast-role or permissionless instructions (`pause`, `revoke_operator`, `retire_product` by the pauser or a guardian, `activate_pending_destination`).
+- **Events.** Every event is emitted with `emit_cpi!` and carries `event_seq` (reserve events) or `config_seq` (protocol events) (§9, invariant 33). So `S` is writable in every instruction that emits a reserve event, including `approve_claim`, `settle_payout`, `record_late_settlement`, `adjust_cover`, `cancel_cover_adjustment`, `amend_refs`, `claim_shares` and `claim_assets` (plan D12 as built).
+- **Owner, never delegate.** In every investor instruction the token account the program debits (`request_deposit`, `request_redeem`, phase-2 `instant_redeem`) must have `owner == signer`, `mint` equal to the configured mint and the token program equal to that mint's program; the program transfers or burns with the signer as owner authority only, never as an approved delegate.
 
-### 5.1 Admin and roles
+### 5.1 Protocol, reserves, products and roles
 
-#### `initialize(params)`
+#### `initialize_protocol(args)`
 
-- **Signer:** the program's upgrade authority (checked against `ProgramData`), so no one can front-run initialization. `params.admin` is the Squads vault.
-- **Accounts:** `config` (init), `state` (init), `ProgramData` of this program, vault authority, `reserve_mint`, `share_mint` (init, §3.3), the four token accounts of §3.3 and the `unsolicited` token account (init), the income inbox (§3.3, created idempotently), the treasury and payments token accounts, token programs, system program, associated token account program.
-- **Arguments:** `admin`, `operator`, `pauser`, `mutav_capital_wallet`, `coverage_ratio_bps`, `fee_take_bps`, `caps` (the `CapsInput` fields of §8, including `stress_buffer`, `max_queue_wait_secs` and `max_reinstate_age`). The allowlist root starts at zero (nobody allowlisted) and is set with `set_allowlist_root`; guardians are set after `initialize` with `set_guardians`; `feature_flags`, the pending handovers, the other ADR 0019 carves and every `_reserved` start at zero.
-- **Rules:** `reserve_mint` has **6 decimals** (`InvalidMint`; BRS has 6, so every cap means what it says in R$) and passes the mint guard: if Token-2022, reject `PermanentDelegate`, `TransferHook`, a non-zero `TransferFee` in either epoch configuration **or a transfer-fee config authority** (which could set a fee later; ADR 0020), `NonTransferable`, `DefaultAccountState = Frozen` (PC-19), and `ScaledUiAmount`, `InterestBearingConfig`, `Pausable` (ADR 0017). The income inbox account is the vault authority's associated token account for `reserve_mint` (`InvalidIncomeSource`). Roles set and distinct. The money accounts as in §2.1, including "not owned by the operator". The whole config passes the bounds of `set_config` below.
-- **Effects:** writes `VaultConfig` and an empty `VaultState`; creates the `unsolicited` token account and the income inbox (an idempotent associated-token-account create, which also succeeds if someone created it first; ADR 0017). No seed deposit is minted (§12 Q20).
-- **Errors:** `Unauthorized`, `InvalidMint`, `UnsupportedMintExtension`, `InvalidParameter`, `RolesNotDistinct`, `InvalidIncomeSource`, `InvalidTreasuryAccount`, `InvalidPaymentsAccount`.
-- **Event:** `VaultInitialized`.
+- **Signer:** the program's upgrade authority (checked against `ProgramData`), so no one can front-run initialization; a separate payer.
+- **Accounts:** payer, upgrade authority, `ProgramData`, `P` (init), system program.
+- **Arguments:** `admin` (the Squads vault), `pauser`, `fee_take_bps`, `min_coverage_ratio_bps`, `max_cover_adjust_bps_ceiling`, `rent_collector` (may be default = unset; D29).
+- **Rules:** the upgrade authority matches; `admin` and `pauser` set and distinct (`InvalidParameter`, `RolesNotDistinct`); `fee_take_bps ≤ 3_000`, `1_000 ≤ min_coverage_ratio_bps ≤ 10_000`, `max_cover_adjust_bps_ceiling ≤ 5_000`.
+- **Effects:** writes `P`; counts `0`; guardians empty. **Event:** `ProtocolInitialized`.
 
-#### `set_config(params)`
+#### `init_reserve(args)` **N**
 
-Sparse (ADR 0026).
+- **Signer:** protocol admin; a separate payer.
+- **Accounts:** `P` (writable), `R` (init at `["segment", P.reserve_count]`), `S` (init), vault authority, `reserve_mint`, share mint (init), the token accounts of §3.3 (init), the income inbox (idempotent create), the treasury and payments token accounts, token, associated-token and system programs, instructions sysvar.
+- **Arguments:** `reserve_index`, `jurisdiction`, `operator`, `mutav_capital_wallet`, `coverage_ratio_bps`, `caps` (`CapsInput`, §8), `product_mask`, `risk_band_min`, `risk_band_max`, `settle_grace_secs`.
+- **Rules:** protocol admin; nonce; `reserve_index == P.reserve_count`; jurisdiction `A`–`Z`; the mint guard (6 decimals; for Token-2022, no `PermanentDelegate`, `TransferHook`, non-zero `TransferFee` or fee authority, `NonTransferable`, `DefaultAccountState = Frozen`, `ScaledUiAmount`, `InterestBearingConfig`, `Pausable`); the income inbox is the vault authority's associated token account (`InvalidIncomeSource`); the operator differs from the protocol admin and the pauser; the money accounts as in §2.1; the whole config passes `validate_reserve_config` (§8), with `close_delay_secs = 0`, `agency_root = 0` and `max_cover_adjust_until = 0`.
+- **Effects:** `R` with `status_flags = SANDBOX`; `S` with `reserve_config`; `P.reserve_count += 1`. **Locked minimum shares** (ADR 0038 d1): creates `locked_shares` (§3.3), mints `LOCKED_MIN_SHARES` into it and moves `LOCKED_MIN_SHARES` reserve-mint base units from `locked_source` (a token account of the payer, who signs) into `reserve`, booked as a deposit at par: `brs_balance = deposited_assets_total = minted_shares_total = shares_outstanding = LOCKED_MIN_SHARES`; `nav_per_share = nav_guard_baseline = NAV_SCALE`. Accounts add `locked_shares` and `locked_source`.
+- **Errors:** `Unauthorized`, `InvalidMint`, `UnsupportedMintExtension`, `InvalidParameter`, `RolesNotDistinct`, `InvalidIncomeSource`, `InvalidTreasuryAccount`, `InvalidPaymentsAccount`, `DurableNonceRefused`. **Event:** `ReserveInitialized` (full config snapshot, and `locked_shares`).
 
-- **Signer:** admin. **Accounts:** `config`, `state`, the current treasury and payments token accounts (address-checked, to check the money flows of the resulting config, §2.1).
-- **Arguments:** `params: Vec<ConfigParam>`, one variant per settable field: `CoverageRatioBps(u16)`, `FeeTakeBps(u16)`, `FeatureFlags(u64)`, `MutavCapitalWallet(Pubkey)`, `MaxTvl(u64)`, `MaxCoverPerGuarantee(u64)`, `MaxClaimPerCall(u64)`, `MaxClaimPerPeriod(u64)`, `MinRequest(u64)`, `MaxRequest(u64)`, `MaxNavMoveBps(u16)`, `StressBuffer(u64)`, `MaxQueueWaitSecs(i64)`, `MaxReinstateAge(i64)`. **The variants are append-only:** Borsh encodes the variant index, so a variant is never removed, reordered or given another payload; a later field gets a new variant at the end (CI `idl-compat`, §14.4). The money accounts, the allowlist root, roles and guardians, the pause flag and the fields fixed at `initialize` are not `ConfigParam`s; they keep their own instructions.
-- **Rules**, in order:
-  1. `1 ≤ params.len() ≤ MAX_CONFIG_PARAMS` (16) (`InvalidParameter`); no field twice (`DuplicateParam`).
-  2. The params are applied, then the **whole resulting config** is checked: `fee_take_bps ≤ 3_000`; `1_000 ≤ coverage_ratio_bps ≤ 10_000`; `max_nav_move_bps ≤ 10_000`; `max_tvl > 0`; `max_cover_per_guarantee > 0`; `max_claim_per_call > 0` and `max_claim_per_period ≥ max_claim_per_call`; `min_request > 0` and `min_request ≤ max_request`; `stress_buffer ≤ max_tvl` (ADR 0029); `max_queue_wait_secs ≥ 0`, `max_reinstate_age ≥ 0`; `max_cover_adjust_bps ≤ 5_000` and `0 ≤ max_cover_adjust_until ≤ now + MAX_COVER_ADJUST_VALIDITY_SECS` (45 days; ADR 0032); `mutav_capital_wallet` set (`InvalidParameter`). `feature_flags & !SUPPORTED_FEATURES != 0` fails with `FeatureNotSupported`: the pilot binary's `SUPPORTED_FEATURES = 0`, so no feature can be switched on until an upgrade supports it, and a bit stored by a newer binary blocks every `set_config` until the call also clears it ([§14.3](#143-feature-flags)). The money flows of §2.1 hold for the result.
-  3. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs `state.last_refresh_slot == now_slot` (`RefreshRequired`): `/admin` puts `refresh` first in the same transaction, so the change applies to the state the admin saw.
-- **Effects:** each param writes its field; the cached `coverage_required` is recomputed with the new `c` (#29), as `register_guarantee`, `file_claim`, `pay_claim` and `close_guarantee` keep it; `mode` is left to the next `refresh`, which emits `ModeChanged`. Every gate recomputes both, so neither cache is a safety input. A refused call changes nothing.
-- **Events:** one `ConfigUpdated { field, old, new }` per field whose value changed, in param order, and none for an unchanged value ([§9](#9-events)).
-- **Errors:** `Unauthorized`, `UnsupportedVersion`, `InvalidParameter`, `DuplicateParam`, `FeatureNotSupported`, `RefreshRequired`, `InvalidTreasuryAccount`, `InvalidPaymentsAccount`, `MathOverflow`.
-- **`ExitParams`** (phase 2, a later carve): a later variant may write them while `INSTANT_EXIT` is off (staging values for a later enable); bounds are checked only when the resulting config has `INSTANT_EXIT` on ([§13.2](#132-parameters-exitparams)).
-- **ADR 0012 fields** (built later, as later variants): `optional_categories & !SUPPORTED_OPTIONAL_CATEGORIES == 0`; `0 ≤ claims_tail_secs ≤ MAX_CLAIMS_TAIL_SECS` (3 years, the prescription of rent claims, CC 206 §3º I); `payment_term_secs ≥ 0`. A change to `claims_tail_secs` applies only to later transitions (§3.5.1).
-- **No income take and no settlement floor** (ADR 0019, ADR 0026): `income_take_bps` and `caps.min_settlement_bps` were removed before the freeze, and their field ids (17, 106) are retired. While the reserve holds BRS only the floor is implicitly 100%; it returns as a carved field with the first adapter (ADR 0027).
+#### `promote_reserve()` **N**
+
+- **Signer:** protocol admin. **Rules:** nonce; `SANDBOX` set and the operator set (`InvalidParameter`); `validate_reserve_config`. **Effects:** clears `SANDBOX`, so the reserve accepts new cover (ADR 0033 §7). **Events:** `ConfigUpdated` (`status_flags`, field 121), `ReservePromoted`.
+
+#### `set_protocol_config(params)` / `set_reserve_config(params)` **N**
+
+Sparse (ADR 0026), split from the pilot `set_config`.
+
+- **`set_protocol_config`:** protocol admin; `params: Vec<ProtocolParam>` with `FeeTakeBps(u16)`, `MinCoverageRatioBps(u16)`, `MaxCoverAdjustBpsCeiling(u16)`, `ConfigDelaySecs(i64)` (ADR 0038 d7); 1 to 4 params, none twice (`DuplicateParam`); bounds as at `initialize_protocol`. **Events:** one `ProtocolConfigUpdated { field, old, new }` per changed field. A raised floor applies to every reserve at its next gate through `c_eff`; each reserve's cached `coverage_required` stays as it was until its next refresh or gate.
+- **`set_reserve_config`:** protocol admin; accounts `P`, `R` (writable), `S`, the current treasury and payments accounts (address-checked, §2.1). `params: Vec<ReserveParam>`: the pilot's reserve variants (`CoverageRatioBps`, `FeatureFlags`, `MutavCapitalWallet`, the `Caps` fields, `StressBuffer`, `MaxQueueWaitSecs`, `MaxReinstateAge`, `MaxCoverAdjustBps`, `MaxCoverAdjustUntil`) plus `ProductMask(u64)`, `RiskBandMin(u8)`, `RiskBandMax(u8)`, `CloseDelaySecs(i64)`, `SettleGraceSecs(i64)`, `DisabledOps(u8)`. **The variants are append-only** (Borsh encodes the index; §14.4). Money accounts, the allowlist root, roles, pause and the fields fixed at `init_reserve` are not params.
+  0. **Tightening only** (ADR 0038 d7): any param that loosens its field against the current value (the directions of §8) refuses the whole call with `LooseningNeedsDelay`; a loosening goes through `propose_config_change`. The same rule holds for `set_protocol_config`. `ReserveParam` appends `MaxNewCoverPerPeriod(u64)` and `MaxOpenProvisions(u64)`.
+  1. `1 ≤ params.len() ≤ MAX_CONFIG_PARAMS` (24); no field twice (`DuplicateParam`).
+  2. Apply, then check the **whole resulting reserve config against `P`** (`validate_reserve_config`, §8). `feature_flags & !SUPPORTED_FEATURES != 0` fails `FeatureNotSupported`.
+  3. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs `S.last_refresh_slot == now_slot` (`RefreshRequired`); `/admin` puts `refresh` first in the same transaction.
+  - **Effects:** each param writes its field; `coverage_required` is recomputed with `c_eff`. **Events:** one `ConfigUpdated { field, old, new }` per changed field.
+- **Errors:** `Unauthorized`, `UnsupportedVersion`, `InvalidParameter`, `DuplicateParam`, `FeatureNotSupported`, `RefreshRequired`, `InvalidTreasuryAccount`, `InvalidPaymentsAccount`, `MathOverflow`, `DurableNonceRefused`, `LooseningNeedsDelay`.
+- **No income take and no settlement floor** (ADR 0019, ADR 0026): field ids 17 and 106 stay retired.
+
+#### `propose_config_change(target, params)` **N** / `activate_config_change()` / `cancel_config_change()`
+
+ADR 0038 d7 (#108): risk-reducing changes take effect at once; risk-increasing ones wait `config_delay_secs` and can be vetoed. The `adjust_cover` pattern, one slot per config.
+
+**Outside the delay by design** (audit #5 NEW-P2-2, accepted by Julia 2026-12-09): `promote_reserve`, `set_allowlist_root` and `unpause` loosen what the operator or investors can do but take effect at once, as does an `init_reserve` at the loosest bounds followed by its promotion. **Except product activation** (decided by Julia 2026-12-09): `activate_product` waits `max(config_delay_secs, MIN_CONFIG_DELAY_SECS)` from the draft's `created_at` (`LooseningNeedsDelay`), since a new version's rules reach every reserve whose mask has its id; the pauser or a guardian vetoes by retiring the draft. The governance watch reports each one as HIGH (`ReservePromoted`, `AllowlistRootUpdated`, `Unpaused`, and `ProductCreated` so the veto has time, plus `ProductStatusChanged` to ACTIVE; [governance watch](security/governance-watch.md)).
+
+- **`PendingConfigChange`** (transient, no `_reserved`, R9): seeds `["pending_config", target]`, `target` the `ReserveConfig` or the `ProtocolConfig`. `version`, `bump`, `target` (stored, so a watcher attributes it without an indexer), `ready_at: i64`, `expires_at: i64`, `payer`, `params: Vec<PendingParam>` (at most `MAX_PENDING_PARAMS = 8`), allocated at **622 bytes** (8 × 66 per param). `PendingParam` = `Reserve(ReserveParam)` | `Protocol(ProtocolParam)` | `AgencyExposureLimit { agency_key, limit }` (ADR 0038 d3) | `Guardian { slot, key, old }` | `RevokePauser { old }` (audit #5 NEW-P2-1; `old` is the key removed), append-only. The one Borsh `Vec` and enum in an account (R2): transient, fixed allocation, never migrated.
+- **`propose_config_change(target, params)`:** protocol admin, a separate rent payer; accounts `P` (writable, protocol log), `R`, `S` (writable, reserve log), `pending` (init), system program, instructions sysvar. `target` is `R` or `P` (else `InvalidParameter`); protocol targets take only `Protocol`, `Guardian` (`slot < 3`) and `RevokePauser`, and a `Guardian` or `RevokePauser` param must be the **only** param of its proposal (`VetoerChangeMustStandAlone`, audit #5 R5P-1: with one pending change per target, vetoers are removed one at a time and every other vetoer can veto each removal); reserve targets only `Reserve` and at most one `AgencyExposureLimit` (`InvalidParameter`, `DuplicateParam`); `1 ≤ len ≤ 8`. **Role params** (audit #5 NEW-P2-1): removing or replacing a set guardian and revoking a set pauser take a vetoer away, so they wait here; `set_guardians`, `revoke_pauser` and `propose_role(ROLE_PAUSER)` refuse them (`LooseningNeedsDelay`). Each binds `old`, the key in place (the slot's key, the pauser; `RevokePauser.old` is never the default key), checked at propose and again at activation (`StaleRoleTarget`). A dry run applies the params to a copy and runs the config validation, so a change that could never activate is refused now. A param that tightens is accepted too and waits the delay like a loosening (only `set_*_config` and `set_agency_exposure_limit` apply tightenings at once); decoders show the value now as "from", reading the agency book for an exposure limit (audit #5 R5T-4). `ready_at = now + max(P.config_delay_secs, MIN_CONFIG_DELAY_SECS)`; `expires_at = ready_at + 72 h` (the role-handover window). A second proposal while one is pending fails on the existing account (Anchor "already in use"). **Event:** `ConfigChangeProposed { ready_at, expires_at, params }` (`ProtocolConfigChangeProposed` on the protocol log for a protocol target).
+- **`activate_config_change()`:** anyone; accounts `P`, `R`, `S` (writable), the current treasury and payments accounts, the book of an `AgencyExposureLimit` param (optional), `pending` (closed to its `payer`), `payer`. `ready_at ≤ now < expires_at` (`ConfigChangeNotReady`, `HandoverExpired`); re-runs **every** check of `set_reserve_config` / `set_protocol_config` on the state of now (validation, refresh-in-slot, money accounts); the book must be the PDA of the param's `agency_key` (`ConstraintSeeds`). Role params: each `old` must still be in place (`StaleRoleTarget`); `RevokePauser` clears the pauser and the pending pauser; each `Guardian` sets its slot; the guardians are then checked against the admin and pauser of now and each other, and with a `Guardian` param the new key against its `OperatorKey` marker (its one remaining account, audit #5 AV-P2-2) (`RolesNotDistinct`, `InvalidParameter`). **Events:** one `ConfigUpdated` per changed field, `AgencyExposureLimitSet` for a limit, `PauserRevoked { by: admin }` and `GuardiansUpdated` for role params, then `ConfigChangeActivated` (or the `Protocol*` events).
+- **`cancel_config_change()`:** the protocol admin, the pauser or a guardian (the veto; `Unauthorized` otherwise, the operator included), but not the vetoer a role param removes (`CannotVetoOwnRemoval`: a `Guardian` whose `old` is the signer and `key` is not, or a `RevokePauser` whose `old` is the signer; audit #5 NEW-P2-1); anyone once expired. Closes `pending` to its `payer`. **Event:** `ConfigChangeCancelled { by }` (`ProtocolConfigChangeCancelled`).
+
+#### `set_agency_exposure_limit(agency_key, limit)` **N**
+
+ADR 0038 d3. Protocol admin; accounts `P`, `R`, `S` (writable, event log), the book (writable, seeds from `agency_key`), instructions sysvar. A **lowering** of a non-zero limit, or a first limit from `0`, applies at once, even below the current exposure; raising a limit or clearing it to `0` is a loosening (`LooseningNeedsDelay`) and goes through `propose_config_change` with `AgencyExposureLimit`. Not a money writer: the Σ invariants are unchanged. **Event:** `AgencyExposureLimitSet { agency_key, old_limit, new_limit }`.
+
+#### `create_product(args)` / `activate_product(id, version)` / `retire_product(id, version)`
+
+ADR 0035; plan D10, D11, D14, D15.
+
+- **`create_product`** **N**: protocol admin, separate payer; accounts `P` (writable), `product` (init at `["product", id, version]`), `previous` (required iff `version > 1`, at `["product", id, version − 1]`). Arguments: the fields of §3.15. Rules: `version == 1` ⇒ `product_id == P.product_count + 1` and `P.product_count < 64` (`ProductLimitReached`, checked before the id rule; audit #4 L-5); `version > 1` ⇒ `previous` exists; `kind ≠ 0`; at least one used leg; each used leg's mask non-zero, bit 0 clear, within `KNOWN_CATEGORIES`; unused legs mask 0; `category_rules[c] = 0` for every category in no mask and for `c = 0`, only `KNOWN_RULES` bits; the adjustment timings of §3.15; tail ≤ 3 years, term ≤ 365 d, notice ≤ 365 d; `end_reason_rules[0] = 0`, every slot within `KNOWN_END_BITS`, a non-zero slot has `END_DEFINED`, `END_BY_GUARANTOR_NOTICE` needs a notice period, not both `END_RETURNS_ASSET` and `END_BY_GUARANTOR_NOTICE`; `ref_schema` known (`InvalidParameter` for every rule but the limit). Effects: `DRAFT`, `created_at = now`; `P.product_count += 1` for version 1. **Event:** `ProductCreated` (all rules).
+- **`activate_product`** **N**: protocol admin; status `DRAFT` (`ProductNotActive`); `now ≥ created_at + max(P.config_delay_secs, MIN_CONFIG_DELAY_SECS)` (`LooseningNeedsDelay`, audit #5 NEW-P2-2; `retire_product` by the pauser or a guardian is the veto) → `ACTIVE`, `activated_at = now`. **Event:** `ProductStatusChanged`.
+- **`retire_product`**: the protocol admin (**N**), the pauser or a guardian (`Unauthorized` otherwise); status not `RETIRED` (`InvalidParameter`) → `RETIRED`. **Event:** `ProductStatusChanged { by }`. A retired product registers nothing new; its guarantees keep filing, paying and closing.
 
 #### `propose_role(role, key)` / `accept_role(role)` / `propose_admin(key)` / `accept_admin()` / `cancel_pending(role)`
 
-Two-step handover (ADR 0020). Never paused.
+Two-step handover of the protocol roles on `P` (ADR 0020, ADR 0034 §7). Never paused.
 
-- **`propose_role`:** admin. `role ∈ {ROLE_OPERATOR = 1, ROLE_PAUSER = 2}`. `key` is set (`InvalidParameter`), differs from the admin and the other role's key and is not a guardian (`RolesNotDistinct`). Refused while an unexpired proposal waits for that role (`HandoverPending`); an expired one is replaced. Records the pending key and `expires_at = now + HANDOVER_WINDOW_SECS` (72 h). **Events:** `ConfigUpdated` for the pending key, `RoleProposed { role, key, expires_at }`.
-- **`accept_role`:** signed by the pending key. Nothing pending → `NoPendingHandover`; another signer → `Unauthorized`; `now > expires_at` → `HandoverExpired`. Re-checks the key against the roles of now (`RolesNotDistinct`); a new operator may not own the treasury or the payments account (`InvalidTreasuryAccount`, `InvalidPaymentsAccount`), so `accept_role` takes both accounts for `ROLE_OPERATOR` (optional accounts, `InvalidParameter` if either is missing); a pauser acceptance passes neither, so it never depends on the money accounts. A closed money account is skipped (§2.1). Sets the role and clears the pending slot. **Events:** `ConfigUpdated` for the pending key and the role, `RoleAccepted { role, old, new }`.
-- **`propose_admin` / `accept_admin`:** the same for the admin, with its own pending key and expiry. The new admin differs from the operator and the pauser and is not a guardian. `accept_admin` also clears the pending operator and pauser slots and their expiries (`ConfigUpdated` for each pending key cleared). **Events:** as above, with `role = ROLE_ADMIN = 3`.
-- **`cancel_pending(role)`:** admin. `role ∈ {1, 2, 3}`; nothing pending → `NoPendingHandover`. Clears the pending key and its expiry. **Event:** `HandoverCancelled { role, key }`.
+- **Role distinctness across reserves (audit #5 AV-P2-2, b1; replaces the plan 2.11c list of every `ReserveConfig`):** `propose_role`, `accept_role`, `propose_admin`, `accept_admin` and `set_guardians` take as remaining accounts the `OperatorKey` address (§3.16) of each new key (`set_guardians`: of each set slot, in slot order), and nothing else (missing, extra, out of order or not that key's PDA: `InvalidParameter`); a key whose marker exists (owned by this program) is refused (`RolesNotDistinct`), at propose and again at accept. The rule is stricter than "not an operator now": a key that was **ever** an operator or proposed operator of any reserve never takes a protocol role. O(1) in the number of reserves.
 
-#### `set_guardians(guardians)`
+- **`propose_role`** **N**: protocol admin; `role == ROLE_PAUSER` (operator handovers use `propose_operator`); `key` checked as in §2; refused while an unexpired proposal waits (`HandoverPending`); refused while a pauser is set (`LooseningNeedsDelay`, after the key checks): a set pauser is first revoked through `propose_config_change` (audit #5 NEW-P2-1). Records `pending_pauser`, `expires_at = now + 72 h`. **Events:** `ProtocolConfigUpdated` (field 20), `ProtocolRoleProposed { role, key, ready_at: 0, expires_at }`.
+- **`accept_role`**: signed by the pending pauser; `NoPendingHandover`, `Unauthorized`, `HandoverExpired`; re-checks the key. **Events:** `ProtocolConfigUpdated`, `ProtocolRoleAccepted { role, old, new }`.
+- **`propose_admin`** **N**: protocol admin. `pending_admin`, `ready_at = now + 24 h`, `expires_at = ready_at + 72 h`. **Event:** `ProtocolRoleProposed { role: 3, ready_at, expires_at }`.
+- **`accept_admin`** **N**: the pending admin; `now ≥ ready_at` (`HandoverNotReady`), `now ≤ expires_at` (`HandoverExpired`). Clears the pending pauser handover (a proposal by the old admin does not survive it); each reserve's pending operator stays. **Event:** `ProtocolRoleAccepted`.
+- **`cancel_pending(role)`**: `ROLE_ADMIN` by the protocol admin (**N**), the pauser or a guardian; `ROLE_PAUSER` by the protocol admin only. **Event:** `ProtocolHandoverCancelled { role, key, by }`.
 
-- **Signer:** admin, one step (ADR 0020). **Arguments:** `guardians: [Pubkey; 3]`; `Pubkey::default()` empties a slot.
-- **Rules:** a set slot is not the admin, operator or pauser key and does not repeat another slot (`RolesNotDistinct`).
-- **Events:** one `ConfigUpdated` per changed slot (`guardians[0..3]`), then `GuardiansUpdated { guardians }`.
+#### `propose_operator(key)` / `accept_operator()` / `cancel_pending_operator()`
 
-#### `set_payments_account(token_account)` / `set_treasury_account(token_account)`
+The operator of one reserve, on `R` (ADR 0033 §6). `propose_operator` **N** (protocol admin; `P`, `R` writable): `key` set, distinct from the protocol admin and the pauser, not a guardian; `R.pending_operator`, `expires_at = now + 72 h`. `accept_operator` (the pending key; no delay, plan D27): within the window; a new operator may not own the reserve's treasury or payments account (§2.1). `cancel_pending_operator` **N** (protocol admin). **Events:** `ConfigUpdated` (field 19 / 2), `RoleProposed`, `RoleAccepted`, `HandoverCancelled`, on the reserve's log.
 
-- **Signer:** admin. **Accounts:** the new token account and the current other one (address-checked; `InvalidTreasuryAccount` / `InvalidPaymentsAccount`).
-- **Rules** (§2.1): mint = `reserve_mint` (`InvalidMint`); the two accounts differ; neither is owned by `mutav_capital_wallet` or the vault authority PDA (`InvalidParameter`); neither is owned by the operator (`InvalidTreasuryAccount` / `InvalidPaymentsAccount`); the **new** account has no delegate or close authority and is not frozen (same errors). The current other account is not re-checked for those, so a frozen or delegated current account never blocks replacing either one; a closed one is skipped (§2.1). The owner is MUTAV's payments or treasury wallet (an off-chain fact; the program records the account).
-- **Events:** `ConfigUpdated` and `PaymentsAccountUpdated { old, new }` / `TreasuryAccountUpdated { old, new }`.
+#### `set_guardians(guardians)` **N**
 
-#### `set_allowlist_root(root)`
+- **Signer:** protocol admin, one step (ADR 0020), **filling empty slots only**: a call that removes or replaces a set guardian is `LooseningNeedsDelay`; that goes through `propose_config_change` with `Guardian` params, after the config delay and vetoable by the admin and every other vetoer, not by the guardian being removed (audit #5 NEW-P2-1). A set slot is not the protocol admin or the pauser and does not repeat another slot (`RolesNotDistinct`). **Events:** `ProtocolConfigUpdated` per changed slot (21–23), then `GuardiansUpdated`.
 
-- **Signer:** admin. **Event:** `AllowlistRootUpdated`.
+#### `propose_destination(kind)` / `activate_pending_destination(kind)` / `cancel_pending_destination(kind)`
 
-#### `clear_fulfil_halt(nav_bounds)`
+ADR 0034 §7: a destination changes only after a delay that the pauser and the guardians can veto. Replaces the pilot's `set_payments_account` and `set_treasury_account`. Kinds: `DEST_PAYMENTS = 1` and `DEST_TREASURY = 2` (on `R`), `DEST_RENT_COLLECTOR = 3` and `DEST_COMPLIANCE = 4` (audit #5 R5T-2) (on `P`; `R` is still passed so the three instructions keep one account list).
+
+- **`propose_destination`** **N**: protocol admin; accounts `P`, `R`, `S` (writable), the new account, and `other_account`: the current other money account (kinds 1, 2), not read (kind 3), the new key's `OperatorKey` marker `["operator_key", key]` (kind 4). Rules: kinds 1 and 2 take the money-account checks of §2.1 (mint, token program, not frozen, no delegate or close authority, not owned by the vault authority, the operator or `mutav_capital_wallet`, different from the other account); kinds 3 and 4 take any account that is not the default key and not owned by this program (`InvalidParameter`). Kind 4 also must be owned by the System program, so a wallet or a Squads vault and never a token account or another program's account; an address never funded reads as System-owned and is accepted, as for the rent collector (`InvalidParameter`); and it must never have been an operator key: `other_account` must be its marker address (`InvalidParameter`) and the marker must not exist (`RolesNotDistinct`; audit #5 delta re-review). Activation runs the same checks again. Refused while a proposal of that kind is pending and not expired (`DestinationPending`). Records the pending key, `at = now + DESTINATION_DELAY_SECS` (48 h) and `expires_at = at + 72 h`.
+- **`activate_pending_destination`** (anyone): a proposal pending (`NoPendingDestination`), the passed account equals it, `now ≥ at` (`DestinationNotReady`), `now ≤ expires_at` (`HandoverExpired`); the kind's checks run again against the state now. Installs it and clears the pending slot. `pay_claim` and `contribute_fees` keep using the current account until then.
+- **`cancel_pending_destination`**: the protocol admin (**N**), the pauser or a guardian; a proposal pending. Clears it.
+- **Events:** `DestinationProposed { kind, key, effective_at, expires_at }`, `DestinationActivated { kind, old, new }`, `DestinationCancelled { kind, key, by }` on the reserve's log for kinds 1 and 2; the `Protocol*` forms on the protocol log for kinds 3 and 4; plus `ConfigUpdated` / `ProtocolConfigUpdated` for the pending and installed fields (10, 11, 26, 27, 29, 30, 122, 123).
+
+#### `set_allowlist_root(root)` **N**
+
+- **Signer:** protocol admin. **Event:** `AllowlistRootUpdated`.
+
+#### `clear_fulfil_halt(nav_bounds)` **N**
 
 [ADR 0015](decisions/0015-admin-clear-fulfil-halt.md); the reserve and the bounds per ADR 0020 and ADR 0023.
 
-- **Signer:** admin. **Accounts:** `config`, `state`, `reserve` (seeds-checked). Never paused.
-- **Arguments:** `nav_bounds: NavBounds { min, max }` (NAV per share, `NAV_SCALE`), composed by `/admin` around the NAV it shows.
-- **Rules:** `fulfil_halted == true` and `min ≤ max` (`InvalidParameter`); `reserve` is not frozen (`ReserveFrozen`: a frozen reserve counts as 0 BRS, and no baseline is set from BRS that cannot move); the published NAV of now lies within `nav_bounds` (`NavOutOfBounds`). Once adapters exist, prices as for `refresh` ([§7](#7-price-safety)).
-- **Effects:** `fulfil_halted = false`; `nav_per_share` (the NAV-move guard's baseline) is set to the published NAV of now ([§7](#7-price-safety)); `inflow_nav = 0`, because the new baseline already includes them (ADR 0017). Nothing else changes.
-- **Errors:** `Unauthorized`, `InvalidParameter`, `ReserveFrozen`, `NavOutOfBounds`. **Event:** `FulfilHaltCleared { nav_per_share }`.
+- **Signer:** protocol admin. **Accounts:** `P`, `R`, `S`, `reserve` (seeds-checked), instructions sysvar. Never paused.
+- **Rules:** `fulfil_halted == true` and `min ≤ max` (`InvalidParameter`); `reserve` is not frozen (`ReserveFrozen`); the published NAV of now lies within `nav_bounds` (`NavOutOfBounds`).
+- **Effects:** `fulfil_halted = false`; `nav_per_share` and `nav_guard_baseline` = the published NAV of now (the re-anchor, ADR 0038 d4); `inflow_nav = 0`. **Event:** `FulfilHaltCleared { nav_per_share }`.
 
 #### `whitelist_adapter(program_id, asset_mint, cap, max_share_bps, price)` / `remove_adapter(program_id)`
 
 *Not in the devnet binary (ADR 0018).*
 
-- **Signer:** admin. **Rules:** `max_share_bps ≤ 10_000`; a free slot in `adapter_bitmap`; `whitelist_adapter` creates the adapter's `AdapterState` ([§3.9](#39-adapters)) with its limits, price account and bounds, sets its bit and increments `adapter_count`; `remove_adapter` requires `allocated == 0` and a zero `AdapterState.units`, clears the bit, decrements the count and closes the account. Pinning the adapter's deployed slot and upgrade authority (PC-27) is **TBD**. **Events and errors:** appended by the upgrade that builds them (the pilot's `AdapterWhitelisted`, `AdapterRemoved`, `AdapterNotWhitelisted` and `AdapterCapExceeded` were removed before the freeze, ADR 0019).
+- **Signer:** protocol admin. **Rules:** `max_share_bps ≤ 10_000`; a free slot in `adapter_bitmap`; `whitelist_adapter` creates the adapter's `AdapterState` ([§3.9](#39-adapters)), sets its bit and increments `adapter_count`; `remove_adapter` requires `allocated == 0` and a zero `AdapterState.units`, clears the bit, decrements the count and closes the account. Pinning the adapter's deployed slot and upgrade authority (PC-27) is **TBD**. Events and errors are appended by the upgrade that builds them.
 
 #### `pause()` / `unpause()`
 
-- **Signer:** `pause`: pauser, admin or a guardian, no time lock. `unpause`: admin.
-- **Effects:** sets `config.paused`. While paused, these are rejected: capital flows (`request_*`, `fulfil_*`), new guarantees (`register_guarantee`) and `allocate`/`deallocate`; in phase 2 also `instant_redeem` and `fund_exit_buffer`. **Everything else stays open** (ADRs 0008, 0009, 0011, 0012, 0017, 0020): `contribute_fees`, `sweep_income`, `file_claim`, `pay_claim`, `settle_payout`, `close_guarantee`, `refresh`, `advance_queue_head`, investor `cancel_*` and `claim_*` (including the admin's `cancel_deposit`), `clear_fulfil_halt`, every role instruction and `approve_claim`; with later upgrades also `amend_claim`, `refile_claim`, `reinstate_guarantee`, the ADR 0012 lifecycle instructions, the claim-notice instructions and the unsolicited-money instructions; in phase 2 also `defund_exit_buffer` and `release_starved_buffer`. Claims are never blocked.
-- **Events:** `Paused { by }`, `Unpaused`.
+- **Signer:** `pause`: pauser, protocol admin or a guardian, no time lock. `unpause`: protocol admin (**N**).
+- **Effects:** sets `P.paused`, the **global** pause: one flag for every reserve (plan D19; a per-reserve pause and pause expiry are ADR 0034 d2, deferred). While paused, these are rejected: capital flows (`request_*`, `fulfil_*`), new and raised cover (`register_guarantee`, `adjust_cover`, `finalize_cover_adjustment`) and `allocate`/`deallocate`; in phase 2 also `instant_redeem` and `fund_exit_buffer`. **Everything else stays open:** `contribute_fees`, `sweep_income`, `file_claim`, `pay_claim`, `approve_claim`, `settle_payout`, `record_late_settlement`, `record_liability_end`, `amend_refs`, `close_guarantee`, `cancel_cover_adjustment`, the reclaim instructions, `refresh`, `advance_queue_head`, investor `cancel_*` and `claim_*`, `clear_fulfil_halt`, every role, product and destination instruction. Claims are never blocked.
+- **Events:** `Paused { by }`, `Unpaused { by }` (protocol log).
 
 #### `revoke_operator()` / `revoke_pauser()`
 
-- **`revoke_operator`:** pauser or admin, no time lock. `config.operator = Pubkey::default()` and the pending operator key is cleared; operator instructions fail until the admin proposes a new operator and it accepts. The pending **pauser** key is left alone, so a pauser in doubt cannot cancel its own replacement. **Events:** `ConfigUpdated`, `OperatorRevoked { by }`.
-- **`revoke_pauser`:** admin only, one step. `config.pauser = Pubkey::default()` and the pending pauser key is cleared. The admin and the guardians can still pause; a new pauser is proposed in the same proposal. **Events:** `ConfigUpdated`, `PauserRevoked { by }`.
+- **`revoke_operator`:** pauser or protocol admin, no time lock (not **N**). `R.operator = Pubkey::default()` and `R`'s pending operator is cleared; operator instructions on that reserve fail until a new operator is proposed and accepts. **Events:** `ConfigUpdated`, `OperatorRevoked { by }`.
+- **`revoke_pauser`** **N**: protocol admin only. With a pauser set it is `LooseningNeedsDelay` (audit #5 NEW-P2-1): removing the pauser is `propose_config_change` with `RevokePauser { old }`, after the config delay, vetoable by a guardian or the admin but not by the pauser. With no pauser set it clears the pending pauser. **Events:** `ProtocolConfigUpdated`, `PauserRevoked { by }`.
 
 ### 5.2 Guarantees (operator)
 
-#### `register_guarantee(id, agency_id, refs_hash, default_cover, exit_cover, contract_cap_hash, landlord_mandate_hash)`
+#### `open_agency_book(agency_key)`
 
-- **Signer:** operator.
-- **Arguments in the devnet binary:** `id, agency_id, refs_hash, default_cover, exit_cover`. The rent and the cover multiples stay with the operator (data minimization, §3.5). `contract_cap_hash` and `landlord_mandate_hash` come with ADR 0012.
-- **Accounts:** `config`, `state`, `guarantee` (init), `reserve` (seeds-checked, read for its freeze state; ADR 0020), payer, system program. No agency account: there is no per-agency cap (ADR 0019).
+- **Signer:** operator; a separate rent payer. **Accounts:** `R`, `S` (writable), the book (init at `["book", R, agency_key]`), system program.
+- **Rules:** operator (`Unauthorized`); payer ≠ operator (`InvalidParameter`); `agency_key ≠ [0; 16]` (`InvalidParameter`). A second open of the same key fails at account creation ("already in use").
+- **Effects:** `book.agency_key = agency_key`, the rest zero; `S.books_opened += 1`. **Event:** `AgencyBookOpened { agency_key, books_opened }`.
+
+#### `register_guarantee(agency_key, agency_seq, guarantee_id, product_id, product_version, risk_band, refs_root, covers)`
+
+- **Signer:** operator; a separate rent payer.
+- **Accounts:** `P`, `R`, `S` (writable), `product` (at `["product", product_id, product_version]`), the book (writable; declared before the guarantee), `guarantee` (init), `reserve` (seeds-checked, read for its freeze state), system program.
 - **Rules:**
-  1. Not paused; `mode == Normal`; `reserve` is not frozen (`ReserveFrozen`): a frozen reserve counts as 0 BRS, so no new cover is accepted against it.
-  2. `default_cover + exit_cover > 0`; with ADR 0012, `contract_cap_hash != [0; 32]` and `landlord_mandate_hash != [0; 32]`.
-  3. `default_cover + exit_cover ≤ caps.max_cover_per_guarantee`.
-  4. **Coverage post-condition:** `coverage_required_after ≤ stable_assets`, where `coverage_required_after` is the §4 `coverage_required` with `remaining_cover_total + new_cover`: `max(ceil(c × (remaining_cover_total + new_cover) / 10_000), provisions + min(stress_buffer, unprovisioned_after))`, with `unprovisioned_after = max(0, remaining_cover_total + new_cover − provisions)` (ADR 0022, ADR 0029). Equivalently, the added coverage fits in the `free_capital` computed before the registration. In phase 2 the check becomes `coverage_required_after + earmark_eff_before ≤ stable_assets`, with `earmark_eff_before` computed before the registration (§4), so a funded earmark is never consumed by new guarantees (invariant 16).
-- **Effects:** creates `Guarantee { status: Active }` and stores `default_cover` and `exit_cover` as the absolute **valor afiançado** of this lease's limited fiança and its leg sub-limits (ADR 0012), together with `contract_cap_hash` and `landlord_mandate_hash`. The lifecycle fields start at `0`. `remaining_cover_total += new_cover`; recompute `coverage_required`; `active_guarantees += 1`.
-- **Off-chain precondition:** mutav-app registers only when the arguments equal the signed instrument's cap schedule, which is the preimage of `contract_cap_hash` (§2.2). The program cannot check this; the hash makes any mismatch provable later.
-- **Errors:** `Paused`, `UnderCovered`, `ReserveFrozen`, `InvalidParameter`, `GuaranteeCapExceeded`, `InsufficientFreeCapital`; account-already-in-use on a duplicate `id`.
-- **Event:** `GuaranteeRegistered { id, agency_id, refs_hash, default_cover, exit_cover, remaining_cover_total, coverage_required, active_guarantees }` (totals after the registration). The ADR 0012 hashes are reported by the event that ships with them (§9).
+  1. Operator; payer ≠ operator; `agency_seq == book.next_agency_seq` (`AgencySeqMismatch`). The seq check is an account constraint that Anchor evaluates after the guarantee's `init`; a refused call reverts, so no rent is lost ([accepted deviations](security/known-limitations.md#accepted-deviations-of-the-layout-pass)).
+  2. Not paused; not sandboxed (`ReserveSandboxed`); `mode == Normal`; `reserve` not frozen (`ReserveFrozen`); not under-covered.
+  3. The product is `ACTIVE` (`ProductNotActive`); its bit is set in `R.product_mask` and `risk_band ∈ [risk_band_min, risk_band_max]` (`NotEligible`).
+  4. Per leg: an unused leg of the product (meaning 0) has cover 0 (`InvalidParameter`); `total = Σ covers > 0`, checked.
+  5. `total ≤ caps.max_cover_per_guarantee` (`GuaranteeCapExceeded`).
+  6. **Coverage post-condition:** `coverage_required_after ≤ stable_assets`, the §4 `coverage_required` with `c_eff` and `remaining_cover_total + total` (`InsufficientFreeCapital`). In phase 2 the check adds `earmark_eff_before` (invariant 16).
+  7. **Exposure and budget** (ADR 0038 d3, d2): `book.exposure_limit = 0` or `book.remaining_cover_sum + total ≤ exposure_limit` (`AgencyExposureLimitExceeded`); `total` is added to the 31-day new-cover ring, refused beyond `caps.max_new_cover_per_period` when it is set (`NewCoverBudgetExceeded`, §8).
+- **Effects:** the guarantee: `ACTIVE`, product id and version, `agency_seq`, leg covers, `refs_root`, `cover_adjusted_at = now` (starts the claim cooldown, ADR 0038 d6). `S.remaining_cover_total += total`, `coverage_required` recomputed, `active_guarantees += 1`, `guarantees_created += 1`, `mutation_seq += 1`. Book: `next_agency_seq += 1`, `guarantee_count += 1`, `remaining_cover_sum += total` (checked).
+- **Off-chain precondition:** mutav-app registers only when the covers equal the signed instrument's cap schedule, a leaf of `refs_root`; it keeps `guarantee_id → (agency_key, agency_seq)` unique and serialises registrations per agency (one in flight, retry on `AgencySeqMismatch`).
+- **Errors:** `Unauthorized`, `InvalidParameter`, `AgencySeqMismatch`, `Paused`, `ReserveSandboxed`, `UnderCovered`, `ReserveFrozen`, `ProductNotActive`, `NotEligible`, `GuaranteeCapExceeded`, `AgencyExposureLimitExceeded`, `NewCoverBudgetExceeded`, `InsufficientFreeCapital`, `MathOverflow`, `ConstraintSeeds` (a foreign book).
+- **Events:** `GuaranteeRegistered { guarantee_id, agency_key, agency_seq, creation_index, product_id, product_version, risk_band, refs_root, covers, remaining_cover_total, coverage_required, active_guarantees }` (`creation_index` = `guarantees_created` before the increment), then `GuaranteeState`.
 
-#### `adjust_cover(id, default_cover, exit_cover, refs_hash)`
+#### `adjust_cover(agency_key, agency_seq, covers, refs_root)`
 
-- **Signer:** operator, after the agency reports the lease's yearly rent readjustment (ADR 0032). The rent and the index stay with the operator (§3.5); the program only bounds the step. It **proposes**: nothing but the pending fields changes until `finalize_cover_adjustment`.
-- **Accounts:** `config`, `state` (read), `guarantee`, `reserve` (seeds-checked, read for its freeze state, as in `register_guarantee`).
-- **Rules** (the *step rules* are 1–3 and 5–7; `finalize_cover_adjustment` checks them again):
-  0. No adjustment pending, `pending_at == 0` (`AdjustmentPending`).
-  1. Not paused; `mode == Normal`; `reserve` not frozen (`ReserveFrozen`); not under-covered (`UnderCovered`). The same entry checks as `register_guarantee`, because an increase adds liability.
-  2. `status == ACTIVE` (`GuaranteeNotActive`); `open_claims == 0` (`OpenClaims`); `default_paid == 0 && exit_paid == 0` (`GuaranteeHasPayments`). A paid claim proves a delinquency, and a change reported after one is not taken.
-  3. `caps.max_cover_adjust_bps > 0` (`CoverAdjustmentOff`) and `now ≤ max_cover_adjust_until` (`CoverAdjustmentCapExpired`): an undated cap (`0`) or one past its date keeps adjustments off.
-  4. **Anniversary window.** The first adjustment may be proposed at any time after registration; its proposal time becomes `cover_anniversary_at`, the anchor, when it is finalized (the lease's start date stays off-chain). Every later proposal needs some `k ≥ 1` with `anchor + k × COVER_ADJUST_INTERVAL_SECS ≤ now < anchor + k × COVER_ADJUST_INTERVAL_SECS + COVER_ADJUST_WINDOW_SECS` (365 days and 30 days), and that `k` must be greater than the window index of `cover_adjusted_at`: one finalized adjustment per window (`CoverAdjustTooSoon`). `cover_adjusted_at` moves only at finalize, so a cancelled proposal can be proposed again in the same window. A missed window is lost; the next chance is the next window, still one capped step. The 30-day window also absorbs the leap-day drift of the 365-day period.
-  5. **Per leg, increase only, within the cap:** `old ≤ new ≤ ⌊old × (10_000 + max_cover_adjust_bps) / 10_000⌋` in `u128`, rounded down; a zero leg stays zero; the new total is strictly greater than the old (`CoverAdjustmentOutOfBounds`).
-  6. `default_cover + exit_cover ≤ caps.max_cover_per_guarantee` (`GuaranteeCapExceeded`), against the cap in force now.
-  7. **Coverage post-condition:** `coverage_required` with `remaining_cover_total + Δ` is `≤ stable_assets` (`InsufficientFreeCapital`), `Δ` the increase.
-- **Effects:** `pending_default_cover`, `pending_exit_cover`, `pending_refs_hash` (the new salted commitment to the lease, the guarantee contract and the adjustment notice) and `pending_at = now`. Covers, `remaining_cover_total` and `coverage_required` are unchanged.
-- **Errors:** `AdjustmentPending`, `Paused`, `UnderCovered`, `ReserveFrozen`, `GuaranteeNotActive`, `OpenClaims`, `GuaranteeHasPayments`, `CoverAdjustmentOff`, `CoverAdjustmentCapExpired`, `CoverAdjustTooSoon`, `CoverAdjustmentOutOfBounds`, `GuaranteeCapExceeded`, `InsufficientFreeCapital`, `UnsupportedVersion`, `Unauthorized`.
-- **Event:** `CoverAdjustmentProposed` (§9).
+- **Signer:** operator, after the agency reports the lease's yearly rent readjustment (ADR 0032); a separate rent payer. It **proposes**: only the new `PendingAdjustment` and the guarantee's flag change until `finalize_cover_adjustment`.
+- **Accounts:** `P`, `R`, `S` (writable, for `mutation_seq` and the event sequence), the guarantee (writable), `product` (from the guarantee's product id and version), the book (read, for `GuaranteeState`), `pending` (init at `["adjustment", guarantee]`), `reserve` (seeds-checked), system program.
+- **Rules:** operator; payer ≠ operator; `G_FLAG_PENDING_ADJ` clear (`AdjustmentPending`; the pending account's `init` also fails while one exists); `product.adjust_enabled` (`CoverAdjustmentOff`); the **anniversary window** with the product's `adjust_interval_secs` and `adjust_window_secs` (the first adjustment at any time after registration; later ones in window `k ≥ 1` after `cover_anniversary_at`, one finalized adjustment per window; `CoverAdjustTooSoon`); then the **step rules** `check_step`: not paused; not sandboxed (`ReserveSandboxed`); `mode == Normal`; `reserve` not frozen; not under-covered; status `ACTIVE` (`GuaranteeNotActive`); `open_claims == 0` (`OpenClaims`); every leg `paid == 0` (`GuaranteeHasPayments`); `cap_eff > 0` (`CoverAdjustmentOff`) and `now ≤ R.max_cover_adjust_until` (`CoverAdjustmentCapExpired`); per leg `old ≤ new ≤ ⌊old × (10_000 + cap_eff) / 10_000⌋` in `u128` and the total strictly up (`CoverAdjustmentOutOfBounds`); `total ≤ caps.max_cover_per_guarantee` (`GuaranteeCapExceeded`); the coverage post-condition with `c_eff` (`InsufficientFreeCapital`).
+- **Effects:** `pending` = `guarantee`, covers, `refs_root`, `pending_at = now`, payer; `G_FLAG_PENDING_ADJ` set; `mutation_seq += 1`. Covers and totals unchanged.
+- **Events:** `CoverAdjustmentProposed { agency_key, agency_seq, refs_root, old_covers, covers, ready_at }` (`ready_at = now + product.adjust_delay_secs`), `GuaranteeState`.
 
-#### `finalize_cover_adjustment(id)`
+#### `finalize_cover_adjustment(agency_key, agency_seq)`
 
-- **Signer:** none; permissionless. The transaction's fee payer only pays fees.
-- **Accounts:** `config`, `state`, `guarantee`, `reserve` (seeds-checked, read for its freeze state).
-- **Rules:** a pending adjustment exists and `now ≥ pending_at + COVER_ADJUST_DELAY_SECS` (48 hours; `AdjustmentNotReady`). The proposal **lives 30 days**: `now < pending_at + COVER_ADJUST_WINDOW_SECS` (`AdjustmentExpired`), so a finalize always lands within 30 days of its proposal and can never reach a later window; a missed window stays lost. An expired proposal still blocks a new `adjust_cover` (`AdjustmentPending`) until it is cancelled. Then **every step rule of `adjust_cover` again, against the state now**: the gate, `ACTIVE`, no open or paid claim, the cap in force now and its date, the per-leg bound against the current covers, the per-guarantee cap and the coverage post-condition. A claim filed during the delay therefore blocks the finalize (the front-running guard of the design review, M1). A claim filed after the finalize, even in its own transaction, is paid only with the protocol admin's approval for `COVER_ADJUST_CLAIM_COOLDOWN_SECS` (`pay_claim` rule 4b; audit #3 NEW-R1-1). A closed guarantee has no pending adjustment (`close_guarantee` clears it).
-- **Effects:** both legs and `refs_hash` take the pending values; `cover_adjusted_at = pending_at` (the window is the proposal's, so the delay never pushes it); `cover_anniversary_at = pending_at` if it was `0`; the pending fields are cleared; `remaining_cover_total += Δ`; recompute `coverage_required`. Paid amounts and provisions are untouched. With ADR 0012, the pending adjustment also carries a new `contract_cap_hash`, rotated here, so the on-chain covers stay bound to the instrument.
-- **Errors:** `AdjustmentNotReady`, `AdjustmentExpired` and the step-rule errors of `adjust_cover`.
-- **Event:** `CoverAdjusted` (§9).
+- **Signer:** none; permissionless. The fee payer only pays fees.
+- **Accounts:** `P`, `R`, `S` (writable), the guarantee (writable), `product`, the book (writable, same `agency_key`), `pending` (writable, closed to its payer), the payer (writable, address = `pending.payer`), `reserve` (seeds-checked).
+- **Rules:** `now ≥ pending_at + product.adjust_delay_secs` (`AdjustmentNotReady`); `now < pending_at + product.adjust_proposal_lifetime_secs` (`AdjustmentExpired`; an expired proposal is cancelled, never finalized); then **every step rule again**, against the state now. A claim filed during the delay therefore blocks the finalize (M1). A claim filed after the finalize is paid only with the protocol admin's approval during the cooldown (`pay_claim` rule 4b). The increase counts against the agency's `exposure_limit` and the new-cover budget (ADR 0038 d3, d2; `AgencyExposureLimitExceeded`, `NewCoverBudgetExceeded`); a refused finalize may be retried until the proposal expires.
+- **Effects:** leg covers and `refs_root` take the pending values; `cover_adjusted_at = pending_at`; `cover_anniversary_at = pending_at` if it was `0`; flag cleared; `pending` closed (rent to its payer); `S.remaining_cover_total += Δ`, `coverage_required` recomputed; **book `remaining_cover_sum += Δ`** (checked); `mutation_seq += 1`.
+- **Errors:** `AdjustmentNotReady`, `AdjustmentExpired`, `AgencyExposureLimitExceeded`, `NewCoverBudgetExceeded`, the step-rule errors, `MathOverflow`.
+- **Events:** `CoverAdjusted { agency_key, agency_seq, old_refs_root, refs_root, old_covers, covers, remaining_cover_total, coverage_required, cover_adjusted_at, cover_anniversary_at }`, `GuaranteeState`.
 
-#### `cancel_cover_adjustment(id)`
+#### `cancel_cover_adjustment(agency_key, agency_seq)`
 
-- **Signer:** the operator, the pauser or a guardian (`Unauthorized` for anyone else, the admin included: the admin never judges a single contract, ADR 0020). Never paused.
-- **Accounts:** `config`, `guarantee`.
-- **Rules:** a pending adjustment exists (`AdjustmentNotReady`).
-- **Effects:** clears the pending fields. A **correction** (ADR 0032 decision D) is a cancel and a new `adjust_cover` inside the same window; a **veto** is a cancel by the pauser or a guardian during the delay. Cancelling is also the only way out of an expired proposal.
-- **Operator compromise (runbook).** A revoked operator's pending proposals stay finalizable by anyone. Revoke the operator and pause (the pauser alone can do both), then cancel each pending proposal (the pauser or a guardian), then unpause. While paused, no finalize passes.
-- **Event:** `CoverAdjustmentCancelled { config, ts, id, by, refs_hash }` (§9; `refs_hash` is the dropped proposal's).
+- **Signer:** the operator, the pauser or a guardian (`Unauthorized` for anyone else, the protocol admin included: it never judges a single contract, ADR 0020). Never paused.
+- **Accounts:** `P`, `R`, `S` (writable), the guarantee (writable), the book (read), `pending` (writable, closed to its payer), the payer.
+- **Rules:** `G_FLAG_PENDING_ADJ` set (`AdjustmentNotReady`). **Effects:** flag cleared, `pending` closed (rent to its payer), `mutation_seq += 1`. A **correction** is a cancel and a new `adjust_cover` in the same window; a **veto** is a cancel by the pauser or a guardian during the delay; cancelling is the only way out of an expired proposal.
+- **Operator compromise (runbook).** A revoked operator's pending proposals stay finalizable by anyone. Revoke the operator and pause, then cancel each pending proposal (the pauser or a guardian), then unpause. While paused, no finalize passes.
+- **Events:** `CoverAdjustmentCancelled { agency_key, agency_seq, by, refs_root }` (the dropped proposal's root), `GuaranteeState`.
 
-#### `notify_exoneration(id, notice_hash)`
+#### `record_liability_end(agency_key, agency_seq, reason, ts)`
 
-- **Signer:** operator, once MUTAV's written exoneration notice has reached the landlord (LI 40 X; CC 835). Whether the lease must already be in indefinite term is checked off-chain (§12 Q44).
-- **Accounts:** `config`, `state`, `guarantee`.
-- **Rules:** `status == ACTIVE` (`GuaranteeNotActive`); `notice_hash != [0; 32]`; `config.claims_tail_secs > 0` (`ClaimsTailNotSet`).
-- **Effects:** `exoneration_effective_ts = now + EXONERATION_NOTICE_SECS` (constant, 120 days); `claims_tail_until_ts = exoneration_effective_ts + config.claims_tail_secs`; `status = EXONERATING`. **Cover is unchanged** (invariant 18). Calling it on-chain later than the notice was delivered only lengthens MUTAV's liability, which is the safe direction. Never paused, never coverage-gated.
-- **Errors:** `GuaranteeNotActive`, `InvalidParameter`, `ClaimsTailNotSet`.
-- **Event:** `ExonerationNotified { id, notice_hash, effective_ts, tail_until }`.
+ADR 0036 decision 1: one instruction for the guarantor's notice and the asset's return (it replaces the designed `notify_exoneration` and `record_keys_returned`).
 
-#### `record_keys_returned(id, evidence_hash, keys_ts)`
+- **Signer:** operator, once MUTAV's written notice has reached the landlord (end reason "guarantor notice", LI 40 X) or the agency reports the key handover or repossession with evidence (end reason "asset returned", LI 39, 66).
+- **Accounts:** `R`, `S` (writable), the book (read), the guarantee (writable), `product`.
+- **Rules:** operator; status `ACTIVE`, `ENDING` or `ENDED` (`GuaranteeNotActive`); `1 ≤ reason ≤ 7` and `product.end_reason_rules[reason]` has `END_DEFINED` (`InvalidParameter`); `product.claims_tail_secs ≠ 0` (`ClaimsTailNotSet`); the new end is `now + guarantor_notice_secs` for `END_BY_GUARANTOR_NOTICE` (`ts` ignored), otherwise `ts` with `0 < ts ≤ now` (`InvalidParameter`). When the end moves, `end_recorded_day = now / 86_400` (audit #5 L-P1-1), so the tail runs until `max(end, (end_recorded_day + 1) × 86_400) + claims_tail_secs`: a backdated end keeps the guarantee in required coverage, and open to claims, for a full tail after the recording. The stated end itself, and the accrual bound it sets, stay operator trust (`known-limitations.md`). `EndBeforeRegistration` is no longer raised (its code is kept).
+- **Effects:** `liability_end_ts = new` if it was `0`, else `min(old, new)`; `end_reason = reason` when the end moved; `G_FLAG_RETURNED` set for `END_RETURNS_ASSET`; `status = ENDING` if the end is after now, else `ENDED`; `mutation_seq += 1`. **Cover is unchanged** (invariant 18). Never paused, never coverage-gated.
+- **Events:** `LiabilityEnded { agency_key, agency_seq, reason, liability_end_ts, claims_tail_until, returned, status }`, `GuaranteeState`.
 
-- **Signer:** operator, after the agency reports the key handover, or the repossession after abandonment or an eviction order, with evidence (LI 39, 66).
-- **Accounts:** `config`, `state`, `guarantee`.
-- **Rules:**
-  1. `status ∈ {ACTIVE, EXONERATING}` (`InvalidGuaranteeStatus`).
-  2. `evidence_hash != [0; 32]`; `registered_at ≤ keys_ts ≤ now` (`InvalidParameter`).
-  3. If `EXONERATING`: `keys_ts < exoneration_effective_ts`. Otherwise the fiança already ended at the effective date, and the keys are irrelevant to it (`InvalidGuaranteeStatus`).
-  4. `config.claims_tail_secs > 0` (`ClaimsTailNotSet`).
-- **Effects:** `keys_returned_ts = keys_ts`; `claims_tail_until_ts = keys_ts + config.claims_tail_secs`; `status = LEASE_ENDED`. Cover is unchanged (invariant 18). Rent and charges accrued after `keys_ts` can no longer be filed (§5.4 `file_claim` rule 5). Never paused, never coverage-gated.
-- **Errors:** `InvalidGuaranteeStatus`, `InvalidParameter`, `ClaimsTailNotSet`.
-- **Event:** `KeysReturned { id, evidence_hash, keys_ts, tail_until }`.
+#### `amend_refs(agency_key, agency_seq, expected_refs_root, new_refs_root, reason)`
 
-#### `close_guarantee(id, reason)`
+ADR 0036 decision 15 (option C): a document update without a cover change.
 
-- **Signer:** operator. Not paused, not coverage-gated (it releases liability); reversible by the later `reinstate_guarantee` within `max_reinstate_age` (ADR 0020).
-- **Accounts:** `config`, `state`, `guarantee`. No agency account (ADR 0019).
-- **Arguments:** `reason: u8`: `CLOSE_RELEASED = 1` (the fiança ended: lease ended, exoneration effective, or ceiling exhausted) or `CLOSE_VOID = 2` (the reversal of a registration: the lease never took effect, or the registration was an error). `0` and any other value fail with `InvalidParameter`.
-- **Rules in the devnet binary** (ADR 0020):
-  1. `status == ACTIVE` (`GuaranteeNotActive`) and `open_claims == 0` (`OpenClaims`), for both reasons.
-  2. `VOID`: nothing paid on either leg, `default_paid + exit_paid == 0` (`GuaranteeHasPayments`).
-- **Rules with ADR 0012** (invariant 21): `RELEASED` then needs either `status ∈ {LEASE_ENDED, EXONERATING}` and `now > claims_tail_until_ts` (`ClaimsTailNotElapsed`), or `status == EXHAUSTED`; an `ACTIVE` guarantee whose lease is running can no longer be released. Limits on `VOID`, such as a time window after registration, are **TBD** (§12 Q43).
-- **Effects:** `remaining_cover_total −= remaining_cover(g)`; recompute `coverage_required`; `active_guarantees −= 1`; `status = Closed`, `closed_at = now`, `close_reason = reason`; a pending cover adjustment is cleared (ADR 0032), for both reasons, and `CoverAdjustmentCancelled { by: operator }` is emitted before `GuaranteeClosed` (audit #3 E-R1-2).
-- **Errors:** `InvalidParameter`, `GuaranteeNotActive`, `OpenClaims`, `GuaranteeHasPayments`; with ADR 0012, `InvalidGuaranteeStatus`, `ClaimsTailNotElapsed`.
-- **Event:** `GuaranteeClosed { id, reason, released_cover, remaining_cover_total, coverage_required, active_guarantees }`; `from_status` is reported by the event that ships with ADR 0012 (§9).
+- **Signer:** operator. **Accounts:** `R`, `S` (writable), the book (read), the guarantee (writable).
+- **Rules:** `reason ∈ {AMEND_ADDENDUM = 1, AMEND_CORRECTION = 2, AMEND_BENEFICIARY_CHANGE = 3, AMEND_OTHER = 4}` (`InvalidParameter`); status not `CLOSED` (`InvalidGuaranteeStatus`); no cover adjustment pending (`AdjustmentPending`: the pending proposal carries its own root); `refs_root == expected_refs_root` (`RefsRootMismatch`), so two amendments cannot race.
+- **Effects:** `refs_root = new_refs_root`; `mutation_seq += 1`. No money, cover or status moves. Never paused, never coverage-gated.
+- **Events:** `RefsAmended { agency_key, agency_seq, old_refs_root, new_refs_root, reason }`, `GuaranteeState`. The governance watch alerts on a high rate of beneficiary changes per agency.
+
+#### `close_guarantee(agency_key, agency_seq, reason)`
+
+- **Signer:** operator. Not paused, not coverage-gated (it releases liability).
+- **Accounts:** `P`, `R`, `S` (writable), the guarantee (writable), `product`, the book (writable), `pending` and its payer (optional; required iff `G_FLAG_PENDING_ADJ`, `AdjustmentPending` otherwise).
+- **Arguments:** `reason`: `CLOSE_RELEASED = 1` (the fiança ended: liability ended and the tail ran, or the ceiling was exhausted) or `CLOSE_VOID = 2` (the reversal of a registration: the lease never took effect, or an error).
+- **Rules** (invariant 21): `open_claims == 0` (`OpenClaims`); `VOID`: status `ACTIVE` and every leg `paid == 0` (`GuaranteeHasPayments`); `RELEASED`: status `EXHAUSTED`, or `ENDING`/`ENDED` with `now > claims_tail_until` (`ClaimsTailOpen`; strictly after, since the tail's last second still takes a filing, audit #5 L-P1-2); any other pair `InvalidGuaranteeStatus`. Limits on `VOID` such as a window after registration are **TBD** (§12 Q43).
+- **Effects:** `released = remaining_cover(g)`; `prev_status = status`; `status = CLOSED`, `closed_at = now`, `close_reason = reason`; `S.remaining_cover_total −= released` (checked), `coverage_required` recomputed (saturating), `active_guarantees −= 1`; **book `remaining_cover_sum −= released`, `guarantee_count −= 1`** (checked); a pending adjustment is closed (rent to its payer) and the flag cleared; `mutation_seq += 1`.
+- **Events:** `CoverAdjustmentCancelled { by: operator }` first if a pending adjustment was dropped (audit #3 E-R1-2), `GuaranteeClosed { agency_key, agency_seq, reason, from_status, released_cover, remaining_cover_total, coverage_required, active_guarantees }`, `GuaranteeState`.
 
 ### 5.3 Guarantee fees (operator)
 
 #### `contribute_fees(invoice_ref_hash, amount)`
 
 - **Signer:** operator, who also signs the BRS transfer from its own BRS token account (fees reach it via PIX → BRS mint off-chain). Batched per invoice.
-- **Accounts:** adds `fee_receipt` (init), an `IncomeReceipt` of kind `FEE` at seeds `["fee", config, invoice_ref_hash]` (ADR 0019).
-- **Rules:** `amount > 0`; `shares_outstanding > 0` (`NoSharesOutstanding`: inflows wait for the first shares, so a fee is never priced into the first deposit; the fee waits with the operator, ADR 0023); source mint = `reserve_mint`; `fee_receipt` must not exist, so **each invoice is recorded exactly once**; `treasury_account` matches config. **Not paused, never coverage-gated:** fees are accepted during pause and under-coverage (ADR 0009).
-- **Effects:** creates the `IncomeReceipt` (`kind = FEE`, `ref_hash = invoice_ref_hash`, `period = 0`; [§3.14](#314-incomereceipt)), which mutav-app reconciles against its invoices. `take = floor(amount × fee_take_bps / 10_000)`; transfer `take` → `config.treasury_account` (directly; the program holds no fee balance); transfer `amount − take` → `reserve`; `brs_balance += amount − take`; `fees_in_total += amount − take`; `fee_take_total += take`; `inflow_nav += ceil((amount − take) × NAV_SCALE / shares_outstanding)` (`0` with no shares; ADR 0017, §7). NAV rises immediately. Streaming fees into NAV (PC-15) is **not adopted**; see §12. Never mints shares.
+- **Accounts:** `P` (read: pause and `fee_take_bps`), `R`, `S` (writable), the share mint (read-only, audit #5 F-P2-1), `fee_receipt` (init), an `IncomeReceipt` of kind `FEE` at seeds `["fee", R, invoice_ref_hash]` (ADR 0019), the treasury account (`R.treasury_account`).
+- **Rules:** `amount > 0`; `share_mint.supply + unclaimed_shares > LOCKED_MIN_SHARES` (`NoSharesOutstanding`; audit #5 F-P2-1: the shares someone still holds or can claim, so shares a holder burned do not count; the share mint is passed read-only) (inflows wait for holders beyond the locked minimum, so a fee never sits behind shares nobody can redeem, after a wind-down too; the fee waits with the operator, ADR 0023, ADR 0038 d1); source mint = `reserve_mint`; `fee_receipt` must not exist, so **each invoice is recorded exactly once**; `treasury_account` matches `R.treasury_account`. **Not paused, never coverage-gated:** fees are accepted during pause and under-coverage (ADR 0009).
+- **Effects:** creates the `IncomeReceipt` (`kind = FEE`, `ref_hash = invoice_ref_hash`, `period = 0`; [§3.14](#314-incomereceipt)), which mutav-app reconciles against its invoices. `take = floor(amount × P.fee_take_bps / 10_000)`; transfer `take` → `R.treasury_account` (directly; the program holds no fee balance); transfer `amount − take` → `reserve`; `brs_balance += amount − take`; `fees_in_total += amount − take`; `fee_take_total += take`; `inflow_nav += ceil((amount − take) × NAV_SCALE / shares_outstanding)` (`0` with no shares; ADR 0017, §7). NAV rises immediately. Streaming fees into NAV (PC-15) is **not adopted**; see §12. Never mints shares.
 - **Errors:** `InvalidParameter`, `NoSharesOutstanding`, `InvalidMint`, `InvalidTokenProgram`, `InvalidTreasuryAccount`; account-already-in-use on a duplicate `invoice_ref_hash`.
 - **Event:** `FeesContributed { invoice_ref_hash, gross, take, net, fees_in_total, fee_take_total, brs_balance }` (totals after the contribution).
 
@@ -770,10 +900,10 @@ Proposed in [ADR 0017](decisions/0017-brs-income-intake.md), pending founder con
 #### `sweep_income(income_ref_hash, period, amount)`
 
 - **Signer:** operator. The program owns both token accounts, and the vault authority signs the transfers.
-- **Accounts:** `config`, `state`, `income_receipt` (init, kind `ISSUER_STATEMENT`) at seeds `["income", config, income_ref_hash]`, `income_inbox`, `reserve`, vault authority, BRS mint, token program, payer, system program. No treasury account: there is no take on issuer income (ADR 0019, ADR 0026).
+- **Accounts:** `P`, `R`, `S` (writable), the share mint (read-only, audit #5 F-P2-1), `income_receipt` (init, kind `ISSUER_STATEMENT`) at seeds `["income", R, income_ref_hash]`, `income_inbox`, `reserve`, vault authority, BRS mint, token program, payer, system program. No treasury account: there is no take on issuer income (ADR 0019, ADR 0026).
 - **Arguments:** `income_ref_hash` commits to Nora's statement; `period` is the statement's month as a `u32` `YYYYMM`; `amount` is the amount on the statement.
 - **Rules** (in order):
-  1. `amount > 0`; `period` is a well-formed `YYYYMM` month (`InvalidParameter`); `shares_outstanding > 0` (`NoSharesOutstanding`: the income waits in the inbox until the first deposit is filled, ADR 0023).
+  1. `amount > 0`; `period` is a well-formed `YYYYMM` month (`InvalidParameter`); `share_mint.supply + unclaimed_shares > LOCKED_MIN_SHARES` (`NoSharesOutstanding`; audit #5 F-P2-1: the shares someone still holds or can claim, so shares a holder burned do not count; the share mint is passed read-only) (the income waits in the inbox until a deposit beyond the locked minimum is filled, ADR 0023, ADR 0038 d1).
   2. `income_inbox.mint == reserve_mint` and the mint account is `reserve_mint` (`InvalidMint`); the token program is `reserve_token_program` (`InvalidTokenProgram`).
   3. `income_inbox` is the vault authority's associated token account for `reserve_mint` and `reserve_token_program`; a look-alike token account owned by the vault authority fails (`InvalidIncomeSource`).
   4. `amount ≤ income_inbox.amount` (`IncomeExceedsInbox`). The inbox holds nothing tracked, so its whole balance is untracked.
@@ -782,9 +912,42 @@ Proposed in [ADR 0017](decisions/0017-brs-income-intake.md), pending founder con
   7. After the transfer, `reserve.amount` rose by exactly `amount` and the inbox fell by exactly `amount` (`PostCpiCheckFailed`).
   8. **Not paused, never coverage-gated, no `mode` check, not gated by claim notices.** Money coming in is accepted once shares exist, as with `contribute_fees`.
 - **Effects:** no take (ADR 0019): the vault authority transfers `amount` from the inbox to `reserve`. `brs_balance += amount`; `income_total += amount`; `inflow_nav += ceil(amount × NAV_SCALE / shares_outstanding)` (`0` with no shares). Creates the `IncomeReceipt` (`kind = ISSUER_STATEMENT`, `gross = net = amount`, `take = 0`; [§3.14](#314-incomereceipt)). NAV rises immediately; it never mints shares. Anything in the inbox not on a statement stays there, untracked.
-- **Not for:** returned claim payments, recoveries or reversals (PC-3, §12 Q5); MUTAV capital (`request_deposit`, ADR 0008); guarantee fees (`contribute_fees`, ADR 0009). An admin-only recovery of untracked BRS (`recognize_untracked`) is designed for a later upgrade, not this binary (ADR 0017).
+- **Not for:** returned claim payments, recoveries or reversals (PC-3, §12 Q5); MUTAV capital (`request_deposit`, ADR 0008); guarantee fees (`contribute_fees`, ADR 0009). Untracked BRS goes to `unsolicited` and is booked or returned by the protocol admin ([§5.3b](#53b-unsolicited-money-and-backstops-adr-0024), ADR 0024).
 - **Errors:** `Unauthorized`, `InvalidParameter`, `NoSharesOutstanding`, `InvalidMint`, `InvalidTokenProgram`, `InvalidIncomeSource`, `IncomeExceedsInbox`, `ReserveFrozen`, `PostCpiCheckFailed`, `UnsupportedVersion`; account-already-in-use on a duplicate `income_ref_hash`.
 - **Event:** `IncomeSwept { income_ref_hash, period, amount, inbox_after, income_total, brs_balance }`. `inbox_after` is what stays in the inbox, untracked; the totals are after the sweep.
+
+### 5.3b Unsolicited money and backstops (ADR 0024)
+
+The program counts only BRS it moved itself (§1 principle 2). Money that reaches a program account any other way is skimmed or classified into `unsolicited` (§3.3), then booked into `reserve` or returned to its sender. None of these instructions is pause-gated or coverage-gated. Runbook: [incident response](security/incident-response.md#unsolicited-money-and-backstops).
+
+#### `skim(account)`
+
+- **Signer:** anyone. **Accounts:** `R`, `S` (writable, events), `source`, `unsolicited`, vault authority, BRS mint, token program.
+- **Rules:** `account` is `SKIM_RESERVE` (0, tracked total `brs_balance`), `SKIM_PENDING_DEPOSITS` (1, `pending_deposits_total`) or `SKIM_CLAIMS` (2, `claimable_assets_total`), and `source` is that PDA (`InvalidParameter`); neither `source` nor `unsolicited` is frozen (`ReserveFrozen`); `surplus = source.amount − tracked > 0` (`NothingToSkim`). The income inbox is never skimmed.
+- **Effects:** transfer `surplus` to `unsolicited` (post-CPI check). No counter changes.
+- **Event:** `UnsolicitedSkimmed { account, source, amount, unsolicited_after }`.
+
+#### `classify_unsolicited(amount)` **N**
+
+- **Signer:** protocol admin. **Accounts:** `P`, `R`, `S` (writable), income inbox, `unsolicited`, vault authority, BRS mint, token program, instructions sysvar.
+- **Rules:** `amount > 0` (`InvalidParameter`); the inbox is the vault authority's associated token account (`InvalidIncomeSource`); `amount ≤ inbox.amount` (`IncomeExceedsInbox`); neither account frozen (`ReserveFrozen`). **Runbook condition** the program cannot check: the operator has swept every issuer statement of the period first, so Nora's income is never classified.
+- **Effects:** transfer `amount` from the inbox to `unsolicited`. **Event:** `UnsolicitedClassified { amount, inbox_after, unsolicited_after }`.
+
+#### `book_unsolicited(amount, ref_hash, kind)` **N**
+
+- **Signer:** protocol admin; a payer pays the receipt rent. **Accounts:** `P`, `R`, `S` (writable), the share mint (read-only, audit #5 F-P2-1), `income_receipt` (init) at `["unasked", R, ref_hash]` (audit #5 R5P-7), `unsolicited`, `reserve`, vault authority, BRS mint, token program, payer, system program, instructions sysvar.
+- **Arguments:** `kind` is `UNSOLICITED` (2) or `BACKSTOP` (3), any other `InvalidIncomeKind`. For a backstop, `ref_hash` commits to the founders' written decision record; for unsolicited money, to the original transfer.
+- **Rules:** `amount > 0`; `UNSOLICITED` needs `share_mint.supply + unclaimed_shares > LOCKED_MIN_SHARES` (`NoSharesOutstanding`; audit #5 F-P2-1: the shares someone still holds or can claim, so shares a holder burned do not count; the share mint is passed read-only) (ADR 0038 d1); **`BACKSTOP` is exempt** (wind-down, founders 2026-12-09: MUTAV can pay a wound-down reserve's last claims; the money accrues to the locked shares); `amount ≤ unsolicited.amount` (`UnsolicitedExceedsBalance`); neither `unsolicited` nor `reserve` frozen (`ReserveFrozen`); the receipt must not exist (one booking per reference, in the statements' namespace).
+- **Effects:** transfer `amount` to `reserve` (post-CPI check). **No take, no shares minted**: `brs_balance += amount`; `unsolicited_total` or `backstop_total += amount`; `inflow_nav += ceil(amount × NAV_SCALE / shares_outstanding)` (saturating): a verified inflow, so the NAV-move guard measured from `nav_guard_baseline` (ADR 0038 d4) is not tripped by it. Receipt: `kind`, `gross = net = amount`, `take = 0`, `period = 0`. NAV per share rises for every holder.
+- **Event:** `UnsolicitedBooked { ref_hash, kind, amount, unsolicited_total, backstop_total, brs_balance }`.
+
+#### `return_unsolicited(source, amount, ref_hash)` **N**
+
+- **Signer:** protocol admin. **Accounts:** `P`, `R`, `S` (writable), vault authority (writable), `from`, `to` (optional), `mint` (optional), `token_program` (optional), system program, instructions sysvar.
+- **`source`** (`UnsolicitedSource`): `Unsolicited` (BRS from the `unsolicited` PDA), `PendingRedemptionsSurplus` (shares in `pending_redemptions` above `pending_redeem_shares`), `Foreign` (a classic SPL Token mint, never Token-2022, not the BRS or share mint, in a token account owned by the vault authority; a reserve with adapters fails closed with `FeatureNotSupported` until adapter mints can be checked), `Lamports` (SOL above the rent-exempt minimum of this reserve's `ReserveConfig` or `VaultState`, or of its vault authority; audit #5 R5P-6: any other account, the `ProtocolConfig` and other reserves' accounts included, is `InvalidReturnSource`, so the event's `reserve` owns the source). A token account is never a lamport source.
+- **Rules:** `amount > 0`; **no `to` means burn**, allowed only for `PendingRedemptionsSurplus`; otherwise `P.compliance_account` is set (`ComplianceAccountNotSet`) and `to` is it (`Lamports`) or a token account it owns (tokens) (`InvalidParameter`; audit #5 R5T-2, design B: the only destination, changed under the 48 h destination delay with veto); the compliance account is never the reserve's vault authority (`InvalidParameter`), so a return never lands in one of the reserve's own token accounts, and its other accounts are this program's, which kind 4 refuses; the source account, mint and token program match the source (`InvalidReturnSource`, `InvalidMint`, `InvalidTokenProgram`); `amount ≤` the source's untracked balance (`UnsolicitedExceedsBalance`); a frozen source is `ReserveFrozen`. **Never from the income inbox or `reserve`.** MUTAV screens the sender and refunds off-chain from the compliance account (runbook). The link to the original transfer is a record: `ref_hash = sha256(signature bytes)` of that transfer; `/admin` reads it and checks that it brought at least `amount` into the reserve at most 30 days ago (a burn: at most the shares it brought in); `verify-proposal --transfer-sig` repeats the check (`clients/js` `returnTransferProblems`).
+- **Effects:** transfer (or burn) `amount`. A burn needs `last_refresh_slot == now's slot` (`refresh` first in the same transaction; `RefreshRequired`, audit #5 R5P-3), then `shares_outstanding −= amount` (never below `LOCKED_MIN_SHARES`), `burned_surplus_shares_total += amount` and `inflow_nav += ceil(nav_per_share × amount / shares_after)` at that slot's NAV, so it raises NAV per share like a booking without tripping the guard.
+- **Event:** `UnsolicitedReturned { source, from, mint, amount, destination, ref_hash, burned_surplus_shares_total }` (`destination` is `to`: the compliance account or its token account, the default key for a burn; `mint` default for `Lamports`; the counter after the instruction).
 
 ### 5.4 Claims and payouts (operator)
 
@@ -793,84 +956,88 @@ Proposed in [ADR 0017](decisions/0017-brs-income-intake.md), pending founder con
 **Built later**, before outside capital: not in the devnet binary (ADR 0019; its errors and events were removed before the freeze and are appended when it ships). Designed in ADR 0011. MUTAV learns of a missed rent up to 15 days before `file_claim` books the provision, and MUTAV is both a queue participant (its capital wallet) and the party that times admin fills. The notice keeps the queues closed while a known loss is not yet in NAV.
 
 - **Signer:** operator. Never paused, never coverage-gated. They gate only `fulfil_deposits`, `fulfil_redeems` and phase-2 `instant_redeem`; they never gate `file_claim`, `pay_claim`, `settle_payout` or `close_guarantee`, and `file_claim` does not require a notice.
-- **Accounts:** `config`, `state`, `guarantee`, `claim_notice` (init on flag, close on close); on close also the `ClaimFiling` at `["claim", guarantee, notice_ref_hash]` when it exists.
-- **`flag_claim_notice`:** guarantee `status ∈ {ACTIVE, EXONERATING, LEASE_ENDED}` and, when a tail is running, `now ≤ claims_tail_until_ts` (`InvalidGuaranteeStatus`). Creates `ClaimNotice` ([§3.12](#312-claimnotice)); `pending_notices += 1`. The operator flags **at the first missed-rent signal** in the platform, not when the 15-day filing is complete. Duplicate notice fails at account creation.
+- **Accounts:** `R`, `S`, the guarantee, `claim_notice` (init on flag, close on close); on close also the notice's `ClaimFiling` when it exists.
+- **`flag_claim_notice`:** guarantee `status ∈ {ACTIVE, ENDING, ENDED}` and, in `ENDING`/`ENDED`, within the claims tail (`InvalidGuaranteeStatus`). Creates `ClaimNotice` ([§3.12](#312-claimnotice)); `pending_notices += 1`. The operator flags **at the first missed-rent signal** in the platform, not when the 15-day filing is complete. Duplicate notice fails at account creation.
 - **`close_claim_notice`:** `reason` is one of
   - `Paid`: the `ClaimFiling` exists and its status is `PAID`, so the whole payment is already out of NAV;
   - `FullyProvisioned`: the `ClaimFiling` exists, is `FILED`, and the leg is provisioned for its whole remaining cover (`leg_provision == leg_cover − leg_paid`), so no later payment on that leg can exceed what NAV already reflects (ties to PC-12, §12 Q13);
   - `Withdrawn`: MUTAV dropped the notice (rent was paid, or the claim was not approved).
 
-  A notice is never closed merely because a smaller provision was filed: `pay_claim` may pay up to the filing's provision plus the leg's unprovisioned cover ([ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md)), which can exceed the filed provision. Otherwise `NoticeNotResolved`. Closes the notice (rent to the operator); `pending_notices −= 1`.
+  A notice is never closed merely because a smaller provision was filed: `pay_claim` pays exactly the filing's provision ([ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md)), so a larger debt needs its own filing for the rest of the leg's cover. Otherwise `NoticeNotResolved`. Closes the notice (rent to the operator); `pending_notices −= 1`.
 - **Liveness:** while any notice is open the queues wait. MUTAV can always reopen them by provisioning the leg fully (`FullyProvisioned`), which only lowers NAV, in the reserve's favour. The transparency page shows every open notice and its age and flags any open longer than 15 days.
 - **Errors:** `InvalidGuaranteeStatus`, `NoticeNotResolved`, `ClaimNotFiled`; account-already-in-use on a duplicate notice.
-- **Events:** `ClaimNoticeFlagged { guarantee_id, notice_ref_hash }`, `ClaimNoticeClosed { guarantee_id, notice_ref_hash, reason }`.
+- **Events:** `ClaimNoticeFlagged { agency_key, agency_seq, notice_ref_hash }`, `ClaimNoticeClosed { agency_key, agency_seq, notice_ref_hash, reason }`.
 
-#### `file_claim(leg, category, amount, notice_ref_hash, accrued_until_ts, request_complete_ts, debt_calc_hash)`
+#### `file_claim(agency_key, agency_seq, leg, category, amount, notice_ref_hash, accrued_until_ts, request_complete_ts, debt_calc_hash)`
 
-- **Signer:** operator, after MUTAV has verified and approved the payment request in the platform. The agency's 15-day filing window is enforced in the platform; an on-chain check (PC-2) is **TBD**.
-- **Accounts:** `config`, `guarantee`, `claim_filing` (init), `state`.
-- **Devnet binary:** takes `leg, amount, notice_ref_hash`; applies rules 1 (with `ACTIVE` the only open state), 4 (`amount > 0`) and 7. `category`, `accrued_until_ts`, `request_complete_ts`, `debt_calc_hash`, the tail and the category rules come with ADR 0012.
+- **Signer:** operator, after MUTAV has verified and approved the payment request in the platform; a separate rent payer. The agency's 15-day filing window is enforced in the platform; an on-chain check (PC-2) is **TBD**.
+- **Accounts:** `P`, `R`, `S` (writable), the guarantee (writable), `product` (from the guarantee), the book (writable), `claim_filing` (init at `["filing", R, agency_key, agency_seq_le, notice_ref_hash]`), system program.
 - **Rules:**
-  1. Guarantee `status ∈ {ACTIVE, EXONERATING, LEASE_ENDED}` (`InvalidGuaranteeStatus`). `EXHAUSTED` and `CLOSED` take no new claims.
-  2. If `claims_tail_until_ts != 0`: `now ≤ claims_tail_until_ts` (`ClaimsTailExpired`).
-  3. `category` is allowed on `leg` by the table in [§3.13](#313-claim-categories), and an optional category is enabled in `config.optional_categories` (`CategoryNotAllowed`).
-  4. `amount > 0`; `debt_calc_hash != [0; 32]`; `request_complete_ts ≤ now`; `accrued_until_ts ≤ now` (`InvalidParameter`).
-  5. For `CAT_RENT_ARREARS`, `CAT_CHARGES` and `CAT_OTHER`: when `liability_end(g)` is set, `accrued_until_ts ≤ liability_end(g)` (`AccruedAfterLiabilityEnd`). Debts that accrue after the keys or after an effective exoneration are not guaranteed.
-  6. For `CAT_DAMAGE` and `CAT_ABANDONMENT`: `keys_returned_ts != 0` (`KeysNotReturned`). The debt can be liquidated only after the handover or repossession (CC 821).
-  7. `amount ≤ (leg_cover − leg_paid − leg_provision)` (`ExceedsRemainingCover`).
-- **Effects:** creates `ClaimFiling { status: Filed, provision: amount, filed_at: now, category, accrued_until_ts, request_complete_ts, debt_calc_hash }`; `leg_provision += amount`; `open_claims += 1`; `state.provisions += amount`. NAV reflects the claim immediately. Not coverage-gated.
-- **Errors:** `InvalidGuaranteeStatus`, `ClaimsTailExpired`, `CategoryNotAllowed`, `InvalidParameter`, `AccruedAfterLiabilityEnd`, `KeysNotReturned`, `ExceedsRemainingCover`; account-already-in-use on a duplicate notice.
-- **Event:** `ClaimFiled { guarantee_id, leg, amount, notice_ref_hash, provisions_after, coverage_required_after }`; with ADR 0012, `category`, `accrued_until_ts`, `request_complete_ts` and `debt_calc_hash` are reported by the event that ships with them.
+  1. Operator; payer ≠ operator.
+  2. Guarantee status `ACTIVE`, `ENDING` or `ENDED` (`GuaranteeNotActive`); in `ENDING`/`ENDED`, `now ≤ liability_end_ts + product.claims_tail_secs` (`ClaimsTailEnded`). `EXHAUSTED` and `CLOSED` take no new claims.
+  3. `leg ∈ 1..=4` (`InvalidParameter`); `category ≠ 0` and its bit set in `product.legs[leg − 1].category_mask` (`CategoryNotAllowed`).
+  4. `amount > 0`, `debt_calc_hash ≠ 0`, `accrued_until_ts > 0` (`InvalidParameter`).
+  5. `RULE_ACCRUAL_WITHIN_LIABILITY` and `liability_end_ts ≠ 0` ⇒ `accrued_until_ts ≤ liability_end_ts` (`AccruedAfterLiabilityEnd`).
+  6. `RULE_REQUIRES_RETURN` ⇒ `G_FLAG_RETURNED` (`AssetNotReturned`).
+  7. `amount ≤ cover − paid − provision` of the leg (`ExceedsRemainingCover`).
+  8. `caps.max_open_provisions = 0` or `S.provisions + amount ≤ max_open_provisions` (`OpenProvisionsCapExceeded`, ADR 0038 d5). Never read by `pay_claim`.
+  - **Never paused, never coverage-gated.** A retired product's guarantees still file.
+- **Effects:** the filing (`FILED`, `provision = amount`, `filed_at = now`, `revision = 0`, leg, category, `accrued_until_ts`, `guarantee`, `notice_ref_hash`); leg `provision += amount`; `open_claims += 1`; `live_filings += 1`; `S.provisions += amount` (checked), `coverage_required` recomputed (saturating); **book `provisions_sum += amount`, `claims_filed_count += 1`** (checked); `mutation_seq += 1`. NAV reflects the claim at once.
+- **Errors:** `Unauthorized`, `InvalidParameter`, `GuaranteeNotActive`, `ClaimsTailEnded`, `CategoryNotAllowed`, `AccruedAfterLiabilityEnd`, `AssetNotReturned`, `ExceedsRemainingCover`, `OpenProvisionsCapExceeded`, `MathOverflow`; "already in use" on a duplicate notice.
+- **Events:** `ClaimFiled { agency_key, agency_seq, leg, category, amount, notice_ref_hash, accrued_until_ts, request_complete_ts, debt_calc_hash, provisions_after, coverage_required_after }`, `GuaranteeState`.
 
-#### `pay_claim(notice_ref_hash, expected_amount)`
+#### `pay_claim(agency_key, agency_seq, notice_ref_hash, expected_amount)`
 
 [ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md): exact payment of the provision.
 
 - **Signer:** operator.
-- **Arguments:** `notice_ref_hash` names the filing; `expected_amount` is the amount the caller states it pays and must equal the filing's provision. The leg is read from the filing. With ADR 0012, a later instruction version adds `flags` (only `PAYOUT_BACKSTOP_REIMBURSEMENT`, set when MUTAV already paid the landlord from its own funds and this payment reimburses it) and the category check.
-- **Accounts:** `config`, `state`, `guarantee`, `claim_filing` (writable), `reserve`, `payments_account`, vault authority, BRS mint, token program. No payer and no system program: the payment is recorded on the filing (ADR 0019).
+- **Accounts:** `P` (read, for `c_eff` only), `R`, `S` (writable), the guarantee (writable), the book (writable), `claim_filing` (writable; decoded in the handler so a missing filing is `ClaimNotFiled`), `reserve`, `payments_account` (== `R.payments_account`), vault authority, BRS mint, token program. No payer and no system program.
 - **Rules:**
-  1. The `ClaimFiling` exists and is `FILED` (`ClaimNotFiled`).
-  2. `expected_amount == filing.provision` (`ExpectedAmountMismatch`); the payment `amount` is the provision, which is `> 0` (`InvalidParameter`). A payment never releases more provision than it pays. To settle for less, the operator amends the filing first (`amend_claim`, a later upgrade).
-  3. `amount ≤ filing.provision + (leg_cover − leg_paid − leg_provision)` ([ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md)), which an exact payment always meets; checked subtraction, so a broken invariant 2 surfaces as `MathOverflow`.
-  4. **Per-call cap:** if `amount > caps.max_claim_per_call`, the filing's `approved_amount == amount`, set by the admin's `approve_claim` (`ClaimCallCapExceeded`). While the approval waits for the admin time lock, MUTAV may pay such a claim **bank-first**; it stays filed, and the reserve reimburses `payments_account` once the approval exists (ADR 0021).
-  4b. **After a cover adjustment** (ADR 0032, audit #3 NEW-R1-1): if `guarantee.cover_adjusted_at != 0` and `filing.filed_at < cover_adjusted_at + COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 days from the proposal, so at least 30 days past any finalize), the filing's `approved_amount == amount` at any amount (`ClaimNeedsApproval`; rule 4 is checked first). A raised cover is never claimed in the finalize's own transaction without the protocol admin. This is an approval, not a coverage check: rule 8 stands, and bank-first payment while the approval waits works as in rule 4.
-  5. **Claim window** (ADR 0019): roll the 31-day ring to today (`day = now / 86_400`; a clock step back keeps the anchor's day, and the payment is booked on that effective day), clearing the buckets of days that left the window; then `Σ claim_day_buckets + amount ≤ caps.max_claim_per_period`: the payments of the last 31 UTC days, this one included (`ClaimPeriodCapExceeded`). Approved payments count too.
-  6. Destination equals `config.payments_account`.
-  7. `brs_balance ≥ amount` (liquid BRS; `InsufficientLiquidBalance`), and `reserve` is not frozen (`ReserveFrozen`).
-  8. **No coverage check. No `mode` check. No pause check. No guarantee-status or tail check:** a claim filed in time stays payable in every state. A property test asserts that `pay_claim` is never refused by the coverage gate or for under-coverage. Within the caps, `pay_claim` is never refused: that is the reserve's only on-chain service promise; the settlement SLA belongs to the operator platform (ADR 0019).
-- **Effects:** transfer `amount` BRS `reserve` → `payments_account` (signed by vault authority); `leg_paid += amount`; `leg_provision −= amount`, `state.provisions −= amount`; `open_claims −= 1`; on the filing, `status = PAID`, `paid_amount = amount`, `paid_at = now`, `payments_account` recorded; `brs_balance −= amount`; `remaining_cover_total −= amount`; recompute `coverage_required`; today's bucket `+= amount`; `claims_paid_total += amount`. With ADR 0012: if the reimbursement flag is set, `backstop_reimbursed_total += amount`, and the filing records `flags`; **exhaustion**: if afterwards `default_paid + exit_paid == valor_afiancado(g)`, set `status = EXHAUSTED` and emit `GuaranteeExhausted` (§3.5.1). That branch only writes; it never refuses.
-- **Idempotency:** a second `pay_claim` for the same notice fails, because the filing is no longer `FILED` (`ClaimNotFiled`).
-- **Errors:** `Unauthorized`, `UnsupportedVersion`, `ClaimNotFiled`, `ExpectedAmountMismatch`, `InvalidParameter`, `ExceedsRemainingCover`, `ClaimCallCapExceeded`, `ClaimNeedsApproval`, `ClaimPeriodCapExceeded`, `InvalidPaymentsAccount`, `InsufficientLiquidBalance`, `ReserveFrozen`, `InvalidMint`, `InvalidTokenProgram`, `MathOverflow`.
-- **Event:** `ClaimPaid { guarantee_id, leg, amount, notice_ref_hash, payments_account, provisions_after, coverage_required_after, window_paid, brs_balance_after, claims_paid_total }` (`window_paid` is the 31-day sum after this payment); with ADR 0012, `GuaranteeExhausted { id, valor_afiancado }` on exhaustion.
+  1. The filing exists and is `FILED` (`ClaimNotFiled`).
+  2. `expected_amount == filing.provision` (`ExpectedAmountMismatch`); the payment `amount` is the provision, `> 0` (`InvalidParameter`).
+  3. A defensive consistency check, implied by rule 2: `amount ≤ filing.provision + (cover − paid − provision)` of the leg (the [ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md) bound, which ADR 0021 narrowed to "pays exactly the provision"); checked, so a broken invariant 2 surfaces as `MathOverflow`.
+  4. **Per-call cap:** above `caps.max_claim_per_call`, `filing.approved_amount == amount` (`ClaimCallCapExceeded`). Bank-first payment while the approval waits (ADR 0021).
+  4b. **After a registration or a cover adjustment** (ADR 0032, audit #3 NEW-R1-1; ADR 0038 d6, #143: `register_guarantee` sets `cover_adjusted_at = now`, so close `VOID` and re-register with a higher cover cannot skip the approval): if `cover_adjusted_at ≠ 0` and `filed_at < cover_adjusted_at + COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 days, a program constant), `approved_amount == amount` at any amount (`ClaimNeedsApproval`).
+  5. **Claim window** (ADR 0019): roll the 31-day ring to today, then `Σ claim_day_buckets + amount ≤ caps.max_claim_per_period` (`ClaimPeriodCapExceeded`).
+  6. Destination equals `R.payments_account` (`InvalidPaymentsAccount`).
+  7. `brs_balance ≥ amount` (`InsufficientLiquidBalance`), and `reserve` is not frozen (`ReserveFrozen`).
+  8. **No coverage check, no `mode` check, no pause check, no guarantee-status or tail check, and the book never refuses.** A claim filed in time stays payable in every state. The property test `pay_claim_is_never_refused_for_coverage` asserts it, with a fuzzed book drift.
+- **Effects:** transfer `amount` BRS `reserve` → `payments_account` (vault authority signs); leg `paid += amount`, `provision −= released`; `open_claims −= 1`; filing `status = PAID`, `flags |= PAYOUT_ADMIN_PATH` when `approved_amount == amount`; if `Σ paid == Σ cover`, `status = EXHAUSTED`; `S`: `brs_balance`, `provisions`, `remaining_cover_total` down (checked), `coverage_required` recomputed (saturating), today's bucket and `claims_paid_total` up; **book: `provisions_sum` and `remaining_cover_sum` down with saturating subtraction, `claims_paid_sum` up (saturating)**; `mutation_seq += 1`.
+- **Idempotency:** a second `pay_claim` for the same notice fails (`ClaimNotFiled`).
+- **Errors:** `Unauthorized`, `UnsupportedVersion`, `ClaimNotFiled`, `ExpectedAmountMismatch`, `InvalidParameter`, `ExceedsRemainingCover`, `ClaimCallCapExceeded`, `ClaimNeedsApproval`, `ClaimPeriodCapExceeded`, `InvalidPaymentsAccount`, `InsufficientLiquidBalance`, `ReserveFrozen`, `InvalidMint`, `InvalidTokenProgram`, `MathOverflow` (never from the book).
+- **Events:** `ClaimPaid { agency_key, agency_seq, leg, amount, notice_ref_hash, payments_account, provisions_after, coverage_required_after, window_paid, brs_balance_after, claims_paid_total }`, `GuaranteeState`, and one `AgencyBookDrift { agency_key, agency_seq, field (1 = cover, 2 = provisions), book_before, delta, mutation_seq }` per clamped book field.
 
-#### `approve_claim(notice_ref_hash, amount, expected_revision)`
+#### `approve_claim(agency_key, agency_seq, notice_ref_hash, amount, expected_revision)` **N**
 
-[ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md) decisions 2 and 8. Replaces the earlier `pay_claim_admin` design. Shipped as the first Wave 2 upgrade: a new instruction plus the `ClaimFiling.revision` carve from padding (no size or offset change), with no change to an existing instruction's arguments or accounts.
+[ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md) decisions 2 and 8.
 
-- **Signer:** admin (the Squads vault, through the admin time lock). The operator, the pauser and the guardians cannot approve. Never paused, never coverage-gated, no mode check; it works with the operator revoked.
-- **Accounts:** `config`, `guarantee`, `claim_filing` (writable). No token account: it moves no funds.
-- **Rules:**
-  1. The `ClaimFiling` exists (an Anchor account error otherwise), its version, leg and status are known (`UnsupportedVersion`; `WITHDRAWN` is refused this way until `amend_claim` and `refile_claim` ship, ADR 0019), and it is `FILED` (`ClaimNotFiled`). A paid or settled filing takes no approval.
-  2. `amount > 0` (`InvalidParameter`): `0` means "not approved" and is never written as an approval.
-  3. `amount == filing.provision` (`ExpectedAmountMismatch`). The admin approves the exact amount that leaves the reserve, not the merits of the claim.
-  4. `expected_revision == filing.revision` (`ClaimRevisionMismatch`). A proposal composed against an earlier version of the filing is refused when it executes, even when an amendment X → Y → X has restored the same amount.
-  5. **No cap is read.** An approval below or at `max_claim_per_call` is recorded and changes nothing at payment. The sliding period cap is applied by `pay_claim`, and approved payments count toward it.
-- **Effects:** `approved_amount = amount` on the filing. Re-approving the same amount is allowed and idempotent. Nothing else changes: no state, config, guarantee or token balance.
-- **Effect on payment:** above `max_claim_per_call`, and at any amount for a filing within the post-adjustment cooldown (`pay_claim` rule 4b), `pay_claim` pays only when `approved_amount` equals the provision. For an unusually large claim, `/admin` bundles a `set_config` raise of `max_claim_per_period` with the approval in one proposal, and a later `set_config` lowers it back. Any amendment of the filing resets the approval (`amend_claim`, `refile_claim`: later upgrades).
-- **Latency:** the time lock counts from approval; bank-first payment covers the delay (§2.2).
-- **Errors:** `Unauthorized`, `UnsupportedVersion`, `ClaimNotFiled`, `InvalidParameter`, `ExpectedAmountMismatch`, `ClaimRevisionMismatch` (appended), and Anchor's seeds error for a filing or guarantee that is not this reserve's.
-- **Event:** `ClaimApproved { guarantee_id, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call }` (`previous_amount`: the approval it replaces, `0` = none; `max_claim_per_call`: the cap at approval time).
+- **Signer:** protocol admin (the Squads vault, through the admin time lock). Never paused, never coverage-gated, no mode check; it works with the operator revoked.
+- **Accounts:** `P`, `R`, `S` (writable, for the event sequence), the guarantee, `claim_filing` (writable), instructions sysvar. No token account.
+- **Rules:** nonce; the filing is known and `FILED` (`ClaimNotFiled`); `amount > 0` (`InvalidParameter`); `amount == filing.provision` (`ExpectedAmountMismatch`); `expected_revision == filing.revision` (`ClaimRevisionMismatch`). No cap is read.
+- **Effects:** `approved_amount = amount`. Re-approving the same amount is idempotent. **Event:** `ClaimApproved { agency_key, agency_seq, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call }`.
+- For an unusually large claim, `/admin` bundles a `set_reserve_config` raise of `max_claim_per_period` with the approval in one proposal.
 
-#### `settle_payout(notice_ref_hash, pix_e2e_hash, quitacao_hash)`
+#### `withdraw_filing(agency_key, agency_seq, notice_ref_hash, amount, expected_revision)` **N**
 
-- **Signer:** operator, after MUTAV has offramped BRS→BRL and paid the agency by PIX, and the agency, under the landlord's mandate, has given quitação (CC 308). For a backstop reimbursement, `pix_e2e_hash` is the PIX that MUTAV used for its advance.
-- **Devnet binary:** takes `notice_ref_hash, pix_e2e_hash`; `quitacao_hash` and the mandate copy come with ADR 0012 (as a new instruction version, §14.4).
-- **Accounts:** `config`, `guarantee`, `claim_filing` (writable). It writes the filing; there is no `Payout` account (ADR 0019).
-- **Rules:** `claim_filing.status != SETTLED` (`PayoutAlreadySettled`); `claim_filing.status == PAID` (`ClaimNotPaid`); `pix_e2e_hash != [0; 32]` (`InvalidParameter`); with ADR 0012, `quitacao_hash != [0; 32]`.
-- **Effects:** `status = SETTLED`; `pix_e2e_hash` stored; `settled_at = now`. With ADR 0012: `quitacao_hash` stored and `landlord_mandate_hash = guarantee.landlord_mandate_hash`. The program sets no settlement deadline and flags nothing late: the payout SLA is the operator platform's (ADR 0019).
-- **Errors:** `Unauthorized`, `UnsupportedVersion`, `PayoutAlreadySettled`, `ClaimNotPaid`, `InvalidParameter`.
-- **Event:** `PayoutSettled { guarantee_id, notice_ref_hash, pix_e2e_hash }`.
+ADR 0038 d5 (#106): the reverse gear for a fake or mistaken filing, until `amend_claim` (ADR 0021) is built.
+
+- **Signer:** protocol admin. **Accounts:** `P`, `R`, `S` (writable), the book (writable, seeds from `agency_key`), the guarantee (writable), the filing (writable), instructions sysvar. Not pause-gated (it only reduces risk); moves no tokens.
+- **Rules:** the filing is `FILED` (`ClaimNotFiled`; a paid or settled filing has nothing to release); `amount > 0` (`InvalidParameter`), `amount == provision` (`ExpectedAmountMismatch`), `revision == expected_revision` (`ClaimRevisionMismatch`): the checks of `approve_claim`.
+- **Effects:** filing `status = WITHDRAWN`; **exactly** the provision released: leg `provision −= amount`, `open_claims −= 1`, **book `provisions_sum −= amount`** (checked: AgencyBook writer 7), `S.provisions −= amount`, `coverage_required` recomputed; `mutation_seq += 1`. NAV and coverage return to their pre-filing values. The filing stays live until `close_claim_filing`.
+- **Events:** `ClaimWithdrawn { agency_key, agency_seq, leg, notice_ref_hash, amount, revision, by, provisions_after }`, `GuaranteeState`.
+
+#### `settle_payout(agency_key, agency_seq, notice_ref_hash, settlement_hash)`
+
+- **Signer:** operator, after MUTAV has offramped BRS → BRL, paid the agency by PIX, and the agency, under the landlord's mandate, gave quitação (CC 308).
+- **Accounts:** `R`, `S` (writable, for the event sequence), the guarantee, `claim_filing` (writable).
+- **Rules:** `status ≠ SETTLED` (`PayoutAlreadySettled`); `status == PAID` (`ClaimNotPaid`); `settlement_hash ≠ 0` (`InvalidParameter`). `settlement_hash` is the salted commitment to the PIX end-to-end id and the landlord's receipt.
+- **Effects:** `status = SETTLED`, `settlement_hash` stored. The program sets no settlement deadline (ADR 0019). **Event:** `PayoutSettled { agency_key, agency_seq, notice_ref_hash, settlement_hash }`.
+
+#### `record_late_settlement(agency_key, agency_seq, notice_ref_hash, settlement_hash)`
+
+- **Signer:** operator. **Accounts:** `R`, `S` (writable, for the event sequence), the filing's PDA (read-only, bound by seeds). Event only: it records a settlement that arrived after the filing was reclaimed (§5.9), so the settlement trail stays complete.
+- **Rules:** operator; `settlement_hash ≠ 0` (`InvalidParameter`); the filing's PDA holds no data and is not program-owned, i.e. reclaimed or never filed (`FilingStillOpen`; a live filing settles through `settle_payout`; audit #5 E-P1-1). **Event:** `LateSettlementRecorded { agency_key, agency_seq, notice_ref_hash, settlement_hash }`.
+- **Indexer rule (audit #5 E-P1-1).** The program cannot tell a reclaimed filing from one never made, so the event indexer decides: a `LateSettlementRecorded` is **valid** only after a `ClaimFilingFinalized` for the same `(agency_key, agency_seq, notice_ref_hash)` with status PAID and `settlement_hash == 0`; the first valid one wins. Any other is an **orphan** (no such filing), **conflicting** (the filing was finalised SETTLED or WITHDRAWN) or a **duplicate** (a valid one exists), and is shown as such, never as the settlement. A wrong hash cannot be corrected on-chain. The operator action checks the same rule before sending. No tombstone account.
 
 ### 5.5 Investor capital (async)
 
@@ -878,20 +1045,20 @@ Investors are allowlisted: every `request_*` carries an `eligibility` argument, 
 
 #### `request_deposit(assets, min_shares_out, eligibility)` / `cancel_deposit()` / `claim_shares()`
 
-- **`request_deposit`:** signer investor. Not paused; eligible (`NotAllowlisted`); size within limits; source BRS account `owner == signer`. Transfer `assets` BRS investor → `pending_deposits`; create `DepositRequest { seq: next_deposit_seq++, min_shares_out, status: PENDING }` (rent paid by the owner); `pending_deposits_total += assets`. Escrowed funds are excluded from `stable_assets` and the coverage math until fulfilled. **Event:** `DepositRequested`.
-- **`cancel_deposit`:** signed by the request's **owner or the admin** (ADR 0023; `Unauthorized` otherwise). Accounts: the signer, the owner (bound by address to the request, receives the rent), `config` (seeds-checked against the mint), the owner's associated token account for `reserve_mint` (address-bound), `pending_deposits`, vault authority, mint, token program, associated token program, system program. Only this request changes; `deposit_head` is advanced later by `fulfil_deposits` or `advance_queue_head`. Never pausable.
+- **`request_deposit`:** signer investor. Not paused; deposits not stopped (`disabled_ops` bit 0, `DepositsStopped`); eligible (`NotAllowlisted`); size within limits; source BRS account `owner == signer`. Transfer `assets` BRS investor → `pending_deposits`; create `DepositRequest { seq: next_deposit_seq++, min_shares_out, status: PENDING }` (rent paid by the owner); `pending_deposits_total += assets`. Escrowed funds are excluded from `stable_assets` and the coverage math until fulfilled. **Event:** `DepositRequested`.
+- **`cancel_deposit`:** signed by the request's **owner or the protocol admin** (**N** when the protocol admin signs; the instructions sysvar is always passed) (ADR 0023; `Unauthorized` otherwise). Accounts: the signer, the owner (bound by address to the request, receives the rent), `P`, `R` (seeds-checked), the owner's associated token account for `reserve_mint` (address-bound), `pending_deposits`, vault authority, mint, token program, associated token program, system program. Only this request changes; `deposit_head` is advanced later by `fulfil_deposits` or `advance_queue_head`. Never pausable.
   - **The admin parks** (ADR 0030): `status == PENDING` (`InvalidRequestStatus`); sets `status = CANCELLED` and nothing else: no account creation, no transfer, no close. The BRS stays in `pending_deposits` and in `pending_deposits_total`, owed to the owner. The admin path touches no account the owner controls, so a reassigned, closed, frozen or memo-required owner account cannot make it fail. **Event:** `DepositParked { owner, seq, assets, by }`.
   - **The owner collects:** `status ∈ {PENDING, CANCELLED}` (`InvalidRequestStatus`). The program creates the owner's associated token account idempotently (the owner pays), refunds the BRS into it, `pending_deposits_total −= assets`, and closes the request (rent to the owner). If the owner's account refuses the transfer (frozen, reassigned, memo required), only this call fails. **Event:** `DepositCancelled { owner, seq, assets, by }`.
 - **`claim_shares`:** owner; `status == FULFILLED` (a parked request is never claimable). The program creates the owner's share associated token account idempotently (the owner pays its rent), mints `shares_out` into it and closes the request (rent to the owner). Never pausable. **Event:** `SharesClaimed`.
-- **Errors:** `NotAllowlisted`, `RequestTooSmall`, `RequestTooLarge`, `InvalidRequestStatus`, `Paused`, `Unauthorized`.
+- **Errors:** `NotAllowlisted`, `RequestTooSmall`, `RequestTooLarge`, `InvalidRequestStatus`, `Paused`, `DepositsStopped`, `Unauthorized`.
 
-#### `fulfil_deposits(count, nav_bounds)`
+#### `fulfil_deposits(count, nav_bounds)` **N**
 
-- **Signer:** admin.
+- **Signer:** protocol admin.
 - **Arguments:** `nav_bounds: NavBounds { min, max }`, NAV per share (`NAV_SCALE`) composed by `/admin` at proposal time (ADR 0023).
-- **Accounts:** the next `count` `DepositRequest` accounts in **strict FIFO** `seq` order, starting at `deposit_head`. Dead seqs (closed, fulfilled, or parked by the admin, ADR 0030) are skipped under the skip proof of `advance_queue_head` ([§5.8](#58-public)), and no pending request is ever skipped. The first `adapter_count` remaining accounts are `AdapterState` PDAs (§5.8).
-- **Rules:** not paused; `0 < count ≤ MAX_FULFIL_BATCH` (`InvalidParameter`); `fulfil_halted == false`; not underwater: `net_assets × NAV_SCALE ≥ shares_outstanding` whenever `shares_outstanding > 0`, i.e. NAV per share at least the smallest published unit (`ReserveUnderwater`, ADR 0029; ADR 0022); the **inline NAV-move guard**: the NAV now, net of `inflow_nav`, has not moved more than `max_nav_move_bps` from `nav_per_share`, the rule `refresh` applies ([§7](#7-price-safety); `FulfilHalted`, ADR 0023; the refusal changes nothing, and the next `refresh` raises the halt); `nav_bounds.min ≤ nav_bounds.max` (`InvalidParameter`); each fill's conversion NAV within `nav_bounds` (`NavOutOfBounds`); a fill that would mint 0 shares stops the batch at that request, which keeps its BRS in escrow and stays pending (a batch that fills nothing fails with `RequestTooSmall`); each fill meets its request's `min_shares_out` or the batch stops there (a batch that fills nothing fails with `PriceLimitNotMet`); `stable_assets + Σ assets ≤ caps.max_tvl`. With later carves: `pending_notices == 0` (claim notices) and fresh adapter prices. Deposits **may** be fulfilled in under-coverage mode. They add capital and are the recapitalization path; the new depositor buys at the NAV, which already reflects the loss (ADR 0008).
-- **Effects (per request, in order):** price at the NAV at fulfil: `shares_out = shares_for(assets)`; transfer BRS `pending_deposits` → `reserve`; `brs_balance += assets`; `pending_deposits_total −= assets`; `shares_outstanding += shares_out`; `deposited_assets_total += assets`; `minted_shares_total += shares_out`; `status = Fulfilled`; advance `deposit_head`. A batch that mints the first shares (`shares_outstanding` was `0`) seeds the guard's baseline: `nav_per_share = published_nav(net_assets, shares_outstanding)` after the batch, `inflow_nav = 0` (ADR 0023).
+- **Accounts:** the next `count` `DepositRequest` accounts in **strict FIFO** `seq` order, starting at `deposit_head`. Dead seqs (closed, fulfilled, or parked by the admin, ADR 0030) are skipped under the skip proof of `advance_queue_head` ([§5.8](#58-public)), and no pending request is ever skipped. A remaining account that is **not the PDA of the current `seq` is skipped** without advancing `seq` (ADR 0038 d8, #139), so a head cancel plus the `advance_queue_head` crank during the time lock never reverts a stored batch; FIFO holds because `seq` moves only on a match. The first `adapter_count` remaining accounts are `AdapterState` PDAs (§5.8).
+- **Rules:** not paused; deposits not stopped (`disabled_ops` bit 0, `DepositsStopped`; queued requests stay cancellable); `0 < count ≤ MAX_FULFIL_BATCH` (`InvalidParameter`); `fulfil_halted == false`; not underwater: `net_assets × NAV_SCALE ≥ shares_outstanding` whenever `shares_outstanding > 0`, i.e. NAV per share at least the smallest published unit (`ReserveUnderwater`, ADR 0029; ADR 0022); the **inline NAV-move guard**: the NAV now, net of `inflow_nav`, has not moved more than `max_nav_move_bps` from `nav_guard_baseline`, the rule `refresh` applies ([§7](#7-price-safety); `FulfilHalted`, ADR 0023; the refusal changes nothing, and the next `refresh` raises the halt); `nav_bounds.min ≤ nav_bounds.max` (`InvalidParameter`); each fill's conversion NAV within `nav_bounds` (`NavOutOfBounds`); a fill that would mint 0 shares, or whose `shares_for` does not fit `u64` (ADR 0038 d9, #144; `MathOverflow` when nothing filled), stops the batch at that request, which keeps its BRS in escrow and stays pending (a batch that fills nothing fails with `RequestTooSmall`); each fill meets its request's `min_shares_out` or the batch stops there (a batch that fills nothing fails with `PriceLimitNotMet`); `stable_assets + Σ assets ≤ caps.max_tvl`. With later carves: `pending_notices == 0` (claim notices) and fresh adapter prices. Deposits **may** be fulfilled in under-coverage mode. They add capital and are the recapitalization path; the new depositor buys at the NAV, which already reflects the loss (ADR 0008).
+- **Effects (per request, in order):** price at the NAV at fulfil: `shares_out = shares_for(assets)`; transfer BRS `pending_deposits` → `reserve`; `brs_balance += assets`; `pending_deposits_total −= assets`; `shares_outstanding += shares_out`; `deposited_assets_total += assets`; `minted_shares_total += shares_out`; `status = Fulfilled`; advance `deposit_head`. A batch that fills re-anchors the guard (ADR 0038 d4): `nav_guard_baseline = published_nav(net_assets, shares_outstanding)` after the batch, `inflow_nav = 0`.
 - **Errors:** `Unauthorized`, `Paused`, `FulfilHalted`, `ReserveUnderwater`, `InvalidParameter`, `NavOutOfBounds`, `RequestTooSmall`, `PriceLimitNotMet`, `TvlCapExceeded`, `QueueOrderViolation`, `ReserveFrozen` (`pending_deposits` or `reserve` frozen when the batch moves BRS), `FeatureNotSupported` (a reserve with adapters, in this binary).
 - **Events:** one `DepositFilled { owner, seq, assets, shares, nav, shares_outstanding_after, net_assets_after }` per fill, then `DepositsFulfilled { from_seq, to_seq, assets, shares, nav, deposited_assets_total, minted_shares_total }`.
 
@@ -901,10 +1068,10 @@ Investors are allowlisted: every `request_*` carries an `eligibility` argument, 
 - **Effects:** transfer `shares` → `pending_redemptions`; create `RedeemRequest { seq: next_redeem_seq++, shares, min_assets_out, status: PENDING }`; `pending_redeem_shares += shares`.
 - **Event:** `RedeemRequested { owner, seq, shares, min_assets_out }`.
 
-#### `fulfil_redeems(count, max_assets, nav_bounds)` — whole fills (partial fills later, ADR 0010)
+#### `fulfil_redeems(count, max_assets, nav_bounds)` **N** — whole fills (partial fills later, ADR 0010)
 
-- **Signer:** admin.
-- **Accounts:** the `RedeemRequest` accounts from `redeem_head` in strict `seq` order (up to `count`, at most `MAX_FULFIL_BATCH`). A seq is skipped only under the skip proof of `advance_queue_head` ([§5.8](#58-public)); any other gap or reordering fails with `QueueOrderViolation`. The first `adapter_count` remaining accounts are `AdapterState` PDAs (§5.8). In practice mutav-app cranks `advance_queue_head` first, so the admin's batch starts at a live head and its size does not grow with the number of cancelled seqs. The Squads vault transaction references the static vault accounts through a per-reserve address lookup table.
+- **Signer:** protocol admin.
+- **Accounts:** the `RedeemRequest` accounts from `redeem_head` in strict `seq` order (up to `count`, at most `MAX_FULFIL_BATCH`). A seq is skipped only under the skip proof of `advance_queue_head` ([§5.8](#58-public)). A remaining account that is not the PDA of the current `seq` is skipped without advancing `seq` (ADR 0038 d8, #139); a batch that fills nothing fails with `QueueOrderViolation`. The first `adapter_count` remaining accounts are `AdapterState` PDAs (§5.8). In practice mutav-app cranks `advance_queue_head` first, so the admin's batch starts at a live head and its size does not grow with the number of cancelled seqs. The Squads vault transaction references the static vault accounts through a per-reserve address lookup table.
 - **Arguments:** `max_assets` lets the admin fulfil **less** than the available budget, for example to keep room for new guarantees (PC-30, §12). It can never change the order. `u64::MAX` means no admin limit. `nav_bounds` as for `fulfil_deposits`.
 - **Rules:** not paused; `mode == Normal` and not under-covered; `fulfil_halted == false`; `0 < count ≤ MAX_FULFIL_BATCH`; not underwater, as for `fulfil_deposits` (`ReserveUnderwater`, ADR 0029: heads would be paid 0 or near 0); the inline NAV-move guard, as for `fulfil_deposits` (`FulfilHalted`, ADR 0023). With later carves: `pending_notices == 0` (claim notices) and fresh adapter prices. There is no weekly cap. **Strict FIFO:** no request is filled while an earlier one is still `PENDING`.
 - **Budget**, recomputed before every fill (paying a fill at NAV reduces `stable_assets`, `surplus` and `free_capital` one-for-one and leaves `coverage_required` unchanged):
@@ -926,7 +1093,7 @@ Investors are allowlisted: every `request_*` carries an `eligibility` argument, 
   - `shares_fill = floor(fill_max × (shares_outstanding + V) / (net_assets + 1))` and `assets = assets_for(shares_fill)`; both round down, so `assets ≤ fill_max`;
   - **checks on the rounded values:** while `assets_for(shares − shares_filled − shares_fill) < caps.min_request`, decrease `shares_fill` by 1 and recompute `assets`; then, if `assets < caps.min_fill_assets` or `assets == 0`, there is **no fill**. The partial-fill form of the queue invariants (§4) therefore holds on the amounts actually moved.
   - A head whose value is below `caps.min_request + caps.min_fill_assets` can therefore only be filled whole.
-- **Effects per fill:** burn `shares` from `pending_redemptions`; transfer `value` BRS `reserve` → `claims`; `brs_balance −= value`; `claimable_assets_total += value`; `shares_outstanding −= shares`; `pending_redeem_shares −= shares`; `redeemed_shares_total += shares`; `redeemed_assets_total += value`. On the request: `shares_filled = shares`, `assets_out = value`, `nav_at_fill = nav`, `filled_at = now`, `status = FILLED`. Advance `redeem_head` past it. A batch that burns the last shares clears the guard's baseline: `nav_per_share = 0`, `inflow_nav = 0` (ADR 0023), so the next first deposit seeds it afresh.
+- **Effects per fill:** burn `shares` from `pending_redemptions`; transfer `value` BRS `reserve` → `claims`; `brs_balance −= value`; `claimable_assets_total += value`; `shares_outstanding −= shares`; `pending_redeem_shares −= shares`; `redeemed_shares_total += shares`; `redeemed_assets_total += value`. On the request: `shares_filled = shares`, `assets_out = value`, `nav_at_fill = nav`, `filled_at = now`, `status = FILLED`. Advance `redeem_head` past it. The batch re-anchors the guard (ADR 0038 d4): `nav_guard_baseline` = the published NAV after it, `inflow_nav = 0`. The locked minimum shares are never redeemed, so the supply never reaches zero (ADR 0038 d1).
 - If the call makes no fill at all, it fails with `InsufficientFreeCapital` (or `InsufficientLiquidBalance` when `liquid_budget` was the binding term), so an empty batch is never recorded as a success.
 - **Errors:** `Unauthorized`, `Paused`, `UnderCovered`, `FulfilHalted`, `InvalidParameter`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `ReserveUnderwater`, `RequestTooSmall` (the head is worth 0 and nothing was filled), `PriceLimitNotMet`, `NavOutOfBounds`, `QueueOrderViolation`, `ReserveFrozen` (`reserve` or `claims` frozen when a fill is paid), `FeatureNotSupported` (a reserve with adapters, in this binary).
 - **Events:** one `RedeemFilled { owner, seq, shares, assets, nav }` per fill, then a batch summary `RedeemsFulfilled { …, redeemed_shares_total, redeemed_assets_total }`.
@@ -940,15 +1107,15 @@ Investors are allowlisted: every `request_*` carries an `eligibility` argument, 
 
 #### `cancel_redeem()`
 
-- **Signer:** the request's **owner or the admin** (ADR 0023; `Unauthorized` otherwise). Accounts mirror `cancel_deposit`: the signer, the owner (bound by address to the request, receives the shares and the rent), `config` (seeds-checked), the owner's share associated token account (address-bound). Never pausable. No cooldown: investors are allowlisted, a cancel only costs the canceller the place in line, and request-size limits bound spam. Request/cancel cycles cannot stall the admin: dead seqs are cleared by the permissionless `advance_queue_head` crank, which moves no funds, so the number of timelocked admin transactions does not grow with the number of cancelled seqs. Only this request changes: `redeem_head` is not moved here (the instruction cannot see later seqs); `fulfil_redeems` and `advance_queue_head` (and phase-2 `release_starved_buffer`) advance it.
+- **Signer:** the request's **owner or the protocol admin** (**N** when the protocol admin signs; ADR 0023; `Unauthorized` otherwise). Accounts mirror `cancel_deposit`: the signer, the owner (bound by address to the request, receives the shares and the rent), `P`, `R` (seeds-checked), the owner's share associated token account (address-bound). Never pausable. No cooldown: investors are allowlisted, a cancel only costs the canceller the place in line, and request-size limits bound spam. Request/cancel cycles do not stall the admin: dead seqs are cleared by the permissionless `advance_queue_head` crank, which moves no funds, and a stored fill batch whose head was cancelled and cranked during the time lock skips the stale accounts instead of reverting (ADR 0038 d8, #139). Only this request changes: `redeem_head` is not moved here (the instruction cannot see later seqs); `fulfil_redeems` and `advance_queue_head` (and phase-2 `release_starved_buffer`) advance it.
 - **The admin parks** (ADR 0030) a head that cannot fill (for example a `min_assets_out` no fill can meet) so the queue behind it moves: `status == PENDING` (`InvalidRequestStatus`); sets `status = CANCELLED` and nothing else. The shares stay in `pending_redemptions`, in `pending_redeem_shares` and in `shares_outstanding`, owed to the owner; NAV and coverage are unchanged. **Event:** `RedeemParked { owner, seq, shares, by }`.
 - **The owner collects:** `status ∈ {PENDING, CANCELLED}` (`InvalidRequestStatus`). Return `shares` from `pending_redemptions` to the owner's share associated token account, created idempotently (the owner pays; address-bound, `Unauthorized` otherwise); `pending_redeem_shares −= shares`; close the request (rent to the owner). A new `request_redeem` takes a fresh tail seq. With the ADR 0010 carve, a partially filled request cancels its remainder and keeps the filled assets claimable. **Event:** `RedeemCancelled { owner, seq, shares_returned, by }`.
 
 ### 5.6 MUTAV capital
 
-MUTAV contributes and withdraws capital through the **same async flow as every investor** (ADR 0008). MUTAV's wallet is allowlisted, and it receives shares at the NAV at fulfil and redeems them only out of `free_capital`, in strict FIFO, with the same fill rules. Because MUTAV also controls the admin multisig (which times fills) and the operator (which learns of missed rents first), the claim-notice gate ([§5.4](#54-claims-and-payouts-operator); built before outside capital, not in the devnet binary) closes both queues while a known loss is not yet in NAV: neither MUTAV nor anyone else is filled at a NAV that misses it, and no depositor buys in at that NAV. The gate is only as good as the operator's flagging discipline, which the transparency page makes auditable (§12 Q29). There is no `contribute_capital` or `withdraw_surplus` instruction. Its address is recorded in `config.mutav_capital_wallet`, and in phase 2 it is **barred from instant exit** ([§13.6](#136-anti-front-running-rules)): MUTAV earns from instant-exit haircuts only through its shares, like every holder, so it never sits on the exit side.
+MUTAV contributes and withdraws capital through the **same async flow as every investor** (ADR 0008). MUTAV's wallet is allowlisted, and it receives shares at the NAV at fulfil and redeems them only out of `free_capital`, in strict FIFO, with the same fill rules. Because MUTAV also controls the admin multisig (which times fills) and the operator (which learns of missed rents first), the claim-notice gate ([§5.4](#54-claims-and-payouts-operator); built before outside capital, not in the devnet binary) closes both queues while a known loss is not yet in NAV: neither MUTAV nor anyone else is filled at a NAV that misses it, and no depositor buys in at that NAV. The gate is only as good as the operator's flagging discipline, which the transparency page makes auditable (§12 Q29). There is no `contribute_capital` or `withdraw_surplus` instruction. Its address is recorded in `ReserveConfig.mutav_capital_wallet`, and in phase 2 it is **barred from instant exit** ([§13.6](#136-anti-front-running-rules)): MUTAV earns from instant-exit haircuts only through its shares, like every holder, so it never sits on the exit side.
 
-### 5.7 Reserve allocation (admin, through adapters)
+### 5.7 Reserve allocation (protocol admin, through adapters)
 
 *Not in the pilot binary (ADR 0018).* This is how the reserve expands beyond BRS: a program upgrade adds these instructions, then Squads proposals whitelist an adapter with its cap and share limit, set its price feed, and lower the settlement floor below 100%. TESOURO is the first candidate.
 
@@ -960,7 +1127,7 @@ The core never passes the vault authority or the share-mint authority into a CPI
 
 #### `allocate(adapter_program, amount)`
 
-- **Signer:** admin.
+- **Signer:** protocol admin.
 - **Rules:** not paused; `mode == Normal`; adapter whitelisted and enabled; `allocated + amount ≤ adapter.cap`; price fresh; after the move, the **settlement floor** `brs_balance ≥ min_settlement_bps × stable_assets / 10_000`, rounded up (ADR 0018; its stored form, zero-safe per §14.2 R3, is set by the upgrade) and the adapter's **share limit** `adapter value ≤ adapter.max_share_bps × stable_assets / 10_000`, rounded down; **coverage post-condition** `stable_assets_after ≥ coverage_required`, with `stable_assets_after` valued at the bounded price; **liquidity post-condition** `brs_balance_after ≥ provisions + earmark_eff_before`, with `earmark_eff_before` computed before the transfer (a value recomputed afterwards would be clamped by the same liquidity and make the check vacuous), so an allocation into TESOURO cannot spend BRS that filed claims or the buffer earmark rely on (ADR 0011). The ratchet is applied only after the check passes; a failing allocation leaves `buffer_earmark` unchanged. Whether `amount` itself must also fit in `free_capital` is **TBD**.
 - **Effects:** core transfers `amount` BRS `reserve` → adapter staging (vault-authority signed); CPI `adapter.deposit` signed by the sub-authority only; reload accounts; record the received asset units; update `brs_balance` and the adapter's `AdapterState` (`units`, `allocated`). **Post-CPI checks:** every vault token account and the share supply are unchanged except for the expected deltas.
 - **Errors:** `AdapterNotWhitelisted`, `AdapterCapExceeded`, `SettlementFloorBreached`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `UnderCovered`, `PostCpiCheckFailed`, `StalePrice`.
@@ -968,7 +1135,7 @@ The core never passes the vault authority or the share-mint authority into a CPI
 
 #### `deallocate(adapter_program, tesouro_units)`
 
-- **Signer:** admin.
+- **Signer:** protocol admin.
 - **Rules:** not paused; adapter whitelisted; price fresh. Let `value_before` and `value_after` be `stable_assets` before and after, both at the same bounded price.
   - **Normal mode:** `value_before − value_after ≤ free_capital` (any value lost in conversion must fit in surplus).
   - **Under-coverage mode:** allowed **only if it does not worsen coverage**: `value_after ≥ value_before`. Moving TESOURO into BRS at or above its bounded value is therefore allowed, and is the expected de-risking move. Any slippage tolerance is **TBD**.
@@ -985,12 +1152,12 @@ An asynchronous conversion path for TESOURO (PC-18) is **TBD**; the pilot adapte
 #### `refresh()`
 
 - **Signer:** anyone.
-- **Accounts:** `config`, `state` and the four reserve token accounts (`reserve`, `pending_deposits`, `pending_redemptions`, `claims`). Remaining accounts: the `AdapterState` PDAs, by the convention below; none while `adapter_count == 0`.
+- **Accounts:** `P` (read, for `c_eff`), `R`, `S` and the four reserve token accounts (`reserve`, `pending_deposits`, `pending_redemptions`, `claims`). Remaining accounts: the `AdapterState` PDAs, by the convention below; none while `adapter_count == 0`.
 - **Effects:**
-  1. Detect frozen reserve token accounts and fail closed: emit `ReserveFrozenDetected` for each frozen one. Only a frozen `reserve` changes the published figures: it counts as 0 BRS in `stable_assets` (and so in everything §4 derives from it). The tracked `brs_balance` is not changed. The other gates (`register_guarantee`, `fulfil_deposits`, `fulfil_redeems`, `pay_claim`, `sweep_income`) compute their figures from the unzeroed `brs_balance` and refuse with `ReserveFrozen` when an account they move BRS through is frozen.
+  1. Detect frozen reserve token accounts and fail closed: emit `ReserveFrozenDetected` for each frozen one. Only a frozen `reserve` changes the published figures: it counts as 0 BRS in `stable_assets` (and so in everything §4 derives from it). The tracked `brs_balance` is not changed. The other gates (`register_guarantee`, `adjust_cover`, `fulfil_deposits`, `fulfil_redeems`, `pay_claim`, `sweep_income`) compute their figures from the unzeroed `brs_balance` and refuse with `ReserveFrozen` when an account they move BRS through, or `reserve`, is frozen.
   2. Recompute `stable_assets`, `coverage_required`, `surplus`, `free_capital`, `net_assets`, `nav_per_share` (§4). With adapters, read and bound each price first ([§7](#7-price-safety)); in phase 2, compute `earmark_eff` and apply the ratchet.
-  3. If NAV per share, **net of `inflow_nav`**, moved more than `caps.max_nav_move_bps` since the last refresh, set `fulfil_halted = true` (and emit `FulfilHaltRaised` when it was clear) ([§7](#7-price-safety), ADR 0017). Then reset `inflow_nav = 0`. Only the admin's [`clear_fulfil_halt`](#clear_fulfil_halt) clears the flag and resets the baseline (ADR 0015, proposed).
-  4. Set `mode` ([§6](#6-under-coverage-mode)); store `coverage_required`, `nav_per_share`, `last_refresh_ts`, `last_refresh_slot`.
+  3. If NAV per share, **net of `inflow_nav`**, moved more than `caps.max_nav_move_bps` from `nav_guard_baseline`, set `fulfil_halted = true` (and emit `FulfilHaltRaised { prev_nav_per_share = nav_guard_baseline }` when it was clear) ([§7](#7-price-safety), ADR 0017). `refresh` **never writes** `nav_guard_baseline` or resets `inflow_nav` (ADR 0038 d4, #140): only a protocol-admin fill inside its `nav_bounds` and [`clear_fulfil_halt`](#clear_fulfil_haltnav_bounds-n) re-anchor them, so `[file_claim, refresh] × n` in one transaction cannot walk NAV past the bound. Only the protocol admin's `clear_fulfil_halt` clears the flag (ADR 0015).
+  4. Set `mode` ([§6](#6-under-coverage-mode)); store `coverage_required`, `nav_per_share` (saturating at `u64::MAX`, ADR 0038 d1, so a cached figure never stops `refresh`), `last_refresh_ts`, `last_refresh_slot`.
 
   There is no late-payout scan: the payout SLA belongs to the operator platform (ADR 0019).
 - **Errors:** `UnsupportedVersion`, `MathOverflow`, `FeatureNotSupported` (a reserve with adapters, in this binary). With adapters, a stale price is recorded and flagged rather than refused, and the gated instructions refuse to run on it.
@@ -1000,31 +1167,61 @@ An asynchronous conversion path for TESOURO (PC-18) is **TBD**; the pilot adapte
 
 - **Signer:** anyone (a crank run by mutav-app before every admin fulfil). Moves no funds and involves no discretion. Never paused.
 - **Arguments:** `queue`: `QUEUE_DEPOSIT = 1` or `QUEUE_REDEEM = 2` (`0` and others fail with `InvalidParameter`); `max` bounds the remaining accounts read.
-- **Accounts:** `config`, `state`, then up to `max` request accounts of that queue as remaining accounts, from its head, each at the PDA derived for that seq. An account that is not the queue's next seq is ignored: the crank moves no funds, so a wrong list only wastes the caller's fee.
+- **Accounts:** `R`, `S`, then up to `max` request accounts of that queue as remaining accounts, from its head, each at the PDA derived for that seq. An account that is not the queue's next seq is ignored: the crank moves no funds, so a wrong list only wastes the caller's fee.
 - **Skip proof**, per seq, in order:
   - the account address equals the PDA for `seq`, **and**
-  - either the account is closed (`owner == system_program && data_is_empty()`; lamports may be non-zero, because anyone can send lamports to a closed address), **or** it decodes as a valid request of this config with nothing left in the queue (`status != PENDING`: `FILLED` / `FULFILLED`, or `CANCELLED`, parked by the admin, ADR 0030).
+  - either the account is closed (`owner == system_program && data_is_empty()`; lamports may be non-zero, because anyone can send lamports to a closed address), **or** it decodes as a valid request of this reserve with nothing left in the queue (`status != PENDING`: `FILLED` / `FULFILLED`, or `CANCELLED`, parked by the protocol admin, ADR 0030).
 - **Effects:** advances that queue's head over every seq that passes the proof and stops at the first seq that does not (a live request) or at `next_*_seq`. The other queue's head never moves. Seq numbers are never reused, so a closed seq can never come back to life.
 - **Event:** `QueueHeadsAdvanced { redeem_head, deposit_head }` (both heads after the call).
 
-**Remaining accounts of the gates** (ADR 0018, ADR 0027). In `refresh`, `fulfil_deposits` and `fulfil_redeems`, the first `config.adapter_count` remaining accounts are the `AdapterState` PDAs, in bitmap order, then the request PDAs. With `adapter_count == 0` (the devnet pilot) every remaining account is a request PDA, as before. A binary that values no adapter refuses a reserve with adapters (`FeatureNotSupported`).
+**Remaining accounts of the gates** (ADR 0018, ADR 0027). In `refresh`, `fulfil_deposits` and `fulfil_redeems`, the first `R.adapter_count` remaining accounts are the `AdapterState` PDAs, in bitmap order, then the request PDAs. With `adapter_count == 0` (the devnet pilot) every remaining account is a request PDA, as before. A binary that values no adapter refuses a reserve with adapters (`FeatureNotSupported`).
 
 `fulfil_deposits` and `fulfil_redeems` apply the same skip proof inline. "The queue head" in §4 and §13 is the request at `seq == redeem_head` that is still `PENDING`; an instruction that needs it fails with `QueueOrderViolation` if the passed account is not that request.
+
+### 5.9 Record reclaim (permissionless)
+
+ADR 0036 §6. Closed records give their rent back to MUTAV's **rent collector**, never to the caller (the caller earns nothing, so a crank can be neither monetised nor redirected). Every byte of a reclaimed record is already in events (`GuaranteeState`, `ClaimFilingFinalized`, `GuaranteeFinalized`) and folded into `closed_history_root`. **Reclaim ships off** (`close_delay_secs = 0` on every reserve); enabling it needs the replay test, the platform event indexer and reader switch, and a set `rent_collector` (plan R5).
+
+**Reclaim gate (RG)**, shared by the two closes: `R.close_delay_secs ≠ 0` and `R.disabled_ops & DISABLED_OP_RECLAIM == 0` (`ReclaimDisabled`); `P.rent_collector` set (`RentCollectorNotSet`) and the passed rent collector is that address; the guarantee is `CLOSED` (`GuaranteeNotClosed`); `now > closed_at + close_delay_secs` (`CloseDelayNotElapsed`).
+
+**History fold** (both closes): `S.closed_history_root = sha256("mutav:closed-history:v1" ‖ closed_history_root ‖ account ‖ final_state_hash)`; `S.closed_history_count += 1`.
+
+#### `close_claim_filing(agency_key, agency_seq)`
+
+- **Accounts:** `P`, `R`, `S` (writable), the book (read), the guarantee (writable), `claim_filing` (writable, closed to the rent collector), the rent collector (writable). The filing is passed as an account; there is no `notice_ref_hash` argument (it is read from the filing; dropped to fit ten closes in one transaction).
+- **Rules:** RG; `status == SETTLED`, or `PAID` and `now > closed_at + close_delay_secs + settle_grace_secs` (`FilingNotClosable`); a `FILED` filing never closes (its guarantee cannot be `CLOSED` with an open claim).
+- **Effects:** `live_filings −= 1`; `final_state_hash = filing_hash(…)` (§3.6); fold; `mutation_seq += 1`; the filing's lamports go to the rent collector.
+- **Events:** `ClaimFilingFinalized { agency_key, agency_seq, notice_ref_hash, record: [u8; 152], final_state_hash, closed_history_root, closed_history_count }`, `GuaranteeState`.
+
+#### `close_guarantee_account(agency_key, agency_seq)`
+
+- **Accounts:** `P`, `R`, `S` (writable), the guarantee (writable, closed to the rent collector), the rent collector (writable).
+- **Rules:** RG; `live_filings == 0` (`LiveFilings`); no pending adjustment (`AdjustmentPending`); `extensions == 0` (`InvalidParameter`).
+- **Effects:** `final_state_hash = state_hash(g)` (§3.5); fold; `mutation_seq += 1`; the account's lamports go to the rent collector. The address can never be re-created: its `agency_seq` is below the book's `next_agency_seq`.
+- **Event:** `GuaranteeFinalized { agency_key, agency_seq, record: [u8; 184], final_state_hash, closed_history_root, closed_history_count }` (audit NEW-3).
+
+#### `withdraw_excess_rent()`
+
+- **Accounts:** `P`, the rent collector (writable), `target` (writable, owned by this program).
+- **Rules:** `P.rent_collector` set (`RentCollectorNotSet`); the target's discriminator is one of `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling` (`InvalidParameter`; never a request or a `PendingAdjustment`, whose rent belongs to their payer); `excess = lamports − rent-exempt minimum > 0` (`InvalidParameter`).
+- **Effects:** moves `excess` lamports to the rent collector (lamports someone sent to a program account, or a rent rate that fell).
+- **Event:** `RentWithdrawn { account, amount }`, **unsequenced**: the target may be `ProtocolConfig` itself, which cannot also be passed writable as the log ([accepted deviations](security/known-limitations.md#accepted-deviations-of-the-layout-pass)).
+
 
 ---
 
 ## 6. Under-coverage mode
 
 - **Trigger:** `stable_assets < coverage_required`, for example after an adapter-asset mark-down, an issuer freeze or, at `c < 1`, claim payments (invariant 7) or filed provisions above stable assets (`coverage_required` is never below provisions, ADR 0016). Set by `refresh`, and checked inline by every gated instruction.
-- **Frozen automatically:** `register_guarantee`, `fulfil_redeems`, `allocate`; in phase 2 also `instant_redeem` and `fund_exit_buffer` (and, because `surplus = 0`, `earmark_eff = 0` and the ratchet releases any stored earmark).
+- **Frozen automatically:** `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment`, `fulfil_redeems`, `allocate`; in phase 2 also `instant_redeem` and `fund_exit_buffer` (and, because `surplus = 0`, `earmark_eff = 0` and the ratchet releases any stored earmark).
 - **Restricted:** `deallocate` only if it does not worsen coverage ([§5.7](#57-reserve-allocation-admin-through-adapters)).
-- **Keeps working:** `pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `fulfil_deposits` (ADR 0008; subject to the claim-notice gate once it is built), `notify_exoneration`, `record_keys_returned`, `close_guarantee`, `flag_claim_notice`, `close_claim_notice`, `refresh`, `advance_queue_head`, investor `cancel_*` and `claim_*`, `request_*` (queued, not fulfilled).
-- **Underwater** (ADR 0022, ADR 0029): NAV per share below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse (`ReserveUnderwater`). **Interim recovery, until the Wave 2 `BACKSTOP` booking (ADR 0024) ships:** MUTAV recapitalizes through `contribute_fees`, signed by the operator from its own BRS account, under a fresh `invoice_ref_hash` that mutav-app records as a backstop. It mints no shares and counts as a verified inflow for the NAV-move guard. On-chain it is an ordinary guarantee fee: it is counted in `fees_in_total`, its `IncomeReceipt` has kind `FEE`, and `fee_take_bps` of it goes to the treasury, so the operator sends `needed / (1 − fee_take_bps / 10_000)`, rounded up. `cancel_deposit` and `cancel_redeem` stay open throughout, so no request is held by the refusal.
-- **Alert:** a `ModeChanged { to: UnderCovered, deficit }` event, consumed by the mutav-app indexer to alert admins.
+- **Keeps working:** `pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `fulfil_deposits` (ADR 0008; subject to the claim-notice gate once it is built), `record_liability_end`, `amend_refs`, `close_guarantee`, `cancel_cover_adjustment`, the reclaim instructions, `flag_claim_notice`, `close_claim_notice`, `refresh`, `advance_queue_head`, investor `cancel_*` and `claim_*`, `request_*` (queued, not fulfilled).
+- **Underwater** (ADR 0022, ADR 0029): NAV per share below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse (`ReserveUnderwater`). **Recovery is a MUTAV backstop** (ADR 0022, ADR 0024): MUTAV sends BRS to `unsolicited` (or to `reserve`, then `skim`), and the protocol admin books it with `book_unsolicited(amount, ref_hash, BACKSTOP)` ([§5.3b](#53b-unsolicited-money-and-backstops-adr-0024)): no shares, no take, a verified inflow for the NAV-move guard, counted in `backstop_total`, accepted even at the locked minimum shares (wind-down). `cancel_deposit` and `cancel_redeem` stay open throughout, so no request is held by the refusal.
+- **Alert:** a `ModeChanged { to: UnderCovered, deficit }` event, consumed by the mutav-app indexer to alert the protocol admin's members.
 - **Exit:** `refresh` sets `mode = Normal` once `stable_assets ≥ coverage_required` again (through fees, swept issuer income, capital contributions, a price recovery or run-off).
 - **Disclosure: reserve health is not MUTAV's solvency** (ADR 0012). `MODE_UNDER_COVERED` stays the program constant, but public surfaces label it "reserve below target; MUTAV backstop active", never "insolvent", "uncovered" or "descoberto". The transparency page shows two separate layers:
   1. **Reserve health:** `stable_assets`, `coverage_required`, the coverage ratio and the mode, all from program state.
-  2. **MUTAV's backstop:** `config.backstop_amount`, `config.backstop_commitment_hash` (the signed commitment and its latest attestation) and `state.backstop_reimbursed_total` (ADR 0012 carves, built later).
+  2. **MUTAV's backstop:** `ReserveConfig.backstop_amount`, `backstop_commitment_hash` (the signed commitment and its latest attestation) and `state.backstop_reimbursed_total` (ADR 0012 carves, built later).
 
   The backstop never counts in `stable_assets`, `coverage_required` or NAV. The landlord's claim is against MUTAV Brasil's whole patrimony, not against the reserve. This is meant to defuse an argument under CC 826 / 955 or LI 40 II that a public deficit proves the fiador insolvent. Whether it works is a question for counsel (§12 Q39).
 
@@ -1037,7 +1234,7 @@ An asynchronous conversion path for TESOURO (PC-18) is **TBD**; the pilot adapte
   - `accrual curve`: `p0 × (1 + y_max)^((t − t0) / year)`, a ceiling from a reference price `p0` at `t0` and a maximum annual yield `y_max`, all in the adapter's `AdapterState`. Values **TBD**.
   - **Staleness bound:** if the price's publish time is older than the adapter's `max_staleness_secs`, it is stale. Gated instructions fail with `StalePrice` (appended with the adapter upgrade); `pay_claim` never reads the price. Valuing a stale price with a haircut instead (PC-17) is **TBD**.
   - **Deviation bound:** if the on-chain price moved more than the adapter's `max_deviation_bps` against the last accepted price, it is rejected as stale until admin review.
-- **NAV-move guard** (in the devnet binary): a NAV-per-share move of more than `caps.max_nav_move_bps` ("X%") in one refresh sets `fulfil_halted`, which pauses `fulfil_deposits` and `fulfil_redeems`. X is **TBD**. The move is measured from the last published NAV to the NAV **net of verified inflows, per share**: `max(published_nav(net_assets, shares_outstanding) − inflow_nav, 1)` (or `0` with no shares), where `inflow_nav` adds `ceil(net × NAV_SCALE / shares_outstanding)` at every `contribute_fees` and `sweep_income` since the last refresh (ADR 0017). Guarantee fees and swept income are booked by the instruction that moved them, so they never trip the guard; price and accounting shocks do, including a loss in the same window as an inflow. The counter is per share because `fulfil_deposits` and `fulfil_redeems` convert at the live NAV, which already includes the inflow: a fill keeps NAV per share, so the inflow's NAV per share is unchanged by it, while the same inflow in BRS would be a larger or smaller share of what is left (a 1% fee followed by a 90% redemption fill read as a 9% fall in the first design, #29). Rounding up makes the guard's NAV never higher than the true NAV net of inflows, so a fall is never understated; a rise can read up to one NAV unit (10⁻⁹ BRS per share) per inflow lower, far below any bound. **No shares outstanding at the inflow:** it adds `0` (there is no NAV per share to net out), so whatever NAV the next depositors receive is measured in full against the baseline and halts if it moved beyond the bound (fail closed); when the baseline is also `0`, the window is not measured. A counter that would overflow saturates, which reads as a fall to the floor of `1` and halts. The NAV that `refresh` publishes still includes the inflows. A published NAV is `0` only when no shares are outstanding, and the guard skips a refresh only when the previous or the current published NAV is `0` (no shares behind it: nothing to protect). With shares outstanding the published NAV is floored at `1` (10⁻⁹ BRS per share), so a collapse to NAV 0 (provisions ≥ `stable_assets`, or frozen balances counted as 0) trips the guard, and so does the recovery from it.
+- **NAV-move guard** (in the devnet binary): a NAV-per-share move of more than `caps.max_nav_move_bps` ("X%") from the guard's baseline sets `fulfil_halted`, which pauses `fulfil_deposits` and `fulfil_redeems`. X is **TBD**. **Baseline (ADR 0038 d4, #140):** `nav_guard_baseline`, `NAV_SCALE` at `init_reserve`, re-anchored only by a protocol-admin `fulfil_deposits` / `fulfil_redeems` that fills inside its `nav_bounds` (baseline = the published NAV after the fill) and by `clear_fulfil_halt` (the published NAV of now, inside the admin's bounds); both reset `inflow_nav = 0`. `refresh` compares against it but never writes it, so splitting a move across refreshes, even in one transaction, is measured whole. The ADR 0025 exit fallback, when built, runs the inline guard but does not re-anchor. The fills run the same rule inline before filling. The move is measured to the NAV **net of verified inflows, per share**: `max(published_nav(net_assets, shares_outstanding) − inflow_nav, 1)`, where `inflow_nav` adds `ceil(net × NAV_SCALE / shares_outstanding)` at every `contribute_fees` and `sweep_income` since the last re-anchor (ADR 0017). Guarantee fees and swept income are booked by the instruction that moved them, so they never trip the guard; price and accounting shocks do, including a loss in the same window as an inflow. The counter is per share because the fills convert at the live NAV, which already includes the inflow (#29). Rounding up makes the guard's NAV never higher than the true NAV net of inflows, so a fall is never understated. A counter that would overflow saturates, which reads as a fall to the floor of `1` and halts. The NAV that `refresh` publishes includes the inflows and saturates at `u64::MAX`. With the locked minimum shares (ADR 0038 d1) the supply is never zero, so every window is measured; the published NAV is floored at `1` (10⁻⁹ BRS per share), so a collapse to NAV 0 (provisions ≥ `stable_assets`, or frozen balances counted as 0) trips the guard.
 - **Instant exit** (phase 2) uses the tighter bound `min(exit.max_price_age_secs, the adapter's max_staleness_secs)` ([§13.6](#136-anti-front-running-rules)).
 - Price-source changes are admin actions (time-locked).
 
@@ -1045,103 +1242,148 @@ An asynchronous conversion path for TESOURO (PC-18) is **TBD**; the pilot adapte
 
 ## 8. Caps
 
-All caps live in `VaultConfig.caps` and are admin-adjustable (time-locked). The devnet column holds the devnet and pilot values the founders set in ADR 0028 (superseding the devnet caps of ADR 0016 / ADR 0022); `verify.ts` locks them on devnet.
+Each reserve's caps live in `ReserveConfig.caps` and are set by the protocol admin (time-locked) through `set_reserve_config`, inside the protocol bounds on `ProtocolConfig`. The devnet column holds the devnet and pilot values the founders set in ADR 0028; `verify.ts` locks them on devnet. A reserve starts in its sandbox at the operational defaults of plan D6 (`max_tvl` 10,000 BRS, `max_request` 1,000 BRS) and is raised to these values at promotion.
 
 | Field | Type | Enforced in | Devnet |
 |---|---|---|---|
 | `max_tvl` | `u64` | `fulfil_deposits` | R$1M |
 | `max_cover_per_guarantee` | `u64` | `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment` | R$120k |
 | `max_claim_per_call` | `u64` | `pay_claim`: above it, only with an `approve_claim` approval of the exact amount (ADR 0021) | R$15k |
-| `max_claim_per_period` | `u64` | `pay_claim`: the payments of the last **31 UTC days**, this one included (a sliding window of daily buckets, ADR 0019) | R$20k per 31 days |
+| `max_claim_per_period` | `u64` | `pay_claim`: the payments of the last **31 UTC days**, this one included (ADR 0019) | R$20k per 31 days |
 | `min_request`, `max_request` | `u64`, `u64` | `request_deposit`, `request_redeem` | R$1,000 / R$100,000 |
-| `max_nav_move_bps` | `u16` | `refresh` (NAV-move guard, §7). A change needs a `refresh` in the same slot | `10_000` on devnet on purpose (a claim against a small demo reserve is a real NAV move); lower for the real pilot |
-| `stress_buffer` | `u64` | `coverage_required` (§4): the R$ stress term, claims that could be filed next, on top of open provisions and never above the unprovisioned cover (ADR 0022, ADR 0029). `stress_buffer ≤ max_tvl`; `0` = off. A change needs a `refresh` in the same slot | R$19k (ADR 0028) |
-| `max_queue_wait_secs` | `i64` | *Carve, settable, `0` = off, `≥ 0`.* Exit fallback (ADR 0025): after this wait anyone may fill the head redemption under the same rules. Built before outside capital | `0` |
-| `max_reinstate_age` | `i64` | *Carve, settable, `0` = never, `≥ 0`.* How long after closing a guarantee may be reinstated (`reinstate_guarantee`, Wave 2) | `0` (planned 30 days once built) |
-| `max_cover_adjust_bps` | `u16` | *Carve (ADR 0032), settable, `0` = adjustments off, `≤ MAX_COVER_ADJUST_BPS` (5,000).* `adjust_cover` and `finalize_cover_adjustment`: the most one adjustment may raise each leg. The protocol admin posts the higher of the IGP-M and IPCA 12-month variation, rounded down to the basis point, together with its date `max_cover_adjust_until` (a `VaultConfig` field, at most 45 days ahead; ADR 0032 decision C). Not in `CapsInput`: `initialize` writes `0`. **Gates before it leaves `0`** (audit #3 NEW-R3-6): the governance watch's pending-adjustment check, the `cancel-cover-adjustment` command with the `/admin` compose path, and the [veto runbook](security/incident-response.md#veto-a-cover-adjustment) | `0` |
+| `max_nav_move_bps` | `u16` | `refresh` (NAV-move guard, §7). A change needs a `refresh` in the same slot | `10_000` on devnet on purpose; lower for the real pilot |
+| `stress_buffer` | `u64` | `coverage_required` (§4; ADR 0022, ADR 0029). `stress_buffer ≤ max_tvl`; `0` = off. A change needs a `refresh` in the same slot | R$19k (ADR 0028) |
+| `max_queue_wait_secs` | `i64` | *Settable, `0` = off, `≥ 0`.* Exit fallback (ADR 0025), built before outside capital | `0` |
+| `max_reinstate_age` | `i64` | *Settable, `≥ 0`.* How long after closing a guarantee may be reinstated (`reinstate_guarantee`, not built); the reserve's `close_delay_secs`, when on, is at least this | `0` |
+| `max_new_cover_per_period` | `u64` | ADR 0038 d2 (PC-43): `register_guarantee` adds the total cover, `finalize_cover_adjustment` the increase, to the 31-day ring of `VaultState`; refused with `NewCoverBudgetExceeded` when `(window units + ceil(added / 10^6)) × 10^6 > cap`. Closes never refund it. `0` = off | `0` at `init_reserve` (no field); the deploy sets R$1.35M (`1_350_000 × 10^6`) right after in the same proposal (founder decision 2026-12-08) |
+| `max_open_provisions` | `u64` | ADR 0038 d5: `file_claim` refuses `provisions + amount > cap` (`OpenProvisionsCapExceeded`); never read by `pay_claim`. `0` = off | `0` (value open) |
+| `max_cover_adjust_bps` | `u16` | `adjust_cover`, `finalize_cover_adjustment` through `cap_eff = min(it, P.max_cover_adjust_bps_ceiling)`: the most one adjustment may raise each leg, dated by `R.max_cover_adjust_until` (ADR 0032 decision C). `0` = adjustments off. Not in `CapsInput`: `init_reserve` writes `0`. **Gates before it leaves `0`** (audit #3 NEW-R3-6): the governance watch's pending-adjustment check, the `cancel-cover-adjustment` command with the `/admin` compose path, and the [veto runbook](security/incident-response.md#veto-a-cover-adjustment) | `0` |
 
-Outside `Caps`, in `VaultConfig`:
+Outside `Caps`:
 
-| Field | Type | Enforced in | Devnet |
-|---|---|---|---|
-| `coverage_ratio_bps` (`c`) | `u16` | all gates. `1_000 ≤ c ≤ 10_000`; a change needs a `refresh` in the same slot | `2_500` (0.25; ADR 0028. Program floor 0.10, ADR 0016) |
-| `fee_take_bps` | `u16` | `contribute_fees` | `2_000` (20%) at launch (ADR 0028), program max `3_000` |
-| `claims_tail_secs` | `i64` | *ADR 0012 carve, built later.* `notify_exoneration`, `record_keys_returned` (fixes `claims_tail_until_ts`); `0` blocks both | TBD (§12 Q35); never longer than the 3-year prescription of rent claims (CC 206 §3º I) |
-| `payment_term_secs` | `i64` | *ADR 0012 carve.* Disclosure only (contractual term from a complete payment request) | TBD (§12 Q36) |
-| `optional_categories` | `u8` | *ADR 0012 carve.* `file_claim` (bit 0 enables `CAT_TERMINATION_PENALTY`) | `0` (disabled) |
+| Field | On | Type | Enforced in | Devnet |
+|---|---|---|---|---|
+| `coverage_ratio_bps` (`c`) | `R` | `u16` | every gate, as `c_eff`. `P.min_coverage_ratio_bps ≤ c ≤ 10_000`; a change needs a `refresh` in the same slot | `2_500` (0.25; ADR 0028) |
+| `min_coverage_ratio_bps` | `P` | `u16` | the floor of every reserve's `c` (`c_eff`); `[1_000, 10_000]` (ADR 0016, ADR 0033 §5) | `1_000` |
+| `max_cover_adjust_bps_ceiling` | `P` | `u16` | the ceiling of every reserve's `max_cover_adjust_bps` (`cap_eff`); `≤ 5_000` | `5_000` |
+| `fee_take_bps` | `P` | `u16` | `contribute_fees`; `≤ 3_000` | `2_000` (20%, ADR 0028) |
+| `product_mask`, `risk_band_min`, `risk_band_max` | `R` | `u64`, `u8`, `u8` | `register_guarantee` (`NotEligible`); mask bits only below `P.product_count`, `min ≤ max` | product 1; bands `0..=255` |
+| `close_delay_secs` | `R` | `i64` | the reclaim gate (§5.9). `0` (off) or `[max(MIN_CLOSE_DELAY_SECS = 30 d, max_reinstate_age), MAX_CLOSE_DELAY_SECS = 365 d]` | `0` (reclaim off) |
+| `settle_grace_secs` | `R` | `i64` | `close_claim_filing` of a `PAID`, unsettled filing; `[MIN_SETTLE_GRACE_SECS = 7 d, MAX_SETTLE_GRACE_SECS = 365 d]` | 30 d |
+| `disabled_ops` | `R` | `u8` | bits 0 and 2 only (bit 1 refused, audit #5 AV-P2-3); bit 0 stops deposits, bit 2 stops reclaim | `0` |
 
-`Caps` is 106 bytes and ends with `_reserved: [u8; 30]` (32 before the `max_cover_adjust_bps` carve, ADR 0032), so later caps (PC-43: `max_guarantees`, a concentration limit, new coverage per period; at least 24 bytes) are carved inside it. The carved `stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age` and `max_cover_adjust_bps` are `set_config` params (ADR 0026). `stress_buffer` is read by the coverage gate and `max_cover_adjust_bps` by `adjust_cover`; the rules that read the other two come later. Later carves become params with a new `ConfigParam` variant.
+The claims tail, the payment term, the guarantor notice period and the adjustment timings are **product** fields (§3.15), immutable per product version, with the bounds of `create_product` (§5.1): `claims_tail_secs ≤ MAX_CLAIMS_TAIL_SECS` (3 years, the prescription of rent claims, CC 206 §3º I), `payment_term_secs ≤ 365 d`, `guarantor_notice_secs ≤ 365 d`, `adjust_delay_secs ≥ MIN_COVER_ADJUST_DELAY_SECS` (24 h), `adjust_proposal_lifetime_secs + 30 d ≤ COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 d).
 
-**Bounds** on the whole config (`initialize` and every `set_config`): `max_tvl > 0`, `max_cover_per_guarantee > 0`, `max_claim_per_call > 0`, `max_claim_per_period ≥ max_claim_per_call`, `0 < min_request ≤ max_request`, `stress_buffer ≤ max_tvl` (ADR 0029), `max_nav_move_bps ≤ 10_000`, `max_queue_wait_secs ≥ 0`, `max_reinstate_age ≥ 0`, `max_cover_adjust_bps ≤ 5_000`, `0 ≤ max_cover_adjust_until ≤ now + 45 days` (ADR 0032).
+`Caps` is 106 bytes and ends with `_reserved: [u8; 14]` after the ADR 0038 carves, so a later `max_guarantees` (8) still fits.
 
-**Removed before the freeze** (ADR 0019; their `ConfigUpdated` ids are retired): `max_cover_per_agency` (102; no per-agency cap, §3.4), `claim_period_secs` (105; replaced by the fixed 31-day window), `min_settlement_bps` / `max_allocated_bps` (106; no on-chain settlement floor until adapters ship), `min_fill_assets` (109; returns with the ADR 0010 partial-fill carve), `payout_sla_secs` (13; the SLA is the operator platform's) and `income_take_bps` (17; no take on issuer income).
+**Risk directions (ADR 0038 d7).** `set_reserve_config` and `set_protocol_config` apply a **tightening** param at once and refuse a **loosening** one with `LooseningNeedsDelay` (a mixed batch is refused whole); a loosening goes through `propose_config_change` (§5.1). Looser when higher: `max_tvl`, `max_cover_per_guarantee`, `max_claim_per_call`, `max_claim_per_period`, `max_request`, `max_nav_move_bps`, `max_cover_adjust_bps`, `max_cover_adjust_until`, `risk_band_max`, `fee_take_bps`, `max_cover_adjust_bps_ceiling`. Looser when lower: `coverage_ratio_bps`, `stress_buffer`, `min_request`, `risk_band_min`, `min_coverage_ratio_bps`, `config_delay_secs`. A new `product_mask` bit; clearing a `disabled_ops` bit, or any change of its redemption bit. Caps whose `0` means off (`max_new_cover_per_period`, `max_open_provisions`, `exposure_limit`): turning off or raising. Delayed on any change: `feature_flags`, `mutav_capital_wallet`, `max_queue_wait_secs`, `max_reinstate_age`, `close_delay_secs`, `settle_grace_secs`. The fast-role `tighten` of ADR 0034 d1 is not built.
 
-Program constants: `MAX_FEE_TAKE_BPS = 3_000`, `MIN_COVERAGE_RATIO_BPS = 1_000` (c ≥ 0.10; ADR 0016), `MAX_COVERAGE_RATIO_BPS = 10_000` (c ≤ 1.0; ADR 0022), `RESERVE_DECIMALS = 6`, `MAX_CONFIG_PARAMS = 16`, `HANDOVER_WINDOW_SECS = 72 × 3_600` (ADR 0020), the role ids `ROLE_OPERATOR = 1`, `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3`, the close reasons `CLOSE_RELEASED = 1`, `CLOSE_VOID = 2`, the queues `QUEUE_DEPOSIT = 1`, `QUEUE_REDEEM = 2`, the halt sources `HALT_SOURCE_REFRESH = 1` (fills 2 and 3, for the inline guard), `CLAIM_WINDOW_DAYS = 31` and `SECONDS_PER_DAY = 86_400` (ADR 0019), `MAX_ADAPTERS = 8` (the width of `adapter_bitmap`; §12 Q33), `NAV_SCALE = 10^9` (decided 2026-10-06; `NAV_SCALE` is NAV 1.0), `VIRTUAL_OFFSET = 10^0 = 1` (§12 Q20, decided 2026-10-06), `INSTANT_EXIT = 1 << 0`, `SUPPORTED_FEATURES` (pilot `0`), `PROGRAM_LAYOUT_VERSION` (pilot `1`), `SUB_MINIMUM_EXIT_FLOOR_DIVISOR = 10` (the floor of a redemption below `min_request` is `min_request / 10`, at least 1 base unit; ADR 0029), `MAX_FULFIL_BATCH` (`8` until pinned from a Mollusk benchmark of `fulfil_redeems` through a Squads vault transaction, with three CPIs and one `emit_cpi!` per fill and the boxed `VaultConfig` decode). Built later: `MAX_INCOME_TAKE_BPS` (only if a take is ever decided, §12 Q47), `PRICE_SCALE = 10^9` (adapters), and with ADR 0012 `EXONERATION_NOTICE_SECS = 120 × 86_400` (LI 40 X), `MAX_CLAIMS_TAIL_SECS = 3 × 365 × 86_400`, `SUPPORTED_OPTIONAL_CATEGORIES = 0b1` and the claim-category and `ClaimFiling.flags` constants of §3.6 and §3.13.
+**`validate_reserve_config`** (the whole reserve config, at `init_reserve`, `promote_reserve` and every `set_reserve_config`): `max_tvl > 0`, `max_cover_per_guarantee > 0`, `max_claim_per_call > 0`, `max_claim_per_period ≥ max_claim_per_call`, `0 < min_request ≤ max_request`, `stress_buffer ≤ max_tvl`, `max_nav_move_bps ≤ 10_000`, `max_queue_wait_secs ≥ 0`, `max_reinstate_age ≥ 0`, `P.min_coverage_ratio_bps ≤ coverage_ratio_bps ≤ 10_000`, `max_cover_adjust_bps ≤ P.max_cover_adjust_bps_ceiling`, `0 ≤ max_cover_adjust_until ≤ now + 45 days`, `mutav_capital_wallet` set, `product_mask` only bits below `P.product_count`, `risk_band_min ≤ risk_band_max`, `agency_root == 0`, `close_delay_secs` and `settle_grace_secs` as above, `disabled_ops` only bits 0 and 2 (`KNOWN_DISABLED_OPS`), `feature_flags ⊆ SUPPORTED_FEATURES` (`FeatureNotSupported`), and the money-account owner rules of §2.1.
 
-The operator claim caps (`max_claim_per_call`, `max_claim_per_period`) bound what a compromised operator key can take: at most `max_claim_per_period` in any 31 consecutive UTC days (so in any 30 × 24 h span). They do **not** bound MUTAV's legal liability, which the valor afiançado sets. Payments above the per-call cap need the admin's `approve_claim` of the exact amount (ADR 0021); while an approval waits on the time lock, MUTAV may pay from its own bank first and the reserve reimburses once the approval exists. Size the per-period cap to the worst plausible 31 days of approved claims, so the admin path stays the exception.
+**Removed before the freeze** (ADR 0019; their `ConfigUpdated` ids are retired): `max_cover_per_agency` (102), `claim_period_secs` (105), `min_settlement_bps` / `max_allocated_bps` (106), `min_fill_assets` (109), `payout_sla_secs` (13) and `income_take_bps` (17).
 
-Instant-exit caps (per transaction, per wallet, global per period) live in `ExitParams`, a phase-2 carve, and apply only to the phase-2 instant exit ([§13.2](#132-parameters-exitparams)). The redemption queue keeps **no weekly cap**.
+Program constants: `MAX_FEE_TAKE_BPS = 3_000`, `MIN_COVERAGE_RATIO_BPS = 1_000`, `MAX_COVERAGE_RATIO_BPS = 10_000`, `MAX_COVER_ADJUST_BPS = 5_000`, `MAX_COVER_ADJUST_VALIDITY_SECS = 45 d`, `COVER_ADJUST_CLAIM_COOLDOWN_SECS = 60 d`, `RESERVE_DECIMALS = 6`, `MAX_CONFIG_PARAMS = 24`, `HANDOVER_WINDOW_SECS = 72 h`, `ADMIN_HANDOVER_DELAY_SECS = 24 h`, `DESTINATION_DELAY_SECS = 48 h`, `MAX_PRODUCTS = 64`, `MAX_LEGS = 4`, `MIN_COVER_ADJUST_DELAY_SECS = 24 h`, `MAX_CLAIMS_TAIL_SECS = 3 × 365 d`, `MAX_GUARANTOR_NOTICE_SECS = MAX_PAYMENT_TERM_SECS = 365 d`, `MIN_CLOSE_DELAY_SECS = 30 d`, `MAX_CLOSE_DELAY_SECS = 365 d`, `MIN_SETTLE_GRACE_SECS = 7 d`, `MAX_SETTLE_GRACE_SECS = 365 d`; the role ids `ROLE_OPERATOR = 1`, `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3`; the destination kinds `DEST_PAYMENTS = 1`, `DEST_TREASURY = 2`, `DEST_RENT_COLLECTOR = 3`, `DEST_COMPLIANCE = 4`; the close reasons `CLOSE_RELEASED = 1`, `CLOSE_VOID = 2`; the amendment reasons `AMEND_ADDENDUM = 1` … `AMEND_OTHER = 4`; `REF_SCHEMA_V1 = 1`; `RESERVE_SANDBOX = 1 << 0`; `DISABLED_OP_RECLAIM = 1 << 2`; the queues `QUEUE_DEPOSIT = 1`, `QUEUE_REDEEM = 2`; `HALT_SOURCE_REFRESH = 1`; `CLAIM_WINDOW_DAYS = 31`; `SECONDS_PER_DAY = 86_400`; `MAX_ADAPTERS = 8`; `NAV_SCALE = 10^9`; `VIRTUAL_OFFSET = 1`; `INSTANT_EXIT = 1 << 0`; `SUPPORTED_FEATURES = 0`; `PROGRAM_LAYOUT_VERSION = 1` (again `1` on the new program ID); `SUB_MINIMUM_EXIT_FLOOR_DIVISOR = 10`; `MAX_FULFIL_BATCH = 8`; the category, rule, end-reason and status constants of §3. Domain tags: `"mutav:agency_key:v1"`, `"mutav:guarantee:v1"`, `"mutav:filing:v1"`, `"mutav:closed-history:v1"`, `"mutav:events:v1"`, `"mutav:ref:v1"`, `"mutav:ref-node:v1"`, `"mutav:envelope:v1"`.
+
+The operator claim caps bound what a compromised operator key can take: at most `max_claim_per_period` in any 31 consecutive UTC days. They do **not** bound MUTAV's legal liability, which the valor afiançado sets. Payments above the per-call cap need the protocol admin's `approve_claim` of the exact amount (ADR 0021); while an approval waits on the time lock, MUTAV may pay from its own bank first and the reserve reimburses once the approval exists.
+
+Instant-exit caps live in `ExitParams`, a phase-2 carve ([§13.2](#132-parameters-exitparams)). The redemption queue keeps **no weekly cap**.
 
 ## 9. Events
 
-Emitted with `emit_cpi!` for every token movement and every state change the mutav-app indexer and the public transparency page consume. Every event carries `config: Pubkey` and `ts: i64`. The table is the devnet binary's event set (`events.rs`), final at the layout freeze for append-only use.
+Emitted with `emit_cpi!` for every token movement and every state change the mutav-app indexer and the public transparency page consume. The table is the layout-pass binary's event set (`events.rs`), free to change until the `v2.0.0-devnet` tag and append-only from then (§14.4).
 
-| Event | Fields (besides `config`, `ts`) |
+**Two logs** (ADR 0036 decision 14a). A **reserve event** carries `reserve: Pubkey` (the `ReserveConfig` address) and `event_seq: u64`, the reserve's next `VaultState.event_seq`; its bytes are folded into `VaultState.event_hash` (invariants 33, 34). A **protocol event** carries `protocol: Pubkey` and `config_seq: u64`, the next `ProtocolConfig.config_seq`; the protocol log is numbered, not hashed. `RentWithdrawn` is the one event on neither log ([accepted deviations](security/known-limitations.md#accepted-deviations-of-the-layout-pass)). Every event carries `ts: i64` except `GuaranteeState`, `RefsAmended`, `AgencyBookDrift`, `ClaimFilingFinalized`, `GuaranteeFinalized` and `RentWithdrawn` (they always share a transaction with a timestamped event or need no time). After registration a guarantee is named by `(agency_key, agency_seq)`.
+
+**Protocol events** (fields besides `protocol`, `config_seq`, `ts`):
+
+| Event | Fields |
 |---|---|
-| `VaultInitialized` | `admin, operator, pauser, reserve_mint, share_mint` |
-| `ConfigUpdated` | `field: u16, old: [u8; 32], new: [u8; 32]`. Integers are encoded little-endian in the first bytes and zero-padded; `Pubkey`s and hashes are carried as is. `field` ids form an append-only table in `constants.rs` (`CONFIG_FIELDS`): top-level fields `1..99`, `Caps` fields `100..199`. Live ids: `admin` 1, `operator` 2, `pauser` 3, `reserve_mint` 4, `reserve_token_program` 5, `reserve_decimals` 6, `share_mint` 7, `coverage_ratio_bps` 8, `fee_take_bps` 9, `payments_account` 10, `treasury_account` 11, `investor_allowlist_root` 12, `paused` 14, `feature_flags` 15, `mutav_capital_wallet` 16, `caps.max_tvl` 100, `caps.max_cover_per_guarantee` 101, `caps.max_claim_per_call` 103, `caps.max_claim_per_period` 104, `caps.min_request` 107, `caps.max_request` 108, `caps.max_nav_move_bps` 206 (the id it had as `price.max_nav_move_bps`: same field, same meaning), and for the ADR 0019 carves written now `pending_admin` 18, `pending_operator` 19, `pending_pauser` 20, `guardians[0..3]` 21–23, `caps.stress_buffer` 110, `caps.max_queue_wait_secs` 111, `caps.max_reinstate_age` 112, `caps.max_cover_adjust_bps` 113 and `max_cover_adjust_until` 114 (ADR 0032, `ConfigParam::MaxCoverAdjustBps` and `MaxCoverAdjustUntil`, the last variants; 114 is a top-level field numbered next to 113 so the two cover-adjustment fields sit together). The pending keys' expiry times are bookkeeping announced by `RoleProposed` and have no id. **Retired, never reused** (ADR 0019): 13, 17, 102, 105, 106, 109, 200–205, 300–319. Later carves get ids when an instruction first writes them |
-| `RoleProposed` | `role, key, expires_at` (ADR 0020; `role` 1 operator, 2 pauser, 3 admin) |
-| `RoleAccepted` | `role, old, new` |
-| `HandoverCancelled` | `role, key` |
+| `ProtocolInitialized` | `admin, pauser, fee_take_bps, min_coverage_ratio_bps, max_cover_adjust_bps_ceiling, rent_collector` |
+| `ProtocolConfigUpdated` | `field: u16, old: [u8; 32], new: [u8; 32]` (encoding as `ConfigUpdated`) |
+| `ProductCreated` | `product, rules` (the whole `create_product` argument) |
+| `ProductStatusChanged` | `product, product_id, product_version, status, by` |
+| `ProtocolRoleProposed` / `ProtocolRoleAccepted` / `ProtocolHandoverCancelled` | `role, key, ready_at, expires_at` / `role, old, new` / `role, key, by` (pauser and protocol-admin handovers) |
 | `GuardiansUpdated` | `guardians: [Pubkey; 3]` |
-| `OperatorRevoked` / `PauserRevoked` | `by` / `by` |
-| `PaymentsAccountUpdated` / `TreasuryAccountUpdated` | `old, new` / `old, new` |
-| `AllowlistRootUpdated` | `root` |
+| `PauserRevoked` | `by` |
 | `Paused` / `Unpaused` | `by` |
-| `GuaranteeRegistered` | `id, agency_id, refs_hash, default_cover, exit_cover, remaining_cover_total, coverage_required, active_guarantees` (totals after) |
-| `CoverAdjustmentProposed` | `id, refs_hash, old_default_cover, old_exit_cover, default_cover, exit_cover, ready_at` (ADR 0032; nothing moves yet) |
-| `CoverAdjusted` | `id, old_refs_hash, refs_hash, old_default_cover, old_exit_cover, default_cover, exit_cover, remaining_cover_total, coverage_required, cover_adjusted_at, cover_anniversary_at` (at finalize, totals after; `cover_adjusted_at` is the proposal time; ADR 0032) |
-| `CoverAdjustmentCancelled` | `id, by, refs_hash` (`by`: the operator, the pauser or a guardian, or the operator when `close_guarantee` drops it; `refs_hash`: the dropped proposal's; ADR 0032) |
-| `GuaranteeClosed` | `id, reason, released_cover, remaining_cover_total, coverage_required, active_guarantees` |
+| `ProtocolDestinationProposed` / `ProtocolDestinationActivated` / `ProtocolDestinationCancelled` | `kind, key, effective_at, expires_at` / `kind, old, new` / `kind, key, by` (kind 3, the rent collector; kind 4, the compliance account) |
+
+(`ProductCreated` and `ProductStatusChanged` carry `product`, the product account, besides `config_seq`.)
+
+**Reserve events** (fields besides `reserve`, `event_seq`, `ts`):
+
+| Event | Fields |
+|---|---|
+| `ReserveInitialized` | `reserve_index, jurisdiction, status_flags, operator, reserve_mint, reserve_token_program, share_mint, coverage_ratio_bps, payments_account, treasury_account, mutav_capital_wallet, caps, product_mask, risk_band_min, risk_band_max, close_delay_secs, settle_grace_secs` |
+| `ReservePromoted` | — |
+| `ConfigUpdated` | `field: u16, old: [u8; 32], new: [u8; 32]`. Integers little-endian in the first bytes, zero-padded; `Pubkey`s and hashes as is. `field` ids are an append-only table in `constants.rs` (`CONFIG_FIELDS`), shared by `ConfigUpdated` and `ProtocolConfigUpdated`: `operator` 2, `reserve_mint` 4, `reserve_token_program` 5, `reserve_decimals` 6, `share_mint` 7, `coverage_ratio_bps` 8, `fee_take_bps` 9, `payments_account` 10, `treasury_account` 11, `investor_allowlist_root` 12, `paused` 14, `feature_flags` 15, `mutav_capital_wallet` 16, `admin` 1, `pauser` 3, `pending_admin` 18, `pending_operator` 19, `pending_pauser` 20, `guardians[0..3]` 21–23, `min_coverage_ratio_bps` 24, `max_cover_adjust_bps_ceiling` 25, `rent_collector` 26, `pending_rent_collector` 27; `caps.*` 100, 101, 103, 104, 107, 108, 110–113 and `caps.max_nav_move_bps` 206; `max_cover_adjust_until` 114, `product_mask` 115, `risk_band_min` 116, `risk_band_max` 117, `close_delay_secs` 118, `settle_grace_secs` 119, `disabled_ops` 120, `status_flags` 121, `pending_payments_account` 122, `pending_treasury_account` 123. **Retired, never reused** (ADR 0019): 13, 17, 102, 105, 106, 109, 200–205, 300–319 |
+| `RoleProposed` / `RoleAccepted` / `HandoverCancelled` | `role, key, expires_at` / `role, old, new` / `role, key` (the reserve's operator handover) |
+| `OperatorRevoked` | `by` |
+| `DestinationProposed` / `DestinationActivated` / `DestinationCancelled` | `kind, key, effective_at, expires_at` / `kind, old, new` / `kind, key, by` (kinds 1, 2) |
+| `AllowlistRootUpdated` | `root` |
+| `AgencyBookOpened` | `agency_key, books_opened` |
+| `GuaranteeRegistered` | `guarantee_id, agency_key, agency_seq, creation_index, product_id, product_version, risk_band, refs_root, covers: [u64; 4], remaining_cover_total, coverage_required, active_guarantees` |
+| `GuaranteeState` | `agency_key, agency_seq, record: [u8; 184]` (the account's `data[8..192]` after the change), `state_hash`, `mutation_seq`, and the book after the change: `remaining_cover_sum, provisions_sum, guarantee_count`. Emitted by every guarantee mutation (invariant 35) |
+| `CoverAdjustmentProposed` | `agency_key, agency_seq, refs_root, old_covers, covers, ready_at` |
+| `CoverAdjusted` | `agency_key, agency_seq, old_refs_root, refs_root, old_covers, covers, remaining_cover_total, coverage_required, cover_adjusted_at, cover_anniversary_at` |
+| `CoverAdjustmentCancelled` | `agency_key, agency_seq, by, refs_root` (the dropped proposal's root) |
+| `LiabilityEnded` | `agency_key, agency_seq, reason, liability_end_ts, claims_tail_until, returned, status` |
+| `RefsAmended` | `agency_key, agency_seq, old_refs_root, new_refs_root, reason` (no `ts`) |
+| `GuaranteeClosed` | `agency_key, agency_seq, reason, from_status, released_cover, remaining_cover_total, coverage_required, active_guarantees` |
 | `FeesContributed` | `invoice_ref_hash, gross, take, net, fees_in_total, fee_take_total, brs_balance` |
-| `IncomeSwept` | `income_ref_hash, period: u32, amount, inbox_after, income_total, brs_balance` (ADR 0017, ADR 0019). `inbox_after` is the untracked balance left in the income inbox |
-| `ClaimFiled` | `guarantee_id, leg, amount, notice_ref_hash, provisions_after, coverage_required_after` |
-| `ClaimPaid` | `guarantee_id, leg, amount, notice_ref_hash, payments_account, provisions_after, coverage_required_after, window_paid, brs_balance_after, claims_paid_total` (`window_paid`: the 31-day sum after the payment) |
-| `PayoutSettled` | `guarantee_id, notice_ref_hash, pix_e2e_hash` |
-| `ClaimApproved` | `guarantee_id, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call` (`approve_claim`, ADR 0021; appended after the devnet release) |
-| `DepositRequested` / `DepositCancelled` / `SharesClaimed` | `owner, seq, assets, min_shares_out` / `owner, seq, assets, by` (the owner) / `owner, seq, shares` |
+| `IncomeSwept` | `income_ref_hash, period: u32, amount, inbox_after, income_total, brs_balance` |
+| `UnsolicitedSkimmed` | `account: u8, source, amount, unsolicited_after` (ADR 0024) |
+| `UnsolicitedClassified` | `amount, inbox_after, unsolicited_after` |
+| `UnsolicitedBooked` | `ref_hash, kind: u8, amount, unsolicited_total, backstop_total, brs_balance` |
+| `UnsolicitedReturned` | `source: u8, from, mint, amount, destination, ref_hash, burned_surplus_shares_total` (`mint` default for lamports, `destination` default for a burn) |
+| `ClaimFiled` | `agency_key, agency_seq, leg, category, amount, notice_ref_hash, accrued_until_ts, request_complete_ts, debt_calc_hash, provisions_after, coverage_required_after` |
+| `ClaimApproved` | `agency_key, agency_seq, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call` |
+| `ClaimWithdrawn` | `agency_key, agency_seq, leg, notice_ref_hash, amount, revision, by, provisions_after` (ADR 0038 d5) |
+| `AgencyExposureLimitSet` | `agency_key, old_limit, new_limit` (ADR 0038 d3) |
+| `ConfigChangeProposed` / `ProtocolConfigChangeProposed` | `ready_at, expires_at, params` (ADR 0038 d7; the protocol one on the protocol log) |
+| `ConfigChangeActivated` / `ProtocolConfigChangeActivated` | — |
+| `ConfigChangeCancelled` / `ProtocolConfigChangeCancelled` | `by` |
+| `ClaimPaid` | `agency_key, agency_seq, leg, amount, notice_ref_hash, payments_account, provisions_after, coverage_required_after, window_paid, brs_balance_after, claims_paid_total` |
+| `AgencyBookDrift` | `agency_key, agency_seq, field` (1 = cover, 2 = provisions), `book_before, delta, mutation_seq` (no `ts`) |
+| `PayoutSettled` | `agency_key, agency_seq, notice_ref_hash, settlement_hash` |
+| `LateSettlementRecorded` | `agency_key, agency_seq, notice_ref_hash, settlement_hash` |
+| `ClaimFilingFinalized` | `agency_key, agency_seq, notice_ref_hash, record: [u8; 152], final_state_hash, closed_history_root, closed_history_count` (no `ts`) |
+| `GuaranteeFinalized` | `agency_key, agency_seq, record: [u8; 184], final_state_hash, closed_history_root, closed_history_count` (no `ts`) |
+| `DepositRequested` / `DepositCancelled` / `SharesClaimed` | `owner, seq, assets, min_shares_out` / `owner, seq, assets, by` / `owner, seq, shares` |
 | `DepositFilled` (one per fill) | `owner, seq, assets, shares, nav, shares_outstanding_after, net_assets_after` |
 | `DepositsFulfilled` | `from_seq, to_seq, assets, shares, nav, deposited_assets_total, minted_shares_total` |
 | `RedeemRequested` | `owner, seq, shares, min_assets_out` |
 | `RedeemFilled` (one per fill) | `owner, seq, shares, assets, nav` |
-| `RedeemsFulfilled` (batch summary) | `from_seq, to_seq, shares, assets, nav, idle_free_capital, redeemed_shares_total, redeemed_assets_total` |
-| `RedeemCancelled` | `owner, seq, shares_returned, by` (the owner) |
-| `DepositParked` / `RedeemParked` | `owner, seq, assets, by` / `owner, seq, shares, by` (the admin; ADR 0030) |
+| `RedeemsFulfilled` | `from_seq, to_seq, shares, assets, nav, idle_free_capital, redeemed_shares_total, redeemed_assets_total` |
+| `RedeemCancelled` | `owner, seq, shares_returned, by` |
+| `DepositParked` / `RedeemParked` | `owner, seq, assets, by` / `owner, seq, shares, by` (ADR 0030) |
 | `AssetsClaimed` | `owner, seq, assets` |
 | `QueueHeadsAdvanced` | `redeem_head, deposit_head` |
 | `StateRefreshed` | `stable_assets, coverage_required, surplus, provisions, nav_per_share, mode, prev_nav_per_share, inflow_nav, guard_nav, shares_outstanding, net_assets, fulfil_halted` |
-| `FulfilHaltRaised` | `prev_nav_per_share, guard_nav, inflow_nav, max_nav_move_bps, source` (the instruction that measured the move; `refresh` = 1). Emitted when `fulfil_halted` goes from clear to set |
+| `FulfilHaltRaised` | `prev_nav_per_share, guard_nav, inflow_nav, max_nav_move_bps, source` |
 | `ModeChanged` | `from, to, deficit` |
-| `FulfilHaltCleared` | `nav_per_share` (the guard's new baseline; ADR 0015) |
+| `FulfilHaltCleared` | `nav_per_share` |
 | `ReserveFrozenDetected` | `token_account` |
 
-`idle_free_capital` (free capital left after a batch) makes head-of-line blocking visible on the transparency page. MUTAV capital is visible through `DepositsFulfilled` / `RedeemFilled` filtered by `mutav_capital_wallet`; there are no separate capital events (ADR 0008).
+**Unsequenced:** `RentWithdrawn { account, amount }` (`withdraw_excess_rent`, §5.9).
 
-**Removed before the freeze** (ADR 0019): `RolesUpdated` (replaced by the handover events, ADR 0020), `PayoutLate` and `PayoutSettled.late` (the payout SLA is the operator platform's); `AdapterWhitelisted`, `AdapterRemoved`, `Allocated`, `Deallocated`, `ClaimNoticeFlagged` and `ClaimNoticeClosed` (no instruction of the devnet binary emits them); the always-constant fields `StateRefreshed.buffer_earmark`, `free_capital`, `tesouro_price`, `price_stale`, `RedeemFilled.shares_remaining`, `partial`, `RedeemsFulfilled.head_partial`, `RedeemCancelled.assets_claimable` and `AssetsClaimed.closed`; `IncomeSwept.gross`, `take`, `net` (no take on income); and `GuaranteeRegistered.rent` (data minimization, §3.5).
+`idle_free_capital` makes head-of-line blocking visible on the transparency page. MUTAV capital is visible through `DepositsFulfilled` / `RedeemFilled` filtered by `mutav_capital_wallet`.
 
-**Added later.** Existing events never change fields; new information goes in a new event ([§14.4](#144-client-and-idl-compatibility)), and the mutav-app indexer skips unknown event discriminators. So the features built later append their own events: the ADR 0012 lifecycle (`ExonerationNotified { id, notice_hash, effective_ts, tail_until }`, `KeysReturned { id, evidence_hash, keys_ts, tail_until }`, `GuaranteeExhausted { id, valor_afiancado }`, and new events or `_v2` versions carrying `contract_cap_hash`, `landlord_mandate_hash`, `category`, `accrued_until_ts`, `request_complete_ts`, `debt_calc_hash`, `flags`, `quitacao_hash`, `reason` and `from_status` where the target design lists them in §5), the claim notices (`ClaimNoticeFlagged { guarantee_id, notice_ref_hash }`, `ClaimNoticeClosed { guarantee_id, notice_ref_hash, reason: u8 { Paid, FullyProvisioned, Withdrawn } }`), the adapters (`AdapterWhitelisted`, `AdapterRemoved`, `Allocated`, `Deallocated`) and phase 2 ([§13.8](#138-events)). A re-added event is a new definition; whether it reuses an old name is decided when it is built.
+**Removed by the layout pass:** `VaultInitialized` (→ `ProtocolInitialized` + `ReserveInitialized`), `PaymentsAccountUpdated`, `TreasuryAccountUpdated` (→ `DestinationActivated`); every event's `config` field became `reserve` (or `protocol`); `guarantee_id` is replaced by `(agency_key, agency_seq)` after registration; the two-leg cover fields by `[u64; 4]` arrays; `PayoutSettled.pix_e2e_hash` by `settlement_hash`. The designed `ExonerationNotified`, `KeysReturned` and `GuaranteeExhausted` are not built: `LiabilityEnded` and `GuaranteeState` carry them. **Removed before the pilot freeze** (ADR 0019): `RolesUpdated`, `PayoutLate`, the adapter and claim-notice events, and the always-constant fields listed in ADR 0019.
+
+**Added later.** From the tag, existing events never change fields; new information goes in a new event ([§14.4](#144-client-and-idl-compatibility)), and the indexer skips unknown discriminators (the client's `decodeMutavEvents` throws on an unknown MUTAV event, so a new event needs a client release first). Later features append their own: the claim notices (`ClaimNoticeFlagged`, `ClaimNoticeClosed`), the adapters (`AdapterWhitelisted`, `AdapterRemoved`, `Allocated`, `Deallocated`), `tighten` (`Tightened`) and phase 2 ([§13.8](#138-events)).
 
 ## 10. Errors
 
-The devnet binary's errors, in enum order (`errors.rs`):
+The layout-pass binary's errors, in enum order (`errors.rs`). The pilot list was renumbered once for the new program ID (plan D30: variants the new binary cannot raise were dropped, then the new ones appended); from the `v2.0.0-devnet` tag it is **append-only**.
 
-`Unauthorized`, `RolesNotDistinct`, `Paused`, `InvalidParameter`, `InvalidMint`, `UnsupportedMintExtension`, `ReserveFrozen`, `UnderCovered`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `FulfilHalted`, `TvlCapExceeded`, `GuaranteeCapExceeded`, `GuaranteeNotActive`, `OpenClaims`, `ExceedsRemainingCover`, `ClaimNotFiled`, `ClaimCallCapExceeded`, `ClaimPeriodCapExceeded`, `InvalidPaymentsAccount`, `PayoutAlreadySettled`, `NotAllowlisted`, `RequestTooSmall`, `RequestTooLarge`, `InvalidRequestStatus`, `QueueOrderViolation`, `PostCpiCheckFailed`, `MathOverflow`, `FeatureNotSupported`, `InvalidTreasuryAccount`, `UnsupportedVersion`, `InvalidIncomeSource`, `IncomeExceedsInbox`, `InvalidTokenProgram`, `ClaimNotPaid`, `DuplicateParam`, `ExpectedAmountMismatch`, `NavOutOfBounds`, `NoPendingHandover`, `HandoverExpired`, `GuaranteeHasPayments`, `HandoverPending`, `RefreshRequired`, `PriceLimitNotMet`, `ReserveUnderwater` (ADR 0022), `NoSharesOutstanding` (ADR 0023), appended after the v1 list; then `ClaimRevisionMismatch` (`approve_claim`, ADR 0021 decision 8); then `CoverAdjustmentOff`, `CoverAdjustTooSoon` (outside the anniversary window, or already adjusted in it) and `CoverAdjustmentOutOfBounds` (`adjust_cover`, ADR 0032); then `AdjustmentPending`, `AdjustmentNotReady` (no pending adjustment, or its delay not passed) and `CoverAdjustmentCapExpired` (ADR 0032 decisions A and C); then `AdjustmentExpired` (a pending adjustment older than 30 days); then `ClaimNeedsApproval` (`pay_claim` within the post-adjustment cooldown without an approval; audit #3 NEW-R1-1).
+`Unauthorized`, `RolesNotDistinct`, `Paused`, `InvalidParameter`, `InvalidMint`, `UnsupportedMintExtension`, `ReserveFrozen`, `UnderCovered`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `FulfilHalted`, `TvlCapExceeded`, `GuaranteeCapExceeded`, `GuaranteeNotActive`, `OpenClaims`, `ExceedsRemainingCover`, `ClaimNotFiled`, `ClaimCallCapExceeded`, `ClaimPeriodCapExceeded`, `InvalidPaymentsAccount`, `PayoutAlreadySettled`, `NotAllowlisted`, `RequestTooSmall`, `RequestTooLarge`, `InvalidRequestStatus`, `QueueOrderViolation`, `PostCpiCheckFailed`, `MathOverflow`, `FeatureNotSupported`, `InvalidTreasuryAccount`, `UnsupportedVersion`, `InvalidIncomeSource`, `IncomeExceedsInbox`, `InvalidTokenProgram`, `ClaimNotPaid`, `DuplicateParam`, `ExpectedAmountMismatch`, `NavOutOfBounds`, `NoPendingHandover`, `HandoverExpired`, `GuaranteeHasPayments`, `HandoverPending`, `RefreshRequired`, `PriceLimitNotMet`, `ReserveUnderwater`, `NoSharesOutstanding`, `ClaimRevisionMismatch`, `CoverAdjustmentOff`, `CoverAdjustTooSoon`, `CoverAdjustmentOutOfBounds`, `AdjustmentPending`, `AdjustmentNotReady`, `CoverAdjustmentCapExpired`, `AdjustmentExpired`, `ClaimNeedsApproval`; then the layout pass: `ProductNotActive`, `ProductLimitReached`, `NotEligible`, `ReserveSandboxed`, `CategoryNotAllowed`, `AccruedAfterLiabilityEnd`, `AssetNotReturned`, `ClaimsTailNotSet`, `ClaimsTailEnded`, `ClaimsTailOpen`, `InvalidGuaranteeStatus`, `AgencySeqMismatch`, `GuaranteeNotClosed`, `ReclaimDisabled`, `RentCollectorNotSet`, `CloseDelayNotElapsed`, `LiveFilings`, `FilingNotClosable` (ADR 0036), `DurableNonceRefused`, `DestinationPending`, `NoPendingDestination`, `DestinationNotReady`, `HandoverNotReady` (ADR 0034), `RefsRootMismatch` (`amend_refs`, ADR 0036 decision 15), `NewCoverBudgetExceeded`, `AgencyExposureLimitExceeded`, `OpenProvisionsCapExceeded`, `LooseningNeedsDelay`, `ConfigChangeNotReady` (ADR 0038), `EndBeforeRegistration` (unused since the L-P1-1 swap), `StaleRoleTarget`, `CannotVetoOwnRemoval` (audit #5), `NothingToSkim`, `InvalidIncomeKind`, `UnsolicitedExceedsBalance`, `InvalidReturnSource` (ADR 0024), `VetoerChangeMustStandAlone` (audit #5 follow-up), `DepositsStopped` (audit #5 AV-P2-3), `ComplianceAccountNotSet` (audit #5 R5T-2).
 
-`ClaimCallCapExceeded` now means a payment above `max_claim_per_call` without a matching approval (ADR 0021); `LegMismatch` was removed with the `leg` argument of `pay_claim`.
+- A book whose key does not match the argument fails with Anchor's `ConstraintSeeds`; a missing book or guarantee with `AccountNotInitialized`; a second `init` of an existing account with the System program's "already in use" ([accepted deviations](security/known-limitations.md#accepted-deviations-of-the-layout-pass)).
+- An expired pending destination reuses `HandoverExpired`.
+- `ClaimCallCapExceeded` means a payment above `max_claim_per_call` without a matching approval (ADR 0021). `InvalidTokenProgram`: every instruction that moves BRS refuses a token program other than `reserve_token_program`.
 
-Error codes are numbered by enum order. **They were renumbered before the freeze** (ADR 0019), when the errors no instruction could raise were removed: `StalePrice`, `PriceDeviation`, `AgencyCapExceeded`, `AdapterNotWhitelisted`, `AdapterCapExceeded`, `SettlementFloorBreached`, `WorsensCoverage`, `ClaimNoticePending`, `NoticeNotResolved`. `ClaimNotPaid` is new: `settle_payout` on a filing that is not `PAID`. `InvalidTokenProgram`: every instruction that moves BRS refuses a token program other than `reserve_token_program` with it.
-
-From the first devnet deploy the list is **append-only**: new errors go at the end, and none is reordered or removed. Each later feature appends its own, in the order it ships: the ADR 0012 lifecycle (`InvalidGuaranteeStatus`, `ClaimsTailNotSet`, `ClaimsTailNotElapsed`, `ClaimsTailExpired`, `CategoryNotAllowed`, `CategoryMismatch`, `AccruedAfterLiabilityEnd`, `KeysNotReturned`), the claim notices (`ClaimNoticePending`, `NoticeNotResolved`), the adapters (`AdapterNotWhitelisted`, `AdapterCapExceeded`, `SettlementFloorBreached`, `WorsensCoverage`, `StalePrice`, `PriceDeviation`) and phase 2 (`FeatureDisabled`, `InstantExitBarred`, `InsufficientExitBuffer`, `SlippageExceeded`, `ZeroOutput`, `InstantExitCapExceeded`, `HoldingPeriodActive`, `QueueHeadNotStarved`, [§13.9](#139-errors)). A re-added error takes a new code.
+Later features append their own, in the order they ship: the claim notices (`ClaimNoticePending`, `NoticeNotResolved`), the adapters (`AdapterNotWhitelisted`, `AdapterCapExceeded`, `SettlementFloorBreached`, `WorsensCoverage`, `StalePrice`, `PriceDeviation`), ADR 0034's deferred items (`NotTighter`, `NewCoverBudgetExceeded`) and phase 2 ([§13.9](#139-errors)). A re-added error takes a new code.
 
 ---
 
@@ -1189,7 +1431,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 | PC-38 | Agency loss-ratio gate | Not adopted (pricing tiers stay off-chain) | §12 |
 | PC-40 | Public claims ledger with an SLA clock | Partial: `ClaimFiling` timestamps (`filed_at`, `paid_at`, `settled_at`) and the claim events are public; the SLA clock and per-agency figures are computed off-chain (ADR 0019) | §3.6, §5.4 |
 | PC-42 | Only hashes and amounts on-chain | Adopted | Conventions, §3 |
-| PC-43 | Hard on-chain caps | Partial: TVL, per-guarantee, per-call and per-31-day caps adopted; the per-agency cap was removed and the settlement floor returns with adapters (ADR 0019); `max_guarantees`, concentration and new-coverage-per-period caps TBD (room carved in `Caps`) | §8 |
+| PC-43 | Hard on-chain caps | Partial: TVL, per-guarantee, per-call and per-31-day claim caps adopted; new cover per 31 days (`max_new_cover_per_period`, R$1.35M at deploy, founder decision 2026-12-08), per-agency exposure (`AgencyBook.exposure_limit`) and open provisions (`max_open_provisions`) built by ADR 0038, the last two off (0); the settlement floor returns with adapters (ADR 0019); `max_guarantees` TBD | §8 |
 
 ## 12. Open questions
 
@@ -1233,7 +1475,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 30. **Effectiveness of the MUTAV bar.** If shares are freely transferable (PC-32), MUTAV or any holder can move shares to another allowlisted wallet and dodge the bar, the holding period and the per-wallet caps. Options: allowlist leaves of the form `hash(wallet, identity_hash)` with caps keyed by identity (LGPD review: a salted hash, not personal data), and/or restricting share transfers.
 31. **Haircut curve.** The integral curve and pilot parameters in §13.4 (50 bps floor, +600 bps at the full target, quadratic, 10% marginal cap, 7-day pressure epoch) are proposals, to be re-calibrated before enabling.
 32. **Queue liveness under notices.** While any notice is open the queues wait; a notice closes only when the claim is paid, the leg is fully provisioned, or the notice is withdrawn. Confirm that this delay is acceptable, or narrow the queue gate to requests owned by `mutav_capital_wallet` / `exit.barred` (instant exit keeps the global gate).
-33. **`MAX_ADAPTERS`.** *Resolved (2026-10-06):* `MAX_ADAPTERS = 8`. Since ADR 0019 it is the width of `VaultConfig.adapter_bitmap`; per-adapter state (and PC-27 pinning, if adopted) lives in each `AdapterState` PDA.
+33. **`MAX_ADAPTERS`.** *Resolved (2026-10-06):* `MAX_ADAPTERS = 8`. Since ADR 0019 it is the width of `ReserveConfig.adapter_bitmap`; per-adapter state (and PC-27 pinning, if adopted) lives in each `AdapterState` PDA.
 
 **Raised by the devnet fork test (plan Task 13):**
 
@@ -1254,7 +1496,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 42. **Admin-path latency.** The Squads time lock delays `approve_claim` (ADR 0021; bank-first payment covers it). Options: a claims multisig with a short time lock (ties Q15 option (b)), or rely on the backstop advance plus a later reimbursement. Also: should a backstop reimbursement require the operator caps or the admin path?
 43. **`VOID` close.** Should `close_guarantee(VOID)` have a time window after registration, an evidence hash argument, or the admin as signer? Today it is open to the operator whenever nothing has been paid and no claim is open.
 44. **Exoneration mechanics.** Does LI 40 X (120 days) displace CC 835 (60 days) in leases? Can MUTAV exonerate during the fixed term, or only after an indefinite extension? Does the on-chain `now` stand in for the delivery date of the notice? *[counsel]*
-45. **Two legs or one.** Keep `default_cover` / `exit_cover` as sub-limits inside the one ceiling (this spec), or collapse to a single ceiling with category sub-limits only. The legs mirror today's product (3× + 6× rent) and the claim-notice rules. A single ceiling matches the instrument more simply.
+45. **Two legs or one.** *Superseded by ADR 0035:* up to four generic legs per product; the rental product uses two. Was: keep `default_cover` / `exit_cover` as sub-limits inside the one ceiling (this spec), or collapse to a single ceiling with category sub-limits only. The legs mirror today's product (3× + 6× rent) and the claim-notice rules. A single ceiling matches the instrument more simply.
 46. **CC 838 I on-chain.** Should MUTAV's consents to payment plans and addenda be recorded on-chain (e.g. as amendment hashes), or does the platform record suffice? Can MUTAV waive the CC 838 I release in advance for agency-negotiated plans it later ratifies? *[counsel]*
 
 **Raised by the BRS income intake (ADR 0017):**
@@ -1267,7 +1509,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 
 ## 13. Phase 2 — Instant exit (designed, disabled in the pilot)
 
-*Status: designed now so that the pilot's padding, pause/mode semantics and feature flags already cover it ([ADR 0011](decisions/0011-phase2-instant-exit-and-upgrade-readiness.md)). None of the instructions or fields in this section exist in the pilot binary: `ExitParams`, the buffer earmark and the earmark terms of the coverage formula were removed before the freeze and return as carves, which the padding test proves fit (ADR 0019). Enabling it takes a Squads-timelocked program upgrade and then a separate timelocked `set_config` that sets the `INSTANT_EXIT` flag ([§14.5](#145-upgrade-runbook)). Design reference: OnRe's Prop AMM sell (`onre-finance/onre-sol`, MIT), adapted; see [`provenance.md`](provenance.md).*
+*Status: designed now so that the pilot's padding, pause/mode semantics and feature flags already cover it ([ADR 0011](decisions/0011-phase2-instant-exit-and-upgrade-readiness.md)). None of the instructions or fields in this section exist in the pilot binary: `ExitParams`, the buffer earmark and the earmark terms of the coverage formula were removed before the freeze and return as carves, which the padding test proves fit (ADR 0019). Enabling it takes a Squads-timelocked program upgrade and then a separate timelocked `set_reserve_config` that sets the `INSTANT_EXIT` flag ([§14.5](#145-upgrade-runbook)). Design reference: OnRe's Prop AMM sell (`onre-finance/onre-sol`, MIT), adapted; see [`provenance.md`](provenance.md).*
 
 ### 13.1 What it is
 
@@ -1279,7 +1521,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 
 ### 13.2 Parameters (`ExitParams`)
 
-`VaultConfig.exit` is **carved by the phase-2 binary** from the front of `VaultConfig._reserved` (275 bytes of 512; ADR 0019 removed it from the pilot layout). Live configs decode it as all zero. Every value is checked only when the resulting config has `INSTANT_EXIT` on; a zero cap makes a half-configured enable fail closed.
+`ReserveConfig.exit` is **carved by the phase-2 binary** from the front of `ReserveConfig._reserved` (275 bytes of 512; ADR 0019 removed it from the pilot layout). Live configs decode it as all zero. Every value is checked only when the resulting config has `INSTANT_EXIT` on; a zero cap makes a half-configured enable fail closed.
 
 | Field | Type | Meaning | Enable-time rule | Proposed phase-2 start |
 |---|---|---|---|---|
@@ -1378,7 +1620,7 @@ After the R$2,500 exit: 2,500 shares burned, R$2,475 paid, the R$25 haircut stay
 #### `instant_redeem(shares, min_out, proof)`
 
 - **Signer:** investor (owner of the shares). The share token account must have `owner == signer`; shares are burned with the signer as owner authority, never as a delegate (§5 common rules), so the bars, the holding period and the caps apply to the real holder.
-- **Accounts:** `config`, `state`, the owner's per-wallet state (§13.2), owner share token account, owner BRS token account, `reserve`, share mint, BRS mint, vault authority, token programs, adapter price accounts; **the queue head `RedeemRequest` whenever `pending_redeem_shares > 0`** (checked as `seq == redeem_head` and still pending, otherwise `QueueOrderViolation`).
+- **Accounts:** `P`, `R`, `S`, the owner's per-wallet state (§13.2), owner share token account, owner BRS token account, `reserve`, share mint, BRS mint, vault authority, token programs, adapter price accounts; **the queue head `RedeemRequest` whenever `pending_redeem_shares > 0`** (checked as `seq == redeem_head` and still pending, otherwise `QueueOrderViolation`).
 - **Rules (in order):**
   1. `INSTANT_EXIT` set (`FeatureDisabled`).
   2. Not paused; `mode == Normal`; `fulfil_halted == false`.
@@ -1445,7 +1687,7 @@ Claim notices (`flag_claim_notice`, `close_claim_notice`) ship before phase 2 ([
 
 ### 13.8 Events
 
-| Event | Fields (besides `config`, `ts`) |
+| Event | Fields (besides `reserve`, `event_seq`, `ts`) |
 |---|---|
 | `InstantRedeemed` | `owner, shares, raw, haircut, out, nav_before, nav_after, x_before, earmark_after` |
 | `ExitBufferFunded` | `amount, level` |
@@ -1481,48 +1723,45 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 - **R5.** Append-only: never reorder, retype or delete fields; a retired field becomes `_deprecated_<name>`. Never rename an account struct (it changes the discriminator).
 - **R6.** Code updates accounts **in place** (`config.field = x`) and never rebuilds a struct over an existing account, so bytes written by a newer binary survive a rollback.
 - **R7.** Sizes are pinned: `const _: () = assert!(8 + T::INIT_SPACE == T_SIZE);` per account, with the constant committed.
-- **R8.** Large accounts are boxed in instruction contexts (`Box<Account<'info, VaultConfig>>`); the SBF stack frame is 4 KiB.
+- **R8.** Large accounts are boxed in instruction contexts (`Box<Account<'info, ReserveConfig>>`); the SBF stack frame is 4 KiB.
 
-**Padding per account.** Sized before the freeze to hold every carve already planned (ADR 0019, L-1); a layout test (`padding_holds_every_planned_carve`) asserts each budget. Rent is `(128 + size) × lamports_per_byte`. Measured on 2026-11-30, the rate was 5,080 lamports per byte on mainnet (SIMD-0437 step 2) and 2,575 on devnet; it changes by feature activation, in either direction (SIMD-0392, SIMD-0438), so budget with the former 6,960 and read `Rent` rather than hard-coding a rate.
+- **R9. Padding floor** (ADR 0035, as amended by ADR 0036 §3). After every carve planned by an Accepted or Proposed ADR: a **closable per-record** account (`Guarantee`, `ClaimFiling`) keeps at least 16 bytes of `_reserved` and a size that is a multiple of 32; a **never-closed per-agency** account (`AgencyBook`) is at least 256 bytes with at least a third reserved; a **singleton or per-reserve** account (`ProtocolConfig`, `ReserveConfig`, `VaultState`) keeps at least 128 bytes spare (it can be reallocated); a **transient** account (`PendingAdjustment`) has none. **Accepted exceptions:** `Product` keeps 127 (one byte of the singleton floor went to `ref_schema`; the account is immutable after creation, so it is never carved in place) and `IncomeReceipt` keeps 32 (write-once, never read back by logic; plan D11). A design that breaks the floor otherwise needs an ADR.
 
-| Account | Size (with discriminator) | `_reserved` | Planned carves it holds | Spare after them |
+**Padding per account** (the layout-pass deploy; `padding_holds_every_planned_carve` asserts each budget). Rent is `(128 + size) × lamports_per_byte`. Measured on 2026-11-30, the rate was 5,080 lamports per byte on mainnet (SIMD-0437 step 2) and 2,575 on devnet; it changes by feature activation, in either direction (SIMD-0392, SIMD-0438), so budget with the former 6,960 and read `Rent` rather than hard-coding a rate.
+
+| Account | Size | `_reserved` | Planned carves it holds | Spare after them |
 |---|---|---|---|---|
-| `VaultConfig` | 1,181 | 403 (after the decision 9 carves of ADR 0019: `disabled_ops`, the attester block; and the ADR 0032 `max_cover_adjust_until`) | Phase-2 `ExitParams` (275, [§13.2](#132-parameters-exitparams)); the ADR 0012 config fields (57) | 71. Left for granular pause bits (PC-24), share classes (PC-35), a program-level time lock (§12 Q15), a settlement floor and income take if ever needed |
-| `Caps` (nested) | 106 | 30 (after the ADR 0032 `max_cover_adjust_bps`) | Later caps for PC-43 (≥ 24) | 6 |
-| `VaultState` | 688 | 224 (after the lifetime capital counters) | Phase-2 `InstantExitState` (88) and `buffer_earmark` (8); the claim-notice counter `pending_notices` (4); the ADR 0012 counters (16) | 108 |
-| `Guarantee` | 377 | **131** (grown from 64 before the freeze, plus the 12 bytes of the removed display fields, less `close_reason` and the ADR 0032 `cover_adjusted_at`, `cover_anniversary_at` and pending adjustment, 72 bytes) | The ADR 0012 lifecycle fields (88) | 43. Room for `amend_guarantee` state (amendment count and last hash, 34 bytes) |
-| `ClaimFiling` | 380 | **190** (after the ADR 0021 `revision`) | The ADR 0012 claim fields (49) and the settlement fields of the former `Payout` not already on the filing (65) | 76 |
-| `RedeemRequest` | 155 | 48 (after the `shares_filled` and `min_assets_out` carves) | The rest of the ADR 0010 partial-fill fields (18: `assets_claimed`, `fill_count`, `last_fill_at`; remainder derived from `shares_filled`) | 30 |
-| `DepositRequest` | 155 | 56 (after the `min_shares_out` carve) | None | 56 |
-| `IncomeReceipt` | 143 | 64 | None | 64 |
+| `ProtocolConfig` | 624 (80 appended after `_reserved`, audit #5 R5T-2) | 185 | The program time lock (§12 Q15, 8; carved as `config_delay_secs`) | 177 |
+| `ReserveConfig` | 1,256 | 496 | Phase-2 `ExitParams` 275; backstop amount and commitment 40; ADR 0034 d2 per-reserve pause 33 | 148 |
+| `Caps` (nested) | 106 | 14 | `max_guarantees` (8) | 6 |
+| `VaultState` | 1,184 | 564, plus a 24-byte tail after `event_seq` / `event_hash` | Phase-2 `InstantExitState` 88 and earmark 8; `pending_notices` 4; ADR 0012 counters 16; ADR 0034 d4 new-cover ring and anchor 256; registry tree and root 64 | 128 |
+| `Product` | 353 | 127 | None (immutable) | 127 (exception) |
+| `AgencyBook` | 256 | 194 | None | 194 (≥ ⅓) |
+| `Guarantee` | 192 | 17 (last byte earmarked `payer_slot`; `end_recorded_day` took 2, audit #5 L-P1-1) | `payer_slot` 1 | 16 |
+| `ClaimFiling` | 160 | 24 | None | 24 |
+| `PendingAdjustment` | 142 | none (transient) | — | — |
+| `IncomeReceipt` | 143 | 32 | None | 32 (exception) |
+| `OperatorKey` | 70 | 16 | None | 16 (never closed, written once; audit #5 AV-P2-2) |
+| `DepositRequest` | 187 | 56 | None | 56 |
+| `RedeemRequest` | 187 | 48 | The rest of the ADR 0010 partial fills (18) | 30 |
 
 `ClaimNotice` (built later) and `AdapterState` (built with adapters) get their own `_reserved: [u8; 64]` when they ship.
 
-**ADR 0019: the v1 layout.** Before the freeze, ADR 0019 removed the fields no devnet instruction uses (`ExitParams`, `buffer_earmark`, `PriceParams`, `tesouro_*`, the cached `stable_assets`, the inline adapters and the settlement-floor complement, `min_fill_assets`, the partial-fill request fields, `pending_notices`, the payout SLA, the per-agency cap, the income take), merged `Payout` into `ClaimFiling` and `FeeReceipt` into `IncomeReceipt`, removed `AgencyExposure` and `HolderState`, replaced the tumbling claim window by the 31-day ring, grew the `Guarantee` padding, and carved the decided fields at zero (§3.1, §3.6, §8). **This is the last pre-freeze edit of v1:** the golden fixtures (`tests/fixtures/layout/v1/`) and offset tables (`tests/tests/layout/v1.rs`) were regenerated for the last time, which is allowed only before the devnet deploy. From the deploy on, v1 is frozen; every change is a carve from padding or a new account, checked against v1.
+**The layout pass (ADRs 0033–0036).** One more reset of the v1 layout, allowed only because it ships on a **new program ID** with no live accounts (plan §7): `ProtocolConfig` and `ReserveConfig` replace `ReserveConfig`; `VaultState` gains the registry counters and the event log; `Product`, `AgencyBook` and `PendingAdjustment` are new; `Guarantee` and `ClaimFiling` are reset to 192 and 160 closable bytes; `IncomeReceipt` gains `reserve_config`. `PROGRAM_LAYOUT_VERSION` is `1` again on the new ID. The new golden fixtures and offset tables are `tests/tests/layout/v1.rs` (the pilot's tables moved to `layout/legacy_v1.rs`, deleted at the devnet redeploy). From the `v2.0.0-devnet` deploy on, this layout is frozen; every change is a carve from padding or a new account.
 
-**Carved fields (ADR 0019).** `VaultConfig.adapter_count`, `adapter_bitmap`, `pending_admin`, `pending_admin_expires_at`, `pending_operator`, `pending_operator_expires_at`, `pending_pauser`, `pending_pauser_expires_at`, `guardians`, `disabled_ops`, `kyc_attester`, `attestation_program`, `required_attestation_type`, `attester_epoch`; `Caps.stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age`, `max_cover_adjust_bps` (ADR 0032); `VaultState.deposited_assets_total`, `minted_shares_total`, `redeemed_shares_total`, `redeemed_assets_total`; `Guarantee.close_reason`, `cover_adjusted_at`, `cover_anniversary_at`, `pending_default_cover`, `pending_exit_cover`, `pending_refs_hash`, `pending_at` (ADR 0032); `VaultConfig.max_cover_adjust_until` (ADR 0032); `ClaimFiling.approved_amount`; `DepositRequest.min_shares_out`; `RedeemRequest.shares_filled`, `min_assets_out`. Zero is the pilot behaviour (off, unset, none, no limit). The handover, guardian, caps, counter, close-reason and price-limit fields are written by the devnet binary, the ADR 0032 fields by `set_config` and the cover adjustment instructions (§3, §5); `adapter_count` is read by the gates; `disabled_ops`, the attester block and `approved_amount` are read by no instruction yet. They are in the IDL, so the client already decodes them.
+**Pinned sizes** (discriminator included, `constants.rs`, R7): `ProtocolConfig` 544, `ReserveConfig` 1,256 (`Caps` 106), `VaultState` 1,184, `Product` 353, `AgencyBook` 256, `Guarantee` 192, `ClaimFiling` 160, `PendingAdjustment` 142, `IncomeReceipt` 143, `DepositRequest` 187, `RedeemRequest` 187. **Carve order:** each later feature carves from the front of the padding it needs, in the order it ships; its offsets are fixed by that upgrade's own golden test.
 
-**ADR 0017 fields.** `VaultState.income_total = 0` means no income swept yet; `inflow_nav = 0` is the state after every `refresh`. Both ship in the devnet binary.
+**Layout freeze** (checked before the devnet deploy): every account's padding holds its planned carves; `Caps` carries its tail; every status, leg, mode, kind and flag is a `u8` constant; every account has `version`, `bump` and `_reserved` (except the transient `PendingAdjustment`); the event set and the error list are final for append-only use; the retired seeds and field ids are guarded by tests.
 
-**ADR 0012 carve rules.** The ADR 0012 fields are **not** in the devnet layout; the upgrade that builds the lifecycle carves them from the front of each padding block sized for them. Each one is safe at zero: a zero hash means "not recorded"; a zero timestamp means "not happened" (no exoneration, keys not returned, no tail running); `category = 0` is never accepted; `flags = 0` is an ordinary operator payment; `claims_tail_secs = 0` blocks the end-of-lease transitions, which keeps cover in place; `optional_categories = 0` disables the termination penalty; `backstop_amount = 0` means nothing is disclosed. The status constants `2`–`4` of `Guarantee` are new, and an older binary fails closed on them (R1b).
-
-**Real fields in the devnet binary** (read by its code, all in the IDL): `VaultConfig.version`, `feature_flags`, `mutav_capital_wallet`, `caps` (including `max_nav_move_bps`); `VaultState` up to `claim_day_anchor`; `Guarantee` and `ClaimFiling` as in §3.5 and §3.6; the whole-fill `RedeemRequest`; `DepositRequest`; `IncomeReceipt` with `kind`.
-
-**Pinned sizes** (discriminator included, `constants.rs`, R7): `VaultConfig` 1,181 bytes (`_reserved` 403; `Caps` 106 with its own `_reserved` 30), `VaultState` 688 (`_reserved` 224), `Guarantee` 377 (`_reserved` 131), `ClaimFiling` 380 (`_reserved` 190), `IncomeReceipt` 143 (`_reserved` 64), `DepositRequest` 155 (`_reserved` 56), `RedeemRequest` 155 (`_reserved` 48). Carves come from padding, so no total ever changes again. **Carve order:** each later feature carves from the front of the padding it needs, in the order it ships; its offsets are fixed by that upgrade's own golden test.
-
-**Layout freeze** (checked before the first devnet deploy): every account's padding holds its planned carves (the test above); `Caps` carries its tail; every status, leg, mode and kind is a `u8` constant (`ClaimFiling` `FILED`/`PAID`/`WITHDRAWN`/`SETTLED`, `RedeemRequest` `PENDING`/`FILLED`, `IncomeReceipt` kinds); every account has `version`, `bump` and `_reserved`; the event set (including `ConfigUpdated`'s final form) and the error list are final for append-only use; the retired seeds and field ids are guarded by tests.
-
-**Reserved seed prefixes** — no pilot PDA may use them: `"exit_buffer"`, `"exit_limit"`, `"instant_exit"`, `"adapter_state"` (per-adapter state, ADR 0018), `"notice"` (`ClaimNotice`, §3.12, built later). The seed `"unsolicited"` is the unsolicited-funds token account, created by `initialize` (ADR 0024). `"income"` and `"fee"` are used by `IncomeReceipt`. The retired seeds `"agency"`, `"payout"` and `"holder"` are never reused (`RETIRED_SEEDS`). If padding ever runs out, new state goes in a new PDA (`["instant_exit", config]`), loaded as optional by code that runs before it exists.
-
-**Retired seeds** — `"agency"` (`AgencyExposure`), `"payout"` (`Payout`), `"holder"` (`HolderState`) were used before the freeze and are never reused (`RETIRED_SEEDS`, ADR 0019), so a stale client can never address a new account by mistake. **Retired `ConfigUpdated` ids:** 13, 17, 102, 105, 106, 109, 200–205, 300–319 (`RETIRED_FIELD_IDS`, §9). Unit tests assert that no pilot seed equals or prefixes a retired or reserved one, and that no field takes a retired id.
+**Seeds.** Live: `"protocol"`, `"segment"`, `"state"`, `"authority"`, `"share_mint"`, `"reserve"`, `"pending_deposits"`, `"pending_redemptions"`, `"claims"`, `"unsolicited"`, `"deposit"`, `"redeem"`, `"fee"`, `"income"`, `"product"`, `"book"`, `"guarantee"`, `"filing"`, `"adjustment"`, `"locked_shares"` (ADR 0038 d1), `"pending_config"` (ADR 0038 d7), `"unasked"` (`book_unsolicited` receipts, audit #5 R5P-7), `"operator_key"` (`OperatorKey`, audit #5 AV-P2-2). **Reserved prefixes** (no PDA may use them): `"exit_buffer"`, `"exit_limit"`, `"instant_exit"`, `"adapter_state"`, `"notice"`, `"extension"`, `"registry_tree"`, `"hot"`. **Retired** (never reused, so a stale client can never address a new account by mistake): `"agency"`, `"payout"`, `"holder"`, `"config"`. The unit test `seeds_are_prefix_free` asserts that **no seed equals or is a prefix of another across every pair** of these three sets. That rule is why the filing seed is `"filing"` (`"claim"` prefixes `"claims"`) and the adjustment seed is `"adjustment"` (`"pending"` prefixes `"pending_deposits"`); `"claim"` and `"pending"` are not retired, since retiring them would itself break the rule. **Retired `ConfigUpdated` ids:** 13, 17, 102, 105, 106, 109, 200–205, 300–319 (`RETIRED_FIELD_IDS`, §9). If padding ever runs out, new state goes in a new PDA (`["instant_exit", reserve_config]`), loaded as optional by code that runs before it exists.
 
 **Realloc** (Anchor `realloc`, `Migration<From, To>`) is an emergency fallback for the singletons only. A crank could reach every per-lease account, but in Anchor 1.2 a shorter account fails to decode under a longer struct (`AccountDidNotDeserialize`; a longer account under a shorter struct decodes, since trailing bytes are ignored). A resize after mainnet therefore means a version bump, a `Migration<From, To>` instruction and a window in which every instruction handles both sizes, so per-lease accounts are sized before mainnet instead.
 
 ### 14.3 Feature flags
 
-- `VaultConfig.feature_flags: u64`, bit 0 `INSTANT_EXIT`; other bits reserved. The pilot's `SUPPORTED_FEATURES = 0`.
-- `set_config` rejects any bit outside `SUPPORTED_FEATURES` (`FeatureNotSupported`). Code paths for unsupported features do not exist in the binary.
-- Turning a feature on takes **two separate timelocked proposals**: (1) the program upgrade that adds the feature to `SUPPORTED_FEATURES`, then, after an observation period with the code live and the feature off, (2) `set_config` that sets the bit (which validates the feature's parameters).
+- `ReserveConfig.feature_flags: u64`, bit 0 `INSTANT_EXIT`; other bits reserved. The pilot's `SUPPORTED_FEATURES = 0`.
+- `set_reserve_config` rejects any bit outside `SUPPORTED_FEATURES` (`FeatureNotSupported`). Code paths for unsupported features do not exist in the binary.
+- Turning a feature on takes **two separate timelocked proposals**: (1) the program upgrade that adds the feature to `SUPPORTED_FEATURES`, then, after an observation period with the code live and the feature off, (2) `set_reserve_config` that sets the bit (which validates the feature's parameters).
 - Clearing a bit is always allowed. Combined with the pauser's untimelocked `pause`, it is the fast way to stop a feature. In the phase-2 binary, clearing `INSTANT_EXIT` also makes `earmark_eff = 0` at once (§4), so the earmark returns to free capital without a separate defund, and the next ratcheting instruction stores `0`.
 
 ### 14.4 Client and IDL compatibility
@@ -1533,7 +1772,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 | Field carved from `_reserved` | Yes. Size and offsets of existing fields unchanged; regenerate the client |
 | Changing an existing instruction's args or accounts | **No.** Add a `_v2` instruction |
 | Changing an existing event's fields | **No.** Add a new event |
-| Appending a variant to an argument enum (`ConfigParam`, `Eligibility`) | Yes, at the end only. Borsh encodes the variant index, so a variant is never removed, reordered or given another payload. Account fields stay free of enums (R2) |
+| Appending a variant to an argument enum (`ProtocolParam`, `ReserveParam`, `Eligibility`) | Yes, at the end only. Borsh encodes the variant index, so a variant is never removed, reordered or given another payload. Account fields stay free of enums (R2) |
 | Reordering, retyping or removing fields or errors; changing an account's size | **No** |
 
 - The IDL lives in a Program Metadata account written by the upgrade authority, so it is written inside the same Squads proposal as the upgrade.
@@ -1562,37 +1801,34 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 9. Execute after the time lock; the program is live from the next slot.
 10. `solana-verify get-program-hash` equals step 1; `solana-verify remote submit-job`; explorers show "verified".
 11. Update `governance/expected-state.<cluster>.json` `program.executableHash` to the step 1 hash in a PR, with any new expected fields; the governance watch is CRITICAL until it lands (audit #3 S-R3-5).
-12. Smoke checks: `refresh` succeeds; `VaultConfig` and `VaultState` decode with the new client and every newly carved field (for phase 2: `ExitParams`, `InstantExitState`, `buffer_earmark`) reads zero; `instant_redeem` fails with `FeatureDisabled`.
+12. Smoke checks: `refresh` succeeds; `ReserveConfig` and `VaultState` decode with the new client and every newly carved field (for phase 2: `ExitParams`, `InstantExitState`, `buffer_earmark`) reads zero; `instant_redeem` fails with `FeatureDisabled`.
 
 **Enable (separate, later proposals, each timelocked).**
-13. `set_config` with `ExitParams` (conservative caps) and `exit.allowlist_root`; confirm every known missed rent is flagged (claim notices ship before phase 2).
-14. `set_config` setting `INSTANT_EXIT`. Then `fund_exit_buffer` runs whenever the queue is empty.
+13. `set_reserve_config` with `ExitParams` (conservative caps) and `exit.allowlist_root`; confirm every known missed rent is flagged (claim notices ship before phase 2).
+14. `set_reserve_config` setting `INSTANT_EXIT`. Then `fund_exit_buffer` runs whenever the queue is empty.
 15. Monitor events; raise caps gradually through further proposals.
 
 ### 14.6 Rollback
 
 - **Fast:** the pauser runs `pause` (no time lock), which stops instant exit with the other capital flows; the operator may `defund_exit_buffer` at once; an admin proposal then clears `INSTANT_EXIT`, which by itself returns any earmark to free capital (§14.3).
-- **Slow:** a timelocked upgrade back to the previous verified `.so` (keep its artefact and hash in the release notes), in this order: `pause` → clear `INSTANT_EXIT` (and let a ratcheting instruction store `buffer_earmark = 0`) → downgrade. The downgrade proposal is approved only after checking `feature_flags == 0 && buffer_earmark == 0`; otherwise the pilot `set_config` would reject every call that keeps the bit (`FeatureNotSupported`). Safe because the phase-2 binary adds no status constants to shared accounts, the pilot binary preserves `_reserved` bytes it does not understand (R6), and R1b refuses any account a later migration rewrote. Phase-2 state stays inert.
+- **Slow:** a timelocked upgrade back to the previous verified `.so` (keep its artefact and hash in the release notes), in this order: `pause` → clear `INSTANT_EXIT` (and let a ratcheting instruction store `buffer_earmark = 0`) → downgrade. The downgrade proposal is approved only after checking `feature_flags == 0 && buffer_earmark == 0`; otherwise the pilot `set_reserve_config` would reject every call that keeps the bit (`FeatureNotSupported`). Safe because the phase-2 binary adds no status constants to shared accounts, the pilot binary preserves `_reserved` bytes it does not understand (R6), and R1b refuses any account a later migration rewrote. Phase-2 state stays inert.
 - **Rollback across the cover adjustment instructions (ADR 0032)**, before the downgrade proposal:
   - Cancel every pending adjustment (`cancel_cover_adjustment`, [veto runbook](security/incident-response.md#veto-a-cover-adjustment)) or let it finalize: an older binary's `close_guarantee` does not clear `pending_*`, so a closed guarantee would keep a stale `pending_at` (audit #3 NEW-R2-1). Readers trust `pending_at` only while the guarantee is `ACTIVE`.
-  - When the target binary bounds fields 113 and 114 more narrowly (a lower `MAX_COVER_ADJUST_BPS` or `MAX_COVER_ADJUST_VALIDITY_SECS`), every `set_config` revalidates the whole config and fails until both are back in bounds: the first `set_config` after the rollback also writes them, `0` to switch adjustments off (audit #3 NEW-R2-2). The `/admin` forms send only a diff, so that proposal is composed by hand.
+  - When the target binary bounds fields 113 and 114 more narrowly (a lower `MAX_COVER_ADJUST_BPS` or `MAX_COVER_ADJUST_VALIDITY_SECS`), every `set_reserve_config` revalidates the whole config and fails until both are back in bounds: the first `set_reserve_config` after the rollback also writes them, `0` to switch adjustments off (audit #3 NEW-R2-2). The `/admin` forms send only a diff, so that proposal is composed by hand.
 
-### 14.7 Layout-stability tests (pilot)
+### 14.7 Layout-stability tests
 
-1. **Golden layout test** (OnRe `layout_compatibility.rs` pattern): frozen v1 copies of each struct (`VaultConfigV1` with `CapsV1`, `VaultStateV1`, `GuaranteeV1`, `ClaimFilingV1`, `IncomeReceiptV1`, `DepositRequestV1`, `RedeemRequestV1`) and golden field-offset tables in `tests/tests/layout/v1.rs`, regenerated for the last time before the freeze (ADR 0019). Assert `8 + INIT_SPACE` equals the committed constant; v1 bytes decode under the current struct; the offset tables, computed by serializing sentinel values, match; account discriminators are frozen.
-2. **Planned carves fit:** each account's padding holds every carve already planned for it (§14.2 table: `ExitParams` 275 + ADR 0012 config 57 in `VaultConfig`; `InstantExitState` 88 + earmark 8 + claim-notice counter 4 + ADR 0012 counters 16 in `VaultState`; ≥ 24 in `Caps`; 88 in `Guarantee`; 49 + 74 in `ClaimFiling`; the ADR 0010 34 in `RedeemRequest`), and the current structs carry exactly the v1 padding.
-3. **v1 → v2 decode:** a test-only `VaultStateV2` with `InstantExitState` carved from the front of `_reserved` decodes v1 bytes, every carved field reads zero, and every v1 field keeps its value and offset; v2 bytes survive a v1 decode and rewrite.
-4. **Live fixtures:** `tests/fixtures/layout/v1/` holds `VaultConfig` and `VaultState` from a LiteSVM reserve built by the pilot instructions; at devnet and mainnet launch, live accounts are dumped next to them and decoded in CI.
+1. **Golden layout test** (OnRe `layout_compatibility.rs` pattern): frozen copies of each layout-pass struct and golden field-offset tables in `tests/tests/layout/v1.rs` (by sentinel serialization), for `ProtocolConfig`, `ReserveConfig` with `Caps`, `VaultState` (including `event_seq` at 1,120 and `event_hash` at 1,128), `Product` with `LegRules`, `AgencyBook`, `Guarantee` with `Leg`, `ClaimFiling`, `PendingAdjustment`, `IncomeReceipt` and the requests. Assert `8 + INIT_SPACE` equals the committed constant (`sizes_are_pinned`), the offset tables match, and the account discriminators are frozen.
+2. **Planned carves fit and R9 holds** (`padding_holds_every_planned_carve`): the §14.2 budgets and floors, with the `Product` and `IncomeReceipt` exceptions asserted exactly (127 and 32), and the structs carrying exactly the table's padding.
+3. **v1 → v2 decode:** a test-only `VaultStateV2` with `InstantExitState` carved from the front of `_reserved` decodes v1 bytes, every carved field reads zero, and every v1 field keeps its value and offset.
+4. **Live fixtures:** `tests/fixtures/layout/v1/` holds `ProtocolConfig`, `ReserveConfig` and `VaultState` from a LiteSVM reserve; at the devnet redeploy (plan step 4.7) the live accounts are dumped next to them and decoded in CI, and the pilot fixtures and `layout/legacy_v1.rs` are deleted.
 5. **Padding preservation:** for every instruction, inject random bytes into `_reserved` with LiteSVM `set_account`, run it, and assert they are unchanged.
-6. **Padding zero at init:** every `init` leaves `_reserved` all zero; no instruction writes padding (unit test in `state/config.rs`, and the in-place padding tests).
-7. **Feature flags fail closed:** `set_config` with `INSTANT_EXIT` or any undefined bit fails `FeatureNotSupported`.
-8. **Version guard:** an account injected with `version = 2` is refused with `UnsupportedVersion` by every pilot instruction that reads it; an unknown status, mode or leg constant is refused the same way, including `ClaimFiling.status = WITHDRAWN`. The status, leg and kind constants are pinned by tests.
-9. **Retired and reserved names:** unit tests in `constants.rs` assert that no live `ConfigUpdated` id is retired, that field ids are unique, and that no pilot seed collides with a retired (`"agency"`, `"payout"`, `"holder"`) or reserved prefix.
+6. **Padding zero at init:** every `init` leaves `_reserved` all zero; no instruction writes padding.
+7. **Feature flags fail closed:** `set_reserve_config` with `INSTANT_EXIT` or any undefined bit fails `FeatureNotSupported`.
+8. **Version guard:** an account injected with `version = 2` is refused with `UnsupportedVersion` by every instruction that reads it, on every new account; an unknown status, mode, leg, kind or `status_flags` bit is refused the same way, including `ClaimFiling.status = WITHDRAWN` and `ProtocolConfig.paused > 1`.
+9. **Seeds and field ids:** unit tests in `constants.rs` assert that **no seed equals or prefixes another across every pair** of live, reserved and retired seeds (§14.2, no exception), that no live `ConfigUpdated` id is retired, and that field ids are unique.
 10. **Fixed-size types only:** an IDL check refuses `Option`, `Vec`, `String` and enums with data in any account.
-
-The earmark tests (former item 7, invariants 13–17) were removed with the earmark (ADR 0019); they return with phase 2.
-
----
+11. **Books and events** (ADR 0036): the T2 agency-book suite (`tests/tests/agency_book.rs`) checks the five Σ equalities of §4 and each book against a model after every step, the enumeration proof, "no address initialised twice", and that every writer refuses a foreign book, a non-book account and a missing book with byte-identical state; the same-key lint over the five writer contexts; `no_instruction_closes_or_reallocs_a_book` over the IDL; every instruction advances `event_seq` by its event count, and a replay of a run's events folds to `VaultState.event_hash`; `GuaranteeState.state_hash` is recomputed from `record`. Not yet built: the byte-for-byte reclaim replay test (a gate before reclaim is enabled, §5.9).
 
 ## 15. Glossary
 
@@ -1601,8 +1837,8 @@ The program, the client and this spec use English protocol terms. Contracts, the
 | English (protocol) | pt-BR (contract and UI) | Never use in pt-BR | Meaning |
 |---|---|---|---|
 | Guarantee | Fiança; garantia locatícia | Apólice, seguro | One limited fiança onerosa per lease (`Guarantee` account) |
-| Cover (`default_cover + exit_cover`) | **Valor afiançado**; **limite da fiança** | Cobertura, importância segurada | The R$ ceiling of the fiança, accessories included (CC 823) |
-| Default leg / exit leg | Sublimite para aluguéis e encargos em atraso / sublimite para débitos de saída | Cobertura de inadimplência, cobertura de saída | The two sub-limits inside the one ceiling |
+| Cover (`Σ legs[i].cover`) | **Valor afiançado**; **limite da fiança** | Cobertura, importância segurada | The R$ ceiling of the fiança, accessories included (CC 823) |
+| Default leg / exit leg | Sublimite para aluguéis e encargos em atraso / sublimite para débitos de saída | Cobertura de inadimplência, cobertura de saída | Legs 1 and 2 of the rental product: sub-limits inside the one ceiling |
 | Remaining cover | Saldo do valor afiançado | Cobertura restante | `remaining_cover(g)` |
 | Claim; claim notice | **Pedido de pagamento**; aviso de atraso | Sinistro, aviso de sinistro | A request from the agency, on the landlord's behalf, for MUTAV to pay a guaranteed debt (`ClaimFiling`; `ClaimNotice` built later) |
 | Claim payment; payout | **Pagamento** (pela fiadora) | Indenização | `pay_claim`; recorded on the `ClaimFiling` (status `PAID`) |
@@ -1610,12 +1846,12 @@ The program, the client and this spec use English protocol terms. Contracts, the
 | Claim category | Débito garantido (categoria) | Risco coberto | §3.13 |
 | Guarantee fee | **Taxa da fiança**; **taxa de garantia** | Prêmio | Paid by the tenant (`contribute_fees`) |
 | Issuer income; issuer partnership revenue | Receita de parceria com o emissor | Rendimento do fundo, juros da reserva | Nora's monthly BRS revenue share, swept from the income inbox (`sweep_income`, ADR 0017). Never part of the guarantee fee |
-| Settlement | Repasse; quitação | — | `settle_payout`: PIX to the agency and (with ADR 0012) the landlord's receipt; `ClaimFiling` status `SETTLED` |
+| Settlement | Repasse; quitação | — | `settle_payout`: the PIX to the agency and the landlord's receipt, committed in `settlement_hash`; `ClaimFiling` status `SETTLED` |
 | Landlord mandate | Mandato (procuração) do locador à imobiliária para receber e dar quitação | — | `landlord_mandate_hash` |
-| Exoneration | Exoneração da fiadora | Cancelamento da apólice | `notify_exoneration`; liable for 120 more days (LI 40 X) |
-| Keys returned | Entrega das chaves; imissão na posse | — | `record_keys_returned` (LI 39, 66) |
+| Exoneration | Exoneração da fiadora | Cancelamento da apólice | `record_liability_end` with the guarantor-notice end reason (status `ENDING`); liable for 120 more days (LI 40 X) |
+| Keys returned | Entrega das chaves; imissão na posse | — | `record_liability_end` with the asset-returned end reason (`G_FLAG_RETURNED`; LI 39, 66) |
 | Exhausted | Valor afiançado esgotado; extinção da fiança | Perda total | `EXHAUSTED` |
-| Claims tail | Prazo para pedidos de pagamento após o término | — | `claims_tail_secs`, `claims_tail_until_ts` |
+| Claims tail | Prazo para pedidos de pagamento após o término | — | `Product.claims_tail_secs`, from `liability_end_ts` |
 | Principal payer; waiver of the benefit of order | Principal pagadora; renúncia ao benefício de ordem | — | CC 827–828 |
 | Recovery | Sub-rogação; cobrança regressiva | Salvado, ressarcimento de sinistro | CC 831–833 |
 | Reserve | Reserva | Fundo, provisão técnica | The program's assets |

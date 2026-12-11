@@ -15,7 +15,7 @@ import {
 } from "@solana/kit";
 
 export type PendingDepositsSeeds = {
-  config: Address;
+  reserveConfig: Address;
 };
 
 export async function findPendingDepositsPda(
@@ -34,7 +34,7 @@ export async function findPendingDepositsPda(
           116, 115,
         ]),
       ),
-      getAddressEncoder().encode(seeds.config),
+      getAddressEncoder().encode(seeds.reserveConfig),
     ],
   });
 }
