@@ -45,7 +45,7 @@ The devnet release leaves some designed features for later. None of the items be
 
 ## Accepted deviations of the layout pass
 
-The layout pass (ADRs 0033–0036, Proposed; plan `layout-pass-plan.md`) departs from its plan or from the ADR text in these places. Each was reviewed and kept; the [specification](../spec.md) describes the behaviour as built.
+The layout pass (ADRs 0033–0036, accepted 2026-12-10; plan `layout-pass-plan.md`) departs from its plan or from the ADR text in these places. Each was reviewed and kept; the [specification](../spec.md) describes the behaviour as built.
 
 | Item | Behaviour | Why it is kept |
 |---|---|---|

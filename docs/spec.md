@@ -119,7 +119,7 @@ All program-owned accounts carry `version: u8`, `bump: u8` as their first fields
 
 ### 3.1 `ProtocolConfig` and `ReserveConfig`
 
-The layout pass (ADRs 0033 to 0036, Proposed) replaced the pilot `VaultConfig` (`["config", reserve_mint]`, one reserve per mint) with two accounts: one protocol-wide `ProtocolConfig` and one `ReserveConfig` per reserve, addressed by an opaque index. The roles, the global pause, the fee take and the hard bounds moved to `ProtocolConfig`; everything that belongs to one reserve stays on its `ReserveConfig`. The `"config"` seed is retired (§14.2). Offsets below include the 8-byte discriminator.
+The layout pass (ADRs 0033 to 0036, accepted 2026-12-10) replaced the pilot `VaultConfig` (`["config", reserve_mint]`, one reserve per mint) with two accounts: one protocol-wide `ProtocolConfig` and one `ReserveConfig` per reserve, addressed by an opaque index. The roles, the global pause, the fee take and the hard bounds moved to `ProtocolConfig`; everything that belongs to one reserve stays on its `ReserveConfig`. The `"config"` seed is retired (§14.2). Offsets below include the 8-byte discriminator.
 
 **`ProtocolConfig`** — seeds `["protocol"]`, one per program. Created by `initialize_protocol`; written by the protocol-admin, role, pause and destination instructions, `init_reserve` (`reserve_count`) and `create_product` (`product_count`). Never closed. **624 bytes.**
 
@@ -1214,7 +1214,7 @@ ADR 0036 §6. Closed records give their rent back to MUTAV's **rent collector**,
 
 - **Trigger:** `stable_assets < coverage_required`, for example after an adapter-asset mark-down, an issuer freeze or, at `c < 1`, claim payments (invariant 7) or filed provisions above stable assets (`coverage_required` is never below provisions, ADR 0016). Set by `refresh`, and checked inline by every gated instruction.
 - **Frozen automatically:** `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment`, `fulfil_redeems`, `allocate`; in phase 2 also `instant_redeem` and `fund_exit_buffer` (and, because `surplus = 0`, `earmark_eff = 0` and the ratchet releases any stored earmark).
-- **Restricted:** `deallocate` only if it does not worsen coverage ([§5.7](#57-reserve-allocation-admin-through-adapters)).
+- **Restricted:** `deallocate` only if it does not worsen coverage ([§5.7](#57-reserve-allocation-protocol-admin-through-adapters)).
 - **Keeps working:** `pay_claim`, `approve_claim`, `file_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `fulfil_deposits` (ADR 0008; subject to the claim-notice gate once it is built), `record_liability_end`, `amend_refs`, `close_guarantee`, `cancel_cover_adjustment`, the reclaim instructions, `flag_claim_notice`, `close_claim_notice`, `refresh`, `advance_queue_head`, investor `cancel_*` and `claim_*`, `request_*` (queued, not fulfilled).
 - **Underwater** (ADR 0022, ADR 0029): NAV per share below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both fills refuse (`ReserveUnderwater`). **Recovery is a MUTAV backstop** (ADR 0022, ADR 0024): MUTAV sends BRS to `unsolicited` (or to `reserve`, then `skim`), and the protocol admin books it with `book_unsolicited(amount, ref_hash, BACKSTOP)` ([§5.3b](#53b-unsolicited-money-and-backstops-adr-0024)): no shares, no take, a verified inflow for the NAV-move guard, counted in `backstop_total`, accepted even at the locked minimum shares (wind-down). `cancel_deposit` and `cancel_redeem` stay open throughout, so no request is held by the refusal.
 - **Alert:** a `ModeChanged { to: UnderCovered, deficit }` event, consumed by the mutav-app indexer to alert the protocol admin's members.
@@ -1575,7 +1575,7 @@ Phase 2 carves `buffer_earmark` back into `VaultState`, adds `earmark_eff` and t
 - **Ratchet.** The ratcheting instructions of §4 store `buffer_earmark := earmark_eff`, so the stored level never rises by itself. Recovered surplus goes to free capital (the queue) first; the earmark rises again only through `fund_exit_buffer`.
 - **Queue priority.** `fund_exit_buffer` runs only while the redemption queue is empty (`pending_redeem_shares == 0`). An earmark that existed before a request arrived is not drained into the queue, but once the queue head has waited longer than `buffer_release_after_secs`, the earmark is released to free capital (`release_starved_buffer`, and inline in `fulfil_redeems`), and `instant_redeem`, which must present the head whenever the queue is non-empty, sees `earmark_eff = 0` and refuses. A buffer can never be spent ahead of, or sit idle next to, a starving queue.
 - **Seniority.** A funded earmark is senior to new guarantees (`register_guarantee` must fit in the `free_capital` computed before it) and junior to claims (`pay_claim` spends it without reading it). Because it refills only when the queue is empty and only up to `buffer_target_bps` of the reserve, the cost to new-guarantee capacity is small (PC-30, §12 Q25).
-- `allocate` keeps the earmark liquid: `brs_balance_after ≥ provisions + earmark_eff_before` ([§5.7](#57-reserve-allocation-admin-through-adapters)).
+- `allocate` keeps the earmark liquid: `brs_balance_after ≥ provisions + earmark_eff_before` ([§5.7](#57-reserve-allocation-protocol-admin-through-adapters)).
 
 ### 13.4 Haircut
 

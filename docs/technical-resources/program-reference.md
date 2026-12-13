@@ -2,6 +2,8 @@
 
 Every instruction of the `mutav` program as built in the devnet binary, grouped by the key that signs it. For each: arguments, key rules, effects and the event it emits. Instructions planned for later upgrades are marked as such: they are not in this binary. The signer matrix, events and errors close the page.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 Addresses, seeds and parameter values are in [Configuration and reference](configuration-and-reference.md). Formulas are in [Math reference](math-reference.md).
 
 ## Common rules

@@ -2,6 +2,8 @@
 
 Every address, authority, parameter and constant of the `mutav` program as built in the devnet binary. Use this page to check what you are talking to before you read or sign anything.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 > The program is live on devnet as `GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`: the pilot demo reserve, a test deploy of layout v1 (commit `833c114`); test activity is visible. The addresses below are that deploy's. The ID declared in [`lib.rs`](../../programs/mutav/src/lib.rs) is `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`, kept for the verified `solana-verify` release build; PDAs derived under it differ. The demo's multisig time locks are 60 s / 120 s, a test exception to ADR 0028.
 
 Explorer links follow the pattern `https://explorer.solana.com/address/<address>?cluster=devnet`.

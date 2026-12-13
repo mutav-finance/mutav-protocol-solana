@@ -2,6 +2,8 @@
 
 Each lease MUTAV guarantees becomes one `Guarantee` account on Solana. This page follows that account from registration to close, and lists what is public on-chain and what stays in the MUTAV platform.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## The guarantee in brief
 
 Each guarantee is the on-chain record of one **limited fiança** (CC 823). Its R$ ceiling, the *valor afiançado*, is the sum of two sub-limits:
@@ -128,7 +130,7 @@ stateDiagram-v2
 - [Specification Conventions](../spec.md#conventions) (hashes and personal data)
 - [Specification §2.2 MUTAV as fiador: off-chain duties](../spec.md#22-mutav-as-fiador-off-chain-duties-adr-0012)
 - [Specification §12 Open questions](../spec.md#12-open-questions) (Q22, Q35, Q43)
-- [Litepaper §6 Architecture on Solana](../litepaper.md#6-architecture-on-solana) and [§7 Guarantee lifecycle](../litepaper.md#7-guarantee-lifecycle)
+- [Litepaper §8 Implementation on Solana](../litepaper.md#8-implementation-on-solana) and [§5 Claims lifecycle](../litepaper.md#5-claims-lifecycle)
 - Code: [`programs/mutav/src/state/guarantee.rs`](../../programs/mutav/src/state/guarantee.rs), [`programs/mutav/src/instructions/operator/register_guarantee.rs`](../../programs/mutav/src/instructions/operator/register_guarantee.rs), [`programs/mutav/src/instructions/operator/close_guarantee.rs`](../../programs/mutav/src/instructions/operator/close_guarantee.rs)
 - Technical reference, devnet release design of 2026-10-10, §5.2 and §7.1 (branch `docs/protocol-reference`, `docs/technical-reference.html`)
 
