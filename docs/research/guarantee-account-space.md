@@ -27,7 +27,9 @@ Scope: `mutav-protocol-solana`, PR #129 worktree (`feat+adjust-cover`), the draf
 | **768 (proposed)** | 0.00455 SOL, R$1.78 | 4.55 SOL | 45.5 SOL | 455.2 SOL (US$32.2k) |
 | 1,024 | 0.00585 SOL, R$2.28 | 5.85 SOL | 58.5 SOL | 585.2 SOL (US$41.4k) |
 
-Growing from 409 to 768 bytes costs **R$0.71 more per guarantee** at today's rent. The guarantee fee is 10–12% of a R$2,000 rent, R$200–240 a month (pilot plan). Even at the 3% the founders quoted (R$60 a month), the whole 768-byte rent is **under 3% of the first month's fee**. In the worst case (rent back at 6,960, SOL at R$1,500) it is R$9.35, about 1.3% of the first year's fee at 3%.
+Growing from 409 to 768 bytes costs **R$0.71 more per guarantee** at today's rent. The guarantee fee (*taxa da fiança*) is not a fixed rate. It is priced off-chain per lease and fixed at signing: **fee = band rate × the lease's monthly rent**, where the band rate is 9%, 12% or 15% by the tenant's credit score (scores below 400 are refused). MUTAV's business plan models 10%; the pilot plan uses 12% ([ADR 0028](../decisions/0028-pilot-parameters.md)). All are working parameters, not final pricing ([Brazil pilot](../pilot/brazil-pilot.md)); the program never sees the rate. On a R$2,000 rent that is R$180–300 a month. Even at a 3% stress case below every band (R$60 a month), the whole 768-byte rent is **under 3% of the first month's fee**. In the worst case (rent back at 6,960, SOL at R$1,500) it is R$9.35, about 1.3% of the first year's fee at 3%.
+
+> **Since this research (2026-12-13):** the sizes recommended here were not adopted. [ADR 0036](../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md) (accepted 2026-12-10) replaced them with a lean, closable record: `Guarantee` is 192 bytes and `ClaimFiling` 160, both accounts closed after settlement (`close_guarantee_account`, `close_claim_filing`), with history moved to events and addresses kept unique by a per-agency counter rather than by never closing. `DepositRequest` and `RedeemRequest` are 187 bytes, not 155. The pinned sizes, the padding budget and the rent rule are in [spec §14.2](../spec.md#142-padding-and-version) and `programs/mutav/src/constants.rs`. The rent math (§5) and the mechanism comparison (§3, §4) still hold; the recommendations in §6 and the "never closed" premise do not.
 
 ---
 
@@ -207,15 +209,17 @@ SIMD-0392 and SIMD-0438 (a rent-increase safeguard) exist so that rent can go **
 
 `ClaimFiling` at 512 bytes: 3,251,200 lamports (R$1.27) per claim, against 2,580,640 (R$1.01) at 380.
 
-**Who pays and the economics.** `register_guarantee` and `file_claim` are `init` with `payer = payer`, signed by the operator side **[V]**. Accounts are never closed, so this rent is a one-off cost that stays locked, not a running cost. Assumptions: rent of R$2,000 a month; guarantee fee 10% (pilot plan market band) or 12% (pilot), with the founders' "few percent" (3%) as the low case.
+**Who pays and the economics.** `register_guarantee` and `file_claim` are `init` with `payer = payer`, signed by the operator side **[V]**. Accounts are never closed, so this rent is a one-off cost that stays locked, not a running cost. Assumptions: rent of R$2,000 a month; the fee varies with the tenant's score band (see §1: fee = band rate × rent, fixed at signing), so each band is shown, with the business plan's 10% and a 3% stress case below every band.
 
 | Fee case | Fee per month | Fee in year 1 | 768-byte rent today (R$1.78) as % of month-1 fee | Worst case (R$9.35: 6,960/byte, SOL R$1,500) as % of year-1 fee |
 |---|---|---|---|---|
-| 3% | R$60 | R$720 | 3.0% | 1.3% |
-| 10% | R$200 | R$2,400 | 0.9% | 0.39% |
-| 12% | R$240 | R$2,880 | 0.7% | 0.32% |
+| 3% (stress, below every band) | R$60 | R$720 | 3.0% | 1.3% |
+| 9% (best score band) | R$180 | R$2,160 | 1.0% | 0.43% |
+| 10% (business plan model) | R$200 | R$2,400 | 0.9% | 0.39% |
+| 12% (middle band; pilot plan, ADR 0028) | R$240 | R$2,880 | 0.7% | 0.32% |
+| 15% (lowest accepted score band) | R$300 | R$3,600 | 0.6% | 0.26% |
 
-The size choice does not change the economics. The difference between 409 and 768 bytes is R$0.71 per guarantee, and **R$71k locked across 100,000 guarantees** at today's price, against roughly R$240M a year of fees for that book at 10%. Closing closed guarantees for rent (spec §3.5, "TBD") is not worth its loss of on-chain history at these numbers. If a rent-reclaim instruction is ever wanted, it is an instruction, not a layout change.
+The size choice does not change the economics. The difference between 409 and 768 bytes is R$0.71 per guarantee, and **R$71k locked across 100,000 guarantees** at today's price, against roughly R$216–360M a year of fees for that book (100,000 leases × R$2,000 rent × a 9–15% band rate × 12 months). Closing closed guarantees for rent (spec §3.5, "TBD") is not worth its loss of on-chain history at these numbers. If a rent-reclaim instruction is ever wanted, it is an instruction, not a layout change.
 
 ---
 
@@ -326,7 +330,7 @@ Repository (read this session):
 - `…/docs/spec.md` §3.5, §3.6, §14; `…/docs/decisions/0019-v1-layout-for-the-devnet-release.md`, `0032-yearly-rent-adjustment-raises-cover.md`
 - `…/tests/tests/layout/main.rs` (`padding_holds_every_planned_carve`, lines 266–326)
 - `mutav-protocol-solana/.claude/worktrees/docs+adr-0033-country-reserves/docs/decisions/0033-segmented-reserves.md`
-- `mutav-protocol-solana/docs/pilot/brazil-pilot.md` (fee band 8–10%, pilot 12%)
+- `mutav-protocol-solana/docs/pilot/brazil-pilot.md` (fee bands 9/12/15% by tenant score, business plan 10%, pilot 12%)
 
 Runtime and framework (read this session, local cargo registry):
 - `anchor-syn-1.2.0/src/codegen/accounts/constraints.rs` (`generate_constraint_realloc`)
