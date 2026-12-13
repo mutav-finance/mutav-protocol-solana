@@ -1,0 +1,77 @@
+# Changelog
+
+All notable changes to `@mutav-finance/mutav-protocol-solana` are recorded here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the package uses [Semantic Versioning](https://semver.org/): a minor version for appended instructions, accounts, events or errors, or fields carved from `_reserved` (spec §14.4).
+
+## [Unreleased]
+
+## [0.4.0] - 2026-12-11
+
+The first version shipped as a GitHub Release asset (`sdk-v0.4.0`); 0.1.0 to 0.3.0 were never tagged. The rest of #151, in [#195](https://github.com/mutav-finance/mutav-protocol-solana/pull/195).
+
+### Changed
+
+- **Breaking:** every hand-written PDA, read, event-decode and `initialize_protocol` helper requires `{ programAddress }`. A call without it throws `programAddress is required` instead of silently deriving under the declared program id. The generated builders still default to `MUTAV_PROGRAM_ADDRESS`; pass `{ programAddress }` to them too.
+
+### Added
+
+- `expectBytes32`. 32-byte seeds and hashes are length-checked before any PDA or instruction is built (`<name> must be 32 bytes`): the filing `noticeRefHash`, the unsolicited receipt `refHash`, allowlist roots and nodes. The generated encoders would zero-pad or truncate them.
+
+## [0.3.0] - 2026-12-10
+
+Part of #151, in [#182](https://github.com/mutav-finance/mutav-protocol-solana/pull/182). Not released.
+
+### Changed
+
+- **Breaking:** `stressBuffer` is required in the coverage math (`coverageRequired`, `CoverageInputs` and the preview config). It defaulted to `0n`, so a caller that omitted it previewed fills the program refuses with `UnderCovered`.
+
+### Added
+
+- `findProgramDataAddress` and `getInitializeProtocolInstructionForProgramAsync`, which derive `programData` from the target program and refuse a mismatched one. The generated builder defaults it to the declared id's ProgramData even when `programAddress` points at another deployment.
+
+### Fixed
+
+- `configParamsDiff` checks each field of both configs against its on-chain type and range, and throws naming the field. The u16 encoder wrote `NaN` and `undefined` as 0 and truncated fractions, and a `bigint`/`number` mix produced a redundant parameter.
+- Queue position reads batch `getMultipleAccounts` at 100 addresses (`MULTIPLE_ACCOUNTS_CHUNK`), the RPC limit; a queue scan sent up to 512.
+
+## [0.2.0] - 2026-12-10
+
+The client for the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187): ADRs 0033 to 0036 and 0038), a one-time account-layout reset on a new program ID. Not released. **Breaking** for every 0.1.0 caller: regenerate against the new IDL.
+
+### Changed
+
+- Generated code follows the new program: `initialize_protocol` and `init_reserve` replace `initialize`; reserves are addressed by index (`findReserveAddresses(reserveIndex)`, `fetchReserve(rpc, reserveIndex)`), not by reserve mint; guarantees and filings are keyed by agency book and `agency_seq`; config changes go through `propose_config_change` / `activate_config_change` with a delay.
+- `configParamsDiff` returns `ReserveParam[]`; `MAX_CONFIG_PARAMS` is 24.
+
+### Added
+
+- PDA helpers for the new accounts: `protocolPda`, `reservePda`, `productPda`, `bookPda`, `guaranteePda`, `filingPda`, `adjustmentPda`, `unsolicitedReceiptPda`, `pendingConfigPda`, `operatorKeyPda` (with `withOperatorKeyMarkers`) and `eventAuthorityPda`.
+- Book reads: `listGuaranteesByBook` and `verifyAgencyBook`, so an agency can check its list is complete.
+- Events: `decodeMutavEvents`. History: `stateHash`, `filingHash`, `foldEvent`, `foldHistory`.
+- Document references: `docHash`, `refLeaf`, `refsRoot`, `refProof`, `verifyRefProof`, and the contract-signature envelope (`encodeContractSignatureV1`, `decodeContractSignatureV1`).
+- Unsolicited returns: `returnRefHash`, `returnTransferProblems`.
+- Config-change checks: `reserveParamLoosens`, `protocolParamLoosens`.
+
+### Removed
+
+- `fetchGuaranteesForReserve` and `fetchIncomeReceiptsForReserve` (scans of every account of a kind); use the book reads.
+
+## [0.1.0]
+
+The first client, never released as an asset. A TypeScript client for the MUTAV reserve program, for `@solana/kit` 8. It composes instructions and reads accounts; it holds no keys and never signs.
+
+### Added
+
+- Codama-generated instruction builders, account decoders, events, errors and IDL-seeded PDAs.
+- PDA helpers the IDL cannot describe: `findReserveAddresses`, `findDepositRequestPda`, `findRedeemRequestPda`, `findIncomeInboxAddress`.
+- `capsInputFromConfig` to build `initialize` / `set_config` caps from a read config.
+- A `bigint` mirror of the program's math and coverage (`mulDiv`, `sharesFor`, `assetsFor`, `navPerShare`, `computeCoverage`, `takeSplit`, `claimWindowPaid` and others), with the program's rounding.
+- Previews: `coverageFromAccounts`, `previewDepositFulfil`, `previewRedeemFulfil`.
+- Reads: `fetchReserve`, `fetchGuaranteesForReserve`, `fetchClaimFilingsForGuarantee`, queue positions, `fetchIncomeInbox`, `fetchIncomeReceiptsForReserve`.
+- Allowlist Merkle builder, verified against the program.
+
+[Unreleased]: https://github.com/mutav-finance/mutav-protocol-solana/compare/sdk-v0.4.0...HEAD
+[0.4.0]: https://github.com/mutav-finance/mutav-protocol-solana/releases/tag/sdk-v0.4.0
+[0.3.0]: https://github.com/mutav-finance/mutav-protocol-solana/pull/182
+[0.2.0]: https://github.com/mutav-finance/mutav-protocol-solana/pull/187
+[0.1.0]: https://github.com/mutav-finance/mutav-protocol-solana/commit/9d76355
