@@ -6,6 +6,8 @@ title: Self-burned shares and the locked minimum
 
 *Benchmark study for internal audit #5, finding F-P2-1. 2026-12-09. Code read at `feat/layout-pass` (worktree `feat+layout-pass`); ADR 0038 decision 1 read on `docs/adr-pre-audit-hardening`. Read-only: no code was changed.*
 
+> **Since this research (2026-12-13):** option (a′) was adopted in [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) d1. `VaultState.unclaimed_shares` exists (spec §3), the three inflow guards read `share_mint.supply + unclaimed_shares > LOCKED_MIN_SHARES` with `BACKSTOP` exempt, and spec invariant 5 now says `≤`. File and line references below are to the `feat/layout-pass` code read at the time and have moved (for example `LOCKED_MIN_SHARES` is now at `constants.rs:183`).
+
 ## Summary
 
 - **The finding holds.** Any holder can burn shares with a plain SPL Token `Burn`. `shares_outstanding` does not drop. After every real holder redeems, the inflow guard (`shares_outstanding > LOCKED_MIN_SHARES`) still passes, and fees accrue to the locked shares and to shares that no longer exist.
@@ -130,7 +132,7 @@ The Meteora v1 check is the one closest to MUTAV's situation. It accepts `mint s
 - Shares donated into `pending_redemptions` count in the supply. The protocol admin can burn them with `return_unsolicited`.
 - A dust holder or a lost key keeps the gate open, as it does in every benchmark.
 
-**If the freeze budget is too tight:** take (b) and correct invariant 5's text. Adding the counter later is still possible, but it would need an admin backfill instruction.
+**If the freeze budget is too tight:** take (b) and correct invariant 5's text. Adding the counter later is still possible, but it would need a protocol-admin backfill instruction.
 
 ## Unverified
 
