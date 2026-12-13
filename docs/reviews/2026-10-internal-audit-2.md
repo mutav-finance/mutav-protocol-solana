@@ -320,7 +320,7 @@ Includes R2's NEW-R2-3.
 - **Failure scenario:** a malicious editor extension or npm `postinstall` on the deploy machine reads `upgrade-member-{1,2}.json`, proposes, approves twice, waits 120 s and executes an `Upgrade` to a program that empties `reserve`.
 - **Resolution (proposed):**
   - Record `members` and a custody note (Ledger, own device, hot test key) for both multisigs in `deployments/devnet.json`, and have `verify.ts` read them from the record.
-  - The real deploy (#91) uses Julia's Ledger and a key Draau holds on his own device, never harness keys. Add a §14.5 and pilot-gate rule: no two members' keys on one machine, ever.
+  - The real deploy (#91) uses the founders' own hardware-held keys, never harness keys. Add a §14.5 and pilot-gate rule: no two members' keys on one machine, ever.
   - Either rotate the test deploy's members through a Squads config transaction and delete the files, or retire the test deploy with #91. Do it together with #99.
 - **Reference:** #91, #99; ADR 0028; pre-devnet S5.
 
