@@ -2,7 +2,7 @@
 
 *Review date: 2026-12-09. Target: PR #187 (`feat/layout-pass`) at [`41c854d`](https://github.com/mutav-finance/mutav-protocol-solana/commit/41c854d), against base [`5ed7769`](https://github.com/mutav-finance/mutav-protocol-solana/commit/5ed7769) (`main`, the pilot program). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
-**Status: final.** Merged with its fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) (`d30b1e8`, 2026-12-10). Of 30 findings (4 Medium, 15 Low, 11 Informational), 28 are fixed, including all four Mediums; S-R4-3 was closed by #170. Two Informational findings stay open: AV-P1-1 and AV-P1-2. The follow-up review's 14 findings and the delta re-review's 4 are fixed. Current status of every finding: [known issues](../security/audit-package/known-issues.md).
+**Status: final.** Merged with its fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) (`d30b1e8`, 2026-12-10). Of 30 findings (4 Medium, 15 Low, 11 Informational), 28 are closed, including all four Mediums: 26 fixed, NEW-P2-2 fixed in part, and S-R4-3 closed by #170. Two Informational findings stay open: AV-P1-1 and AV-P1-2. The follow-up review's 14 findings and the delta re-review's 4 are fixed or documented. Current status of every finding: [known issues](../security/audit-package/known-issues.md).
 
 This is an **internal review, not an independent audit.**
 
@@ -89,7 +89,7 @@ The layout holds its central properties: `pay_claim` is never refused for covera
 ### 1.6 Status of earlier findings
 
 - Outside review #139 to #144: the layout pass claims to fix them. The finders found no regression; the fixes themselves are verified with their issues.
-- #145 (verify-proposal not bound to the deployment file) is still open; its fix is PR #170 on `main`. S-R4-3 is the same class and must be checked against it.
+- #145 (verify-proposal not bound to the deployment file) is still open (since closed by #170); its fix is PR #170 on `main`. S-R4-3 is the same class and must be checked against it.
 - #152 (approvers vote on opaque instructions): A-R3-1 is a new instance for the instructions added by the layout pass.
 - #188 (devnet short-delays build): S-R4-6 adds the release-flavour aspect.
 - Audit #4 (scale) findings against the layout text: L-1 (`IncomeReceipt` size) is resolved by plan D11 (143 bytes, write-once); the rest stay with audit #4.
