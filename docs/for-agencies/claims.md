@@ -166,7 +166,7 @@ Every claim action except payment is designed to be undone by another operator a
 
 - [Specification §3.6 `ClaimFiling`](../spec.md#36-claimfiling-derived), [§5.4 Claims and payouts](../spec.md#54-claims-and-payouts-operator) and [§8 Caps](../spec.md#8-caps)
 - [Specification §2.2 MUTAV as fiador: off-chain duties](../spec.md#22-mutav-as-fiador-off-chain-duties-adr-0012) and [§12 Open questions](../spec.md#12-open-questions) (Q14, Q36)
-- [Litepaper §7 Guarantee lifecycle](../litepaper.md#7-guarantee-lifecycle)
+- [Litepaper §5 Claims lifecycle](../litepaper.md#5-claims-lifecycle)
 - Code: [`programs/mutav/src/state/claim.rs`](../../programs/mutav/src/state/claim.rs), [`programs/mutav/src/instructions/operator/file_claim.rs`](../../programs/mutav/src/instructions/operator/file_claim.rs), [`programs/mutav/src/instructions/operator/pay_claim.rs`](../../programs/mutav/src/instructions/operator/pay_claim.rs), [`programs/mutav/src/instructions/admin/approve_claim.rs`](../../programs/mutav/src/instructions/admin/approve_claim.rs), [`programs/mutav/src/instructions/operator/settle_payout.rs`](../../programs/mutav/src/instructions/operator/settle_payout.rs)
 - Technical reference, devnet release design of 2026-10-10, §5.3, §7.2 and §9 (branch `docs/protocol-reference`, `docs/technical-reference.html`)
 

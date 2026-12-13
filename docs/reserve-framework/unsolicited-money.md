@@ -73,7 +73,7 @@ The 30-day window and the R$10 dust threshold are runbook and app values. There 
 
 ## Backstop contributions
 
-MUTAV stands behind the reserve as *fiador*. When the reserve needs capital that new deposits cannot provide, for example when it is underwater and deposit fills are refused ([Coverage model](coverage-model.md#underwater)), MUTAV sends its own BRS to the `unsolicited` account. The reserve admin books it with `book_unsolicited`, kind `BACKSTOP`. Runbook: [booking a backstop](../technical-resources/deployment-and-operations.md#booking-a-backstop).
+MUTAV stands behind the reserve as *fiador*. When the reserve needs capital that new deposits cannot provide, for example when it is underwater and deposit fills are refused ([Coverage model](coverage-model.md#underwater)), MUTAV sends its own BRS to the `unsolicited` account. The reserve admin books it with `book_unsolicited`, kind `BACKSTOP`. Runbook: [booking a backstop](../security/incident-response.md#booking-a-backstop).
 
 - No shares are minted. The booking raises NAV for every holder.
 - The receipt kind keeps backstop money apart from unsolicited money and issuer income in the public record.
