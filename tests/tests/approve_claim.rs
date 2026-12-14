@@ -557,15 +557,17 @@ fn approval_boundary_at_the_per_call_cap() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 48, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// An approved claim above the per-call cap is never refused for the
     /// coverage gate, under-coverage or the pause (spec §1 principle 4): the
     /// approval adds no gate, only the caps, liquid BRS and a freeze stop a
-    /// payment.
+    /// payment. With `over_period_cap` the claim is above the period cap
+    /// too, and pays once the config delay has passed (ADR 0039).
     #[test]
     fn an_approved_claim_is_never_refused_for_coverage(
         over in 1u64..=10_000 * BRL,
+        over_period_cap: bool,
         extra_cover in 0u64..=1u64 << 50,
         extra_provisions in 0u64..=1u64 << 50,
         under_covered: bool,
@@ -580,7 +582,8 @@ proptest! {
         adjusted_bps in prop_oneof![Just(0u64), 1u64..=1_000],
         stale_cap: bool,
     ) {
-        let amount = 10_000 * BRL + over; // above the per-call cap, within the window
+        // Above the per-call cap; within the R$20k window, or above it.
+        let amount = if over_period_cap { 20_000 * BRL + over } else { 10_000 * BRL + over };
         let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
         let c = Claim::on(&g, amount);
         f.file_claim(c).unwrap();
@@ -621,6 +624,9 @@ proptest! {
             prop_assert!(coverage(&f.config(), &f.state()).under_covered());
         }
 
+        if over_period_cap {
+            f.wait_approval(&c);
+        }
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));
         prop_assert_eq!(f.state().brs_balance, s.brs_balance - amount);
