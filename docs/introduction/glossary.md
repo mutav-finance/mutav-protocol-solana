@@ -128,7 +128,7 @@ Writing rules, for people and agents:
 
 ## Registry, products and events
 
-Terms of the layout pass (ADRs 0033–0036, Proposed). See [spec §3](../spec.md#3-accounts) and [§4](../spec.md#4-invariants-and-formulas).
+Terms of the layout pass (ADRs 0033–0036, accepted 2026-12-10). See [spec §3](../spec.md#3-accounts) and [§4](../spec.md#4-invariants-and-formulas).
 
 | Term | Meaning |
 |---|---|

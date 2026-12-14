@@ -260,7 +260,7 @@ Not in the pilot binary. With the first adapter upgrade, guardians, the pauser a
 - Upgrade proposal composer: [`scripts/release/upgrade-proposal.ts`](../../scripts/release/upgrade-proposal.ts)
 - Key check: [`scripts/check-no-keys.sh`](../../scripts/check-no-keys.sh)
 - Fork tests: [`tests-fork/README.md`](../../tests-fork/README.md)
-- [Specification §6 Under-coverage mode](../spec.md#6-under-coverage-mode), [§14.5 Upgrade runbook](../spec.md#145-upgrade-runbook), [§14.6 Rollback](../spec.md#146-rollback), [§14.7 Layout-stability tests](../spec.md#147-layout-stability-tests-pilot)
+- [Specification §6 Under-coverage mode](../spec.md#6-under-coverage-mode), [§14.5 Upgrade runbook](../spec.md#145-upgrade-runbook), [§14.6 Rollback](../spec.md#146-rollback), [§14.7 Layout-stability tests](../spec.md#147-layout-stability-tests)
 - Pilot app spec: [`app/docs/spec.md`](../../app/docs/spec.md)
 - [Solana CLI program deployment](https://solana.com/docs/programs/deploying)
 - [solana-verify](https://github.com/Ellipsis-Labs/solana-verifiable-build)

@@ -93,7 +93,7 @@ Amounts are in BRS. These are the pilot parameters of [ADR 0028](../decisions/00
 
 - [Spec §2.1, the separate MUTAV money flows](../spec.md#21-three-separate-mutav-money-flows-adr-0009-and-issuer-income-adr-0017)
 - [Spec §5.5, investor capital](../spec.md#55-investor-capital-async) and [§5.6, MUTAV capital](../spec.md#56-mutav-capital)
-- [Litepaper §9, capital flows](../litepaper.md#9-capital-flows)
+- [Litepaper §4.3, NAV and exits gated by coverage](../litepaper.md#43-nav-and-exits-gated-by-coverage)
 - [Pilot app spec](../../app/docs/spec.md) (the `/investor` view and the "not open to public investment" rule)
 - [README](../../README.md)
 - Program: [`programs/mutav/src/state/config.rs`](../../programs/mutav/src/state/config.rs), [`programs/mutav/src/allowlist.rs`](../../programs/mutav/src/allowlist.rs)

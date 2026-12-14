@@ -2,6 +2,8 @@
 
 Reference material for integrators, auditors and the people who run the MUTAV reserve program on Solana. These pages describe the **devnet binary** of the `mutav` program, layout v1, as on `main`. Features planned for later upgrades are marked as such: they are not in the binary.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 > Unaudited software. The program is live on devnet as [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet), the pilot demo reserve (test activity is visible); see [Configuration and reference](configuration-and-reference.md). Where a value is chosen at deploy time or is still open, these pages say so instead of guessing.
 
 ## Pages

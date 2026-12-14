@@ -118,7 +118,7 @@ US residential leases need no adjustment at all. A renewal is a new guarantee: `
 2. **The operator may correct inside the same window,** bounded below by the cover before the adjustment and without moving the anniversary. This keeps the baseline's rule that every operator registry action is reversible by another operator action ([security baseline](../security/baseline.md)).
 3. **Claims filed within 30 days of an adjustment need the admin's approval of the exact amount.** This guards against raising the cover just ahead of a claim the operator already knows is coming.
 4. **The cap carries a valid-until date,** so a stale figure (a 2021-style 37%) cannot linger.
-5. **Generalising beyond Brazil:** the period, window and catch-up rule become per-market settings when a second market launches. Argentina needs a period of about 90–120 days. US residential leases use close and register. See [§6](#6-one-reserve-per-country).
+5. **Generalising beyond Brazil:** the period, window and catch-up rule become per-market settings when a second market launches. Argentina needs a period of about 90–120 days. US residential leases use close and register. See [§6](#6-one-reserve-per-country-and-role-splits-in-production-solana-programs).
 
 ## 5. Responsibilities
 

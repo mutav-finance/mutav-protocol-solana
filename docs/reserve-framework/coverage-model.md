@@ -2,6 +2,8 @@
 
 The reserve does not hold the full cover of every lease. It holds a share of it, set by the coverage ratio `c`, or enough to pay every filed claim plus the claims that could be filed next, whichever is larger. The program computes this target on-chain and uses it to gate new guarantees and redemptions. It never uses it to refuse a claim payment.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## The formula
 
 ```text

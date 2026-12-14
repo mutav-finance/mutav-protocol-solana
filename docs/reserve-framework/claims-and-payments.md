@@ -2,6 +2,8 @@
 
 A claim is a payment request from the agency, on the landlord's behalf, under a guarantee. MUTAV reviews and approves it in its platform. The operator then records it on-chain, and the reserve pays it to MUTAV's payments account. MUTAV pays the agency by Pix.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 The program does not judge claims. It enforces how much can leave the reserve, and how fast, through caps the reserve admin sets.
 
 The devnet binary has `file_claim`, `approve_claim` (the admin approval above the per-call cap), `pay_claim` and `settle_payout`. Amendment and withdrawal (`amend_claim`) and re-filing (`refile_claim`) are Wave 2 ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md), [ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)); this page marks them where they appear.

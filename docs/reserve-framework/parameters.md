@@ -2,6 +2,8 @@
 
 Every parameter of the reserve for the devnet release, with its value and who sets it. The values are the pilot parameters of [ADR 0028](../decisions/0028-pilot-parameters.md): devnet runs with the values the pilot will use, and the deploy check (`verify.ts`) refuses a devnet config that holds other ones.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 Amounts are in R$ and in BRS base units (6 decimals, 1 BRS = R$1). "Admin" means the reserve admin multisig, acting through a time-locked Squads proposal. Most admin parameters change with a sparse `set_config(params)`: each call lists only the fields it changes (at most 16, no duplicates), the program validates the whole resulting config, and it emits one `ConfigUpdated { field, old, new }` per changed field. Money accounts, the allowlist, roles and guardians have their own instructions.
 
 ## Who can change what

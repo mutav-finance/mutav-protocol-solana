@@ -2,6 +2,8 @@
 
 The account model of the `mutav` program for the devnet release: every PDA with its seeds and purpose, the token accounts, sizes and padding, and the fields carved for this release.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## Conventions
 
 - **One reserve per mint.** `VaultConfig` is seeded by the reserve mint. Every other PDA includes the config address (or a record that does) in its seeds.
@@ -88,7 +90,7 @@ Every account carries reserved space so later features are carved from padding o
 | `DepositRequest`, `RedeemRequest` | 56, 48 | Carry the requester price limits (`min_shares_out`, `min_assets_out`) and `RedeemRequest.shares_filled`; the rest of the partial-fill fields are carved later |
 | Nested `Caps` | inside `VaultConfig` | Carves `stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age` |
 
-Rent is about 6,960 lamports per byte.
+Rent is `(128 + size) × lamports_per_byte`: 5,080 lamports per byte on mainnet as measured on 2026-11-30 (SIMD-0437 step 2, down from 6,960; [on-chain data cost](../research/onchain-data-cost-model.md)).
 
 ## Fields carved for the devnet release
 
@@ -162,7 +164,7 @@ Fields **removed** before the freeze: `VaultConfig.payout_sla_secs`, `VaultState
 ## Sources
 
 - [Protocol specification, §3 Accounts](../spec.md#3-accounts) and [§14.2 Padding and version](../spec.md#142-padding-and-version)
-- [Litepaper, Appendix F Accounts (PDAs)](../litepaper.md#f-accounts-pdas)
+- [Litepaper, §8 Implementation on Solana](../litepaper.md#8-implementation-on-solana)
 - Seeds and sizes: [`programs/mutav/src/constants.rs`](../../programs/mutav/src/constants.rs)
 - Structs: [`programs/mutav/src/state/`](../../programs/mutav/src/state/)
 - Layout fixtures: [`tests/fixtures/layout/`](../../tests/fixtures/layout/)

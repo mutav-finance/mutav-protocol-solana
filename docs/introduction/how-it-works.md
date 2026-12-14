@@ -119,7 +119,7 @@ The claim rules:
 - **File.** The operator files a claim with `file_claim`. The program sets the amount aside as a provision immediately. Each claim is one event, such as one month's rent.
 - **Approve, only for large claims.** A claim above the per-call cap (`max_claim_per_call`) needs the reserve admin's `approve_claim`, which binds an exact amount. The admin approves the amount leaving the reserve, not the validity of the claim. The program refuses a payment above the per-call cap without that approval. The approval waits on the admin's time lock (see bank-first payment below).
 - **Pay.** `pay_claim` pays exactly the filed provision to MUTAV's payments account. Every payment, approved or not, counts toward a strict cap per sliding 31-day window (`max_claim_per_period`), so no 30-day span pays out more than the cap. For an unusually large claim the admin raises that cap in the same proposal as the approval.
-- **Amend or withdraw (planned upgrade).** The operator will be able to change the amount with `amend_claim`. Amending to 0 withdraws the claim and releases its provision. Any amendment resets an approval. A withdrawn claim can be filed again with `refile_claim`, which starts from scratch and never reuses an old approval. Neither instruction is in the devnet binary.
+- **Amend or withdraw (planned upgrade).** The operator will be able to change the amount with `amend_claim`. Amending to 0 withdraws the claim and releases its provision. Any amendment resets an approval. A withdrawn claim can be filed again with `refile_claim`, which starts from scratch and never reuses an old approval. Neither instruction is built yet. Until then the protocol admin can withdraw a filed claim with nothing paid (`withdraw_filing`), which releases its provision.
 - **Settle.** After MUTAV pays the agency by Pix, the operator records the payment with `settle_payout`.
 
 What can stop a claim payment: the filing checks, the cover bound, the caps, the liquid BRS in the reserve, or a frozen reserve account. The coverage gate never stops one, and neither does a pause.
@@ -135,11 +135,9 @@ The operator closes a guarantee with `close_guarantee`, giving a reason:
 | Reason | When |
 |---|---|
 | `VOID` | The lease never took effect: nothing was paid and no claim is open. |
-| `RELEASED` | The guarantee ended with no open claim. |
+| `RELEASED` | The liability ended (`record_liability_end`: a guarantor notice, the keys returned or another reason the product defines) and the product's claims tail has run, with no open claim; or the cover is exhausted. |
 
-Closing releases the remaining cover from the coverage math. The account is never deleted, so the history stays readable. A planned upgrade, `reinstate_guarantee`, will let the operator undo a wrongful close within an admin-set maximum age; it is not in the devnet binary.
-
-The fuller fiança lifecycle (exoneration notice, return of the keys, a claims tail after the lease ends, settlement receipts) is planned work. Space for it is already reserved in the accounts.
+Before closing, the operator records the end of the liability with `record_liability_end`. Claims can still be filed until the claims tail runs out, and a claim filed in time always stays payable. Closing releases the remaining cover from the coverage math. After the reserve's close delay (when record reclaim is on), anyone may close the account and return its rent (`close_guarantee_account`); the record stays readable in the program's events and in a running history hash. A planned upgrade, `reinstate_guarantee`, will let the operator undo a wrongful close within a maximum age the protocol admin sets; it is not built yet.
 
 ## 5. Capital comes in and goes out
 
@@ -198,7 +196,7 @@ Every value below is set by the reserve admin and changes only through the time-
 ## Sources
 
 - [Specification §2 Roles and keys](../spec.md#2-roles-and-keys), [§2.1 Money flows](../spec.md#21-three-separate-mutav-money-flows-adr-0009-and-issuer-income-adr-0017), [§4 Invariants and formulas](../spec.md#4-invariants-and-formulas), [§5 Instructions](../spec.md#5-instructions), [§6 Under-coverage mode](../spec.md#6-under-coverage-mode), [§8 Caps](../spec.md#8-caps)
-- [Litepaper §7 Guarantee lifecycle](../litepaper.md#7-guarantee-lifecycle), [§9 Capital flows](../litepaper.md#9-capital-flows)
+- [Litepaper §5 Claims lifecycle](../litepaper.md#5-claims-lifecycle), [§4.3 NAV and exits gated by coverage](../litepaper.md#43-nav-and-exits-gated-by-coverage)
 - Program code: [`programs/mutav/src/coverage.rs`](../../programs/mutav/src/coverage.rs), [`programs/mutav/src/instructions/operator/`](../../programs/mutav/src/instructions/operator/), [`programs/mutav/src/instructions/capital/`](../../programs/mutav/src/instructions/capital/), [`programs/mutav/src/instructions/public/`](../../programs/mutav/src/instructions/public/)
 - Squads v4: <https://github.com/Squads-Protocol/v4>
 - Pix (Banco Central do Brasil): <https://www.bcb.gov.br/estabilidadefinanceira/pix>
