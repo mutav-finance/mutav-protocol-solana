@@ -2,6 +2,8 @@
 
 Who can sign what, who can move money, and what each key can cost if it is lost. The core rule is the separation of the operator from the reserve admin. Instructions marked *later* are decided but not in the devnet binary.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## The separation
 
 | | Operator | Reserve admin |
@@ -170,7 +172,7 @@ Every role change takes two signatures: one to propose, one from the new key to 
 ## Sources
 
 - [Protocol specification, §2 Roles and keys](../spec.md#2-roles-and-keys) and [§5 Instructions](../spec.md#5-instructions)
-- [Litepaper, §11 Security and governance](../litepaper.md#11-security-and-governance)
+- [Litepaper, §6 Governance and separation of powers](../litepaper.md#6-governance-and-separation-of-powers)
 - Role checks: [`programs/mutav/src/instructions/admin/`](../../programs/mutav/src/instructions/admin/), [`operator/`](../../programs/mutav/src/instructions/operator/), [`capital/`](../../programs/mutav/src/instructions/capital/)
 - Devnet deploy and checks: [`scripts/devnet/`](../../scripts/devnet/)
 - [Squads v4 documentation](https://docs.squads.so/)

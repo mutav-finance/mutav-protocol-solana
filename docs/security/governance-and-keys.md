@@ -2,6 +2,8 @@
 
 The core security rule is the split between the operator and the reserve admin. The operator holds the information about contracts and runs the guarantee and claim cycle. The reserve admin looks after the reserve's financial health and security through ceilings, and does not judge contracts. They may be separate companies.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 This page describes the Solana implementation. The chain-neutral roles, the security levels every deployment must meet, and the Solana conformance table are in the [authority model and security baseline](baseline.md) (proposed, [ADR 0031](../decisions/0031-chain-neutral-authority-model-and-security-levels.md)).
 
 ## Roles

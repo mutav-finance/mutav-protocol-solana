@@ -179,7 +179,7 @@ Money can arrive outside a booking path: BRS sent straight into a tracked accoun
 
 None of these instructions is pause-gated. Runbook: screen the source. If the sender is identified and asks within 30 days, return it through the compliance account. Otherwise book it. Dust below R$10 is booked directly; the threshold lives in the runbook and the app, not on-chain. The app never lists foreign tokens.
 
-**Backstop.** When the reserve is underwater (NAV per share below the smallest published unit with shares outstanding), both fills stop; `cancel_deposit` and `cancel_redeem` stay open. MUTAV recapitalises by sending its own BRS to `unsolicited`; the admin then books it with `book_unsolicited(kind = BACKSTOP)`. No shares are minted, so the money raises NAV for every holder. There is no fee take, so MUTAV sends exactly the amount needed. The booking counts as a verified inflow for the NAV-move guard, and it works with no shares outstanding, where `contribute_fees` is refused with `NoSharesOutstanding`. Runbook: [booking a backstop](../technical-resources/deployment-and-operations.md#booking-a-backstop).
+**Backstop.** When the reserve is underwater (NAV per share below the smallest published unit with shares outstanding), both fills stop; `cancel_deposit` and `cancel_redeem` stay open. MUTAV recapitalises by sending its own BRS to `unsolicited`; the protocol admin then books it with `book_unsolicited(kind = BACKSTOP)`. No shares are minted, so the money raises NAV for every holder. There is no fee take, so MUTAV sends exactly the amount needed. The booking counts as a verified inflow for the NAV-move guard, and it works with no shares outstanding, where `contribute_fees` is refused with `NoSharesOutstanding`. Runbook: [booking a backstop](../security/incident-response.md#booking-a-backstop).
 
 ## What moves the numbers
 
@@ -201,7 +201,7 @@ Every fee, income and booking inflow is also counted in `inflow_nav`, so the NAV
 ## Sources
 
 - [Protocol specification, §2.1 Three separate MUTAV money flows](../spec.md#21-three-separate-mutav-money-flows-adr-0009-and-issuer-income-adr-0017), [§4 Invariants and formulas](../spec.md#4-invariants-and-formulas), [§5.4 Claims and payouts](../spec.md#54-claims-and-payouts-operator), [§5.5 Investor capital](../spec.md#55-investor-capital-async)
-- [Litepaper, §7 Guarantee lifecycle](../litepaper.md#7-guarantee-lifecycle) and [§9 Capital flows](../litepaper.md#9-capital-flows)
+- [Litepaper, §5 Claims lifecycle](../litepaper.md#5-claims-lifecycle) and [§4.3 NAV and exits gated by coverage](../litepaper.md#43-nav-and-exits-gated-by-coverage)
 - Instructions: [`contribute_fees.rs`](../../programs/mutav/src/instructions/operator/contribute_fees.rs), [`sweep_income.rs`](../../programs/mutav/src/instructions/operator/sweep_income.rs), [`pay_claim.rs`](../../programs/mutav/src/instructions/operator/pay_claim.rs), [`fulfil_deposits.rs`](../../programs/mutav/src/instructions/capital/fulfil_deposits.rs), [`fulfil_redeems.rs`](../../programs/mutav/src/instructions/capital/fulfil_redeems.rs)
 - Coverage math: [`programs/mutav/src/coverage.rs`](../../programs/mutav/src/coverage.rs)
 

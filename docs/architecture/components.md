@@ -2,6 +2,8 @@
 
 What lives where in this repo, and why it lives there. The split follows two rules: the program and the client are the audited surface and stay small and keyless, and everything that needs judgment or personal data stays off-chain in the MUTAV platform.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## Repo map
 
 | Path | Component | Cadence |
@@ -158,7 +160,7 @@ After an operator compromise, the platform's registry is what the new operator r
 - [Repository README](../../README.md) and repo rules ([`CLAUDE.md`](../../CLAUDE.md))
 - [Pilot app spec](../../app/docs/spec.md)
 - [Protocol specification, §5 Instructions](../spec.md#5-instructions) and [§14.4 Client and IDL compatibility](../spec.md#144-client-and-idl-compatibility)
-- [Litepaper, §6 Architecture on Solana](../litepaper.md#6-architecture-on-solana)
+- [Litepaper, §8 Implementation on Solana](../litepaper.md#8-implementation-on-solana)
 - Program modules under [`programs/mutav/src/`](../../programs/mutav/src/)
 - Client: [`clients/js/README.md`](../../clients/js/README.md)
 - CI: [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`release.yml`](../../.github/workflows/release.yml), [`fork.yml`](../../.github/workflows/fork.yml)

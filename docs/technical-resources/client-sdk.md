@@ -15,23 +15,30 @@ It **composes** instructions and **reads** accounts. It holds no keys and never 
 
 ## Install
 
-```sh
-bun add @mutav-finance/mutav-protocol-solana @solana/kit
+The package is not on npm yet. Each release is a GitHub Release asset, cut from an `sdk-vX.Y.Z` tag after an approval step; depend on its tarball URL ([client README](../../clients/js/README.md#installing), [releasing](../../clients/js/README.md#releasing)):
+
+```json
+"@mutav-finance/mutav-protocol-solana": "https://github.com/mutav-finance/mutav-protocol-solana/releases/download/sdk-vX.Y.Z/mutav-finance-mutav-protocol-solana-X.Y.Z.tgz"
 ```
 
-`@solana/kit` is a peer dependency. Node 20 or later. Publishing is manual and needs approval; see the [client README](../../clients/js/README.md#publishing-not-automated-needs-approval).
+`@solana/kit` is a peer dependency. Node 20 or later.
 
 ## Modules
 
 | Module | Contents |
 |---|---|
 | `generated/` | Codama output from the Anchor IDL: one builder per instruction (`get<Name>Instruction` and `get<Name>InstructionAsync`), account decoders and fetchers, events, errors, `MUTAV_PROGRAM_ADDRESS` and the PDAs the IDL can describe. Do not edit. |
-| `pdas` | `findReserveAddresses(reserveMint)`, `findDepositRequestPda`, `findRedeemRequestPda` (seeded by queue `seq`), `findOwnerTokenAddress` (the owner's associated token account, the only destination of cancels and claims), `findIncomeInboxAddress` (the token program is required). |
-| `reads` | `fetchReserve`, guarantee, claim-filing and income-receipt scans, queue positions, the income inbox balance. |
+| `pdas` | `protocolPda`, `reservePda`, `productPda`, `bookPda`, `guaranteePda`, `filingPda`, `adjustmentPda`, `pendingConfigPda`, `operatorKeyPda`, `findReserveAddresses(reserveIndex, { programAddress })`, `findDepositRequestPda`, `findRedeemRequestPda` (seeded by queue `seq`), `findOwnerTokenAddress` (the owner's associated token account, the only destination of cancels and claims), `findIncomeInboxAddress` (the token program is required). |
+| `reads` | `fetchReserve(rpc, reserveIndex, { programAddress })`, `listGuaranteesByBook` and `verifyAgencyBook`, claim-filing scans, queue positions, the income inbox balance. |
 | `math` | Exact `bigint` mirror of the program's math and coverage code (`math.rs`, `coverage.rs`, the redeem size rule). |
 | `preview` | Previews of `fulfil_deposits` and `fulfil_redeems`, applying the program's checks in program order. |
 | `allowlist` | Domain-separated Merkle leaves and nodes, `buildAllowlist`, `verifyAllowlistProof`. |
-| `config` | Helpers for sparse `set_config` proposals (`configParamsDiff`, `configParamsNeedRefresh`, `MAX_CONFIG_PARAMS`), `nav_bounds` (`navBoundsAround`, `ANY_NAV`) and `capsInputFromConfig` for `initialize`. |
+| `initialize` | `getInitializeProtocolInstructionForProgramAsync`: `initialize_protocol` with `programData` derived from the given `programAddress` (#151). |
+| `records` | Record hashes mirroring the program's `hashing.rs` (ADR 0036): `stateHash`, `filingHash`, `agencyKey`, `foldHistory`. |
+| `events` | `decodeMutavEvents`: reads the self-CPI events for indexers (ADR 0036 decision 14). |
+| `refs` | The document layer behind `refs_root` (ADR 0036 decision 15): leaves, roots and proofs (`refsRoot`, `refProof`, `verifyRefProof`). |
+| `returns` | The off-chain record check of a `return_unsolicited` (ADR 0024): `returnRefHash`, `returnTransferProblems`. |
+| `config` | Helpers for sparse `set_reserve_config` / `propose_config_change` lists (`configParamsDiff`, `configParamsNeedRefresh`, `MAX_CONFIG_PARAMS`; `reserveParamLoosens` and `protocolParamLoosens` tell which changes must wait the config delay), `nav_bounds` (`navBoundsAround`, `ANY_NAV`) and `capsInputFromConfig` for `init_reserve`. |
 
 ## PDAs
 

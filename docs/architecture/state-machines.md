@@ -2,6 +2,8 @@
 
 The lifecycles the program enforces in the devnet release: guarantees, claim filings with their payment and settlement, deposit and redemption requests, and the reserve-level flags that gate them. Statuses are `u8` constants. An unknown value fails closed. Transitions marked *later* are decided but not in the devnet binary.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## Guarantee
 
 One `Guarantee` account per lease. It is never closed, so the public claims history stays readable.
@@ -170,7 +172,7 @@ with c = 0.25 (2,500 bps; program floor 1,000, cap 10,000) and `stress_buffer` =
 ## Sources
 
 - [Protocol specification, §3.5.1 Guarantee lifecycle](../spec.md#351-lifecycle), [§5.4 Claims and payouts](../spec.md#54-claims-and-payouts-operator) (being updated to ADR 0021), [§5.5 Investor capital](../spec.md#55-investor-capital-async), [§6 Under-coverage mode](../spec.md#6-under-coverage-mode), [§8 Caps](../spec.md#8-caps)
-- [Litepaper, §7 Guarantee lifecycle](../litepaper.md#7-guarantee-lifecycle) and [§9 Capital flows](../litepaper.md#9-capital-flows)
+- [Litepaper, §5 Claims lifecycle](../litepaper.md#5-claims-lifecycle) and [§4.3 NAV and exits gated by coverage](../litepaper.md#43-nav-and-exits-gated-by-coverage)
 - Status constants: [`programs/mutav/src/constants.rs`](../../programs/mutav/src/constants.rs)
 - Structs: [`state/guarantee.rs`](../../programs/mutav/src/state/guarantee.rs), [`state/claim.rs`](../../programs/mutav/src/state/claim.rs), [`state/request.rs`](../../programs/mutav/src/state/request.rs)
 

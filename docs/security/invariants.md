@@ -2,6 +2,8 @@
 
 These are the rules the mutav program keeps after every instruction in the devnet release design. The specification asserts its invariants in tests after every instruction. Invariants added by ADRs 0020 to 0029 are tested in the change that builds them. Rows marked *later* describe instructions that are decided but not in the devnet binary.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 Each invariant has a stable number on this page. The "Basis" column points to the specification invariant or the decision it comes from.
 
 ## Terms
