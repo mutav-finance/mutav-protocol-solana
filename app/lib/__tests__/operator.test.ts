@@ -50,6 +50,10 @@ describe("claim-payment cap window (31 daily buckets, ADR 0019)", () => {
     expect(claimCapRefusal(cap, 6_000n * BRL, 6_000n * BRL)).toBeNull();
     expect(claimCapRefusal(cap, 6_000n * BRL, 7_000n * BRL)).toBe("ClaimPeriodCapExceeded");
     expect(claimCapRefusal(cap, 12_000n * BRL, 11_000n * BRL)).toBe("ClaimCallCapExceeded");
+    // Over the window, an approval pays only from its ready time; within it, at once.
+    expect(claimCapRefusal(cap, 12_000n * BRL, 12_000n * BRL, 500n, 499n)).toBe("ApprovalNotReady");
+    expect(claimCapRefusal(cap, 12_000n * BRL, 12_000n * BRL, 500n, 500n)).toBeNull();
+    expect(claimCapRefusal(cap, 5_000n * BRL, 5_000n * BRL, 500n, 0n)).toBeNull();
   });
 });
 

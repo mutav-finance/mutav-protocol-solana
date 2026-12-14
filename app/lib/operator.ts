@@ -143,16 +143,29 @@ export function claimCap(
   };
 }
 
+/** When an approved payment over the period cap may pay: the approval plus the config delay (ADR 0039). */
+export const approvalReadyAt = (approvedAt: bigint, configDelaySecs: bigint) => approvedAt + configDelaySecs;
+
 /**
  * Why a pay_claim of `amount` would be refused by the caps, or null if they
  * allow it. Above the per-call cap only the exact amount the Reserve Admin
  * approved passes (`approved`, ADR 0021). An approved payment skips the period
- * cap but is still booked in the window (ADR 0039).
+ * cap and is still booked in the window; one that does not fit pays only from
+ * `readyAt` (ADR 0039).
  */
-export function claimCapRefusal(cap: ClaimCap, amount: bigint, approved = 0n): "ClaimCallCapExceeded" | "ClaimPeriodCapExceeded" | null {
+export function claimCapRefusal(
+  cap: ClaimCap,
+  amount: bigint,
+  approved = 0n,
+  readyAt = 0n,
+  now = 0n,
+): "ClaimCallCapExceeded" | "ClaimPeriodCapExceeded" | "ApprovalNotReady" | null {
   const isApproved = approved !== 0n && approved === amount;
   if (amount > cap.perCall && !isApproved) return "ClaimCallCapExceeded";
-  if (amount > cap.remaining && !isApproved) return "ClaimPeriodCapExceeded";
+  if (amount > cap.remaining) {
+    if (!isApproved) return "ClaimPeriodCapExceeded";
+    if (now < readyAt) return "ApprovalNotReady";
+  }
   return null;
 }
 

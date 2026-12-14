@@ -28,7 +28,7 @@ import { usePoll } from "@/lib/client/use-poll";
 import { fmtBrs, fmtPct, fmtTime } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
 import { CLUSTER } from "@/lib/client/env";
-import { claimCap, claimCapRefusal, claimWork, DUTIES, operatorReadyAt } from "@/lib/operator";
+import { approvalReadyAt, claimCap, claimCapRefusal, claimWork, DUTIES, operatorReadyAt } from "@/lib/operator";
 import type { OperatorHistory } from "@/lib/server/operator";
 import { claimsTimeline, isUnpaid, type Ledger, type ReserveView } from "@/lib/view";
 
@@ -100,7 +100,7 @@ function PayBound() {
       {kv("Left in the last 31 days", `${fmtBrs(cap.remaining)} of ${fmtBrs(cap.perPeriod)}`)}
       {kv("Reserve balance (liquid BRS)", fmtBrs(reserve.state.brsBalance))}
       {filed.map((c) => {
-        const refusal = claimCapRefusal(cap, c.provision, c.approvedAmount);
+        const refusal = claimCapRefusal(cap, c.provision, c.approvedAmount, approvalReadyAt(c.approvedAt, reserve.protocol.configDelaySecs), reserve.now);
         return kv(`Preview · ${c.guaranteeId.slice(0, 8)}… ${fmtBrs(c.provision)}`, <span style={{ color: refusal ? "var(--color-error)" : "var(--color-success)" }}>{refusal ? `refused: ${refusal}` : "within the caps"}</span>);
       })}
       <span>Never gated by required coverage: under-coverage does not stop a claim payment. The destination is fixed to the payments account.</span>

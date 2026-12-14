@@ -65,7 +65,7 @@ const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
   cancel_pending_operator: "admin-or-veto", // ADR 0040
 };
 
-function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "owner" | "upgrade-authority" | "proposed" | "none" {
+function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "veto" | "owner" | "upgrade-authority" | "proposed" | "none" {
   if (HANDLER_CHECKED[ix]) return HANDLER_CHECKED[ix];
   const { file, struct } = SOURCE[ix] ?? { file: ix, struct: null };
   const dir = ["admin", "operator", "capital", "public"].find((d) => readdirSync(join(PROGRAM, "instructions", d)).includes(`${file}.rs`));
@@ -80,6 +80,8 @@ function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "oper
   // Operator, pauser or a guardian (ADR 0032; audit #3 A-R3-11).
   if (/can_veto/.test(src) && /is_operator\(/.test(src)) return "operator-or-veto";
   if (/is_operator\(/.test(src)) return "operator";
+  // The pauser or a guardian alone (`veto_approval`, ADR 0039).
+  if (/can_veto/.test(src)) return "veto";
   if (/upgrade_authority/.test(src)) return "upgrade-authority";
   if (/pub new_key: Signer|pub new_admin: Signer|pub new_operator: Signer/.test(src)) return "proposed";
   // `cancel_deposit` / `cancel_redeem`: the request's owner, or the admin (ADR 0023).
@@ -94,7 +96,7 @@ describe("role map", () => {
   });
 
   it("matches each instruction's signer check in the program", () => {
-    const expected = { admin: "admin", "admin-or-veto": "admin", "upgrade-authority": "admin", "pauser-or-admin": "admin", operator: "operator", "operator-or-veto": ["operator", "admin"], owner: "investor", proposed: "admin", none: "anyone" } as const;
+    const expected = { admin: "admin", "admin-or-veto": "admin", "upgrade-authority": "admin", "pauser-or-admin": "admin", veto: "admin", operator: "operator", "operator-or-veto": ["operator", "admin"], owner: "investor", proposed: "admin", none: "anyone" } as const;
     for (const ix of programInstructions()) {
       expect([ix, INSTRUCTION_ROLE[ix as keyof typeof INSTRUCTION_ROLE]]).toEqual([ix, expected[signerCheck(ix)]]);
     }
