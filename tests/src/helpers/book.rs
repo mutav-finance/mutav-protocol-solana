@@ -1136,6 +1136,45 @@ impl Fixture {
         self.send(ix, &admin)
     }
 
+    /// `veto_approval` of `c`, signed by `signer` (ADR 0039).
+    pub fn veto_approval_ix(&self, signer: &Pubkey, c: Claim) -> Instruction {
+        let config = self.pdas.config;
+        Instruction::new_with_bytes(
+            mutav::ID,
+            &mutav::instruction::VetoApproval {
+                agency_key: c.k,
+                agency_seq: c.s,
+                notice_ref_hash: c.notice,
+            }
+            .data(),
+            mutav::accounts::VetoApproval {
+                vetoer: *signer,
+                protocol: self.pdas.protocol,
+                reserve_config: config,
+                state: self.pdas.state,
+                claim_filing: filing_pda(&config, &c.k, c.s, &c.notice),
+                event_authority: self.pdas.event_authority,
+                program: mutav::ID,
+            }
+            .to_account_metas(None),
+        )
+    }
+
+    /// When an approved payment of `c` over the period cap may pay:
+    /// `approved_at` plus the config delay (ADR 0039).
+    pub fn approval_ready_at(&self, c: &Claim) -> i64 {
+        let delay = self.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+        i64::from(self.claim_filing(c).approved_at) + delay
+    }
+
+    /// Moves the clock to `approval_ready_at` when it is still ahead.
+    pub fn wait_approval(&mut self, c: &Claim) {
+        let at = self.approval_ready_at(c);
+        if super::clock(&self.svm).unix_timestamp < at {
+            super::set_time(&mut self.svm, at);
+        }
+    }
+
     /// `file_claim` signed by the operator.
     pub fn file_claim(&mut self, c: Claim) -> TransactionResult {
         let op = self.operator.insecure_clone();

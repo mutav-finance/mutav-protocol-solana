@@ -11,6 +11,7 @@ export * from "./agencyBookOpened";
 export * from "./agencyExposureLimitSet";
 export * from "./allowlistRootUpdated";
 export * from "./assetsClaimed";
+export * from "./claimApprovalVetoed";
 export * from "./claimApproved";
 export * from "./claimFiled";
 export * from "./claimFilingFinalized";

@@ -13,6 +13,7 @@ pub mod roles;
 pub mod set_allowlist_root;
 pub mod set_config;
 pub mod unsolicited;
+pub mod veto_approval;
 pub mod withdraw_filing;
 
 pub use approve_claim::*;
@@ -27,6 +28,7 @@ pub use roles::*;
 pub use set_allowlist_root::*;
 pub use set_config::*;
 pub use unsolicited::*;
+pub use veto_approval::*;
 pub use withdraw_filing::*;
 
 use anchor_lang::prelude::*;

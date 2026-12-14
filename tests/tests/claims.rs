@@ -129,7 +129,7 @@ fn file_claim_books_the_provision() {
         ),
         (c.notice, 6_000 * BRL, T as u32, T as u32 - 5)
     );
-    assert_eq!((x.settlement_hash, x._reserved), ([0; 32], [0; 24]));
+    assert_eq!((x.settlement_hash, x._reserved), ([0; 32], [0; 20]));
     // The first version of the filing (ADR 0021 decision 8).
     assert_eq!((x.revision, x.approved_amount), (0, 0));
 
@@ -490,7 +490,7 @@ fn pay_claim_pays_the_payments_account_and_releases_the_provision() {
         (PROGRAM_LAYOUT_VERSION, CLAIM_PAID, LEG_DEFAULT, 0)
     );
     assert_eq!((x.provision, x.approved_amount), (5_000 * BRL, 0));
-    assert_eq!((x.settlement_hash, x._reserved), ([0; 32], [0; 24]));
+    assert_eq!((x.settlement_hash, x._reserved), ([0; 32], [0; 20]));
 
     let ev = events::<ClaimPaid>(&meta);
     assert_eq!(ev.len(), 1);
@@ -1365,21 +1365,21 @@ fn claim_padding_is_preserved_in_place() {
     let c = on(k, BRL);
     f.file_claim(c).unwrap();
     let mut x = f.claim_filing(&c);
-    x._reserved = [0x3c; 24];
+    x._reserved = [0x3c; 20];
     f.write_claim_filing(&c, &x);
     edit_record(&mut f, &k, |g| g._reserved = [0xc3; 17]);
     let mut b = f.book(&k);
     b._reserved = [0x5a; 186];
     f.write_book(&b);
     f.pay_claim(c).unwrap();
-    assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 24]);
+    assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 20]);
     assert_eq!(f.record(&k, 0)._reserved, [0xc3; 17]);
     assert_eq!(f.book(&k)._reserved, [0x5a; 186]);
     let mut p = f.claim_filing(&c);
-    p._reserved = [0x77; 24];
+    p._reserved = [0x77; 20];
     f.write_claim_filing(&c, &p);
     f.settle_payout(c, unique_hash()).unwrap();
-    assert_eq!(f.claim_filing(&c)._reserved, [0x77; 24]);
+    assert_eq!(f.claim_filing(&c)._reserved, [0x77; 20]);
     // A filing keeps its own padding through `file_claim` of another.
     edit_record(&mut f, &k, |g| g._reserved = [0x11; 17]);
     f.file_claim(on(k, BRL)).unwrap();

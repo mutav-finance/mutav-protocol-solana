@@ -380,7 +380,8 @@ fn replay(config: &Pubkey, events: &[Vec<u8>]) -> Rebuilt {
                     guarantee: g,
                     notice_ref_hash: e.notice_ref_hash,
                     settlement_hash: [0; 32],
-                    _reserved: [0; 24],
+                    approved_at: 0,
+                    _reserved: [0; 20],
                 },
             );
         } else if let Some(e) = as_event::<ClaimApproved>(d) {
@@ -393,6 +394,17 @@ fn replay(config: &Pubkey, events: &[Vec<u8>]) -> Rebuilt {
             );
             assert_eq!(x.revision, e.revision);
             x.approved_amount = e.amount;
+            x.approved_at = e.ts as u32;
+        } else if let Some(e) = as_event::<ClaimApprovalVetoed>(d) {
+            let x = filing(
+                &mut r,
+                config,
+                &e.agency_key,
+                e.agency_seq,
+                &e.notice_ref_hash,
+            );
+            x.approved_amount = 0;
+            x.approved_at = 0;
         } else if let Some(e) = as_event::<ClaimPaid>(d) {
             let x = filing(
                 &mut r,

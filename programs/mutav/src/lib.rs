@@ -534,6 +534,23 @@ pub mod mutav {
         instructions::public::reclaim::handle_withdraw_excess_rent(ctx)
     }
 
+    /// Clear the protocol admin's approval of a filed claim, so an over-cap
+    /// payment waiting its delay is not paid (ADR 0039). The pauser or a
+    /// guardian; never paused, no nonce check.
+    pub fn veto_approval(
+        ctx: Context<VetoApproval>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        notice_ref_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::admin::veto_approval::handle_veto_approval(
+            ctx,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+        )
+    }
+
     /// Release a filed claim's provision exactly, with nothing paid
     /// (ADR 0038 d5). Moves no tokens; never paused. Protocol admin.
     pub fn withdraw_filing(

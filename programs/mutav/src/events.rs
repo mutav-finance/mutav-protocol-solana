@@ -1178,6 +1178,23 @@ pub struct ClaimApproved {
     pub max_claim_per_call: u64,
 }
 
+/// `veto_approval`: the pauser or a guardian cleared the approval of this
+/// `amount`, written at `approved_at` (ADR 0039). The filing stays filed.
+#[event]
+pub struct ClaimApprovalVetoed {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub agency_key: [u8; 16],
+    pub agency_seq: u32,
+    pub leg: u8,
+    pub notice_ref_hash: [u8; 32],
+    pub amount: u64,
+    pub approved_at: u32,
+    /// The pauser or the guardian.
+    pub by: Pubkey,
+}
+
 // ---------------------------------------------------------------------------
 // ADR 0038 (layout pass step 2.12)
 // ---------------------------------------------------------------------------
@@ -1378,6 +1395,7 @@ sequenced!(
     DepositParked,
     RedeemParked,
     ClaimApproved,
+    ClaimApprovalVetoed,
     ClaimWithdrawn,
     AgencyExposureLimitSet,
     ConfigChangeProposed,

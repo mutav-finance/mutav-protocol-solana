@@ -67,5 +67,6 @@ export * from "./settlePayout";
 export * from "./skim";
 export * from "./sweepIncome";
 export * from "./unpause";
+export * from "./vetoApproval";
 export * from "./withdrawExcessRent";
 export * from "./withdrawFiling";

@@ -134,6 +134,7 @@ import {
   getSkimInstructionAsync,
   getSweepIncomeInstructionAsync,
   getUnpauseInstructionAsync,
+  getVetoApprovalInstructionAsync,
   getWithdrawExcessRentInstructionAsync,
   getWithdrawFilingInstructionAsync,
   parseAcceptAdminInstruction,
@@ -197,6 +198,7 @@ import {
   parseSkimInstruction,
   parseSweepIncomeInstruction,
   parseUnpauseInstruction,
+  parseVetoApprovalInstruction,
   parseWithdrawExcessRentInstruction,
   parseWithdrawFilingInstruction,
   type AcceptAdminAsyncInput,
@@ -294,6 +296,7 @@ import {
   type ParsedSkimInstruction,
   type ParsedSweepIncomeInstruction,
   type ParsedUnpauseInstruction,
+  type ParsedVetoApprovalInstruction,
   type ParsedWithdrawExcessRentInstruction,
   type ParsedWithdrawFilingInstruction,
   type PauseAsyncInput,
@@ -323,6 +326,7 @@ import {
   type SkimAsyncInput,
   type SweepIncomeAsyncInput,
   type UnpauseAsyncInput,
+  type VetoApprovalAsyncInput,
   type WithdrawExcessRentAsyncInput,
   type WithdrawFilingAsyncInput,
 } from "../instructions";
@@ -514,6 +518,7 @@ export enum MutavEvent {
   AgencyExposureLimitSet,
   AllowlistRootUpdated,
   AssetsClaimed,
+  ClaimApprovalVetoed,
   ClaimApproved,
   ClaimFiled,
   ClaimFilingFinalized,
@@ -644,6 +649,17 @@ export function identifyMutavEvent(
     )
   ) {
     return MutavEvent.AssetsClaimed;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([86, 201, 29, 91, 111, 167, 78, 197]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ClaimApprovalVetoed;
   }
   if (
     containsBytes(
@@ -1482,6 +1498,7 @@ export enum MutavInstruction {
   Skim,
   SweepIncome,
   Unpause,
+  VetoApproval,
   WithdrawExcessRent,
   WithdrawFiling,
 }
@@ -2165,6 +2182,17 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([84, 219, 37, 207, 24, 30, 157, 34]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.VetoApproval;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([20, 25, 71, 58, 107, 60, 159, 75]),
       ),
       0,
@@ -2375,6 +2403,9 @@ export type ParsedMutavInstruction<
   | ({
       instructionType: MutavInstruction.Unpause;
     } & ParsedUnpauseInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.VetoApproval;
+    } & ParsedVetoApprovalInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.WithdrawExcessRent;
     } & ParsedWithdrawExcessRentInstruction<TProgram>)
@@ -2814,6 +2845,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseUnpauseInstruction(instruction),
       };
     }
+    case MutavInstruction.VetoApproval: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.VetoApproval,
+        ...parseVetoApprovalInstruction(instruction),
+      };
+    }
     case MutavInstruction.WithdrawExcessRent: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -3113,6 +3151,10 @@ export type MutavPluginInstructions = {
   unpause: (
     input: UnpauseAsyncInput,
   ) => ReturnType<typeof getUnpauseInstructionAsync> & SelfPlanAndSendFunctions;
+  vetoApproval: (
+    input: VetoApprovalAsyncInput,
+  ) => ReturnType<typeof getVetoApprovalInstructionAsync> &
+    SelfPlanAndSendFunctions;
   withdrawExcessRent: (
     input: WithdrawExcessRentAsyncInput,
   ) => ReturnType<typeof getWithdrawExcessRentInstructionAsync> &
@@ -3534,6 +3576,11 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getUnpauseInstructionAsync(input),
+            ),
+          vetoApproval: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getVetoApprovalInstructionAsync(input),
             ),
           withdrawExcessRent: (input) =>
             addSelfPlanAndSendFunctions(

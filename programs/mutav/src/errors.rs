@@ -209,4 +209,9 @@ pub enum MutavError {
     DepositsStopped,
     #[msg("No compliance account is set: propose one with propose_destination(4)")]
     ComplianceAccountNotSet,
+    // -- ADR 0039 amendment. --
+    #[msg("An approved claim payment over the period cap waits the config delay from its approval")]
+    ApprovalNotReady,
+    #[msg("The claim filing holds no approval")]
+    ClaimNotApproved,
 }
