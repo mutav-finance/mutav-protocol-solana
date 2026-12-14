@@ -419,6 +419,8 @@ export type ClaimRow = {
   provision: bigint;
   /** `approve_claim`'s amount (ADR 0021); 0 = not approved. */
   approvedAmount: bigint;
+  /** When `approve_claim` ran (ADR 0039); 0 = not approved. */
+  approvedAt: bigint;
   /** A paid filing paid exactly its provision. */
   amount: bigint | null;
   filedAt: bigint;
@@ -463,6 +465,7 @@ export function claimsTimeline(ledger: Pick<Ledger, "guarantees" | "filings"> & 
         noticeRefHash: notice,
         provision: f.provision,
         approvedAmount: f.approvedAmount,
+        approvedAt: BigInt(f.approvedAt),
         amount: paid ? f.provision : null,
         filedAt,
         paidAt: at,

@@ -205,6 +205,7 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
             }
             let ix = f.propose_role_ix(&a, role, k.pubkey());
             f.send(ix, &admin).unwrap();
+            f.wait_operator_handover(); // ADR 0040; a no-op for the pauser
             let ix = f.accept_role_ix(&k.pubkey(), role);
             f.send(ix, &k)
         }

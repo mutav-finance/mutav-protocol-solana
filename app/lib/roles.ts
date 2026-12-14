@@ -104,6 +104,8 @@ export const INSTRUCTION_ROLE = {
   clear_fulfil_halt: "admin",
   // Approves the exact amount of a claim above the per-call cap (ADR 0021).
   approve_claim: "admin",
+  // The pauser or a guardian clears an approval (ADR 0039): the admin side.
+  veto_approval: "admin",
   // ADR 0038: the reverse gear for a filing, one agency's exposure limit,
   // and a loosening config change under delay (anyone activates it; the
   // admin, the pauser or a guardian vetoes; anyone clears an expired one).

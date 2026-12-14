@@ -4,9 +4,11 @@
 //! out of the reserve, so `pay_claim` can pay it above `max_claim_per_call`.
 //!
 //! The admin approves the amount, not the merits of the claim (ADR 0020).
-//! Never paused, never coverage-gated. It moves no funds and reads no cap:
-//! the sliding period cap applies when the claim is paid, and approved
-//! payments count toward it.
+//! Never paused, never coverage-gated. It moves no funds and reads no cap.
+//! An approved payment counts in the 31-day window but skips the period cap;
+//! one that would not fit pays only after the config delay from
+//! `approved_at`, while the pauser or a guardian may `veto_approval`
+//! (ADR 0039).
 
 use anchor_lang::prelude::*;
 
@@ -113,13 +115,16 @@ pub fn handle_approve_claim(
     );
 
     let previous_amount = x.approved_amount;
+    let ts = Clock::get()?.unix_timestamp;
     x.approved_amount = amount;
+    // Re-approving restarts the clock. A u32 second count holds until 2106.
+    x.approved_at = u32::try_from(ts).map_err(|_| MutavError::MathOverflow)?;
 
     emit_event!(
         ctx,
         ClaimApproved {
             reserve: ctx.accounts.reserve_config.key(),
-            ts: Clock::get()?.unix_timestamp,
+            ts,
             agency_key,
             agency_seq,
             leg: x.leg,

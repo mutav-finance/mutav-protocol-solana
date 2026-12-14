@@ -141,7 +141,7 @@ const MUTAV_RISK: Record<string, Risk> = {
   accept_admin: { level: 'critical', note: 'accepts the protocol admin: the vault becomes the admin' },
   propose_role: { level: 'high', note: 'appoints a new pauser once it accepts; only when none is set (replacing one is a delayed RevokePauser first)' },
   cancel_pending: { level: 'caution', note: 'clears a pending pauser or admin handover' },
-  propose_operator: { level: 'high', note: "appoints a new operator of the reserve once it accepts" },
+  propose_operator: { level: 'high', note: "appoints a new operator of the reserve once it accepts, after the config delay (ADR 0040)" },
   cancel_pending_operator: { level: 'caution', note: 'clears a pending operator handover' },
   propose_destination: { level: 'high', note: 'starts a change of where claim payments, the treasury share or reclaimed rent go (active after 48 h unless vetoed)' },
   activate_pending_destination: { level: 'high', note: 'installs a pending destination (anyone may send it once ready)' },

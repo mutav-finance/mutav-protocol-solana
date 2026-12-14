@@ -8,7 +8,8 @@
  * without it the script refuses. Every cancellation is logged and named in
  * the proposal title. It appends `set_guardians` when the chain's guardians
  * differ from the config's optional `guardians` (up to 3; none when absent).
- * Each proposed key then signs its accept itself within 72 hours.
+ * Each proposed key then signs its accept itself: the pauser within 72 hours,
+ * the operator only after `config_delay_secs`, then within 72 hours (ADR 0040).
  *
  *   bun scripts/devnet/roles.ts --config <deploy.json> --url <rpc> [--confirm-cluster devnet] [--cancel-admin] --out <proposal.json>
  *

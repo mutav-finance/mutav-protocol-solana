@@ -91,7 +91,7 @@ describe("claims timeline", () => {
     address,
     data: {
       guarantee: "G1", leg: 1, category: 1, flags: 0, noticeRefHash: b32(hash), provision: 1_000n * BRL, filedAt, status: 0,
-      settlementHash: b32(0), approvedAmount: 0n, revision: 0, ...over,
+      settlementHash: b32(0), approvedAmount: 0n, approvedAt: 0, revision: 0, ...over,
     } as unknown as ClaimFiling,
   });
 

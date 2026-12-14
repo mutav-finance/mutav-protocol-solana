@@ -267,7 +267,9 @@ pub const CLAIM_FILING: OffsetTable = &[
     ("guarantee", 40, 32),
     ("notice_ref_hash", 72, 32),
     ("settlement_hash", 104, 32),
-    ("_reserved", 136, 24),
+    // ADR 0039 amendment: carved from the front of the 24 reserved bytes.
+    ("approved_at", 136, 4),
+    ("_reserved", 140, 20),
 ];
 
 pub const PENDING_ADJUSTMENT: OffsetTable = &[
@@ -607,7 +609,8 @@ fn offsets_match_plan_section_2() {
         "approved_amount" => approved_amount, "filed_at" => filed_at,
         "accrued_until_ts" => accrued_until_ts, "guarantee" => guarantee,
         "notice_ref_hash" => notice_ref_hash,
-        "settlement_hash" => settlement_hash, "_reserved" => _reserved,
+        "settlement_hash" => settlement_hash, "approved_at" => approved_at,
+        "_reserved" => _reserved,
     );
     assert_eq!(account(filing), CLAIM_FILING.to_vec());
 
@@ -787,7 +790,7 @@ fn padding_holds_every_planned_carve() {
     assert_eq!(zeroed::<Product>()._reserved.len(), 127);
     assert_eq!(zeroed::<AgencyBook>()._reserved.len(), 186);
     assert_eq!(zeroed::<Guarantee>()._reserved.len(), 17);
-    assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 24);
+    assert_eq!(zeroed::<ClaimFiling>()._reserved.len(), 20);
     assert_eq!(zeroed::<IncomeReceipt>()._reserved.len(), 32);
 }
 

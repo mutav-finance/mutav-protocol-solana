@@ -168,7 +168,7 @@ export const MUTAV_ERROR__DESTINATION_PENDING = 0x17ba; // 6074
 export const MUTAV_ERROR__NO_PENDING_DESTINATION = 0x17bb; // 6075
 /** DestinationNotReady: The destination delay has not passed */
 export const MUTAV_ERROR__DESTINATION_NOT_READY = 0x17bc; // 6076
-/** HandoverNotReady: The proposed admin may not accept before its delay has passed */
+/** HandoverNotReady: The proposed key may not accept before its delay has passed */
 export const MUTAV_ERROR__HANDOVER_NOT_READY = 0x17bd; // 6077
 /** RefsRootMismatch: The guarantee's refs_root is not the expected one */
 export const MUTAV_ERROR__REFS_ROOT_MISMATCH = 0x17be; // 6078
@@ -204,6 +204,10 @@ export const MUTAV_ERROR__FILING_STILL_OPEN = 0x17cc; // 6092
 export const MUTAV_ERROR__DEPOSITS_STOPPED = 0x17cd; // 6093
 /** ComplianceAccountNotSet: No compliance account is set: propose one with propose_destination(4) */
 export const MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET = 0x17ce; // 6094
+/** ApprovalNotReady: An approved claim payment over the period cap waits the config delay from its approval */
+export const MUTAV_ERROR__APPROVAL_NOT_READY = 0x17cf; // 6095
+/** ClaimNotApproved: The claim filing holds no approval */
+export const MUTAV_ERROR__CLAIM_NOT_APPROVED = 0x17d0; // 6096
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -212,11 +216,13 @@ export type MutavError =
   | typeof MUTAV_ERROR__ADJUSTMENT_PENDING
   | typeof MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED
   | typeof MUTAV_ERROR__AGENCY_SEQ_MISMATCH
+  | typeof MUTAV_ERROR__APPROVAL_NOT_READY
   | typeof MUTAV_ERROR__ASSET_NOT_RETURNED
   | typeof MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL
   | typeof MUTAV_ERROR__CATEGORY_NOT_ALLOWED
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
   | typeof MUTAV_ERROR__CLAIM_NEEDS_APPROVAL
+  | typeof MUTAV_ERROR__CLAIM_NOT_APPROVED
   | typeof MUTAV_ERROR__CLAIM_NOT_FILED
   | typeof MUTAV_ERROR__CLAIM_NOT_PAID
   | typeof MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED
@@ -311,11 +317,13 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__ADJUSTMENT_PENDING]: `A cover adjustment is already pending on this guarantee`,
     [MUTAV_ERROR__AGENCY_EXPOSURE_LIMIT_EXCEEDED]: `The agency's exposure limit would be exceeded`,
     [MUTAV_ERROR__AGENCY_SEQ_MISMATCH]: `agency_seq is not the agency book's next sequence`,
+    [MUTAV_ERROR__APPROVAL_NOT_READY]: `An approved claim payment over the period cap waits the config delay from its approval`,
     [MUTAV_ERROR__ASSET_NOT_RETURNED]: `This claim category needs the asset returned first`,
     [MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL]: `A vetoer may not veto its own removal`,
     [MUTAV_ERROR__CATEGORY_NOT_ALLOWED]: `The claim category is not allowed on this leg of the product`,
     [MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED]: `Above the per-call claim cap without a matching approval`,
     [MUTAV_ERROR__CLAIM_NEEDS_APPROVAL]: `A claim filed soon after a cover adjustment needs the protocol admin's approval`,
+    [MUTAV_ERROR__CLAIM_NOT_APPROVED]: `The claim filing holds no approval`,
     [MUTAV_ERROR__CLAIM_NOT_FILED]: `Claim has not been filed`,
     [MUTAV_ERROR__CLAIM_NOT_PAID]: `Claim has not been paid`,
     [MUTAV_ERROR__CLAIM_PERIOD_CAP_EXCEEDED]: `Per-period claim payment cap exceeded`,
@@ -347,7 +355,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__GUARANTEE_NOT_ACTIVE]: `Guarantee is not active`,
     [MUTAV_ERROR__GUARANTEE_NOT_CLOSED]: `The guarantee is not closed`,
     [MUTAV_ERROR__HANDOVER_EXPIRED]: `The pending handover has expired`,
-    [MUTAV_ERROR__HANDOVER_NOT_READY]: `The proposed admin may not accept before its delay has passed`,
+    [MUTAV_ERROR__HANDOVER_NOT_READY]: `The proposed key may not accept before its delay has passed`,
     [MUTAV_ERROR__HANDOVER_PENDING]: `A handover is already pending for this role`,
     [MUTAV_ERROR__INCOME_EXCEEDS_INBOX]: `Amount exceeds the income inbox balance`,
     [MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL]: `Insufficient free capital`,

@@ -97,9 +97,12 @@ pub fn net_assets(stable_assets: u64, provisions: u64) -> u64 {
 
 /// `floor(net_assets × NAV_SCALE / shares_outstanding)`. Pending deposits and
 /// redemptions are excluded by the caller's inputs.
-// TODO(spec: §4 — NAV per share with `shares_outstanding == 0` is undefined).
-// Returns 0 (no published NAV) until the spec says otherwise; fills price
-// through `assets_for` / `shares_for`, never through this value.
+///
+/// `shares_outstanding == 0` is unreachable on-chain: `init_reserve` books
+/// `LOCKED_MIN_SHARES` that no instruction moves, so `shares_outstanding >=
+/// LOCKED_MIN_SHARES` holds (ADR 0038 d1), and the published value
+/// ([`crate::pricing::published_nav`]) refuses it. The `0` here only keeps
+/// this pure function equal to the client's `navPerShare` mirror (vectors).
 pub fn nav_per_share(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
     if shares_outstanding == 0 {
         return Ok(0);

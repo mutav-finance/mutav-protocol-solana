@@ -137,6 +137,10 @@ export type CancelPendingOperatorAsyncInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
+  /**
+   * The protocol admin; also the pauser or a guardian (a veto, checked in
+   * the handler).
+   */
   admin: TAccountAdmin;
   protocol?: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
@@ -319,6 +323,10 @@ export type CancelPendingOperatorInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
+  /**
+   * The protocol admin; also the pauser or a guardian (a veto, checked in
+   * the handler).
+   */
   admin: TAccountAdmin;
   protocol: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
@@ -479,6 +487,10 @@ export type ParsedCancelPendingOperatorInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
+    /**
+     * The protocol admin; also the pauser or a guardian (a veto, checked in
+     * the handler).
+     */
     admin: TAccountMetas[0];
     protocol: TAccountMetas[1];
     reserveConfig: TAccountMetas[2];

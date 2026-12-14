@@ -76,7 +76,7 @@ function ClaimLimits({ r }: { r: ReserveView }) {
       />
       <div className="grid grid-cols-1 gap-px border sm:grid-cols-2" style={{ background: "var(--color-border)" }}>
         {cell("Operator limit per payment", <Money brs={caps.maxClaimPerCall} block />, "above it, the Reserve Admin approves the exact amount")}
-        {cell(`Max in any ${CLAIM_WINDOW_DAYS} days`, <Money brs={caps.maxClaimPerPeriod} block />, "all claim payments together")}
+        {cell(`Max in any ${CLAIM_WINDOW_DAYS} days`, <Money brs={caps.maxClaimPerPeriod} block />, "for payments the operator makes alone; approved ones count here but are not capped by it")}
       </div>
     </section>
   );

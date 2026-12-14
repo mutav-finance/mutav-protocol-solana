@@ -110,6 +110,7 @@ fn all_events() -> Vec<EventRow> {
         DepositParked,
         RedeemParked,
         ClaimApproved,
+        ClaimApprovalVetoed,
         ClaimWithdrawn,
         AgencyExposureLimitSet,
         ConfigChangeProposed,

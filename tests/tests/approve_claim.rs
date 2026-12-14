@@ -11,7 +11,7 @@ use mutav::{
     constants::*,
     coverage::{Coverage, CoverageInputs},
     errors::MutavError,
-    events::{ClaimApproved, ClaimPaid},
+    events::{ClaimApprovalVetoed, ClaimApproved, ClaimPaid},
     state::{ReserveConfig, VaultState},
     ReserveParam,
 };
@@ -370,12 +370,12 @@ fn approve_claim_refuses_unknown_layouts() {
 fn approve_claim_preserves_padding() {
     let (mut f, _, c) = filed(OVER);
     let mut x = f.claim_filing(&c);
-    x._reserved = [0x3c; 24];
+    x._reserved = [0x3c; 20];
     f.write_claim_filing(&c, &x);
     let record = record_pda(&f.pdas.config, &c.k, c.s);
     let gg_before = f.raw(&record);
     f.approve_claim(c).unwrap();
-    assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 24]);
+    assert_eq!(f.claim_filing(&c)._reserved, [0x3c; 20]);
     assert_eq!(f.raw(&record), gg_before);
 }
 
@@ -417,6 +417,7 @@ fn approve_claim_works_with_the_operator_revoked() {
     let admin = f.admin.insecure_clone();
     let ix = f.propose_role_ix(&admin.pubkey(), ROLE_OPERATOR, new.pubkey());
     f.send(ix, &admin).unwrap();
+    f.wait_operator_handover(); // the config delay (ADR 0040)
     let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
     f.send(ix, &new).unwrap();
     let ix = f.pay_claim_ix(&new.pubkey(), c, &payments);
@@ -426,14 +427,17 @@ fn approve_claim_works_with_the_operator_revoked() {
 }
 
 // ---------------------------------------------------------------------------
-// The period cap is applied at payment (ADR 0021 decision 2)
+// The period cap bounds unapproved payments only (ADR 0039, amends ADR 0021
+// decision 2); every payment counts in the window
 // ---------------------------------------------------------------------------
 
 #[test]
-fn an_approved_claim_still_counts_toward_the_period_cap() {
-    // R$15k paid inside the window; an approved R$10k + 1 would take it to
-    // R$25k + 1 > R$20k.
+fn an_approved_claim_skips_the_period_cap_but_counts_in_the_window() {
+    // R$15k paid inside the window; an approved R$10k + 1 takes it to
+    // R$25k + 1 > R$20k and still pays.
     let (mut f, g) = book(60_000 * BRL, 30_000 * BRL, 0);
+    let now = clock(&f.svm).unix_timestamp;
+    let t0 = now - now.rem_euclid(SECONDS_PER_DAY); // the start of today
     let g2 = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     for k in [10_000 * BRL, 5_000 * BRL] {
         let c = Claim::on(&g2, k);
@@ -444,39 +448,96 @@ fn an_approved_claim_still_counts_toward_the_period_cap() {
     f.file_claim(c).unwrap();
     f.approve_claim(c)
         .expect("approval does not read the window");
+    // Over the cap: the payment waits the config delay from the approval.
+    f.wait_approval(&c);
+    let meta = f
+        .pay_claim(c)
+        .expect("approved: the period cap does not refuse it");
+    let window = 15_000 * BRL + OVER;
+    assert_eq!(f.state().claim_window_paid(), window as u128);
+    assert_eq!(events::<ClaimPaid>(&meta)[0].window_paid, window);
+
+    // The window is above the cap: an unapproved payment of one base unit is
+    // refused until the payments leave the window.
+    let small = Claim::on(&g2, BRL);
+    f.file_claim(small).unwrap();
+    assert_mutav_err(f.pay_claim(small), MutavError::ClaimPeriodCapExceeded);
+    set_time(&mut f.svm, t0 + 31 * SECONDS_PER_DAY - 1);
+    assert_mutav_err(f.pay_claim(small), MutavError::ClaimPeriodCapExceeded);
+    set_time(&mut f.svm, t0 + 31 * SECONDS_PER_DAY);
+    f.pay_claim(small).expect("the window slid past the R$15k");
+    // The approved payment was booked the day its delay ended, so it is
+    // still in the window; with it the window fits the cap again.
+    assert_eq!(f.state().claim_window_paid(), (OVER + BRL) as u128);
+}
+
+#[test]
+fn an_approval_larger_than_the_period_cap_pays_without_a_raise() {
+    // An unusually large claim needs only its approval: no cap raise.
+    let (mut f, _, c) = filed(25_000 * BRL);
+    let cap = f.config().caps.max_claim_per_period;
+    f.approve_claim(c).unwrap();
+    f.wait_approval(&c);
+    f.pay_claim(c).expect("approved above the period cap");
+    assert_eq!(f.config().caps.max_claim_per_period, cap);
+    assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
+}
+
+#[test]
+fn approval_not_the_amount_decides_the_period_cap() {
+    // The window is full (R$20k of R$20k). A claim at exactly the per-call
+    // cap needs no approval for rule 4, but an approval of its exact amount
+    // still lets it skip the period cap, and it is booked.
+    let (mut f, g) = book(60_000 * BRL, 30_000 * BRL, 0);
+    let g2 = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
+    for k in [10_000 * BRL, 10_000 * BRL] {
+        let c = Claim::on(&g2, k);
+        f.file_claim(c).unwrap();
+        f.pay_claim(c).unwrap();
+    }
+    let at = Claim::on(&g, 10_000 * BRL);
+    f.file_claim(at).unwrap();
+    assert_mutav_err(f.pay_claim(at), MutavError::ClaimPeriodCapExceeded);
+    f.approve_claim(at).unwrap();
+    f.wait_approval(&at);
+    f.pay_claim(at).expect("approved at the per-call cap");
+    assert_eq!(f.state().claim_window_paid(), 30_000 * BRL as u128);
+
+    // An approval of any other amount (what an amendment would leave behind
+    // without its reset) is no approval: the period cap applies again.
+    let c = Claim::on(&g, 5_000 * BRL);
+    f.file_claim(c).unwrap();
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = 5_000 * BRL - 1;
+    f.write_claim_filing(&c, &x);
     assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
 }
 
 #[test]
-fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
-    // An unusually large claim: `/admin` bundles a `set_config` raise of
-    // `max_claim_per_period` with the approval in one proposal.
-    let (mut f, _, c) = filed(25_000 * BRL);
-    f.approve_claim(c).unwrap();
-    assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
+fn an_approved_claim_still_meets_every_other_rule() {
+    // Above the per-call cap, an approval of any other amount does not count.
+    let (mut f, _, c) = filed(OVER);
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = OVER - 1;
+    f.write_claim_filing(&c, &x);
+    assert_mutav_err(f.pay_claim(c), MutavError::ClaimCallCapExceeded);
 
-    // A raise of the period cap is a loosening (ADR 0038 d7): it cannot
-    // ride in the approval's proposal; it waits its delay first.
-    let (mut f, _, c) = filed(25_000 * BRL);
-    let admin = f.admin.insecure_clone();
-    let payer = f.payer.insecure_clone();
-    let ixs = [
-        f.refresh_ix(),
-        f.set_config_ix(
-            &admin.pubkey(),
-            vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)],
-        ),
-        f.approve_claim_ix(&admin.pubkey(), c, 25_000 * BRL),
-    ];
-    assert_mutav_err(
-        send_ixs(&mut f.svm, &ixs, &[&payer, &admin]),
-        MutavError::LooseningNeedsDelay,
-    );
-    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)])
-        .expect("raised after the delay");
+    // Liquid BRS: an approval does not let the reserve pay what it lacks.
+    let (mut f, _, c) = filed(OVER);
     f.approve_claim(c).unwrap();
-    f.pay_claim(c).expect("exactly the raised window");
-    assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
+    let mut s = f.state();
+    s.brs_balance = OVER - 1;
+    f.write_state(&s);
+    assert_mutav_err(f.pay_claim(c), MutavError::InsufficientLiquidBalance);
+
+    // Destination: only the payments account.
+    let (mut f, _, c) = filed(OVER);
+    f.approve_claim(c).unwrap();
+    let op = f.operator.insecure_clone();
+    let stranger = f.token_account(&op.pubkey());
+    let ix = f.pay_claim_ix(&op.pubkey(), c, &stranger);
+    assert_mutav_err(f.send(ix, &op), MutavError::InvalidPaymentsAccount);
+    f.pay_claim(c).expect("and paid to the payments account");
 }
 
 #[test]
@@ -489,25 +550,26 @@ fn approval_boundary_at_the_per_call_cap() {
     f.pay_claim(at).expect("exactly the cap, no approval");
     let over = Claim::on(&g, OVER);
     f.file_claim(over).unwrap();
-    // R$10k paid: the window still has R$10k; OVER needs it raised by 1.
-    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(20_000 * BRL + 1)])
-        .unwrap();
     assert_mutav_err(f.pay_claim(over), MutavError::ClaimCallCapExceeded);
     f.approve_claim(over).unwrap();
+    // R$10k + R$10k + 1 is over the R$20k window: the approval waits its delay.
+    f.wait_approval(&over);
     f.pay_claim(over).expect("approved");
     assert_eq!(f.state().claims_paid_total, 20_000 * BRL + 1);
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 24, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
+    #![proptest_config(ProptestConfig { cases: 48, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// An approved claim above the per-call cap is never refused for the
     /// coverage gate, under-coverage or the pause (spec §1 principle 4): the
     /// approval adds no gate, only the caps, liquid BRS and a freeze stop a
-    /// payment.
+    /// payment. With `over_period_cap` the claim is above the period cap
+    /// too, and pays once the config delay has passed (ADR 0039).
     #[test]
     fn an_approved_claim_is_never_refused_for_coverage(
         over in 1u64..=10_000 * BRL,
+        over_period_cap: bool,
         extra_cover in 0u64..=1u64 << 50,
         extra_provisions in 0u64..=1u64 << 50,
         under_covered: bool,
@@ -522,7 +584,8 @@ proptest! {
         adjusted_bps in prop_oneof![Just(0u64), 1u64..=1_000],
         stale_cap: bool,
     ) {
-        let amount = 10_000 * BRL + over; // above the per-call cap, within the window
+        // Above the per-call cap; within the R$20k window, or above it.
+        let amount = if over_period_cap { 20_000 * BRL + over } else { 10_000 * BRL + over };
         let (mut f, g) = book(30_000 * BRL, 30_000 * BRL, 0);
         let c = Claim::on(&g, amount);
         f.file_claim(c).unwrap();
@@ -563,8 +626,195 @@ proptest! {
             prop_assert!(coverage(&f.config(), &f.state()).under_covered());
         }
 
+        if over_period_cap {
+            f.wait_approval(&c);
+        }
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.err().map(|e| e.err));
         prop_assert_eq!(f.state().brs_balance, s.brs_balance - amount);
     }
+}
+
+// ---------------------------------------------------------------------------
+// An approval over the period cap waits the config delay, and the pauser or a
+// guardian may veto it (ADR 0039 amendment)
+// ---------------------------------------------------------------------------
+
+fn funded(f: &mut Fixture) -> Keypair {
+    let k = Keypair::new();
+    f.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
+    k
+}
+
+fn veto_as(f: &mut Fixture, k: &Keypair, c: Claim) -> TransactionResult {
+    let ix = f.veto_approval_ix(&k.pubkey(), c);
+    f.send(ix, k)
+}
+
+/// A guardian in slot 0.
+fn with_guardian(f: &mut Fixture) -> Keypair {
+    let admin = f.admin.insecure_clone();
+    let g = funded(f);
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    g
+}
+
+#[test]
+fn an_over_cap_approval_pays_only_after_the_config_delay() {
+    // R$25k against a R$20k window: the approval alone does not pay at once.
+    let (mut f, _, c) = filed(25_000 * BRL);
+    f.approve_claim(c).unwrap();
+    let now = clock(&f.svm).unix_timestamp;
+    assert_eq!(f.claim_filing(&c).approved_at as i64, now);
+    let ready = f.approval_ready_at(&c);
+    assert_eq!(ready, now + DEFAULT_CONFIG_DELAY_SECS);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    set_time(&mut f.svm, ready - 1);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    set_time(&mut f.svm, ready);
+    f.pay_claim(c).expect("after the delay");
+    assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
+}
+
+#[test]
+fn a_pre_upgrade_approval_is_re_approved_before_an_over_cap_payment() {
+    // An approval written by the binary before ADR 0039 has `approved_at`
+    // = 0. Over the cap it never counts as ready, however late.
+    let (mut f, _, c) = filed(25_000 * BRL);
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = 25_000 * BRL;
+    x.approved_at = 0;
+    f.write_claim_filing(&c, &x);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    let later = clock(&f.svm).unix_timestamp + 10 * DEFAULT_CONFIG_DELAY_SECS;
+    set_time(&mut f.svm, later);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    // Re-approved: `approved_at` is set and the delay runs from it.
+    f.approve_claim(c).unwrap();
+    assert_eq!(i64::from(f.claim_filing(&c).approved_at), later);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    set_time(&mut f.svm, later + DEFAULT_CONFIG_DELAY_SECS);
+    f.pay_claim(c)
+        .expect("after the delay from the re-approval");
+
+    // Within the cap the same pre-upgrade approval pays at once.
+    let (mut f, _, c) = filed(OVER);
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = OVER;
+    x.approved_at = 0;
+    f.write_claim_filing(&c, &x);
+    f.pay_claim(c)
+        .expect("fits the window: approved_at is not read");
+}
+
+#[test]
+fn an_approval_within_the_cap_pays_at_once() {
+    // R$10k + 1 into an empty R$20k window: above the per-call cap, inside
+    // the period cap, so no delay.
+    let (mut f, _, c) = filed(OVER);
+    f.approve_claim(c).unwrap();
+    f.pay_claim(c).expect("fits the window: no wait");
+}
+
+#[test]
+fn a_veto_clears_the_approval_and_the_claim_is_not_paid() {
+    let (mut f, _, c) = filed(25_000 * BRL);
+    let guardian = with_guardian(&mut f);
+    let pauser = f.pauser.insecure_clone();
+    for vetoer in [&pauser, &guardian] {
+        f.approve_claim(c).unwrap();
+        let approved_at = f.claim_filing(&c).approved_at;
+        let filing = filing_pda(&f.pdas.config, &c.k, c.s, &c.notice);
+        let before = f.raw(&filing);
+        let meta = veto_as(&mut f, vetoer, c).expect("veto during the delay");
+        let ev = events::<ClaimApprovalVetoed>(&meta);
+        assert_eq!(
+            (
+                ev[0].amount,
+                ev[0].approved_at,
+                ev[0].by,
+                ev[0].notice_ref_hash
+            ),
+            (25_000 * BRL, approved_at, vetoer.pubkey(), c.notice)
+        );
+        // Only the approval changes; the filing stays filed with its provision.
+        // `approved_amount` at 24..32 and `approved_at` at 136..140.
+        let mut expected = before;
+        expected[24..32].fill(0);
+        expected[136..140].fill(0);
+        assert_eq!(f.raw(&filing), expected);
+        assert_eq!(f.claim_filing(&c).status, CLAIM_FILED);
+        // Without a new approval the claim does not pay, even after the delay.
+        set_time(
+            &mut f.svm,
+            i64::from(approved_at) + DEFAULT_CONFIG_DELAY_SECS,
+        );
+        assert_mutav_err(f.pay_claim(c), MutavError::ClaimCallCapExceeded);
+        // Nothing left to veto.
+        assert_mutav_err(veto_as(&mut f, vetoer, c), MutavError::ClaimNotApproved);
+    }
+}
+
+#[test]
+fn re_approving_after_a_veto_restarts_the_clock() {
+    let (mut f, _, c) = filed(25_000 * BRL);
+    let pauser = f.pauser.insecure_clone();
+    let t0 = clock(&f.svm).unix_timestamp;
+    f.approve_claim(c).unwrap();
+    set_time(&mut f.svm, t0 + DEFAULT_CONFIG_DELAY_SECS - 10);
+    veto_as(&mut f, &pauser, c).unwrap();
+    let t1 = clock(&f.svm).unix_timestamp;
+    f.approve_claim(c).unwrap();
+    assert_eq!(i64::from(f.claim_filing(&c).approved_at), t1);
+    set_time(&mut f.svm, t0 + DEFAULT_CONFIG_DELAY_SECS);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    set_time(&mut f.svm, t1 + DEFAULT_CONFIG_DELAY_SECS);
+    f.pay_claim(c)
+        .expect("the delay counts from the new approval");
+}
+
+#[test]
+fn only_the_pauser_or_a_current_guardian_vetoes_an_approval() {
+    let (mut f, _, c) = filed(25_000 * BRL);
+    let guardian = with_guardian(&mut f);
+    f.approve_claim(c).unwrap();
+    // Not the protocol admin, the operator or a stranger.
+    let (admin, op, stranger) = (
+        f.admin.insecure_clone(),
+        f.operator.insecure_clone(),
+        funded(&mut f),
+    );
+    for k in [&admin, &op, &stranger] {
+        assert_mutav_err(veto_as(&mut f, k, c), MutavError::Unauthorized);
+    }
+    // A removed guardian is no longer a vetoer.
+    let d = Pubkey::default();
+    let target = f.pdas.protocol;
+    f.loosen(
+        target,
+        vec![mutav::PendingParam::Guardian {
+            slot: 0,
+            key: d,
+            old: guardian.pubkey(),
+        }],
+        None,
+    )
+    .expect("remove the guardian after the delay");
+    assert_eq!(f.protocol().guardians, [d; 3]);
+    assert_mutav_err(veto_as(&mut f, &guardian, c), MutavError::Unauthorized);
+    assert_ne!(f.claim_filing(&c).approved_amount, 0);
+}
+
+#[test]
+fn a_veto_needs_a_filed_claim() {
+    let (mut f, _, c) = filed(OVER);
+    let pauser = f.pauser.insecure_clone();
+    // Never approved.
+    assert_mutav_err(veto_as(&mut f, &pauser, c), MutavError::ClaimNotApproved);
+    // Paid: no longer filed.
+    f.approve_claim(c).unwrap();
+    f.pay_claim(c).unwrap();
+    assert_mutav_err(veto_as(&mut f, &pauser, c), MutavError::ClaimNotFiled);
 }

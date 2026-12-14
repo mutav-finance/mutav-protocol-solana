@@ -204,9 +204,19 @@ The admin may also sign `cancel_deposit` for a pending deposit, for example when
 |---|---|
 | Signer | Admin (the Squads vault, through the admin time lock). The operator, the pauser and the guardians cannot approve. Never paused, never coverage-gated, no mode check; it works with the operator revoked. |
 | Rules | (1) The filing is `FILED` (`ClaimNotFiled`); a paid or settled filing takes no approval. (2) `amount > 0` (`InvalidParameter`). (3) `amount == filing.provision` (`ExpectedAmountMismatch`). (4) `expected_revision == filing.revision` (`ClaimRevisionMismatch`), so a proposal composed against an earlier version of the filing is refused when it executes. (5) No cap is read. The admin approves the amount that may leave the reserve, not the claim's validity. |
-| Effects | Sets `approved_amount = amount` on the filing; re-approving the same amount is idempotent. It moves no funds. Above `max_claim_per_call`, `pay_claim` then pays the filing when `approved_amount` equals the provision. The threshold is `max_claim_per_call`; there is no separate parameter. Approved payments count toward the sliding 31-day cap. If the payment would not fit, the same proposal bundles a `set_config` raise of `max_claim_per_period`, and a later `set_config` lowers it back. The later `amend_claim` and `refile_claim` will reset the approval to 0. |
+| Effects | Sets `approved_amount = amount` and `approved_at = now` on the filing; re-approving restarts the delay. It moves no funds. Above `max_claim_per_call`, `pay_claim` then pays the filing when `approved_amount` equals the provision. The threshold is `max_claim_per_call`; there is no separate parameter. An approved payment counts in the sliding 31-day window but is not refused by its cap (ADR 0039), so no `set_config` raise is bundled. When it would not fit the window, it pays only from `approved_at` plus the config delay, and the pauser or a guardian may `veto_approval` it meanwhile. |
 | Errors | `Unauthorized`, `UnsupportedVersion`, `ClaimNotFiled`, `InvalidParameter`, `ExpectedAmountMismatch`, `ClaimRevisionMismatch` |
 | Event | `ClaimApproved { guarantee_id, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call }` (`previous_amount`: the approval it replaces, 0 = none) |
+
+#### `veto_approval(agency_key, agency_seq, notice_ref_hash)`
+
+| | |
+|---|---|
+| Signer | The pauser or a current guardian (`can_veto`). Not the admin, not the operator. Never paused, no nonce check. |
+| Rules | (1) The filing is `FILED` (`ClaimNotFiled`). (2) It holds an approval (`ClaimNotApproved`). |
+| Effects | Clears `approved_amount` and `approved_at`; the filing stays filed with its provision. The admin may approve again, which restarts the delay (ADR 0039). |
+| Errors | `Unauthorized`, `UnsupportedVersion`, `ClaimNotFiled`, `ClaimNotApproved` |
+| Event | `ClaimApprovalVetoed { agency_key, agency_seq, leg, notice_ref_hash, amount, approved_at, by }` |
 
 ### Unsolicited money
 
@@ -359,9 +369,9 @@ Not in this binary. Planned design:
 | | |
 |---|---|
 | Signer | Operator. |
-| Rules | (1) Filing `FILED` (`ClaimNotFiled`). (2) `expected_amount == filing.provision` (`ExpectedAmountMismatch`): the payment is exactly the provision. (3) The ADR 0014 bound: the other open filings of the leg still fit in the cover left (`ExceedsRemainingCover`). (4) If `filing.provision > max_claim_per_call`, `approved_amount == filing.provision` (`ClaimCallCapExceeded`); only `approve_claim` writes `approved_amount`. (5) The payments of the last 31 UTC days (daily buckets, `CLAIM_WINDOW_DAYS`) plus this one `≤ max_claim_per_period` (`ClaimPeriodCapExceeded`). (6) Destination is `payments_account`. (7) `brs_balance ≥ provision` (`InsufficientLiquidBalance`) and reserve not frozen. No coverage, mode, pause or NAV-guard check. |
+| Rules | (1) Filing `FILED` (`ClaimNotFiled`). (2) `expected_amount == filing.provision` (`ExpectedAmountMismatch`): the payment is exactly the provision. (3) The ADR 0014 bound: the other open filings of the leg still fit in the cover left (`ExceedsRemainingCover`). (4) If `filing.provision > max_claim_per_call`, `approved_amount == filing.provision` (`ClaimCallCapExceeded`); only `approve_claim` writes `approved_amount`. (5) Every payment is booked in the last 31 UTC days (daily buckets, `CLAIM_WINDOW_DAYS`). If those payments plus this one exceed `max_claim_per_period`, the payment needs the admin's approval of this amount (`ClaimPeriodCapExceeded`) and pays only from `approved_at` plus the config delay (`ApprovalNotReady`, ADR 0039). (6) Destination is `payments_account`. (7) `brs_balance ≥ provision` (`InsufficientLiquidBalance`) and reserve not frozen. No coverage, mode, pause or NAV-guard check. |
 | Effects | Transfers BRS from `reserve` to the payments account. Leg paid rises by the provision and the leg's provision falls to 0. Filing `PAID` with `payments_account`, `paid_at` and `paid_amount` recorded, `open_claims −= 1`. `remaining_cover_total`, `provisions` and `brs_balance` fall. Today's bucket of the claim window and the lifetime counters rise. The stress term and the cached `coverage_required` write saturate and never fail. |
-| Errors | `Unauthorized`, `ClaimNotFiled`, `ExpectedAmountMismatch`, `InvalidParameter`, `ExceedsRemainingCover`, `ClaimCallCapExceeded`, `ClaimPeriodCapExceeded`, `InvalidPaymentsAccount`, `InsufficientLiquidBalance`, `ReserveFrozen` |
+| Errors | `Unauthorized`, `ClaimNotFiled`, `ExpectedAmountMismatch`, `InvalidParameter`, `ExceedsRemainingCover`, `ClaimCallCapExceeded`, `ClaimPeriodCapExceeded`, `ApprovalNotReady`, `InvalidPaymentsAccount`, `InsufficientLiquidBalance`, `ReserveFrozen` |
 | Event | `ClaimPaid { guarantee_id, leg, amount, notice_ref_hash, payments_account, provisions_after, coverage_required_after, window_paid, brs_balance_after, claims_paid_total }` |
 
 MUTAV may pay the agency by Pix from its own bank account first. The reserve then reimburses the payments account through `pay_claim`. This keeps payments on time while an above-cap approval waits for the time lock; it is an option, not the only path above `max_claim_per_call`. `file_claim` has no interim cap ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md)).
@@ -540,7 +550,9 @@ Anchor numbers custom errors from 6000 in enum order. The list is append-only fr
 | `ExceedsRemainingCover` | The amount exceeds the leg's remaining unprovisioned cover. |
 | `ClaimNotFiled` | No filed claim for this notice. |
 | `ClaimCallCapExceeded` | Above the per-call cap without a matching approval. |
-| `ClaimPeriodCapExceeded` | Above the 31-day window cap. |
+| `ClaimPeriodCapExceeded` | Above the 31-day window cap without a matching approval. |
+| `ApprovalNotReady` | An approved payment over the 31-day cap before `approved_at` plus the config delay (ADR 0039). |
+| `ClaimNotApproved` | `veto_approval` of a filing that holds no approval. |
 | `InvalidPaymentsAccount` | Wrong or disallowed payments account. |
 | `PayoutAlreadySettled` | The claim payment is already settled. |
 | `NotAllowlisted` | The wallet is not in the allowlist. |

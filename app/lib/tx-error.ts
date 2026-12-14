@@ -143,6 +143,8 @@ const PLAIN: Record<string, string> = {
   ClaimNotPaid: "the claim has not been paid yet.",
   ClaimCallCapExceeded: "the amount is above the per-call claim cap.",
   ClaimPeriodCapExceeded: "the amount is above what is left of the 31-day claim cap.",
+  ApprovalNotReady: "the approved amount is over the 31-day claim cap and pays only after the config delay from its approval.",
+  ClaimNotApproved: "this claim holds no approval to veto.",
   InvalidPaymentsAccount: "the destination is not the payments account.",
   PayoutAlreadySettled: "this payment is already settled.",
   IncomeExceedsInbox: "the amount is above the income inbox balance.",

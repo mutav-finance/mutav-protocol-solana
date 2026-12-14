@@ -25,6 +25,17 @@ pub use state::PendingParam;
 
 declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 
+// Contact data for security researchers, read by explorers (BM-164). Left out
+// of CPI clients, which build with `no-entrypoint`.
+#[cfg(not(feature = "no-entrypoint"))]
+solana_security_txt::security_txt! {
+    name: "MUTAV",
+    project_url: "https://github.com/mutav-finance/mutav-protocol-solana",
+    contacts: "email:jhoffmann@mutav.finance,link:https://github.com/mutav-finance/mutav-protocol-solana/security/advisories/new",
+    policy: "https://github.com/mutav-finance/mutav-protocol-solana/blob/main/SECURITY.md",
+    source_code: "https://github.com/mutav-finance/mutav-protocol-solana"
+}
+
 #[program]
 pub mod mutav {
     use super::*;
@@ -521,6 +532,23 @@ pub mod mutav {
     /// account to the rent collector (ADR 0036 §6). Anyone.
     pub fn withdraw_excess_rent(ctx: Context<WithdrawExcessRent>) -> Result<()> {
         instructions::public::reclaim::handle_withdraw_excess_rent(ctx)
+    }
+
+    /// Clear the protocol admin's approval of a filed claim, so an over-cap
+    /// payment waiting its delay is not paid (ADR 0039). The pauser or a
+    /// guardian; never paused, no nonce check.
+    pub fn veto_approval(
+        ctx: Context<VetoApproval>,
+        agency_key: [u8; 16],
+        agency_seq: u32,
+        notice_ref_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::admin::veto_approval::handle_veto_approval(
+            ctx,
+            agency_key,
+            agency_seq,
+            notice_ref_hash,
+        )
     }
 
     /// Release a filed claim's provision exactly, with nothing paid

@@ -417,6 +417,9 @@ describe("compose", () => {
     await expect(composeInstructions({ kind: "accept_role", role: 2 }, WALLET, { reserve: r })).rejects.toThrow(/no pauser handover/);
     r.now = 201n;
     await expect(composeInstructions({ kind: "accept_role", role: 1 }, WALLET, { reserve: r })).rejects.toThrow(/expired/);
+    // ADR 0040: the operator accepts only from the config delay on, 72 h before the expiry.
+    r.config = { ...r.config, pendingOperatorExpiresAt: 201n + 72n * 3_600n + 1n } as never;
+    await expect(composeInstructions({ kind: "accept_role", role: 1 }, WALLET, { reserve: r })).rejects.toThrow(/opens at 202/);
   });
 
   it("cancel_pending is an admin instruction (the operator's is the reserve's own)", async () => {

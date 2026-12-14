@@ -6,9 +6,11 @@
 //! of that exact amount (`ClaimFiling.approved_amount`, written by the admin's
 //! `approve_claim`). So does any filing made within
 //! `COVER_ADJUST_CLAIM_COOLDOWN_SECS` of a cover adjustment's proposal
-//! (ADR 0032). MUTAV may still pay such a claim bank-first while the
-//! approval waits for the admin time lock; the reserve then reimburses
-//! `payments_account` (ADR 0021).
+//! (ADR 0032). An approved payment skips the period cap but, when it would
+//! not fit, waits the config delay from the approval with a guardian veto
+//! (ADR 0039). MUTAV may still pay such a claim bank-first while the
+//! approval waits; the reserve then reimburses `payments_account`
+//! (ADR 0021).
 //!
 //! AgencyBook writer 4 (plan §4): the book's totals fall with `state`'s, but
 //! **saturating**, with an `AgencyBookDrift` event per clamped field (ADR 0036
@@ -193,17 +195,38 @@ pub fn handle_pay_claim(
         );
     }
 
-    // Rule 5: the sliding window (ADR 0019). The payments of the last
-    // `CLAIM_WINDOW_DAYS` UTC days, this one included, stay within the cap.
+    // Rule 5: the sliding window (ADR 0019, ADR 0039). Every payment is
+    // booked in the window. A payment that keeps the last
+    // `CLAIM_WINDOW_DAYS` UTC days, this one included, within the cap (the
+    // operator's automatic-claim budget) pays. One that would not fit needs
+    // the protocol admin's approval of this amount, and pays only once the
+    // config delay has passed since `approved_at`, so the pauser or a
+    // guardian can `veto_approval` first.
     let now = Clock::get()?.unix_timestamp;
+    let delay = ctx
+        .accounts
+        .protocol
+        .config_delay_secs
+        .max(MIN_CONFIG_DELAY_SECS);
     let state = &mut ctx.accounts.state;
     // The effective day: a clock step back keeps the anchor's day, and the
     // payment is booked there.
     let day = state.roll_claim_window(now.div_euclid(SECONDS_PER_DAY));
-    require!(
-        state.claim_window_paid() + amount as u128 <= caps.max_claim_per_period as u128,
-        MutavError::ClaimPeriodCapExceeded
-    );
+    if state.claim_window_paid() + amount as u128 > caps.max_claim_per_period as u128 {
+        require!(
+            filing.approved_amount == amount,
+            MutavError::ClaimPeriodCapExceeded
+        );
+        // An approval from the binary before ADR 0039 has no `approved_at`:
+        // it is re-approved before an over-cap payment, so it waits too.
+        require!(filing.approved_at != 0, MutavError::ApprovalNotReady);
+        // In i64 from a u32 and a delay bounded by MAX_CONFIG_DELAY_SECS: no
+        // overflow.
+        require!(
+            now >= i64::from(filing.approved_at) + delay,
+            MutavError::ApprovalNotReady
+        );
+    }
 
     // Rule 6 (destination) is an account constraint. Rule 7: liquid BRS;
     // nothing else is sold to pay a claim.

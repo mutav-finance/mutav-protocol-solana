@@ -6,7 +6,7 @@ A claim is a payment request from the agency, on the landlord's behalf, under a 
 
 The program does not judge claims. It enforces how much can leave the reserve, and how fast, through caps the reserve admin sets.
 
-The devnet binary has `file_claim`, `approve_claim` (the admin approval above the per-call cap), `pay_claim` and `settle_payout`. Amendment and withdrawal (`amend_claim`) and re-filing (`refile_claim`) are Wave 2 ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md), [ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)); this page marks them where they appear.
+The devnet binary has `file_claim`, `approve_claim` (the admin approval above the per-call cap), `pay_claim` and `settle_payout`. Amendment and withdrawal (`amend_claim`) and re-filing (`refile_claim`) are deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md), [ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md), [ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)). The program on `main` withdraws with the protocol admin's `withdraw_filing` ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 5). This page marks the deferred instructions where they appear.
 
 ## The claim cycle
 
@@ -35,11 +35,11 @@ sequenceDiagram
 ```mermaid
 stateDiagram-v2
     [*] --> FILED: file_claim
-    FILED --> FILED: amend_claim to a new amount, Wave 2<br/>(resets any approval)
+    FILED --> FILED: amend_claim to a new amount, deferred<br/>(resets any approval)
     FILED --> FILED: approve_claim<br/>(admin, above per-call cap)
     FILED --> PAID: pay_claim (exactly the provision)
-    FILED --> WITHDRAWN: amend_claim to 0, Wave 2
-    WITHDRAWN --> FILED: refile_claim, Wave 2<br/>(approval, provision and filed_at reset)
+    FILED --> WITHDRAWN: amend_claim to 0, deferred
+    WITHDRAWN --> FILED: refile_claim, deferred<br/>(approval, provision and filed_at reset)
     PAID --> SETTLED: settle_payout
     SETTLED --> [*]
 ```
@@ -50,7 +50,7 @@ stateDiagram-v2
 |---|---|---|
 | 0 | `FILED` | Provisioned, awaiting payment |
 | 1 | `PAID` | Paid by the reserve to `payments_account`; no longer amendable |
-| 2 | `WITHDRAWN` | Provision released; may be filed again only through `refile_claim`. Reached only through `amend_claim` to 0, so unused until Wave 2 |
+| 2 | `WITHDRAWN` | Provision released. Reached through `amend_claim` to 0 (deferred) or, on `main`, the protocol admin's `withdraw_filing`. `refile_claim` (deferred) would file it again; today the claim is filed again under a new notice reference |
 | 3 | `SETTLED` | Payment recorded as delivered off-chain; terminal |
 
 A notice can be paid only once: `pay_claim` requires `FILED`, and a `PAID` or `SETTLED` filing never returns to `FILED`.
@@ -60,8 +60,8 @@ A notice can be paid only once: `pay_claim` requires `FILED`, and a `PAID` or `S
 | Instruction | Signer | What it does | Pause | Coverage gate |
 |---|---|---|---|---|
 | `file_claim(leg, amount, notice_ref_hash)` | Operator | Books a provision of `amount` on the leg. NAV reflects the claim at once. Requires an active guarantee and `amount ≤ leg_cover − leg_paid − leg_provision`. No cap applies at filing | Runs | Never |
-| `amend_claim(notice_ref_hash, new_amount)` (Wave 2) | Operator | Lowers or raises a `FILED` claim. Lowering releases the difference. Raising books more, within the leg's unprovisioned cover. `new_amount = 0` withdraws the claim: status `WITHDRAWN`, the whole provision released, event `ClaimWithdrawn`. Any amendment resets `approved_amount` to 0. Refused on `PAID` and `SETTLED`. Emits `ClaimAmended { old, new }` | Runs | Never |
-| `refile_claim(leg, amount, notice_ref_hash)` (Wave 2) | Operator | Same arguments as `file_claim`. Accepts only a `WITHDRAWN` filing and returns it to `FILED`, resetting `approved_amount`, `provision` and `filed_at`. An old approval is never reused | Runs | Never |
+| `amend_claim(notice_ref_hash, new_amount)` (deferred) | Operator | Lowers or raises a `FILED` claim. Lowering releases the difference. Raising books more, within the leg's unprovisioned cover. `new_amount = 0` withdraws the claim: status `WITHDRAWN`, the whole provision released, event `ClaimWithdrawn`. Any amendment resets `approved_amount` to 0. Refused on `PAID` and `SETTLED`. Emits `ClaimAmended { old, new }` | Runs | Never |
+| `refile_claim(leg, amount, notice_ref_hash)` (deferred) | Operator | Same arguments as `file_claim`. Accepts only a `WITHDRAWN` filing and returns it to `FILED`, resetting `approved_amount`, `provision` and `filed_at`. An old approval is never reused | Runs | Never |
 | `approve_claim(notice_ref_hash, amount, expected_revision)` | Reserve admin | Records `approved_amount` on a `FILED` claim above the per-call cap. `amount` must be above 0 and equal the provision (`ExpectedAmountMismatch`), and `expected_revision` must equal the filing's revision (`ClaimRevisionMismatch`). No cap is read and no funds move; works with the operator revoked. The admin approves the amount that may leave the reserve, not the claim's validity. Emits `ClaimApproved` | Runs | Never |
 | `pay_claim(notice_ref_hash, expected_amount)` | Operator | Pays exactly the filing's provision to the payments account. Refuses with `ExpectedAmountMismatch` unless `expected_amount` equals the provision | Runs | Never |
 | `settle_payout(notice_ref_hash, pix_e2e_hash)` | Operator | Records the hash of the Pix end-to-end ID on the filing once MUTAV has paid the agency; status `SETTLED` | Runs | Never |
@@ -72,13 +72,13 @@ Legs: `LEG_DEFAULT = 1` (rent and charges in arrears) and `LEG_EXIT = 2` (end-of
 
 `pay_claim` pays **exactly** the filing's provision. There is no partial payment and no hidden release.
 
-With Wave 2:
+Once `amend_claim` and `refile_claim` exist (deferred to a later upgrade, none planned soon):
 
 - If the amount owed is smaller than filed, the operator runs `amend_claim` down, then pays.
 - If the amount owed grew (for example another month of arrears), the operator runs `amend_claim` up, within the leg's unprovisioned cover, then pays.
 - If the filing was a mistake, the operator runs `amend_claim` to 0, which withdraws it. A withdrawn notice can be filed again with `refile_claim`.
 
-Until then a filing is paid as filed, so the operator files only the amount owed; a further amount owed on the same leg is filed as a new notice.
+Until then a filing is paid as filed, so the operator files only the amount owed; a further amount owed on the same leg is filed as a new notice. Corrections today: withdraw the filing and file again under a new notice reference.
 
 Because a payment equals its own provision, it can never spend cover that another open filing on the same leg has provisioned. Every open filing on a leg is always payable, and a guarantee can always reach zero open claims.
 
@@ -123,25 +123,25 @@ The approval flow:
 
 1. The operator files the claim as usual. The provision is booked at once.
 2. The reserve admin proposes `approve_claim(notice_ref_hash, amount, expected_revision)` in the Squads multisig. The approval binds the exact amount, at the filing's current revision; a proposal composed against an earlier revision is refused when it executes (`ClaimRevisionMismatch`).
-3. If the payment would not fit in the sliding window, the same proposal also raises `max_claim_per_period` with `set_config`. A later `set_config` lowers it back.
-4. After the time lock, the operator calls `pay_claim` with `expected_amount` equal to that amount.
+3. In the devnet binary, if the payment would not fit in the sliding window, the same proposal also raises `max_claim_per_period` with `set_config`, and a later `set_config` lowers it back. On `main` a large claim needs no cap raise ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)): an approved payment counts in the window but is not checked against the cap, and if it would not fit it pays only from the approval time plus the config delay, during which the pauser or a guardian may veto the approval.
+4. After the time lock (and on `main` the config delay, when needed), the operator calls `pay_claim` with `expected_amount` equal to that amount.
 
-There is no separate threshold parameter: the threshold is `max_claim_per_call`. With Wave 2, amending the claim resets the approval, so a new amount needs a new approval. Re-filing a withdrawn notice with `refile_claim` also starts with no approval.
+There is no separate threshold parameter: the threshold is `max_claim_per_call`. Any future amendment or refile path (deferred to a later upgrade, none planned soon) resets the approval, so a new amount needs a new approval.
 
 Such a claim is filed and provisioned in full (`file_claim` has no interim cap). While the approval waits on the time lock, MUTAV may pay it bank-first, and the reserve reimburses `payments_account` once the approval exists.
 
 ### What the caps bound
 
-The claim caps bound what the operator key can move out of the reserve. They do not bound what MUTAV owes the landlord, which the guarantee's cover sets. `pay_claim` is the only irreversible operator action, so the claim caps are also the most a compromised operator key can take from the reserve. With Wave 2, every other operator action can be undone by another operator action:
+The claim caps bound what the operator key can move out of the reserve. They do not bound what MUTAV owes the landlord, which the guarantee's cover sets. `pay_claim` is the only irreversible operator action, so the claim caps are also the most a compromised operator key can take from the reserve. Once the deferred instructions exist (none planned soon), every other operator action can be undone by another operator action:
 
 | Operator action | Undone by |
 |---|---|
 | `register_guarantee` | `close_guarantee(id, CLOSE_VOID)` (an active guarantee with nothing paid on either leg and no open claim) |
-| `close_guarantee` | `reinstate_guarantee`, within `max_reinstate_age` (Wave 2; planned 30 days) |
-| `file_claim` | `amend_claim` to 0, `WITHDRAWN` (Wave 2) |
-| `amend_claim` | Another `amend_claim` (Wave 2) |
+| `close_guarantee` | `reinstate_guarantee`, within `max_reinstate_age` (deferred; planned 30 days) |
+| `file_claim` | `amend_claim` to 0, `WITHDRAWN` (deferred) |
+| `amend_claim` | Another `amend_claim` (deferred) |
 
-In the devnet binary only the void close exists; a close or a filing is corrected off-chain until Wave 2. Close reasons are `CLOSE_RELEASED = 1` (no open claim) and `CLOSE_VOID = 2`.
+In the devnet binary only the void close exists; a close is final, and a filing is corrected by withdrawing it and filing again under a new notice reference (`withdraw_filing`, on `main`). Close reasons are `CLOSE_RELEASED = 1` (no open claim) and `CLOSE_VOID = 2`.
 
 Claim payments land only in MUTAV's own payments account.
 
@@ -166,9 +166,9 @@ While MUTAV holds both the operator and admin roles, the Pix hash is the only se
 | Record | Where |
 |---|---|
 | Filed amount and filing time | `ClaimFiling.provision`, `filed_at`; event `ClaimFiled` |
-| Amendments (Wave 2) | Event `ClaimAmended { old, new }` |
+| Amendments (deferred) | Event `ClaimAmended { old, new }` |
 | Approved amount | `ClaimFiling.approved_amount` (0 = not approved) at `ClaimFiling.revision`; event `ClaimApproved` |
-| Withdrawal (Wave 2) | `ClaimFiling.status = WITHDRAWN`; event `ClaimWithdrawn` |
+| Withdrawal (`withdraw_filing` on `main`; `amend_claim` to 0 deferred) | `ClaimFiling.status = WITHDRAWN`; event `ClaimWithdrawn` |
 | Payment | `ClaimFiling.payments_account`, `paid_at`, `paid_amount`, status `PAID`; event `ClaimPaid` |
 | Settlement | `ClaimFiling.pix_e2e_hash`, `settled_at`, status `SETTLED`; event `PayoutSettled` |
 

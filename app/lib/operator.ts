@@ -87,7 +87,7 @@ export const DUTIES: Duty[] = [
     ix: "pay_claim",
     today: "Pay a filed claim from the reserve to the payments account.",
     later: "Triggered by the MUTAV platform after the filing.",
-    bound: "≤ max per call; ≤ what is left of the cap over the last 31 days; ≤ the filing's provision plus the leg's unprovisioned cover; liquid BRS only; destination fixed to the payments account. Never gated by required coverage.",
+    bound: "≤ max per call; ≤ what is left of the cap over the last 31 days (an admin-approved amount skips both caps and still counts in the window, ADR 0039); ≤ the filing's provision plus the leg's unprovisioned cover; liquid BRS only; destination fixed to the payments account. Never gated by required coverage.",
   },
   {
     ix: "settle_payout",
@@ -102,6 +102,14 @@ export const DUTIES: Duty[] = [
     bound: "Operator only; a non-zero settlement hash. Event only, no account changes.",
   },
 ];
+
+// ── Operator handover ───────────────────────────────────────────────────────
+
+/** The accept window after the ready time (the program's `HANDOVER_WINDOW_SECS`). */
+export const HANDOVER_WINDOW_SECS = 72n * 3_600n;
+
+/** When the proposed operator may accept: the config delay after propose_operator, derived from the stored expiry (ADR 0040). */
+export const operatorReadyAt = (expiresAt: bigint) => expiresAt - HANDOVER_WINDOW_SECS;
 
 // ── Claim-payment cap window ────────────────────────────────────────────────
 
@@ -135,15 +143,29 @@ export function claimCap(
   };
 }
 
+/** When an approved payment over the period cap may pay: the approval plus the config delay (ADR 0039). */
+export const approvalReadyAt = (approvedAt: bigint, configDelaySecs: bigint) => approvedAt + configDelaySecs;
+
 /**
  * Why a pay_claim of `amount` would be refused by the caps, or null if they
  * allow it. Above the per-call cap only the exact amount the Reserve Admin
- * approved passes (`approved`, ADR 0021); approved payments still count toward
- * the period cap.
+ * approved passes (`approved`, ADR 0021). An approved payment skips the period
+ * cap and is still booked in the window; one that does not fit pays only from
+ * `readyAt` (ADR 0039).
  */
-export function claimCapRefusal(cap: ClaimCap, amount: bigint, approved = 0n): "ClaimCallCapExceeded" | "ClaimPeriodCapExceeded" | null {
-  if (amount > cap.perCall && approved !== amount) return "ClaimCallCapExceeded";
-  if (amount > cap.remaining) return "ClaimPeriodCapExceeded";
+export function claimCapRefusal(
+  cap: ClaimCap,
+  amount: bigint,
+  approved = 0n,
+  readyAt = 0n,
+  now = 0n,
+): "ClaimCallCapExceeded" | "ClaimPeriodCapExceeded" | "ApprovalNotReady" | null {
+  const isApproved = approved !== 0n && approved === amount;
+  if (amount > cap.perCall && !isApproved) return "ClaimCallCapExceeded";
+  if (amount > cap.remaining) {
+    if (!isApproved) return "ClaimPeriodCapExceeded";
+    if (now < readyAt) return "ApprovalNotReady";
+  }
   return null;
 }
 

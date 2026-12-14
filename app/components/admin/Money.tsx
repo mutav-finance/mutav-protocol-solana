@@ -21,7 +21,7 @@ import { WalletSign } from "@/components/admin/WalletSign";
 import { conversionNav, navBoundsAround } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtPct, fmtShares, fmtSharePrice, fmtTime, parseBrs } from "@/lib/format";
 import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
-import { claimCap, claimCapRefusal } from "@/lib/operator";
+import { approvalReadyAt, claimCap } from "@/lib/operator";
 import { incomeSummary } from "@/lib/reserve-assets";
 import type { Role } from "@/lib/roles";
 import { capitalQueue, CLAIM_STAGE_LABEL, claimsTimeline, fmtPeriod, isUnpaid, withPause } from "@/lib/view";
@@ -350,7 +350,7 @@ function Claims({ mode }: { mode: Mode }) {
             return { kind: "set_reserve_config", caps };
           }}
           bound="BRS amounts"
-          does="Bound what the operator key can pay: per pay_claim and over any 31 days (a sliding window, ADR 0019). They bound a compromised key, not MUTAV's liability; a payment above the per-call one needs the admin's approve_claim below."
+          does="Bound what the operator key can pay: per pay_claim and over any 31 days (a sliding window, ADR 0019). They bound a compromised key, not MUTAV's liability; a payment above the per-call one needs the admin's approve_claim below. An approved payment skips both caps but counts in the 31 days (ADR 0039), so a large claim needs no cap raise."
         />
       </Cards>
       {unpaid.length > 0 && (
@@ -391,7 +391,6 @@ function Claims({ mode }: { mode: Mode }) {
             </AdminAction>
           )}
           {overCap.map((x) => {
-            const refusal = claimCapRefusal(cap, x.provision, x.provision);
             return (
               <AdminAction
                 key={x.filing}
@@ -403,9 +402,11 @@ function Claims({ mode }: { mode: Mode }) {
                 <Facts
                   now={m(`${CLAIM_STAGE_LABEL[x.stage]} · provision ${fmtBrs(x.provision)} · filed ${fmtTime(x.filedAt)}`)}
                   bound={m(`amount = the provision · its revision · ${fmtBrs(cap.remaining)} left of ${fmtBrs(cap.perPeriod)} in the last 31 days`)}
-                  does="Approves the exact amount this claim pays above the operator's limit per payment (ADR 0021); the operator then sends pay_claim. The admin approves the amount, not the merits. Approved payments still count toward the 31-day cap."
+                  does="Approves the exact amount this claim pays above the operator's limit per payment (ADR 0021); the operator then sends pay_claim. The admin approves the amount, not the merits. The approved payment skips the 31-day cap but is booked in it (ADR 0039): no cap raise is needed, and it leaves less room for the operator's own payments. If it does not fit, it pays after the config delay, and the pauser or a guardian may veto it."
                 />
-                {refusal && <Note tone="warn">The 31-day cap has {fmtBrs(cap.remaining)} left: pay_claim stays refused ({refusal}) until room frees up.</Note>}
+                {x.stage === "approved" && x.provision > cap.remaining && (
+                  <Note tone="dim">Over the 31-day cap: pays from {fmtTime(approvalReadyAt(x.approvedAt, reserve.protocol.configDelaySecs))} (the config delay, ADR 0039). The pauser or a guardian may veto the approval until then.</Note>
+                )}
                 <Note><Explorer value={x.filing} /></Note>
               </AdminAction>
             );

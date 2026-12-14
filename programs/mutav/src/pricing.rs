@@ -17,19 +17,20 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, NAV_SCALE},
     coverage::nav_per_share,
+    errors::MutavError,
     math::{mul_div_u128, Rounding},
 };
 
 /// The NAV per share `refresh` publishes and the guard compares (spec §7):
-/// `0` exactly when no shares are outstanding, otherwise `nav_per_share`
-/// floored at `1` (10⁻⁹ BRS per share). The floor makes `0` unambiguous, so a
+/// `nav_per_share` floored at `1` (10⁻⁹ BRS per share). No shares outstanding
+/// is unreachable (`shares_outstanding >= LOCKED_MIN_SHARES`, ADR 0038 d1) and
+/// fails closed. The floor keeps `0` out of published values, so a
 /// collapse to NAV 0 with shares outstanding, and the recovery from it, are
 /// measured moves rather than skipped ones. Saturates at `u64::MAX`
 /// (ADR 0038 d1), so a cached figure can never stop `refresh`.
 pub fn published_nav(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
-    if shares_outstanding == 0 {
-        return Ok(0);
-    }
+    // Checked here: the saturation below would turn the error into u64::MAX.
+    require!(shares_outstanding != 0, MutavError::NoSharesOutstanding);
     Ok(nav_per_share(net_assets, shares_outstanding)
         .unwrap_or(u64::MAX)
         .max(1))
@@ -37,10 +38,10 @@ pub fn published_nav(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
 
 /// `true` when NAV per share moved from `prev` to `next` by strictly more
 /// than `max_nav_move_bps` of `prev`, in either direction (spec §7). Both are
-/// [`published_nav`] values, so `0` means no shares were (or are)
-/// outstanding: then there is no NAV to protect and the move is not measured.
-/// With shares outstanding on both sides, every move is measured, including
-/// one to or from the floor of `1`.
+/// [`published_nav`] values, floored at `1`. Since the locked minimum shares
+/// (`shares_outstanding >= LOCKED_MIN_SHARES`, ADR 0038 d1) neither is `0` in
+/// practice; the `0` branch only keeps the function total (not measured).
+/// Every move is measured, including one to or from the floor of `1`.
 ///
 /// `refresh` passes as `next` the NAV net of verified inflows
 /// ([`guard_nav`], ADR 0017), so guarantee fees and swept income never trip
@@ -70,11 +71,10 @@ pub fn nav_move_exceeds(prev: u64, next: u64, max_nav_move_bps: u16) -> bool {
 /// inflows: a fall is never understated. The price is at most one NAV unit
 /// (10⁻⁹ BRS per share) per inflow on a rise.
 ///
-/// With **no shares outstanding** the inflow has no NAV per share to add and
-/// adds `0` (fail closed): whatever NAV the next depositors receive is then
-/// measured in full against the baseline, and halts if it moved beyond the
-/// bound. When the baseline is also `0` (no shares at the last `refresh`),
-/// the guard does not measure that window at all ([`nav_move_exceeds`]).
+/// With **no shares outstanding** it returns `0`. That case is unreachable
+/// since the locked minimum shares (`shares_outstanding >= LOCKED_MIN_SHARES`,
+/// ADR 0038 d1), and inflows are refused while only the locked shares
+/// exist; the branch only keeps the function total.
 pub fn inflow_nav(net: u64, shares_outstanding: u64) -> u64 {
     if shares_outstanding == 0 {
         return 0;
@@ -167,9 +167,9 @@ mod tests {
     }
 
     #[test]
-    fn published_nav_is_zero_only_without_shares() {
-        assert_eq!(published_nav(1_000, 0).unwrap(), 0);
-        assert_eq!(published_nav(0, 0).unwrap(), 0);
+    fn published_nav_refuses_no_shares_and_is_never_zero() {
+        assert!(published_nav(1_000, 0).is_err());
+        assert!(published_nav(0, 0).is_err());
         assert_eq!(published_nav(0, 1_000).unwrap(), 1);
         assert_eq!(published_nav(1_000, 1_000).unwrap(), 1_000_000_000);
         // Collapse and recovery with shares outstanding are measured.

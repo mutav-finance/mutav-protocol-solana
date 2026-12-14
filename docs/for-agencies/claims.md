@@ -59,7 +59,7 @@ The program limits how much the operator key can pay:
 
 A claim above the per-call cap needs an admin-approved amount: the program refuses its payment with `ClaimCallCapExceeded` unless the provision equals the filing's `approved_amount`. That amount is set by the reserve admin's `approve_claim(notice_ref_hash, amount, expected_revision)`, which the admin multisig signs through its time lock (devnet 5 minutes; real pilot 24 hours). The approval records an exact `approved_amount`, equal to the provision, on the filing at its current revision, and emits `ClaimApproved`. It moves no funds and runs while the reserve is paused or the operator is revoked. The admin approves how much may leave the reserve, not whether the claim is valid. That judgment stays with the operator.
 
-If the payment would not fit in the window cap, the admin's proposal also raises `max_claim_per_period` in the same step, and a later configuration change lowers it back.
+In the devnet binary, if the payment would not fit in the window cap, the admin's proposal also raises `max_claim_per_period` in the same step, and a later configuration change lowers it back. On `main` a large claim needs no cap raise ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)): an approved payment counts in the window but is not checked against the cap; if it would not fit, it pays only once the config delay has passed since the approval, and the pauser or a guardian may veto the approval meanwhile.
 
 These caps bound what a misused operator key could move. They do not limit what MUTAV owes the landlord under the guarantee. Large claims go through the approval, and MUTAV's bank-first payment (below) keeps the agency paid while the approval waits. A claim above the per-call cap is filed in full; MUTAV may pay it bank-first while the approval waits, and the reserve reimburses MUTAV once the approval exists.
 
@@ -111,7 +111,7 @@ The reimbursement follows every rule of `pay_claim`, so the reserve never pays m
 
 ## Correcting a claim
 
-The correction instructions below are planned upgrades (Wave 2); none is in the devnet binary. Until they ship, a filed claim stays `FILED` until it is paid. Once they ship, every correction is an operator action, and each runs while the reserve is paused.
+The correction instructions below are deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference. On `main` the protocol admin withdraws a filing with `withdraw_filing` ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 5); in the devnet binary a filed claim stays `FILED` until it is paid. As designed, every correction below is an operator action and runs while the reserve is paused. Any future amendment or refile path resets the approval.
 
 | Instruction | What it does |
 |---|---|
@@ -125,7 +125,7 @@ To settle a claim for less than was filed, the operator amends it down, then pay
 
 `refile_claim` accepts only a `WITHDRAWN` filing and resets the approval, the provision and the filing time, so an old approval is never reused.
 
-The diagram shows the full design. In the devnet binary only `file_claim`, `approve_claim`, `pay_claim` and `settle_payout` exist; the `amend_claim` and `refile_claim` transitions arrive with the upgrade.
+The diagram shows the full design. In the devnet binary only `file_claim`, `approve_claim`, `pay_claim` and `settle_payout` exist; the `amend_claim` and `refile_claim` transitions are deferred to a later upgrade (none planned soon).
 
 ```mermaid
 stateDiagram-v2
@@ -153,11 +153,11 @@ In every case in the left column, MUTAV's bank-first payment can keep the agency
 
 ## If the operator key is compromised
 
-Every claim action except payment is designed to be undone by another operator action: once `amend_claim` ships, a false filing is withdrawn with `amend_claim` to 0, and a wrong amendment is amended again. Until then a false filing stays provisioned and unpaid. Claim payments are the only irreversible operator action. They are bounded by the admin's caps and can only reach MUTAV's own payments account. The recovery steps are: the pauser revokes the operator key at once, the admin appoints a new operator in two steps (`propose_role`, then `accept_role` by the new key, within 72 hours), reconcile the platform's records with on-chain events, and correct with ordinary operator actions.
+Every claim action except payment can be undone. `amend_claim` is deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference. On `main` the protocol admin withdraws a false filing with `withdraw_filing`; in the devnet binary a false filing stays provisioned and unpaid. Claim payments are the only irreversible operator action. They are bounded by the admin's caps and can only reach MUTAV's own payments account. The recovery steps are: the pauser revokes the operator key at once, the admin appoints a new operator in two steps (`propose_role`, then `accept_role` by the new key, within 72 hours), reconcile the platform's records with on-chain events, and correct with ordinary operator actions.
 
 ## Planned
 
-- **Amendment and re-filing.** `amend_claim` and `refile_claim` ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md)) ship as an upgrade; their fields are already carved in `ClaimFiling`. `approve_claim` is already in the program.
+- **Amendment and re-filing.** `amend_claim` and `refile_claim` ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md)) are deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference. Their fields are already carved in `ClaimFiling`. `approve_claim` is already in the program.
 - **Claim categories and richer records.** With the ADR 0012 lifecycle, each claim names the guaranteed debt (rent arrears, charges, damage, court costs owed by the tenant, abandonment costs, other listed debts), and the records gain the time the request became complete, a commitment to the debt calculation, the landlord's receipt (*quitação*) and the mandate in force. Space is already reserved in the `ClaimFiling` account.
 - **Settlement attestation.** It becomes required once the operator and the reserve admin are separate companies.
 - **Claim notices.** A notice raised at the first missed rent, which holds capital fills while a known loss is not yet filed, is built before any outside capital, together with the exit fallback of ADR 0025.

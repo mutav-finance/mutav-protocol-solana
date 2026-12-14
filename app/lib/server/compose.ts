@@ -127,6 +127,7 @@ import { capsError, generalConfigError, rolesError } from "../admin";
 import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
 import { fmtTime } from "../format";
+import { operatorReadyAt } from "../operator";
 import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
 import type { ConfigTarget, GuaranteeKey, TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS, MAX_APPROVALS_PER_PROPOSAL } from "../tx-kinds";
@@ -1174,6 +1175,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         if (c.pendingOperator === DEFAULT_KEY) throw new ComposeError("no operator handover is pending");
         if (c.pendingOperator !== signerAddress) throw new ComposeError(`the connected wallet is not the proposed operator key ${c.pendingOperator}`);
         if (r.now > c.pendingOperatorExpiresAt) throw new ComposeError("the operator proposal expired; the admin proposes it again");
+        const readyAt = operatorReadyAt(c.pendingOperatorExpiresAt);
+        if (r.now < readyAt) throw new ComposeError(`accept_operator opens at ${readyAt} (the config delay after propose_operator, ADR 0040); now ${r.now}`);
         // The operator check needs the money accounts (the new operator owns neither, ADR 0020).
         return [getAcceptOperatorInstruction({ ...both, newOperator: signer, treasuryAccount: c.treasuryAccount, paymentsAccount: c.paymentsAccount }, o)];
       }

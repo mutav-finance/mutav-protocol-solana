@@ -39,8 +39,12 @@ pub struct ClaimFiling {
     pub notice_ref_hash: [u8; 32],
     /// Commitment to the settlement. Zero until settled.
     pub settlement_hash: [u8; 32],
+    /// When `approve_claim` wrote `approved_amount` (ADR 0039); `0` with it
+    /// when not approved. An approval over the period cap pays only from
+    /// `approved_at` plus the config delay.
+    pub approved_at: u32,
     /// Zeroed. Never read or written by logic.
-    pub _reserved: [u8; 24],
+    pub _reserved: [u8; 20],
 }
 
 const _: () = assert!(8 + ClaimFiling::INIT_SPACE == CLAIM_FILING_SIZE);

@@ -1072,8 +1072,23 @@ impl Fixture {
         }
         let ix = self.propose_role_ix(&admin.pubkey(), role, key.pubkey());
         self.send(ix, &admin)?;
+        // An operator accepts after the config delay (ADR 0040). The clock
+        // stays there: time never runs backwards in a test.
+        if role == ROLE_OPERATOR {
+            self.wait_operator_handover();
+        }
         let ix = self.accept_role_ix(&key.pubkey(), role);
         self.send(ix, key)
+    }
+
+    /// Moves the clock to when the pending operator may accept, after the
+    /// config delay (ADR 0040); no-op when it already may.
+    pub fn wait_operator_handover(&mut self) {
+        let c = self.config();
+        let ready = c.pending_operator_expires_at - HANDOVER_WINDOW_SECS;
+        if c.pending_operator != Pubkey::default() && clock(&self.svm).unix_timestamp < ready {
+            set_time(&mut self.svm, ready);
+        }
     }
 
     pub fn revoke_pauser_ix(&self, signer: &Pubkey) -> Instruction {
@@ -1219,6 +1234,8 @@ impl Fixture {
                 .max()
                 .unwrap_or(0),
             "accept_admin" => self.protocol().pending_admin_ready_at,
+            // ADR 0040: the ready time is the expiry less the window.
+            "accept_operator" => self.config().pending_operator_expires_at - HANDOVER_WINDOW_SECS,
             "activate_config_change" => {
                 let a = self
                     .svm

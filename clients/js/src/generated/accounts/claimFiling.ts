@@ -84,6 +84,12 @@ export type ClaimFiling = {
   noticeRefHash: ReadonlyUint8Array;
   /** Commitment to the settlement. Zero until settled. */
   settlementHash: ReadonlyUint8Array;
+  /**
+   * When `approve_claim` wrote `approved_amount` (ADR 0039); `0` with it
+   * when not approved. An approval over the period cap pays only from
+   * `approved_at` plus the config delay.
+   */
+  approvedAt: number;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -118,6 +124,12 @@ export type ClaimFilingArgs = {
   noticeRefHash: ReadonlyUint8Array;
   /** Commitment to the settlement. Zero until settled. */
   settlementHash: ReadonlyUint8Array;
+  /**
+   * When `approve_claim` wrote `approved_amount` (ADR 0039); `0` with it
+   * when not approved. An approval over the period cap pays only from
+   * `approved_at` plus the config delay.
+   */
+  approvedAt: number;
   /** Zeroed. Never read or written by logic. */
   reserved: ReadonlyUint8Array;
 };
@@ -141,7 +153,8 @@ export function getClaimFilingEncoder(): FixedSizeEncoder<ClaimFilingArgs> {
       ["guarantee", getAddressEncoder()],
       ["noticeRefHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["settlementHash", fixEncoderSize(getBytesEncoder(), 32)],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 24)],
+      ["approvedAt", getU32Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 20)],
     ]),
     (value) => ({ ...value, discriminator: CLAIM_FILING_DISCRIMINATOR }),
   );
@@ -165,7 +178,8 @@ export function getClaimFilingDecoder(): FixedSizeDecoder<ClaimFiling> {
     ["guarantee", getAddressDecoder()],
     ["noticeRefHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["settlementHash", fixDecoderSize(getBytesDecoder(), 32)],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 24)],
+    ["approvedAt", getU32Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 20)],
   ]);
 }
 

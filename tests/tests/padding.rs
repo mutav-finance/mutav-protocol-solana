@@ -227,7 +227,7 @@ fn record_tail_pad(data: &[u8]) -> Option<usize> {
         (Product::DISCRIMINATOR, 128),
         (AgencyBook::DISCRIMINATOR, 186),
         (Guarantee::DISCRIMINATOR, 17),
-        (ClaimFiling::DISCRIMINATOR, 24),
+        (ClaimFiling::DISCRIMINATOR, 20),
     ]
     .into_iter()
     .find(|(disc, _)| *disc == d)

@@ -6,13 +6,13 @@ The MUTAV reserve program is **unaudited and pre-pilot**. It is under active dev
 
 ## Reporting a vulnerability
 
-Email **security@mutav.finance** with:
+Email **jhoffmann@mutav.finance** with:
 
 - a description of the issue and its impact;
 - steps or a proof of concept to reproduce it (devnet or a local validator only);
 - the commit or deployed program ID you tested.
 
-> **Note:** the `security@mutav.finance` address still needs to be set up (the domain currently has no MX record). Until it is live, open a [private security advisory](https://github.com/mutav-finance/mutav-protocol-solana/security/advisories/new) on GitHub instead.
+You can also open a [private security advisory](https://github.com/mutav-finance/mutav-protocol-solana/security/advisories/new) on GitHub.
 
 Please do not open a public issue for a vulnerability, and do not test against mainnet deployments or other people's funds. We will acknowledge a report as soon as we can and keep you informed while we fix it. There is no bug bounty at this stage.
 

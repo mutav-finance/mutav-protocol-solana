@@ -135,7 +135,7 @@ A Squads v4 `SpendingLimit` lets its listed members move a set mint and amount p
 - After `DESTINATION_DELAY_SECS`, a permissionless `activate_pending_destination(kind)` re-runs the checks and installs it. **Proposed: 48 h at L1** on top of the 24 h Squads lock (program floor; devnet uses a short test value recorded in the deployment record).
 - During the delay, **the pauser, a guardian or the protocol admin may cancel it** (`cancel_pending_destination`). `pay_claim` and `contribute_fees` keep using the current account.
 - Same pattern for **`accept_admin`**: a minimum delay of 24 h after `propose_admin`, cancellable by the pauser or a guardian. This covers the "hand the role to a plain key and lose the time lock" path. The 72 h expiry is lengthened to keep a usable window.
-- `accept_role(OPERATOR)` gets the same delay **only if** the founders accept slower rotations. A fast-role cancel of a pending **pauser** is never allowed: a pauser in doubt must not be able to stop its own replacement (ADR 0020 §6).
+- `accept_role(OPERATOR)` gets the same delay **only if** the founders accept slower rotations. *Decided in [ADR 0040](0040-accept-operator-waits-the-config-delay.md): it waits the config delay, with a veto.* A fast-role cancel of a pending **pauser** is never allowed: a pauser in doubt must not be able to stop its own replacement (ADR 0020 §6).
 - Loosening `set_config` changes (cap raises, a lower `c`) stay on the Squads lock and the watch for L1. An on-chain delay for them (#108 items 1 to 3, the asymmetric lock of ADR 0027) is an L2 question.
 
 **Precedent:** the pending-change design of ADR 0032 and #108; Squads and OpenZeppelin-style delayed handovers; the existing two-step role handover (ADR 0020 §6), whose pending-key-and-expiry fields this reuses.
@@ -187,9 +187,9 @@ Placement under ADR 0033: guardians and the pauser sit at the protocol level and
 - [ ] Founders: pause expiry at 48 h and 3 per 7 days, or another value in 36 to 72 h, or no expiry?
 - [ ] Founders: adopt the advance-nonce check knowing it does not stop pre-signed approvals?
 - [ ] Founders: new-cover budget at about R$1.35M per 31 days (2× plan), via an ADR 0028 amendment?
-- [ ] Founders: destination delay at 48 h with fast-role veto; `accept_admin` delay at 24 h; delay `accept_role(OPERATOR)` too or not?
+- [ ] Founders: destination delay at 48 h with fast-role veto; `accept_admin` delay at 24 h; delay `accept_role(OPERATOR)` too or not? *Yes: [ADR 0040](0040-accept-operator-waits-the-config-delay.md).*
 - [ ] Founders: confirm no scoped delegates for the pilot.
-- [ ] Founders: should `propose_admin` also check that the new key is a Squads v4 vault with `time_lock ≥` the floor (#108 item 4)? It means decoding a Squads account in the program.
+- [ ] Founders: should `propose_admin` also check that the new key is a Squads v4 vault with `time_lock ≥` the floor (#108 item 4)? It means decoding a Squads account in the program. *No: will be enforced off-chain by `verify-proposal` and the governance watch (not built yet; tracked in #108) ([ADR 0040](0040-accept-operator-waits-the-config-delay.md)).*
 - [ ] Verify the Squads v4 details used here: that the time lock counts from approval, that execute needs a member with Execute permission, that an Approved proposal can be cancelled, how `SpendingLimit` accounts are found, and that a spending limit cannot CPI.
 - [ ] Verify Kamino's `check_no_advance_nonce_ix_within_tx` (all instructions or only the first; CPI behaviour).
 - [ ] Verify the items taken from memory in the research: Jupiter Perps custody permissions, Marinade's role split and per-epoch cap, the marginfi bank seeds.

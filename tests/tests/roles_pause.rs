@@ -49,7 +49,11 @@ fn revoke_pauser(f: &mut Fixture) {
         .expect("revoke the pauser");
 }
 
+/// Accepts `role`; an operator first waits out the config delay (ADR 0040).
 fn accept(f: &mut Fixture, role: u8, key: &Keypair) -> litesvm::types::TransactionResult {
+    if role == ROLE_OPERATOR {
+        f.wait_operator_handover();
+    }
     let ix = f.accept_role_ix(&key.pubkey(), role);
     f.send(ix, key)
 }
@@ -115,12 +119,11 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
     for signer in [&operator, &pauser, &stranger, &guardian] {
         let k = signer.pubkey();
         let new_account = f.token_account(&Pubkey::new_unique());
-        let ixs = [
+        let mut ixs = vec![
             f.set_config_ix(&k, vec![ReserveParam::MaxTvl(1)]),
             f.set_protocol_config_ix(&k, vec![ProtocolParam::FeeTakeBps(1)]),
             promote_reserve_ix(&k, 0),
             f.propose_role_ix(&k, ROLE_OPERATOR, Pubkey::new_unique()),
-            f.cancel_pending_ix(&k, ROLE_OPERATOR),
             f.propose_role_ix(&k, ROLE_PAUSER, Pubkey::new_unique()),
             f.propose_admin_ix(&k, Pubkey::new_unique()),
             f.cancel_pending_ix(&k, ROLE_PAUSER),
@@ -132,6 +135,10 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
             f.unpause_ix(&k),
             f.clear_fulfil_halt_ix(&k),
         ];
+        // The pauser and a guardian may veto a pending operator (ADR 0040).
+        if k == operator.pubkey() || k == stranger.pubkey() {
+            ixs.push(f.cancel_pending_ix(&k, ROLE_OPERATOR));
+        }
         for ix in ixs {
             assert_mutav_err(f.send(ix, signer), MutavError::Unauthorized);
         }
@@ -519,14 +526,22 @@ fn operator_handover_in_two_steps() {
 
     let meta = propose(&mut f, ROLE_OPERATOR, new.pubkey()).expect("propose");
     let c = f.config();
+    let delay = f.protocol().config_delay_secs;
     assert_eq!(c.pending_operator, new.pubkey());
-    assert_eq!(c.pending_operator_expires_at, now + HANDOVER_WINDOW_SECS);
+    assert_eq!(
+        c.pending_operator_expires_at,
+        now + delay + HANDOVER_WINDOW_SECS
+    );
     assert_eq!(c.operator, old, "nothing changes until accepted");
     assert_eq!(fields(&meta), vec![field::PENDING_OPERATOR]);
     let ev = events::<RoleProposed>(&meta);
     assert_eq!(
         (ev[0].role, ev[0].key, ev[0].expires_at),
-        (ROLE_OPERATOR, new.pubkey(), now + HANDOVER_WINDOW_SECS)
+        (
+            ROLE_OPERATOR,
+            new.pubkey(),
+            now + delay + HANDOVER_WINDOW_SECS
+        )
     );
 
     let meta = accept(&mut f, ROLE_OPERATOR, &new).expect("accept");
@@ -551,6 +566,120 @@ fn operator_handover_in_two_steps() {
         accept(&mut f, ROLE_OPERATOR, &new),
         MutavError::NoPendingHandover,
     );
+}
+
+#[test]
+fn accept_operator_waits_the_config_delay_then_has_the_window() {
+    // ADR 0040: the new operator accepts only after the config delay counted
+    // at `propose_operator`, then within 72 h.
+    let mut f = Fixture::new();
+    let new = funded(&mut f);
+    let now = clock(&f.svm).unix_timestamp;
+    let delay = f.protocol().config_delay_secs;
+    assert_eq!(delay, DEFAULT_CONFIG_DELAY_SECS);
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    let ready = now + delay;
+    let raw = |f: &mut Fixture| {
+        let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
+        f.send(ix, &new)
+    };
+    assert_mutav_err(raw(&mut f), MutavError::HandoverNotReady);
+    set_time(&mut f.svm, ready - 1);
+    assert_mutav_err(raw(&mut f), MutavError::HandoverNotReady);
+    set_time(&mut f.svm, ready + HANDOVER_WINDOW_SECS + 1);
+    assert_mutav_err(raw(&mut f), MutavError::HandoverExpired);
+    set_time(&mut f.svm, ready + HANDOVER_WINDOW_SECS);
+    raw(&mut f).expect("the last second of the window");
+    assert_eq!(f.config().operator, new.pubkey());
+
+    // The delay follows `config_delay_secs`, floored at the program minimum.
+    let mut f = Fixture::new();
+    let mut p = f.protocol();
+    p.config_delay_secs = MIN_CONFIG_DELAY_SECS + 7;
+    f.write_protocol(&p);
+    let new = funded(&mut f);
+    let now = clock(&f.svm).unix_timestamp;
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    assert_eq!(
+        f.config().pending_operator_expires_at,
+        now + MIN_CONFIG_DELAY_SECS + 7 + HANDOVER_WINDOW_SECS
+    );
+}
+
+#[test]
+fn the_pauser_or_a_guardian_vetoes_a_pending_operator() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let guardian = funded(&mut f);
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [guardian.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    let pauser = f.pauser.insecure_clone();
+    let op = f.operator.insecure_clone();
+    let stranger = funded(&mut f);
+
+    for vetoer in [&guardian, &pauser] {
+        let new = funded(&mut f);
+        propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+        // Nobody else cancels: not the operator, not a stranger.
+        for k in [&op, &stranger] {
+            let ix = f.cancel_pending_ix(&k.pubkey(), ROLE_OPERATOR);
+            assert_mutav_err(f.send(ix, k), MutavError::Unauthorized);
+        }
+        let ix = f.cancel_pending_ix(&vetoer.pubkey(), ROLE_OPERATOR);
+        let meta = f.send(ix, vetoer).expect("veto during the delay");
+        let ev = events::<HandoverCancelled>(&meta);
+        assert_eq!((ev[0].role, ev[0].key), (ROLE_OPERATOR, new.pubkey()));
+        assert_eq!(f.config().pending_operator, Pubkey::default());
+        // After the delay the vetoed key finds nothing to accept.
+        assert_mutav_err(
+            accept(&mut f, ROLE_OPERATOR, &new),
+            MutavError::NoPendingHandover,
+        );
+    }
+}
+
+#[test]
+fn a_removed_guardian_may_not_veto_a_pending_operator() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let g = funded(&mut f);
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    let target = f.pdas.protocol;
+    let remove = guardian(&f, 0, d);
+    f.loosen(target, vec![remove], None)
+        .expect("remove the guardian");
+    assert_eq!(f.protocol().guardians, [d; 3]);
+    let new = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    let ix = f.cancel_pending_ix(&g.pubkey(), ROLE_OPERATOR);
+    assert_mutav_err(f.send(ix, &g), MutavError::Unauthorized);
+    assert_eq!(f.config().pending_operator, new.pubkey());
+}
+
+#[test]
+fn revoke_operator_stays_immediate_while_a_replacement_waits() {
+    // Revoking never waits, even during a pending handover's delay; it also
+    // drops the pending key (ADR 0020), so the replacement is proposed again
+    // and waits its own delay (ADR 0040).
+    let mut f = Fixture::new();
+    let new = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    let pauser = f.pauser.insecure_clone();
+    f.send(f.revoke_operator_ix(&pauser.pubkey()), &pauser)
+        .expect("revoke at once, during the delay");
+    let c = f.config();
+    assert_eq!(
+        (c.operator, c.pending_operator),
+        (Pubkey::default(), Pubkey::default())
+    );
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
+    assert_mutav_err(f.send(ix, &new), MutavError::HandoverNotReady);
+    accept(&mut f, ROLE_OPERATOR, &new).expect("after the delay");
+    assert_eq!(f.config().operator, new.pubkey());
 }
 
 #[test]
