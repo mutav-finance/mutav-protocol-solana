@@ -164,7 +164,7 @@ Undoing any of these (re-enabling, lowering a haircut, raising a limit) goes thr
 
 An approval whose payment would not fit the 31-day window pays only from `approved_at` plus the config delay ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)). Until then the pauser or a guardian can clear it with `veto_approval`, which is never paused.
 
-1. **Detect.** The [governance watch](governance-watch.md) sees a `ClaimApproved` event (or a filing with `approved_amount` set) whose payment would go over `max_claim_per_period`, and the founders do not recognise the claim or the amount.
+1. **Detect.** `verify-proposal` lists every `approve_claim` before members sign ([`scripts/release/verify-proposal.ts:222-226`](../../scripts/release/verify-proposal.ts#L222-L226)); the [governance watch](governance-watch.md) does not yet flag approvals. The trigger is a member, the pauser or a guardian reading that list (or, after execution, a filing with `approved_amount` set) and finding an approval whose payment would go over `max_claim_per_period` for a claim or an amount the founders do not recognise.
 2. **Veto.** Within the config delay from `approved_at`, a guardian or the pauser sends `veto_approval(agency_key, agency_seq, notice_ref_hash)` with its own key. **The tooling does not exist yet:** there is no `/admin` button or script for it; build the transaction by hand from the IDL until the follow-up (an `/admin` Veto card or a `veto-approval` script, like `cancel-cover-adjustment`) lands.
 3. **Verify.** The `ClaimApprovalVetoed` event names the signer in `by`; the filing stays `FILED` with `approved_amount` and `approved_at` at 0. The protocol admin may approve it again, which restarts the delay.
 
