@@ -2,6 +2,8 @@
 
 How the program changes after the devnet deploy: who can upgrade it, how long each change waits, which account changes are allowed, and how a release moves from a tagged commit to an executed upgrade.
 
+> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+
 ## Two multisigs
 
 Authority is split across two Squads v4 multisigs with the same members.
@@ -157,7 +159,7 @@ These arrive without migration, as carves or new accounts:
 
 ## Sources
 
-- [Protocol specification, §14 Upgrade readiness](../spec.md#14-upgrade-readiness), [§14.2 Padding and version](../spec.md#142-padding-and-version), [§14.4 Client and IDL compatibility](../spec.md#144-client-and-idl-compatibility), [§14.5 Upgrade runbook](../spec.md#145-upgrade-runbook), [§14.6 Rollback](../spec.md#146-rollback), [§14.7 Layout-stability tests](../spec.md#147-layout-stability-tests-pilot), [§12 Open questions (Q15)](../spec.md#12-open-questions)
+- [Protocol specification, §14 Upgrade readiness](../spec.md#14-upgrade-readiness), [§14.2 Padding and version](../spec.md#142-padding-and-version), [§14.4 Client and IDL compatibility](../spec.md#144-client-and-idl-compatibility), [§14.5 Upgrade runbook](../spec.md#145-upgrade-runbook), [§14.6 Rollback](../spec.md#146-rollback), [§14.7 Layout-stability tests](../spec.md#147-layout-stability-tests), [§12 Open questions (Q15)](../spec.md#12-open-questions)
 - Release: [`.github/workflows/release.yml`](../../.github/workflows/release.yml), [`scripts/release/upgrade-proposal.ts`](../../scripts/release/upgrade-proposal.ts)
 - Compatibility: [`scripts/idl-compat.ts`](../../scripts/idl-compat.ts), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml)
 - Deploy: [`scripts/devnet/`](../../scripts/devnet/) and the [repository README](../../README.md#deploying)

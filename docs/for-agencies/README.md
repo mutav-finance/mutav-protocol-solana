@@ -87,7 +87,7 @@ Anyone, with no wallet, can read the public `/reserve` page of the pilot app at 
 ## Sources
 
 - [Specification §1 Principles](../spec.md#1-principles), [§2 Roles and keys](../spec.md#2-roles-and-keys) and [§2.2 MUTAV as fiador: off-chain duties](../spec.md#22-mutav-as-fiador-off-chain-duties-adr-0012)
-- [Litepaper §2 MUTAV in one page](../litepaper.md#2-mutav-in-one-page) and [§7 Guarantee lifecycle](../litepaper.md#7-guarantee-lifecycle)
+- [Litepaper, Abstract](../litepaper.md#abstract) and [§5 Claims lifecycle](../litepaper.md#5-claims-lifecycle)
 - [Pilot app spec](../../app/docs/spec.md) (`/reserve`, `/operator`)
 - [Repository README](../../README.md)
 - Operator instructions: [`programs/mutav/src/instructions/operator/`](../../programs/mutav/src/instructions/operator/)

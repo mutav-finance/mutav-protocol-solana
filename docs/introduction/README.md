@@ -64,7 +64,7 @@ The binding sources behind every page are the [specification](../spec.md) and th
 ## Sources
 
 - [Specification §1 Principles](../spec.md#1-principles) and [§2 Roles and keys](../spec.md#2-roles-and-keys)
-- [Litepaper, Abstract and §2](../litepaper.md#2-mutav-in-one-page)
+- [Litepaper, Abstract](../litepaper.md#abstract)
 - [Repository README](../../README.md)
 - [Pilot app spec](../../app/docs/spec.md)
 - Program declaration: [`programs/mutav/src/lib.rs`](../../programs/mutav/src/lib.rs)

@@ -129,7 +129,7 @@ On a real-money pilot, hardware-wallet keys replace the devnet stand-ins, and th
 ## Sources
 
 - [Protocol specification, §1 Principles](../spec.md#1-principles) and [§2 Roles and keys](../spec.md#2-roles-and-keys)
-- [Litepaper, §6 Architecture on Solana](../litepaper.md#6-architecture-on-solana)
+- [Litepaper, §8 Implementation on Solana](../litepaper.md#8-implementation-on-solana)
 - [Repository README](../../README.md)
 - [Pilot app spec](../../app/docs/spec.md)
 - Program entry point: [`programs/mutav/src/lib.rs`](../../programs/mutav/src/lib.rs)
