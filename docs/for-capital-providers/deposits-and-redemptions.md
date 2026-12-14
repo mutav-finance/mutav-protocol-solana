@@ -149,7 +149,7 @@ The pauser and up to three guardians can pause with no time lock; the admin can 
 - [Spec §5.5, investor capital](../spec.md#55-investor-capital-async)
 - [Spec §5.8, public instructions](../spec.md#58-public)
 - [Spec §6, under-coverage mode](../spec.md#6-under-coverage-mode)
-- [Litepaper §9, capital flows](../litepaper.md#9-capital-flows)
+- [Litepaper §4.3, NAV and exits gated by coverage](../litepaper.md#43-nav-and-exits-gated-by-coverage)
 - Program: [`programs/mutav/src/instructions/capital/`](../../programs/mutav/src/instructions/capital/), [`programs/mutav/src/state/request.rs`](../../programs/mutav/src/state/request.rs)
 
 ## Decisions

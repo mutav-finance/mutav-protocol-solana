@@ -129,7 +129,7 @@ Receipt kinds are `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2) and `BACK
 
 ## Sources
 
-- [Specification §2.1 Money flows](../spec.md#21-three-separate-mutav-money-flows-adr-0009-and-issuer-income-adr-0017), [§3.3 Vault authority and token accounts](../spec.md#33-vault-authority-and-token-accounts), [§5.3 Guarantee fees](../spec.md#53-guarantee-fees-operator), [§5.3a Issuer income](../spec.md#53a-issuer-income-operator), [§5.7 Reserve allocation](../spec.md#57-reserve-allocation-admin-through-adapters), [§12 Open questions](../spec.md#12-open-questions)
+- [Specification §2.1 Money flows](../spec.md#21-three-separate-mutav-money-flows-adr-0009-and-issuer-income-adr-0017), [§3.3 Vault authority and token accounts](../spec.md#33-vault-authority-and-token-accounts), [§5.3 Guarantee fees](../spec.md#53-guarantee-fees-operator), [§5.3a Issuer income](../spec.md#53a-issuer-income-operator), [§5.7 Reserve allocation](../spec.md#57-reserve-allocation-protocol-admin-through-adapters), [§12 Open questions](../spec.md#12-open-questions)
 - Program: [`programs/mutav/src/instructions/operator/contribute_fees.rs`](../../programs/mutav/src/instructions/operator/contribute_fees.rs), [`programs/mutav/src/instructions/operator/sweep_income.rs`](../../programs/mutav/src/instructions/operator/sweep_income.rs), [`programs/mutav/src/token_guard.rs`](../../programs/mutav/src/token_guard.rs), [`programs/mutav/src/state/income.rs`](../../programs/mutav/src/state/income.rs)
 - [SPL Token program](https://spl.solana.com/token), [Token-2022 extensions](https://spl.solana.com/token-2022/extensions)
 - Multi-asset research: `reports/Multi asset vaults on Solana.md` (workspace report cited by ADR 0027)

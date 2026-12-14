@@ -200,7 +200,7 @@ Sources: BlockSec, ["Drift Protocol Incident: Multisig Governance Compromise via
 
 - **Class:** a pre-authorised spending path skips the vote and the time lock.
 - **MUTAV path:** off-program: the protocol-admin, upgrade and any reserve-holding multisig. `verify-proposal` decodes `AddSpendingLimit` (`scripts/release/lib/squads-tx.ts`).
-- **Status: Open ([#123](https://github.com/mutav-finance/mutav-protocol-solana/issues/123)).** The watch check that expects no `SpendingLimit` account and the deploy-script refusal are proposed in ADR 0034, not built.
+- **Status: Open ([#123](https://github.com/mutav-finance/mutav-protocol-solana/issues/123)).** The watch check that expects no `SpendingLimit` account and the deploy-script refusal are decided in ADR 0034 (accepted 2026-12-10), not built.
 - **Auditor check:** `getProgramAccounts` on Squads for `SpendingLimit` with each multisig key returns none.
 
 ### D5. Signers approved what they could not see
@@ -217,7 +217,7 @@ Sources: OnRe's audit list at [docs.onre.finance](https://docs.onre.finance/secu
 ### O1. Ackee L2 "Boss role hijack via Initialize call frontrun" (Low, Fixed)
 
 - **Class:** whoever calls `initialize` first owns the program.
-- **MUTAV path:** `initialize` requires the upgrade authority from `ProgramData` ([`initialize.rs:61-72`](../../programs/mutav/src/instructions/admin/initialize.rs#L61-L72), `upgrade_authority_of` at `:264`).
+- **MUTAV path:** `initialize_protocol` requires the upgrade authority from `ProgramData` ([`init.rs:62-80`](../../programs/mutav/src/instructions/admin/init.rs#L62-L80), `upgrade_authority_of` at `:492`).
 - **Status: Covered.** `initialize.rs::initialize_only_by_the_upgrade_authority`, `program_data_with_another_authority_rejected`, `program_data_of_another_program_rejected`, `second_initialize_fails`.
 - **Auditor check:** the same on LP's protocol and reserve initializers.
 

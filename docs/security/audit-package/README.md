@@ -29,11 +29,11 @@ The review cycle and the status of each step are in [Reviews and audits](../revi
 
 | Date | Review | Commit | Report |
 |---|---|---|---|
-| 2026-10-09 to 2026-10-10 | Pre-devnet adversarial review (55 findings) | `f30664a` | [Report](https://github.com/mutav-finance/mutav-protocol-solana/blob/ab843408f4c2341f2cfd83acc5f2be2b1e109abf/docs/reviews/2026-10-pre-devnet-review.md), unmerged ([#94](https://github.com/mutav-finance/mutav-protocol-solana/pull/94)) |
+| 2026-10-09 to 2026-10-10 | Pre-devnet adversarial review (55 findings) | `f30664a` | [Report](../../reviews/2026-10-pre-devnet-review.md), dated history ([#94](https://github.com/mutav-finance/mutav-protocol-solana/pull/94)) |
 | 2026-10-11 | Internal security audit #1 (Wave 1) | `46ca747` | No standalone report; fixes in #51, #52, #54, #58 |
-| 2026-10-29 | Internal security audit #2 (30 findings) | see report | [Report](https://github.com/mutav-finance/mutav-protocol-solana/blob/81682c6df41846c716f8f265f2019154cde35b6a/docs/reviews/2026-10-internal-audit-2.md), unmerged ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) |
+| 2026-10-29 | Internal security audit #2 (30 findings) | see report | [Report](../../reviews/2026-10-internal-audit-2.md), dated history ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) |
 | 2026-11-28 | Design review of `adjust_cover` | `8b418e4` | [Report](../../reviews/2026-11-28-adjust-cover-design-review.md) |
 | 2026-12-01 | Internal security audit #3 (17 findings) | `23d9ce4` | [Report](../../reviews/2026-12-internal-audit-3.md) |
 | 2026-12-03 | Outside security review of `d196e12` (17 issues, triaged 2026-12-05) | `d196e12` | Issues [#139 to #155](https://github.com/mutav-finance/mutav-protocol-solana/issues/156), recorded in [#167](https://github.com/mutav-finance/mutav-protocol-solana/pull/167) |
-| 2026-12-06 | Internal audit #4, scale to 200,000 contracts (38 findings) | see report | [Report](https://github.com/mutav-finance/mutav-protocol-solana/blob/99eac8ae3c13537b4683d4432f0bdf1ae18001d2/docs/reviews/2026-12-internal-audit-4-scale.md), draft ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) |
-| 2026-12-09 | Internal audit #5, the layout pass at `869d401` (30 findings: 4 Medium, 15 Low, 11 Info) | `869d401` | [Report](../../reviews/2026-12-internal-audit-5.md), with its follow-up review and delta re-review; merged with the fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) |
+| 2026-12-06 | Internal audit #4, scale to 200,000 contracts (38 findings) | see report | [Report](../../reviews/2026-12-internal-audit-4-scale.md), dated history ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) |
+| 2026-12-09 | Internal audit #5, the layout pass (30 findings: 4 Medium, 15 Low, 11 Info) | `41c854d` against `5ed7769` | [Report](../../reviews/2026-12-internal-audit-5.md), with its follow-up review and delta re-review; merged with the fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) |

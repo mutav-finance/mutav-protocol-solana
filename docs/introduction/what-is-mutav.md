@@ -72,7 +72,7 @@ The devnet release is the first step. It runs under hard on-chain caps that only
 
 ## Sources
 
-- [Litepaper §1 The problem](../litepaper.md#1-the-problem-rental-guarantees-in-brazil), [§2 MUTAV in one page](../litepaper.md#2-mutav-in-one-page), [§3 Why a chain, and why Solana](../litepaper.md#3-why-a-chain-and-why-solana)
+- [Litepaper, Abstract](../litepaper.md#abstract), [§1 The problem](../litepaper.md#1-the-problem-guarantees-are-promises-nobody-can-check), [§7 Verifiability](../litepaper.md#7-verifiability), [§8 Implementation on Solana](../litepaper.md#8-implementation-on-solana)
 - [Specification §1 Principles](../spec.md#1-principles), [§2.2 MUTAV as fiador: off-chain duties](../spec.md#22-mutav-as-fiador-off-chain-duties-adr-0012), [§12 Open questions](../spec.md#12-open-questions)
 - Lei 8.245/91 (Lei do Inquilinato): <https://www.planalto.gov.br/ccivil_03/leis/l8245.htm>
 - Código Civil, arts. 818 to 839: <https://www.planalto.gov.br/ccivil_03/leis/2002/l10406compilada.htm>
