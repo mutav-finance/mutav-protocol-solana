@@ -361,7 +361,9 @@ fn activation_runs_the_checks_again() {
     propose(&mut f, DEST_TREASURY, &owned).unwrap();
     f.handover(ROLE_OPERATOR, &k).expect("operator handover");
     // The handover may already have moved the clock past `t`: never back.
-    let t = f.destination_at(DEST_TREASURY).max(clock(&f.svm).unix_timestamp);
+    let t = f
+        .destination_at(DEST_TREASURY)
+        .max(clock(&f.svm).unix_timestamp);
     set_time(&mut f.svm, t);
     assert_mutav_err(
         activate(&mut f, DEST_TREASURY, &owned),
@@ -726,7 +728,9 @@ fn compliance_destination_rules() {
     f.send(ix, &admin).expect("propose");
     f.handover(ROLE_OPERATOR, &k).expect("operator handover");
     // The handover may already have moved the clock past `t`: never back.
-    let t = f.destination_at(DEST_COMPLIANCE).max(clock(&f.svm).unix_timestamp);
+    let t = f
+        .destination_at(DEST_COMPLIANCE)
+        .max(clock(&f.svm).unix_timestamp);
     set_time(&mut f.svm, t);
     assert_mutav_err(
         activate(&mut f, DEST_COMPLIANCE, &k.pubkey()),

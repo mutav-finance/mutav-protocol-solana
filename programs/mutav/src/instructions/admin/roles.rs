@@ -563,7 +563,10 @@ pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Resul
     if by == ctx.accounts.protocol.admin {
         refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     } else {
-        require!(ctx.accounts.protocol.can_veto(&by), MutavError::Unauthorized);
+        require!(
+            ctx.accounts.protocol.can_veto(&by),
+            MutavError::Unauthorized
+        );
     }
     let r = &mut ctx.accounts.reserve_config;
     let pending = operator_pending(r);

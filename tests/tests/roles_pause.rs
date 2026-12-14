@@ -537,7 +537,11 @@ fn operator_handover_in_two_steps() {
     let ev = events::<RoleProposed>(&meta);
     assert_eq!(
         (ev[0].role, ev[0].key, ev[0].expires_at),
-        (ROLE_OPERATOR, new.pubkey(), now + delay + HANDOVER_WINDOW_SECS)
+        (
+            ROLE_OPERATOR,
+            new.pubkey(),
+            now + delay + HANDOVER_WINDOW_SECS
+        )
     );
 
     let meta = accept(&mut f, ROLE_OPERATOR, &new).expect("accept");
@@ -645,7 +649,8 @@ fn a_removed_guardian_may_not_veto_a_pending_operator() {
     f.send(ix, &admin).unwrap();
     let target = f.pdas.protocol;
     let remove = guardian(&f, 0, d);
-    f.loosen(target, vec![remove], None).expect("remove the guardian");
+    f.loosen(target, vec![remove], None)
+        .expect("remove the guardian");
     assert_eq!(f.protocol().guardians, [d; 3]);
     let new = funded(&mut f);
     propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
@@ -666,7 +671,10 @@ fn revoke_operator_stays_immediate_while_a_replacement_waits() {
     f.send(f.revoke_operator_ix(&pauser.pubkey()), &pauser)
         .expect("revoke at once, during the delay");
     let c = f.config();
-    assert_eq!((c.operator, c.pending_operator), (Pubkey::default(), Pubkey::default()));
+    assert_eq!(
+        (c.operator, c.pending_operator),
+        (Pubkey::default(), Pubkey::default())
+    );
     propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
     let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
     assert_mutav_err(f.send(ix, &new), MutavError::HandoverNotReady);

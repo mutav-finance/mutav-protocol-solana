@@ -450,7 +450,9 @@ fn an_approved_claim_skips_the_period_cap_but_counts_in_the_window() {
         .expect("approval does not read the window");
     // Over the cap: the payment waits the config delay from the approval.
     f.wait_approval(&c);
-    let meta = f.pay_claim(c).expect("approved: the period cap does not refuse it");
+    let meta = f
+        .pay_claim(c)
+        .expect("approved: the period cap does not refuse it");
     let window = 15_000 * BRL + OVER;
     assert_eq!(f.state().claim_window_paid(), window as u128);
     assert_eq!(events::<ClaimPaid>(&meta)[0].window_paid, window);
@@ -694,7 +696,8 @@ fn a_pre_upgrade_approval_is_re_approved_before_an_over_cap_payment() {
     assert_eq!(i64::from(f.claim_filing(&c).approved_at), later);
     assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
     set_time(&mut f.svm, later + DEFAULT_CONFIG_DELAY_SECS);
-    f.pay_claim(c).expect("after the delay from the re-approval");
+    f.pay_claim(c)
+        .expect("after the delay from the re-approval");
 
     // Within the cap the same pre-upgrade approval pays at once.
     let (mut f, _, c) = filed(OVER);
@@ -702,7 +705,8 @@ fn a_pre_upgrade_approval_is_re_approved_before_an_over_cap_payment() {
     x.approved_amount = OVER;
     x.approved_at = 0;
     f.write_claim_filing(&c, &x);
-    f.pay_claim(c).expect("fits the window: approved_at is not read");
+    f.pay_claim(c)
+        .expect("fits the window: approved_at is not read");
 }
 
 #[test]
@@ -727,7 +731,12 @@ fn a_veto_clears_the_approval_and_the_claim_is_not_paid() {
         let meta = veto_as(&mut f, vetoer, c).expect("veto during the delay");
         let ev = events::<ClaimApprovalVetoed>(&meta);
         assert_eq!(
-            (ev[0].amount, ev[0].approved_at, ev[0].by, ev[0].notice_ref_hash),
+            (
+                ev[0].amount,
+                ev[0].approved_at,
+                ev[0].by,
+                ev[0].notice_ref_hash
+            ),
             (25_000 * BRL, approved_at, vetoer.pubkey(), c.notice)
         );
         // Only the approval changes; the filing stays filed with its provision.
@@ -738,7 +747,10 @@ fn a_veto_clears_the_approval_and_the_claim_is_not_paid() {
         assert_eq!(f.raw(&filing), expected);
         assert_eq!(f.claim_filing(&c).status, CLAIM_FILED);
         // Without a new approval the claim does not pay, even after the delay.
-        set_time(&mut f.svm, i64::from(approved_at) + DEFAULT_CONFIG_DELAY_SECS);
+        set_time(
+            &mut f.svm,
+            i64::from(approved_at) + DEFAULT_CONFIG_DELAY_SECS,
+        );
         assert_mutav_err(f.pay_claim(c), MutavError::ClaimCallCapExceeded);
         // Nothing left to veto.
         assert_mutav_err(veto_as(&mut f, vetoer, c), MutavError::ClaimNotApproved);
@@ -759,7 +771,8 @@ fn re_approving_after_a_veto_restarts_the_clock() {
     set_time(&mut f.svm, t0 + DEFAULT_CONFIG_DELAY_SECS);
     assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
     set_time(&mut f.svm, t1 + DEFAULT_CONFIG_DELAY_SECS);
-    f.pay_claim(c).expect("the delay counts from the new approval");
+    f.pay_claim(c)
+        .expect("the delay counts from the new approval");
 }
 
 #[test]
@@ -768,7 +781,11 @@ fn only_the_pauser_or_a_current_guardian_vetoes_an_approval() {
     let guardian = with_guardian(&mut f);
     f.approve_claim(c).unwrap();
     // Not the protocol admin, the operator or a stranger.
-    let (admin, op, stranger) = (f.admin.insecure_clone(), f.operator.insecure_clone(), funded(&mut f));
+    let (admin, op, stranger) = (
+        f.admin.insecure_clone(),
+        f.operator.insecure_clone(),
+        funded(&mut f),
+    );
     for k in [&admin, &op, &stranger] {
         assert_mutav_err(veto_as(&mut f, k, c), MutavError::Unauthorized);
     }
@@ -777,7 +794,11 @@ fn only_the_pauser_or_a_current_guardian_vetoes_an_approval() {
     let target = f.pdas.protocol;
     f.loosen(
         target,
-        vec![mutav::PendingParam::Guardian { slot: 0, key: d, old: guardian.pubkey() }],
+        vec![mutav::PendingParam::Guardian {
+            slot: 0,
+            key: d,
+            old: guardian.pubkey(),
+        }],
         None,
     )
     .expect("remove the guardian after the delay");
