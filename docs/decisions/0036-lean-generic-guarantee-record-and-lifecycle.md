@@ -22,7 +22,7 @@ Cost is not existential: every studied design keeps the per-guarantee deposit un
 
 Rates used throughout: rent is `(128 + data bytes) × rate` lamports, at **5,080 lamports per byte** (mainnet, measured 2026-11-30, SIMD-0437 step 2) and **696** (the planned end of SIMD-0437, not live on 2026-11-30); SOL = R$390.29.
 
-The research behind this ADR is the report *Guarantee registry design options* (kept in the founders' private docs) (2026-11-30), building on [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30). Its notes (B layout and cost, agency coverage, pilot and option value, two gap reviews, the `AgencyBook` spike) and the earlier *Onchain data cost benchmarks* and *Protocol rent and book growth* (both 2026-11-30) stay in the founders' workspace, outside this repo.
+The research behind this ADR is the report *Guarantee registry design options* (2026-11-30, kept in the founders' private docs), building on [Guarantee account space](../research/guarantee-account-space.md) (2026-11-30). Its notes (B layout and cost, agency coverage, pilot and option value, two gap reviews, the `AgencyBook` spike) and the earlier *Onchain data cost benchmarks* and *Protocol rent and book growth* (both 2026-11-30) stay in the founders' workspace, outside this repo.
 
 ## Proposed decision
 
