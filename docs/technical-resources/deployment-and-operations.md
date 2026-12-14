@@ -216,9 +216,9 @@ A pauser key can revoke the operator, which stops claim payments until the admin
 ### Claims above the per-call cap
 
 1. The operator files the claim for the full amount; `file_claim` has no per-call limit. NAV reflects it at once.
-2. The admin proposal runs `approve_claim(notice, amount, expected_revision)` with the exact amount and the filing's current revision, plus a `set_config` raise of `max_claim_per_period` if the payment would not fit in the 31-day window. Until the approval executes, `pay_claim` refuses the claim with `ClaimCallCapExceeded`, and the filing stays `FILED` with its provision booked.
-3. While the approval waits on the time lock, MUTAV may pay the agency by Pix from its own bank first.
-4. After the time lock, the operator runs `pay_claim(notice, expected_amount)` for exactly the provision, which reimburses the payments account. A later `set_config` lowers the window cap back.
+2. The admin proposal runs `approve_claim(notice, amount, expected_revision)` with the exact amount and the filing's current revision; no cap raise (ADR 0039). Until the approval executes, `pay_claim` refuses the claim with `ClaimCallCapExceeded`, and the filing stays `FILED` with its provision booked.
+3. While the approval waits on the time lock (and its delay, below), MUTAV may pay the agency by Pix from its own bank first.
+4. After the time lock, the operator runs `pay_claim(notice, expected_amount)` for exactly the provision, which reimburses the payments account. If the payment fits the 31-day window it pays at once; if not, it pays from `approved_at` plus the config delay (`ApprovalNotReady` before), and the pauser or a guardian may `veto_approval` meanwhile. After a veto the claim needs a new approval, which restarts the delay.
 
 To settle for less than filed, the operator will amend the claim down first with the later `amend_claim`. An amendment resets the approval.
 

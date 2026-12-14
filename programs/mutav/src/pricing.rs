@@ -38,10 +38,10 @@ pub fn published_nav(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
 
 /// `true` when NAV per share moved from `prev` to `next` by strictly more
 /// than `max_nav_move_bps` of `prev`, in either direction (spec §7). Both are
-/// [`published_nav`] values, so `0` means no shares were (or are)
-/// outstanding: then there is no NAV to protect and the move is not measured.
-/// With shares outstanding on both sides, every move is measured, including
-/// one to or from the floor of `1`.
+/// [`published_nav`] values, floored at `1`. Since the locked minimum shares
+/// (`shares_outstanding >= LOCKED_MIN_SHARES`, ADR 0038 d1) neither is `0` in
+/// practice; the `0` branch only keeps the function total (not measured).
+/// Every move is measured, including one to or from the floor of `1`.
 ///
 /// `refresh` passes as `next` the NAV net of verified inflows
 /// ([`guard_nav`], ADR 0017), so guarantee fees and swept income never trip
@@ -71,11 +71,10 @@ pub fn nav_move_exceeds(prev: u64, next: u64, max_nav_move_bps: u16) -> bool {
 /// inflows: a fall is never understated. The price is at most one NAV unit
 /// (10⁻⁹ BRS per share) per inflow on a rise.
 ///
-/// With **no shares outstanding** the inflow has no NAV per share to add and
-/// adds `0` (fail closed): whatever NAV the next depositors receive is then
-/// measured in full against the baseline, and halts if it moved beyond the
-/// bound. When the baseline is also `0` (no shares at the last `refresh`),
-/// the guard does not measure that window at all ([`nav_move_exceeds`]).
+/// With **no shares outstanding** it returns `0`. That case is unreachable
+/// since the locked minimum shares (`shares_outstanding >= LOCKED_MIN_SHARES`,
+/// ADR 0038 d1), and inflows are refused while only the locked shares
+/// exist; the branch only keeps the function total.
 pub fn inflow_nav(net: u64, shares_outstanding: u64) -> u64 {
     if shares_outstanding == 0 {
         return 0;

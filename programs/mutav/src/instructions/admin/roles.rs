@@ -556,7 +556,7 @@ pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Re
     Ok(())
 }
 
-/// The admin clears a reserve's pending operator. The pauser or a guardian
+/// The protocol admin clears a reserve's pending operator. The pauser or a guardian
 /// may veto it (ADR 0040), with no nonce check, so a veto stays fast.
 pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Result<()> {
     let by = ctx.accounts.admin.key();
