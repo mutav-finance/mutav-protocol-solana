@@ -14,7 +14,8 @@
 //!   the pauser or a guardian may veto a pending admin (ADR 0034 decision 7).
 //! - `propose_operator(key)` / `accept_operator()` /
 //!   `cancel_pending_operator()`: the operator of one reserve, on its
-//!   `ReserveConfig`.
+//!   `ReserveConfig`. The new operator may accept only after the config
+//!   delay; the pauser or a guardian may veto it meanwhile (ADR 0040).
 //! - `set_guardians(keys)`: the admin sets up to three pause-only guardian
 //!   keys in one step; a guardian can only `pause` and veto.
 //!
@@ -25,8 +26,8 @@ use anchor_lang::prelude::*;
 use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{
-        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN,
-        ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
+        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, MIN_CONFIG_DELAY_SECS,
+        PROTOCOL_SEED, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -78,14 +79,14 @@ fn operator_pending(r: &mut ReserveConfig) -> Pending<'_> {
 }
 
 /// Records `key` as pending unless a live proposal is pending: it may accept
-/// from `now` (from `now` + 24 h for the admin) for 72 h. Returns
-/// `(ready_at, expires_at)`.
-fn propose(pending: Pending, key: Pubkey, now: i64, ch: &mut ConfigChanges) -> Result<(i64, i64)> {
-    let delay = if pending.ready_at.is_some() {
-        ADMIN_HANDOVER_DELAY_SECS
-    } else {
-        0
-    };
+/// from `now + delay` for 72 h. Returns `(ready_at, expires_at)`.
+fn propose(
+    pending: Pending,
+    key: Pubkey,
+    now: i64,
+    delay: i64,
+    ch: &mut ConfigChanges,
+) -> Result<(i64, i64)> {
     let ready_at = now.checked_add(delay).ok_or(MutavError::MathOverflow)?;
     let expires_at = ready_at
         .checked_add(HANDOVER_WINDOW_SECS)
@@ -178,7 +179,13 @@ fn emit_proposal(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result
     }
     let ts = Clock::get()?.unix_timestamp;
     let mut ch = ConfigChanges::default();
-    let (ready_at, expires_at) = propose(pending_of(protocol, role)?, key, ts, &mut ch)?;
+    // The admin waits 24 h (ADR 0034 decision 7); the pauser does not.
+    let delay = if role == ROLE_ADMIN {
+        ADMIN_HANDOVER_DELAY_SECS
+    } else {
+        0
+    };
+    let (ready_at, expires_at) = propose(pending_of(protocol, role)?, key, ts, delay, &mut ch)?;
     let config = protocol.key();
     emit_config_changes(
         &ctx.accounts.event_authority,
@@ -421,13 +428,14 @@ pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
 #[event_cpi]
 #[derive(Accounts)]
 pub struct OperatorRoleUpdate<'info> {
+    /// The protocol admin; also the pauser or a guardian (a veto, checked in
+    /// the handler).
     pub admin: Signer<'info>,
 
     #[account(
         seeds = [PROTOCOL_SEED],
         bump = protocol.bump,
         constraint = protocol.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = protocol.admin == admin.key() @ MutavError::Unauthorized,
     )]
     pub protocol: Box<Account<'info, ProtocolConfig>>,
 
@@ -517,9 +525,16 @@ pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Re
         ctx.accounts.reserve_config.reserve_index,
     )?;
     let ts = Clock::get()?.unix_timestamp;
+    // The config delay, as for a loosening (ADR 0040). The ready time is not
+    // stored: it is `expires_at - HANDOVER_WINDOW_SECS`.
+    let delay = ctx
+        .accounts
+        .protocol
+        .config_delay_secs
+        .max(MIN_CONFIG_DELAY_SECS);
     let r = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
-    let (_, expires_at) = propose(operator_pending(r), key, ts, &mut ch)?;
+    let (_, expires_at) = propose(operator_pending(r), key, ts, delay, &mut ch)?;
     let config = r.key();
     emit_config_changes(
         &ctx.accounts.event_authority,
@@ -541,8 +556,15 @@ pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Re
     Ok(())
 }
 
+/// The admin clears a reserve's pending operator. The pauser or a guardian
+/// may veto it (ADR 0040), with no nonce check, so a veto stays fast.
 pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Result<()> {
-    refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    let by = ctx.accounts.admin.key();
+    if by == ctx.accounts.protocol.admin {
+        refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    } else {
+        require!(ctx.accounts.protocol.can_veto(&by), MutavError::Unauthorized);
+    }
     let r = &mut ctx.accounts.reserve_config;
     let pending = operator_pending(r);
     require_keys_neq!(
@@ -613,12 +635,17 @@ pub struct AcceptOperator<'info> {
 }
 
 /// The new operator owns neither money account (ADR 0020) and is still
-/// distinct from the protocol roles. No delay (ADR 0034 §7).
+/// distinct from the protocol roles. It accepts only after the config delay
+/// counted at `propose_operator`, then has 72 h (ADR 0040).
 pub fn handle_accept_operator(ctx: Context<AcceptOperator>) -> Result<()> {
     let signer = ctx.accounts.new_operator.key();
     let ts = Clock::get()?.unix_timestamp;
     let r = &mut ctx.accounts.reserve_config;
     let key = pending_key(&operator_pending(r), &signer, ts)?;
+    require!(
+        ts >= r.pending_operator_expires_at - HANDOVER_WINDOW_SECS,
+        MutavError::HandoverNotReady
+    );
     validate_role_key(&ctx.accounts.protocol, ROLE_OPERATOR, &key)?;
     let token_program = r.reserve_token_program;
     let treasury = load_money_account(
