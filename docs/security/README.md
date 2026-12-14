@@ -69,7 +69,7 @@ flowchart LR
 
 ## Reporting a vulnerability
 
-Follow [`SECURITY.md`](../../SECURITY.md). Use a private GitHub security advisory until `security@mutav.finance` is live. Test only on devnet or a local validator. There is no bug bounty at this stage.
+Follow [`SECURITY.md`](../../SECURITY.md). Use a private GitHub security advisory until `jhoffmann@mutav.finance` is live. Test only on devnet or a local validator. There is no bug bounty at this stage.
 
 ## Related sections
 

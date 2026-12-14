@@ -1496,7 +1496,7 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
     Options if a later product version covers it:
 
     - (a) **Shared exit cap:** category 5 on leg 2 with `RULE_REQUIRES_RETURN`, sharing the 6× exit sub-limit with damage, legal and recovery costs. No program change; a product version through `create_product`. Market precedent: Loft / Fiança Aluguel, with one exit cap of 3–7× rent.
-    - (b) **Separate penalty sub-limit**, e.g. at most 3× rent inside the exit leg. Needs a per-category sub-limit in the program, so a program change plus its own ADR. Market precedent: Porto seguro-fiança caps its optional penalty cover at 3× rent.
+    - (b) **Separate penalty sub-limit**, e.g. at most 3× rent inside the exit leg. Needs a per-category sub-limit in the program, so a program change plus its own ADR. Market precedent: Porto's seguro-fiança product (a SUSEP-regulated product MUTAV does not offer) caps its optional penalty cover at 3× rent.
     - (c) **Optional add-on with its own fee step:** either (a) or (b), offered per lease at a higher guarantee fee (an estimated +2 pp of rent keeps claims near 30% of fees; a working estimate, not pricing). A product and pricing choice off-chain; on-chain it is a separate product version.
 
     In all cases, pay only after the keys are returned or the unit is abandoned, prorated under art. 4.
