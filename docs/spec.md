@@ -484,7 +484,7 @@ Each claim names the debt it pays (ADR 0012), as a generic code (ADR 0035). Whic
 | `2` | `CAT_CHARGES` | Encargos passed to the tenant: condomínio, IPTU, utilities (arts. 23, 25) | 1, 2 | `RULE_ACCRUAL_WITHIN_LIABILITY` |
 | `3` | `CAT_DAMAGE` | Damage beyond normal wear, proven against the move-in inspection (art. 23 III, V, VI) | 2 | `RULE_REQUIRES_RETURN` |
 | `4` | `CAT_LEGAL_COSTS` | Court costs and attorney fees **owed by the tenant** (CC 822; LI 62 II) | 2 | — |
-| `5` | `CAT_EARLY_TERMINATION` | Early-termination penalty (art. 4) | none (in no mask; inclusion undecided, §12 Q40) | — |
+| `5` | `CAT_EARLY_TERMINATION` | Early-termination penalty (art. 4) | none in rental product v1 (excluded in the pilot; a later product version may allow it on leg 2 with `RULE_REQUIRES_RETURN`, §12 Q40) | — |
 | `6` | `CAT_RECOVERY_COSTS` | Abandonment and repossession costs owed by the tenant (art. 66) | 2 | `RULE_REQUIRES_RETURN` |
 | `7` | `CAT_OTHER` | Other tenant debts listed in the instrument | 1, 2 | `RULE_ACCRUAL_WITHIN_LIABILITY` |
 
@@ -1491,7 +1491,15 @@ The adversarial review (four reviews, 79 findings) proposed 48 changes (PC-1…P
 37. **Exhaustion as extinção.** Does a limited fiança whose ceiling is exhausted count as "extinção" of the guarantee for the LI 59 §1º IX liminar? Can the instrument say so expressly? Does `EXHAUSTED` (and the notice that follows `GuaranteeExhausted`) change the eviction track as `12-eviction-cost-south.md` §6 assumes? *[counsel]*
 38. **Accessories inside the ceiling.** Does a ceiling that expressly includes interest, penalties, court costs and fees fully displace CC 822? Will a court add monetary correction or fees on top of a fixed R$ ceiling? *[counsel]*
 39. **Under-coverage and insolvency.** Can a landlord rely on CC 826 (insolvency without a judicial declaration) in a lease, or does LI 40 II displace it? Could a public reserve deficit serve as evidence of insolvency (CC 955)? Can the instrument waive CC 826 and keep only the LI 40 list? Is the two-layer disclosure (§6) enough? *[counsel]*
-40. **Early-termination penalty** (LI 4). Should it be included, with a sub-limit, or only when the unit stays vacant? `CAT_TERMINATION_PENALTY` is reserved and disabled (`optional_categories = 0`) until this is decided.
+40. **Early-termination penalty** (LI 4). *Decided at protocol level:* the protocol accepts category 5 (`CAT_EARLY_TERMINATION`) as a known code. Whether a product covers it is decided per product version through `create_product` (config delay, guardian veto). Rental product v1 excludes it for the pilot. The protocol has no per-category sub-limit, so a covered penalty would share the leg-2 exit sub-limit; a separate cap needs its own ADR. Open for counsel: a fiador owes the penalty by default (CC 822; STJ REsp 1.906.869), so the fiança instrument must exclude it expressly while v1 is in force. *[counsel]*
+
+    Options if a later product version covers it:
+
+    - (a) **Shared exit cap:** category 5 on leg 2 with `RULE_REQUIRES_RETURN`, sharing the 6× exit sub-limit with damage, legal and recovery costs. No program change; a product version through `create_product`. Market precedent: Loft / Fiança Aluguel, with one exit cap of 3–7× rent.
+    - (b) **Separate penalty sub-limit**, e.g. at most 3× rent inside the exit leg. Needs a per-category sub-limit in the program, so a program change plus its own ADR. Market precedent: Porto seguro-fiança caps its optional penalty cover at 3× rent.
+    - (c) **Optional add-on with its own fee step:** either (a) or (b), offered per lease at a higher guarantee fee (an estimated +2 pp of rent keeps claims near 30% of fees; a working estimate, not pricing). A product and pricing choice off-chain; on-chain it is a separate product version.
+
+    In all cases, pay only after the keys are returned or the unit is abandoned, prorated under art. 4.
 41. **Discharge under the mandate.** Is payment to the agency under the landlord's mandate a full discharge (CC 308) even if the agency does not forward the money? Should the quitação be the agency's under the mandate (this spec, at settlement) or the landlord's own, in a second step (`confirm_receipt`) that keeps the SLA clock separate from the agency's forwarding time? Should the agency use a segregated account? *[counsel]*
 42. **Admin-path latency.** The Squads time lock delays `approve_claim` (ADR 0021; bank-first payment covers it). Options: a claims multisig with a short time lock (ties Q15 option (b)), or rely on the backstop advance plus a later reimbursement. Also: should a backstop reimbursement require the operator caps or the admin path?
 43. **`VOID` close.** Should `close_guarantee(VOID)` have a time window after registration, an evidence hash argument, or the admin as signer? Today it is open to the operator whenever nothing has been paid and no claim is open.
