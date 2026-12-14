@@ -644,7 +644,7 @@ In the devnet binary, a `PENDING` request has `shares_filled = 0` and a `FILLED`
 
 **Claim-window invariant** (ADR 0019):
 
-27. After every `pay_claim`, `Σ claim_day_buckets` (the payments of the last 31 UTC days, this one included) `≤ caps.max_claim_per_period`. Because the window slides by UTC day, the payments of **any 31 consecutive UTC days** stay within the cap, and so do those of **any 30 × 24 h span** (which touches at most 31 UTC days); a 31 × 24 h span can touch 32 days. The former tumbling window allowed up to twice the cap across a boundary.
+27. `Σ claim_day_buckets` sums **every** claim payment of the last 31 UTC days, approved or not ([ADR 0039](decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)). After every `pay_claim` **without** an approval (`approved_amount ≠ amount`), that sum, this payment included, `≤ caps.max_claim_per_period`; an approved payment may take it above the cap, and unapproved payments are then refused until the window slides. Because the window slides by UTC day, the payments of **any 31 consecutive UTC days** stay within the cap, and so do those of **any 30 × 24 h span** (which touches at most 31 UTC days); a 31 × 24 h span can touch 32 days. The former tumbling window allowed up to twice the cap across a boundary.
 
 **Agency-book invariants** (ADR 0036 §4; per reserve, after every instruction; by construction, checked by the property suite and the governance watch, never at runtime):
 
@@ -998,7 +998,7 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
   3. A defensive consistency check, implied by rule 2: `amount ≤ filing.provision + (cover − paid − provision)` of the leg (the [ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md) bound, which ADR 0021 narrowed to "pays exactly the provision"); checked, so a broken invariant 2 surfaces as `MathOverflow`.
   4. **Per-call cap:** above `caps.max_claim_per_call`, `filing.approved_amount == amount` (`ClaimCallCapExceeded`). Bank-first payment while the approval waits (ADR 0021).
   4b. **After a registration or a cover adjustment** (ADR 0032, audit #3 NEW-R1-1; ADR 0038 d6, #143: `register_guarantee` sets `cover_adjusted_at = now`, so close `VOID` and re-register with a higher cover cannot skip the approval): if `cover_adjusted_at ≠ 0` and `filed_at < cover_adjusted_at + COVER_ADJUST_CLAIM_COOLDOWN_SECS` (60 days, a program constant), `approved_amount == amount` at any amount (`ClaimNeedsApproval`).
-  5. **Claim window** (ADR 0019): roll the 31-day ring to today, then `Σ claim_day_buckets + amount ≤ caps.max_claim_per_period` (`ClaimPeriodCapExceeded`).
+  5. **Claim window** (ADR 0019, [ADR 0039](decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)): roll the 31-day ring to today; unless `filing.approved_amount == amount`, `Σ claim_day_buckets + amount ≤ caps.max_claim_per_period` (`ClaimPeriodCapExceeded`). An approved payment skips this check and is still booked in today's bucket.
   6. Destination equals `R.payments_account` (`InvalidPaymentsAccount`).
   7. `brs_balance ≥ amount` (`InsufficientLiquidBalance`), and `reserve` is not frozen (`ReserveFrozen`).
   8. **No coverage check, no `mode` check, no pause check, no guarantee-status or tail check, and the book never refuses.** A claim filed in time stays payable in every state. The property test `pay_claim_is_never_refused_for_coverage` asserts it, with a fuzzed book drift.
@@ -1015,7 +1015,7 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
 - **Accounts:** `P`, `R`, `S` (writable, for the event sequence), the guarantee, `claim_filing` (writable), instructions sysvar. No token account.
 - **Rules:** nonce; the filing is known and `FILED` (`ClaimNotFiled`); `amount > 0` (`InvalidParameter`); `amount == filing.provision` (`ExpectedAmountMismatch`); `expected_revision == filing.revision` (`ClaimRevisionMismatch`). No cap is read.
 - **Effects:** `approved_amount = amount`. Re-approving the same amount is idempotent. **Event:** `ClaimApproved { agency_key, agency_seq, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call }`.
-- For an unusually large claim, `/admin` bundles a `set_reserve_config` raise of `max_claim_per_period` with the approval in one proposal.
+- An approved payment skips the period cap of `pay_claim` rule 5 and still counts in the window ([ADR 0039](decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)), so an unusually large claim needs no cap raise.
 
 #### `withdraw_filing(agency_key, agency_seq, notice_ref_hash, amount, expected_revision)` **N**
 
@@ -1249,7 +1249,7 @@ Each reserve's caps live in `ReserveConfig.caps` and are set by the protocol adm
 | `max_tvl` | `u64` | `fulfil_deposits` | R$1M |
 | `max_cover_per_guarantee` | `u64` | `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment` | R$120k |
 | `max_claim_per_call` | `u64` | `pay_claim`: above it, only with an `approve_claim` approval of the exact amount (ADR 0021) | R$15k |
-| `max_claim_per_period` | `u64` | `pay_claim`: the payments of the last **31 UTC days**, this one included (ADR 0019) | R$20k per 31 days |
+| `max_claim_per_period` | `u64` | `pay_claim`: the budget for automatic (unapproved) claim payments. Every payment of the last **31 UTC days** counts; only an unapproved one, this one included, must fit (ADR 0019, ADR 0039) | R$20k per 31 days |
 | `min_request`, `max_request` | `u64`, `u64` | `request_deposit`, `request_redeem` | R$1,000 / R$100,000 |
 | `max_nav_move_bps` | `u16` | `refresh` (NAV-move guard, §7). A change needs a `refresh` in the same slot | `10_000` on devnet on purpose; lower for the real pilot |
 | `stress_buffer` | `u64` | `coverage_required` (§4; ADR 0022, ADR 0029). `stress_buffer ≤ max_tvl`; `0` = off. A change needs a `refresh` in the same slot | R$19k (ADR 0028) |
@@ -1284,7 +1284,7 @@ The claims tail, the payment term, the guarantor notice period and the adjustmen
 
 Program constants: `MAX_FEE_TAKE_BPS = 3_000`, `MIN_COVERAGE_RATIO_BPS = 1_000`, `MAX_COVERAGE_RATIO_BPS = 10_000`, `MAX_COVER_ADJUST_BPS = 5_000`, `MAX_COVER_ADJUST_VALIDITY_SECS = 45 d`, `COVER_ADJUST_CLAIM_COOLDOWN_SECS = 60 d`, `RESERVE_DECIMALS = 6`, `MAX_CONFIG_PARAMS = 24`, `HANDOVER_WINDOW_SECS = 72 h`, `ADMIN_HANDOVER_DELAY_SECS = 24 h`, `DESTINATION_DELAY_SECS = 48 h`, `MAX_PRODUCTS = 64`, `MAX_LEGS = 4`, `MIN_COVER_ADJUST_DELAY_SECS = 24 h`, `MAX_CLAIMS_TAIL_SECS = 3 × 365 d`, `MAX_GUARANTOR_NOTICE_SECS = MAX_PAYMENT_TERM_SECS = 365 d`, `MIN_CLOSE_DELAY_SECS = 30 d`, `MAX_CLOSE_DELAY_SECS = 365 d`, `MIN_SETTLE_GRACE_SECS = 7 d`, `MAX_SETTLE_GRACE_SECS = 365 d`; the role ids `ROLE_OPERATOR = 1`, `ROLE_PAUSER = 2`, `ROLE_ADMIN = 3`; the destination kinds `DEST_PAYMENTS = 1`, `DEST_TREASURY = 2`, `DEST_RENT_COLLECTOR = 3`, `DEST_COMPLIANCE = 4`; the close reasons `CLOSE_RELEASED = 1`, `CLOSE_VOID = 2`; the amendment reasons `AMEND_ADDENDUM = 1` … `AMEND_OTHER = 4`; `REF_SCHEMA_V1 = 1`; `RESERVE_SANDBOX = 1 << 0`; `DISABLED_OP_RECLAIM = 1 << 2`; the queues `QUEUE_DEPOSIT = 1`, `QUEUE_REDEEM = 2`; `HALT_SOURCE_REFRESH = 1`; `CLAIM_WINDOW_DAYS = 31`; `SECONDS_PER_DAY = 86_400`; `MAX_ADAPTERS = 8`; `NAV_SCALE = 10^9`; `VIRTUAL_OFFSET = 1`; `INSTANT_EXIT = 1 << 0`; `SUPPORTED_FEATURES = 0`; `PROGRAM_LAYOUT_VERSION = 1` (again `1` on the new program ID); `SUB_MINIMUM_EXIT_FLOOR_DIVISOR = 10`; `MAX_FULFIL_BATCH = 8`; the category, rule, end-reason and status constants of §3. Domain tags: `"mutav:agency_key:v1"`, `"mutav:guarantee:v1"`, `"mutav:filing:v1"`, `"mutav:closed-history:v1"`, `"mutav:events:v1"`, `"mutav:ref:v1"`, `"mutav:ref-node:v1"`, `"mutav:envelope:v1"`.
 
-The operator claim caps bound what a compromised operator key can take: at most `max_claim_per_period` in any 31 consecutive UTC days. They do **not** bound MUTAV's legal liability, which the valor afiançado sets. Payments above the per-call cap need the protocol admin's `approve_claim` of the exact amount (ADR 0021); while an approval waits on the time lock, MUTAV may pay from its own bank first and the reserve reimburses once the approval exists.
+The operator claim caps bound what a compromised operator key can take: at most `max_claim_per_period` in any 31 consecutive UTC days, counting approved payments in the same window (ADR 0039). The protocol admin tunes that cap as the budget for automatic claims; an approved payment is not refused by it, so a large claim needs no raise. They do **not** bound MUTAV's legal liability, which the valor afiançado sets. Payments above the per-call cap need the protocol admin's `approve_claim` of the exact amount (ADR 0021); while an approval waits on the time lock, MUTAV may pay from its own bank first and the reserve reimburses once the approval exists.
 
 Instant-exit caps live in `ExitParams`, a phase-2 carve ([§13.2](#132-parameters-exitparams)). The redemption queue keeps **no weekly cap**.
 
