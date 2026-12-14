@@ -2,7 +2,7 @@
 
 *Review date: 2026-10-29 (live checks of reserve.mutav.finance on 2026-10-30 00:34 UTC). Commits reviewed: program and client [`46ca747`](https://github.com/mutav-finance/mutav-protocol-solana/commit/46ca747) (audit #1) to [`833c114`](https://github.com/mutav-finance/mutav-protocol-solana/commit/833c114) (deployed as `v1.0.0-devnet`, unchanged at `893f3a9`); app, scripts and CI `46ca747` to [`893f3a9`](https://github.com/mutav-finance/mutav-protocol-solana/commit/893f3a9) (`main`). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
-> **Historical review, published 2026-12-11 as dated history.** This report describes the code at the commits it reviewed (program and client up to `833c114`, app, scripts and CI up to `893f3a9`). The program was later reset by the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), a one-time account-layout reset on a new program ID), so file paths, layouts and instructions named here may no longer match `main`, and the "draft" status below is the status on the review date. The current status of each finding is in the audit package's [known issues](../security/audit-package/known-issues.md) (IDs prefixed `A2-`).
+> **Historical review, published 2026-12-11 as dated history.** This report describes the code at the commits it reviewed (program and client up to `833c114`, app, scripts and CI up to `893f3a9`). The program was later reset by the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), a one-time account-layout reset on a new program ID), so file paths, layouts and instructions named here may no longer match `main`, and the "draft" status below is the status on the review date. The current status of each finding is in the audit package's [known issues](../security/audit-package/known-issues.md) (IDs prefixed `A2-`). For publication, key-custody detail and the step-by-step scenarios of findings that are still open are summarised.
 
 **Status on the review date: draft.** Findings are under review and their fixes are pending. Every finding is Open until its fix PR lands.
 
@@ -202,17 +202,13 @@ Locations refer to `893f3a9`. Program paths are relative to `programs/mutav/src/
   - ADR 0021 tells the protocol admin to raise `max_claim_per_period` in the same proposal as a large `approve_claim`, and lower it later with another proposal.
   - The raise applies to every payment. While it lasts, unapproved payments up to `max_claim_per_call` each can use the extra room.
 - **Impact:** for as long as the raise lasts (at least one more 24 h time lock on the pilot), a compromised operator can pay out up to the raised cap, not R$20k. It can also spend the room first, so the approved legitimate claim then fails.
-- **Failure scenario:**
-  1. The window holds R$5k of payments. A legitimate R$45k eviction claim is approved, and the same proposal raises `max_claim_per_period` to R$50k.
-  2. After it executes, and before the honest operator pays, a compromised operator files and pays three fake R$15k claims. Each is at the per-call cap and needs no approval.
-  3. The window now holds R$50k. The approved R$45k claim fails with `ClaimPeriodCapExceeded`.
-  4. R$45k has left in the window, against the documented R$20k. The cap stays raised until the next proposal executes.
+- **Failure scenario:** while a cap raised for one approved claim is in force, unapproved payments at the per-call cap use the extra room; more than the documented R$20k leaves in the window, and the approved claim can then fail with `ClaimPeriodCapExceeded`.
 - **Resolution (proposed):** add `caps.max_unapproved_per_period` (u64, carved from `Caps._reserved`; 0 means equal to `max_claim_per_period`). When a payment uses no approval (`amount ≤ max_claim_per_call`), `pay_claim` also requires `claim_window_paid() + amount ≤ max_unapproved_per_period`. Every payment still counts in the same buckets and against `max_claim_per_period`, so ADR 0021's rule that approved payments count is kept. The protocol admin then raises only `max_claim_per_period` for a large approved claim. A LiteSVM test: a raised cap plus unapproved payments stays at or below the unapproved cap. This changes what a cap means, so it needs an ADR amending ADR 0021 and a spec §8 update.
 - **Reference:** ADR 0021, ADR 0028; invariants 20 and 21.
 
 #### NEW-R1-3. No on-chain delay or veto on risk-increasing admin actions; `propose_admin` accepts any key
 
-- **Severity:** Medium ◐. A design gap. The precondition is a compromised admin quorum, or one disguised proposal that both members sign (with blind signing on, a Ledger shows only a hash).
+- **Severity:** Medium ◐. A design gap. The precondition is a compromised admin quorum, or one disguised proposal that both members sign (with blind signing on, a hardware wallet shows only a hash).
 - **Location:**
   - every admin handler checks only `config.admin == signer`, for example `instructions/admin/set_payments_account.rs:24`, `instructions/admin/roles.rs:111`, `instructions/admin/approve_claim.rs:30`, `instructions/admin/set_config.rs`;
   - `instructions/admin/roles.rs:57-71, 76-95`: no minimum delay between `propose_*` and `accept_*`;
@@ -246,10 +242,7 @@ Also reported by R2 as AV-R2-1.
 - **Location:** `instructions/operator/pay_claim.rs:67-72` (address constraint only); `instructions/admin/mod.rs:176` (`load_money_account`), `:201-233`, `:293-318` (the rules run at install, at `accept_role` and at `set_config`).
 - **Description:** the ADR 0020 rules for the payments account (not owned by the operator, the capital wallet or the vault authority; no delegate; no close authority; not frozen) are checked when the account is installed and when another money account or role changes. At pay time, `pay_claim` checks only `payments_account.key() == config.payments_account`. With classic SPL Token the owner can later run `SetAuthority(AccountOwner)`, `Approve` a delegate, or close the account at zero balance. Since #54, a closed current payments account is also read leniently by `accept_role`.
 - **Impact:** the rule "the operator never controls where claims land" holds only at the moment of install. A compromised payments wallet, or a key estate shared with the operator, can redirect later claim payments. A closed payments account makes every `pay_claim` fail until a time-locked `set_payments_account` executes.
-- **Failure scenario:**
-  1. The payments wallet signs `SetAuthority(AccountOwner → X)` on `CVbQ…rKAj`.
-  2. The compromised operator X files and pays fake claims up to R$20k into an account X now owns. The program sees nothing wrong.
-  3. From then on `set_config` fails with `InvalidPaymentsAccount` until the account is replaced, so the protocol admin also loses `set_config` for a time lock.
+- **Failure scenario:** after an ownership change on the payments token account, later claim payments land in an account the operator controls, and `set_config` refuses until the account is replaced.
 - **Resolution (proposed):** in `pay_claim`, after the address check, require `payments_account.owner != config.operator` (or equal to a pinned `config.payments_owner` carved from `VaultConfig._reserved` and written by `set_payments_account` and `initialize`), `delegate.is_none()` and `close_authority.is_none()`, failing with `InvalidPaymentsAccount`. About 200 compute units and no interface change. A drift then stops payments (bank-first covers it) instead of redirecting them. Optionally re-check the treasury in `contribute_fees`. Keep the ADR 0020 owner-change watcher as the alert.
 - **Reference:** ADR 0020; pre-devnet AV-3.
 
@@ -259,7 +252,7 @@ Also reported by R2 as AV-R2-1.
 - **Location:** `state/config.rs:116-131` (`can_pause` admits guardians; `is_pauser_or_admin` does not); `instructions/admin/revoke_operator.rs:23`; `instructions/operator/pay_claim.rs:156`, `file_claim.rs:62`, `close_guarantee.rs:1-3` (not pause-gated).
 - **Description:** `pause` stops none of `pay_claim`, `file_claim`, `close_guarantee`, `settle_payout`, `contribute_fees` or `sweep_income`. `revoke_operator` can be signed only by the pauser (one key) and the protocol admin (time-locked). The guardian slots, meant for a monitoring bot (ADR 0020 decision 7), have no action that slows an operator.
 - **Impact:** if the pauser is unreachable, an operator compromise runs until an admin proposal clears its time lock (24 h on the pilot). The money bound inside one window does not change, but the NEW-R1-1 and E-R1-7 damage keeps growing, and an automated guardian cannot act at incident speed (the Binance drain took minutes).
-- **Failure scenario:** at 03:00 BRT the guardian bot sees 40 `GuaranteeClosed` events in one minute. It calls `pause`; closes and filings continue. The pauser is a founder's hardware wallet, offline until morning.
+- **Failure scenario:** at 03:00 BRT the guardian bot sees 40 `GuaranteeClosed` events in one minute. It calls `pause`; closes and filings continue. The pauser does not respond for hours.
 - **Resolution (proposed):** let guardians call `revoke_operator` (`constraint = config.can_pause(&signer.key())`). It is risk-reducing and reversed by the normal re-appointment; the cost is the accepted AV-5 profile (a stolen guardian key can stop claims until re-appointment; bank-first covers it). Alternatively, a guardian-set `disabled_ops` bit (already carved) that stops `file_claim`, `close_guarantee` and `register_guarantee` but leaves `pay_claim` open. Either changes a role's power, so it needs an ADR amending ADR 0020.
 - **Reference:** ADR 0008, ADR 0020; pre-devnet AV-5.
 
@@ -314,20 +307,19 @@ Includes R2's NEW-R2-3.
 #### S10. The live devnet test multisigs have four harness-generated member keys on one machine
 
 - **Severity:** Low ✅. Rated Medium by its finder. Downgraded because `deployments/devnet.json` marks the deploy "test deploy (disposable)" and it holds no real money. The same setup on the pilot or mainnet would be High or Critical.
-- **Location:** `deployments/devnet.json:23-36` (thresholds recorded, members not); out-of-repo harness `gen-keys.sh` and `state/devnet.deploy.json` (members `admin-member-1/2`, `upgrade-member-1/2`).
-- **Description:** the admin and upgrade 2-of-2 multisigs of the live test deploy have four member keys generated by the harness, stored as files in one directory on one machine, next to the operator and pauser keys. The harness signs both approvals of both multisigs itself. The upgrade multisig is the upgrade authority of `GhPkq95…`, with a 120 s time lock. `deployments/devnet.json` and `/reserve` say "2 of 2" without listing members, so a reader cannot tell that "2 of 2" gives no separation here.
-- **Impact:** one compromised laptop, or one leaked backup of that directory, gives upgrade authority over the live test program in about two minutes, plus admin, operator and pauser. No real money is at risk. The risk is the precedent: the real deploy must not inherit it.
-- **Failure scenario:** a malicious editor extension or npm `postinstall` on the deploy machine reads `upgrade-member-{1,2}.json`, proposes, approves twice, waits 120 s and executes an `Upgrade` to a program that empties `reserve`.
+- **Location:** `deployments/devnet.json:23-36` (thresholds recorded, members not); the out-of-repo deploy harness.
+- **Description:** the admin and upgrade 2-of-2 multisigs of the live test deploy have four member keys generated and held by the deploy harness, so the harness signs both approvals of both multisigs itself. The upgrade multisig is the upgrade authority of `GhPkq95…`, with a 120 s time lock. `deployments/devnet.json` and `/reserve` say "2 of 2" without listing members, so a reader cannot tell that "2 of 2" gives no separation here.
+- **Impact:** one compromise of the harness gives upgrade and protocol-admin authority over the live test program. No real money is at risk. The risk is the precedent: the real deploy must not inherit it.
 - **Resolution (proposed):**
-  - Record `members` and a custody note (Ledger, own device, hot test key) for both multisigs in `deployments/devnet.json`, and have `verify.ts` read them from the record.
-  - The real deploy (#91) uses the founders' own hardware-held keys, never harness keys. Add a §14.5 and pilot-gate rule: no two members' keys on one machine, ever.
+  - Record `members` and a custody note for both multisigs in `deployments/devnet.json`, and have `verify.ts` read them from the record.
+  - The real deploy (#91) uses the members' own hardware-held keys, never harness keys. Add a §14.5 and pilot-gate rule: no two members' keys on one machine, ever.
   - Either rotate the test deploy's members through a Squads config transaction and delete the files, or retire the test deploy with #91. Do it together with #99.
 - **Reference:** #91, #99; ADR 0028; pre-devnet S5.
 
 #### Info-R1-9. One admin signer can veto everything; one blind-signed proposal is a full compromise
 
 - **Severity:** Informational ◐. Known: the baseline asks for a threshold that tolerates the loss of one member key (`docs/security/baseline.md:142`).
-- **Description:** with 2-of-2 Squads v4, one hostile or lost key blocks every admin proposal (fills, so no investor exit while the exit fallback is unbuilt; `approve_claim`; `unpause`; operator re-appointment; `clear_fulfil_halt`) and every upgrade, because the upgrade multisig has the same members. Separately, a blind-signed Ledger approving a disguised proposal is the Binance pattern here (NEW-R1-3, NEW-R3-1).
+- **Description:** with 2-of-2 Squads v4, one hostile or lost key blocks every admin proposal (fills, so no investor exit while the exit fallback is unbuilt; `approve_claim`; `unpause`; operator re-appointment; `clear_fulfil_halt`) and every upgrade, because the upgrade multisig has the same members. Separately, a blind-signed hardware wallet approving a disguised proposal is the Binance pattern here (NEW-R1-3, NEW-R3-1).
 - **Resolution (proposed):** 2-of-3 with an independent third key before outside capital, with at least one upgrade member who differs; every proposal decoded and checked on a second device before signing (NEW-R3-1); no blind signing for admin members once a Squads-aware clear-signing path exists.
 
 ### 4.3 App
@@ -343,7 +335,7 @@ Includes R2's NEW-R2-3.
 - **Description:**
   - The decoder is sound: it runs on the server from the on-chain `VaultTransaction` bytes, not from app state.
   - The weak point is the path from decoder to signer. The JSON from `/api/squads`, the `/api/tx/build` response and the rendered table all come through the same origin as the signing UI. A script on the page can make a malicious proposal display as harmless, swap the bytes returned for signing, or reach the signer through the React context and call it directly.
-  - The wallet cannot help: Phantom, Solflare and Backpack show a Squads `vault_transaction_create` or `proposal_approve` as an unknown-program call, and a Ledger in blind-signing mode shows a hash. None shows the multisig, the index or the inner message.
+  - The wallet cannot help: Phantom, Solflare and Backpack show a Squads `vault_transaction_create` or `proposal_approve` as an unknown-program call, and a hardware wallet in blind-signing mode shows a hash. None shows the multisig, the index or the inner message.
   - The admin and upgrade multisigs share members, so a swapped approve can point at an upgrade proposal.
 - **Impact:** any admin instruction can be executed: `propose_admin` to an attacker key then `accept_admin`; `set_payments_account` to an attacker account; `set_config` loosening caps; `set_allowlist_root`. On the upgrade multisig, a program upgrade.
 - **Failure scenario:**
@@ -355,10 +347,10 @@ Includes R2's NEW-R2-3.
 - **Resolution (proposed):** in-page checks alone cannot work, because a same-origin script can rewrite them too.
   1. `scripts/release/verify-proposal.ts <multisig> <index>`: reads the `VaultTransaction` from an RPC the member picks, prints the decoded instructions with the same decode logic and a digest of the inner message. Policy: no member approves a proposal they have not decoded this way.
   2. Approve from a second, independent frontend (the Squads CLI from the member's own machine, or app.squads.so) after step 1. Use the reserve app only to compose.
-  3. An out-of-band proposal watcher (a Vercel cron or a mutav-app Convex action) that polls both multisigs, decodes every new vault or config transaction and sends the summary to both founders by Telegram or e-mail. The pilot's 24 h time lock is a hard rule, so the alert has time to lead to a reject or cancel.
+  3. An out-of-band proposal watcher (a Vercel cron or a mutav-app Convex action) that polls both multisigs, decodes every new vault or config transaction and sends the summary to the members out of band. The pilot's 24 h time lock is a hard rule, so the alert has time to lead to a reject or cancel.
   4. Enforce the CSP (A-R3-1).
   5. Different member keys for the admin and upgrade multisigs; at least, the key used in the app is not an upgrade member.
-  6. Runbook: no wallet auto-approve or session features on this origin; a Ledger for every admin member.
+  6. Runbook: no wallet auto-approve or session features on this origin; a hardware wallet for every admin-multisig member.
 - **Reference:** S9, NEW-R3-2, A-R3-1, Info-R1-9; Polymarket and Binance incidents (2026-10-29).
 
 #### NEW-R3-2. Squads config changes are offered for Approve and Execute without their arguments
@@ -444,7 +436,7 @@ Includes R2's NEW-R2-3.
   - The buffer check compares `get-buffer-hash` with a hash produced by the same workflow run, from the same ref, tools and `node_modules`. `upgrade-proposal.ts` repeats the check against an `--expected-hash` from the same job. The pipeline checks itself.
   - Spec §14.5 step 7 says each signer reproduces the hash from the tag and decodes every instruction in the stored `VaultTransaction`. No tool does this: nothing reads the upgrade multisig's `VaultTransaction`, allowlists its programs and instruction tags, or compares the named buffer's hash with a hash the signer built.
   - "Buffer authority == upgrade vault" proves nothing about where the buffer came from: anyone can write a buffer and run `set-buffer-authority` to the vault, because the new authority does not sign.
-  - A Ledger approving `proposal_approve` sees a Squads instruction, not the inner `Upgrade`.
+  - A hardware wallet approving `proposal_approve` sees a Squads instruction, not the inner `Upgrade`.
 - **Impact:** a compromised CI dependency or tool, a malicious ref (S11), or one compromised member who builds the vault transaction can present an `Upgrade` from an attacker's buffer, or add a `SetAuthority`, with a consistent "expected hash". With a 2-of-2, the second member's approval is the only remaining control, and that member has no mechanical way to catch it.
 - **Failure scenario:**
   1. A compromised transitive dependency of `@solana/kit` runs in the "Upgrade proposal payload" step.

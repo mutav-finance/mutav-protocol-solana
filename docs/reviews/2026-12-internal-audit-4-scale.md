@@ -240,7 +240,7 @@ Every finding is **Open**. Resolution is the proposed fix; Decision is Julia's.
 
 - **Severity:** Low ✅. **Location:** `pay_claim.rs:143-151`; `constants.rs:131` (`COVER_ADJUST_CLAIM_COOLDOWN_SECS` = 60 days); ADR 0032. Related to #143.
 - **Description:** a claim filed within 60 days of a cover adjustment needs `approve_claim` at any amount. If every lease adjusts yearly through `adjust_cover`, about 60/365 ≈ 16% of active guarantees are inside the cooldown at any time, and claims cluster after rent raises.
-- **Impact:** at the stress claim rate, about 450 proposals and 900 Ledger approvals a month, each behind the time lock.
+- **Impact:** at the stress claim rate, about 450 proposals and 900 hardware-wallet approvals a month, each behind the time lock.
 - **Resolution (proposed):** inside the cooldown, require approval only for the part of the claim above the leg's cover before the adjustment; and batch approvals in one vault transaction a day (about 25–50 per message with an address lookup table). Check against the fix for #143 first.
 
 #### F-3. Squads proposal accounts are never closed

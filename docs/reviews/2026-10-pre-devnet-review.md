@@ -710,7 +710,7 @@ The review mapped all 59 findings from the published audits of a comparable Sola
 ### 9.2 Mainnet gates (before mainnet `initialize`)
 
 - Transfer-restricted shares (PC-32, D-12).
-- The real Squads multisigs with the founders' hardware wallets, replacing the devnet stand-in keys.
+- The real Squads multisigs with the members' hardware wallets, replacing the devnet stand-in keys.
 - Time locks of 24 hours (admin) and 7 days (upgrade), with the upgrade lock at least the exit-fallback wait.
 - Attestation once operator and admin are separate companies (D-13).
 - The BRS issuer's freeze and upgrade authorities moved to a multisig (S3 note).
@@ -751,7 +751,7 @@ Decided during the review. `verify` asserts these values on devnet (S4).
 | Unsolicited dust threshold | R$10 | Booked directly |
 | Unsolicited return window | 30 days | Runbook |
 | `max_reinstate_age` | 30 days | NEW-E |
-| Admin multisig | Squads v4 2-of-2, time lock 5 minutes (floor 300 s) | Devnet stand-in keys; founders' hardware wallets before real money |
+| Admin multisig | Squads v4 2-of-2, time lock 5 minutes (floor 300 s) | Devnet stand-in keys; members' hardware wallets before real money |
 | Upgrade multisig | Same members, time lock 1 hour (floor 3600 s) | |
 | Pauser | Separate key | Generated at deploy |
 | Guardians | 1, separate from the pauser | Up to 3; automated later |
