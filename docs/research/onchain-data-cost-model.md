@@ -47,7 +47,7 @@ The comparison of every design, including compressed, slab and off-chain registr
 
 ## Every account of the shipped layout
 
-Pinned sizes from [`constants.rs`](../../programs/mutav/src/constants.rs) on `main` after #187 (discriminator included), with the rent-exempt deposit at 5,080 lamports/byte and SOL = R$390.29. The spec's "Pinned sizes" line (§14) lists the same sizes.
+Pinned sizes from [`constants.rs`](../../programs/mutav/src/constants.rs) on `main` after #187 (discriminator included), with the rent-exempt deposit at 5,080 lamports/byte and SOL = R$390.29. The spec's "Pinned sizes" line (§14) lists the same sizes except `ProtocolConfig`, which it gives as 544 B; `constants.rs` (624 B, asserted against `8 + INIT_SPACE`) is used here.
 
 | Account | Bytes | Deposit (lamports) | R$ | Lifetime |
 |---|---|---|---|---|
