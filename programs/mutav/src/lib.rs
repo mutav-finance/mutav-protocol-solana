@@ -31,7 +31,7 @@ declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 solana_security_txt::security_txt! {
     name: "MUTAV",
     project_url: "https://github.com/mutav-finance/mutav-protocol-solana",
-    contacts: "email:jhoffmann@mutav.finance",
+    contacts: "email:jhoffmann@mutav.finance,link:https://github.com/mutav-finance/mutav-protocol-solana/security/advisories/new",
     policy: "https://github.com/mutav-finance/mutav-protocol-solana/blob/main/SECURITY.md",
     source_code: "https://github.com/mutav-finance/mutav-protocol-solana"
 }
