@@ -17,7 +17,7 @@ Every finding we know of, from every review of this repository, in one table. An
 | Internal audit #4, scale (2026-12-06) | 15 | 4 | 17 | 2 | 0 | 38 |
 | Benchmark and SDK issues (#159 to #166, #177) | 6 | 0 | 3 | 0 | 0 | 9 |
 | Layout-pass gaps (confirmed by the layout-pass session, 2026-12-08) | 2 | 0 | 0 | 0 | 0 | 2 |
-| Internal audit #5, layout pass (2026-12-09, `869d401`) | 26 | 2 | 2 | 0 | 0 | 30 |
+| Internal audit #5, layout pass (2026-12-09, `41c854d`) | 26 | 2 | 2 | 0 | 0 | 30 |
 | Audit #5 follow-up review (2026-12-09, `41c854d..5ce2bcf`) | 14 | 0 | 0 | 0 | 0 | 14 |
 | Audit #5 delta re-review (2026-12-10, `..79de31a`) | 4 | 0 | 0 | 0 | 0 | 4 |
 | **Total** | **153** | **15** | **47** | **11** | **4** | **230** |
@@ -26,7 +26,7 @@ No Critical finding is known. One High is only partly fixed: PD-F1, where exact 
 
 ## How to read the table
 
-- **ID** prefixes the report's own ID with its source, because IDs repeat across reports: `PD` pre-devnet review, `A1` to `A4` internal audits, `DR` design review, `OR` outside review (by issue number), `BM` benchmark and SDK issues (by issue number).
+- **ID** prefixes the report's own ID with its source, because IDs repeat across reports: `PD` pre-devnet review, `A1` to `A5` internal audits (`A5F` the audit #5 follow-up review, `A5D` its delta re-review), `LP` layout-pass gaps, `DR` design review, `OR` outside review (by issue number), `BM` benchmark and SDK issues (by issue number).
 - **Severity** is the report's own rating, or the issue's `severity:` label. "—" means the item is a tracked gap without a rating.
 - **Status.** *Fixed*: merged to `main`, in the PR or commit named. The layout pass was squash-merged as `d30b1e8` ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)); rows fixed there cite #187 first, then the plan step and the step commit. Step commits are on #187's branch and stay reachable from the PR, not from `main`'s history. *Partly fixed*: the named part is fixed and the rest is open. *Open*: not fixed; a draft PR or a proposed ADR may exist. *Accepted*: kept on purpose, with the reason or a link to [Known limitations](../known-limitations.md). *Superseded*: the code the finding was about is gone, replaced by the change named. *Duplicate*: the same issue as the row named, tracked there.
 - **Not re-checked.** The pre-devnet review's Wave 1 items are marked fixed from PR #94's plan (Wave 1 is in the deployed `v1.0.0-devnet`); its checklist was never ticked item by item. Audit #2's Low and Informational items without an issue are carried as the report left them. Both are worth a spot check.

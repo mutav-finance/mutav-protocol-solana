@@ -10,7 +10,7 @@
 > - **S-1 ([#173](https://github.com/mutav-finance/mutav-protocol-solana/issues/173)), pending-adjustment watch.** The watch reads the transient `PendingAdjustment` accounts, which now carry `guarantee` (NEW-4), instead of every guarantee, so its read scales with pending adjustments, not with the book. CRITICAL fires when more than `alertCount` adjustments, or that many at the full effective cap, are proposed in the window; a threshold predicted from lease anniversaries is not built. One reserve is assumed until the indexer. Step 4.5, `d339075`.
 > - **L-1 ([#174](https://github.com/mutav-finance/mutav-protocol-solana/issues/174)), `IncomeReceipt` size.** Option (a): a write-once record keeps at most 32 bytes reserved, so `IncomeReceipt` is 143 B (`INCOME_RECEIPT_SIZE`, layout-pass decision D11), not 367 B. Step 2.9, `1f646a8`.
 
-**Status: draft.** Findings are open. This report merges after the fixes the founders accept have landed, each fix citing its finding ID.
+**Status on the review date: draft.** Findings are open. This report merges after the fixes the founders accept have landed, each fix citing its finding ID.
 
 This is an **internal review, not an independent audit.**
 

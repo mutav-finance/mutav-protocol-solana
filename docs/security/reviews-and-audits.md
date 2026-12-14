@@ -61,7 +61,11 @@ flowchart LR
     A --> DP["Devnet deploy"]
     DP --> A2["Internal security audit #2<br/>deployed program, app, scripts, CI"]
     A2 --> F2["Audit #2 fixes<br/>separate PRs"]
-    F2 --> P["Review reports published<br/>as dated history"]
+    F2 --> A3["Internal security audit #3<br/>adjust_cover, PR #129"]
+    A3 --> O["Outside security review<br/>of d196e12"]
+    O --> A4["Internal audit #4<br/>scale"]
+    A4 --> A5["Layout pass, PR #187<br/>with internal audit #5"]
+    A5 --> P["Review reports published<br/>older ones as dated history"]
 ```
 
 | Step | Scope | Status |

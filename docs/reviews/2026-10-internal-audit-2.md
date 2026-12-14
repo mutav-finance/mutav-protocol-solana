@@ -4,7 +4,7 @@
 
 > **Historical review, published 2026-12-11 as dated history.** This report describes the code at the commits it reviewed (program and client up to `833c114`, app, scripts and CI up to `893f3a9`). The program was later reset by the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), a one-time account-layout reset on a new program ID), so file paths, layouts and instructions named here may no longer match `main`, and the "draft" status below is the status on the review date. The current status of each finding is in the audit package's [known issues](../security/audit-package/known-issues.md) (IDs prefixed `A2-`).
 
-**Status: draft.** Findings are under review and their fixes are pending. Every finding is Open until its fix PR lands.
+**Status on the review date: draft.** Findings are under review and their fixes are pending. Every finding is Open until its fix PR lands.
 
 ## Contents
 
@@ -590,7 +590,7 @@ The review itself records findings and proposed fixes only. Julia decides each o
 
 ## 7. OWASP Smart Contract Top 10 (2026): changes since the last review
 
-The full mapping is in the pre-devnet review (report in review, #94), and the design checklist is in [Reviews and audits](../security/reviews-and-audits.md#owasp-smart-contract-top-10-2026-as-a-checklist). This table shows only what changed with this audit.
+The full mapping is in the [pre-devnet review](2026-10-pre-devnet-review.md#7-owasp-smart-contract-top-10-2026-mapping), and the design checklist is in [Reviews and audits](../security/reviews-and-audits.md#owasp-smart-contract-top-10-2026-as-a-checklist). This table shows only what changed with this audit.
 
 | Category | Change | References |
 |---|---|---|
