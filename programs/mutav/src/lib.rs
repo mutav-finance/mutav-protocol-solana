@@ -25,6 +25,17 @@ pub use state::PendingParam;
 
 declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 
+// Contact data for security researchers, read by explorers (BM-164). Left out
+// of CPI clients, which build with `no-entrypoint`.
+#[cfg(not(feature = "no-entrypoint"))]
+solana_security_txt::security_txt! {
+    name: "MUTAV",
+    project_url: "https://github.com/mutav-finance/mutav-protocol-solana",
+    contacts: "email:jhoffmann@mutav.finance",
+    policy: "https://github.com/mutav-finance/mutav-protocol-solana/blob/main/SECURITY.md",
+    source_code: "https://github.com/mutav-finance/mutav-protocol-solana"
+}
+
 #[program]
 pub mod mutav {
     use super::*;
