@@ -426,14 +426,17 @@ fn approve_claim_works_with_the_operator_revoked() {
 }
 
 // ---------------------------------------------------------------------------
-// The period cap is applied at payment (ADR 0021 decision 2)
+// The period cap bounds unapproved payments only (ADR 0039, amends ADR 0021
+// decision 2); every payment counts in the window
 // ---------------------------------------------------------------------------
 
 #[test]
-fn an_approved_claim_still_counts_toward_the_period_cap() {
-    // R$15k paid inside the window; an approved R$10k + 1 would take it to
-    // R$25k + 1 > R$20k.
+fn an_approved_claim_skips_the_period_cap_but_counts_in_the_window() {
+    // R$15k paid inside the window; an approved R$10k + 1 takes it to
+    // R$25k + 1 > R$20k and still pays.
     let (mut f, g) = book(60_000 * BRL, 30_000 * BRL, 0);
+    let now = clock(&f.svm).unix_timestamp;
+    let t0 = now - now.rem_euclid(SECONDS_PER_DAY); // the start of today
     let g2 = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
     for k in [10_000 * BRL, 5_000 * BRL] {
         let c = Claim::on(&g2, k);
@@ -444,39 +447,59 @@ fn an_approved_claim_still_counts_toward_the_period_cap() {
     f.file_claim(c).unwrap();
     f.approve_claim(c)
         .expect("approval does not read the window");
-    assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
+    let meta = f.pay_claim(c).expect("approved: the period cap does not refuse it");
+    let window = 15_000 * BRL + OVER;
+    assert_eq!(f.state().claim_window_paid(), window as u128);
+    assert_eq!(events::<ClaimPaid>(&meta)[0].window_paid, window);
+
+    // The window is above the cap: an unapproved payment of one base unit is
+    // refused until the payments leave the window.
+    let small = Claim::on(&g2, BRL);
+    f.file_claim(small).unwrap();
+    assert_mutav_err(f.pay_claim(small), MutavError::ClaimPeriodCapExceeded);
+    set_time(&mut f.svm, t0 + 31 * SECONDS_PER_DAY - 1);
+    assert_mutav_err(f.pay_claim(small), MutavError::ClaimPeriodCapExceeded);
+    set_time(&mut f.svm, t0 + 31 * SECONDS_PER_DAY);
+    f.pay_claim(small).expect("the window slid past the approved payment");
+    assert_eq!(f.state().claim_window_paid(), BRL as u128);
 }
 
 #[test]
-fn an_approval_larger_than_the_period_cap_pays_after_a_bundled_raise() {
-    // An unusually large claim: `/admin` bundles a `set_config` raise of
-    // `max_claim_per_period` with the approval in one proposal.
+fn an_approval_larger_than_the_period_cap_pays_without_a_raise() {
+    // An unusually large claim needs only its approval: no cap raise.
     let (mut f, _, c) = filed(25_000 * BRL);
+    let cap = f.config().caps.max_claim_per_period;
     f.approve_claim(c).unwrap();
-    assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
-
-    // A raise of the period cap is a loosening (ADR 0038 d7): it cannot
-    // ride in the approval's proposal; it waits its delay first.
-    let (mut f, _, c) = filed(25_000 * BRL);
-    let admin = f.admin.insecure_clone();
-    let payer = f.payer.insecure_clone();
-    let ixs = [
-        f.refresh_ix(),
-        f.set_config_ix(
-            &admin.pubkey(),
-            vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)],
-        ),
-        f.approve_claim_ix(&admin.pubkey(), c, 25_000 * BRL),
-    ];
-    assert_mutav_err(
-        send_ixs(&mut f.svm, &ixs, &[&payer, &admin]),
-        MutavError::LooseningNeedsDelay,
-    );
-    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(25_000 * BRL)])
-        .expect("raised after the delay");
-    f.approve_claim(c).unwrap();
-    f.pay_claim(c).expect("exactly the raised window");
+    f.pay_claim(c).expect("approved above the period cap");
+    assert_eq!(f.config().caps.max_claim_per_period, cap);
     assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
+}
+
+#[test]
+fn an_approved_claim_still_meets_every_other_rule() {
+    // Above the per-call cap, an approval of any other amount does not count.
+    let (mut f, _, c) = filed(OVER);
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = OVER - 1;
+    f.write_claim_filing(&c, &x);
+    assert_mutav_err(f.pay_claim(c), MutavError::ClaimCallCapExceeded);
+
+    // Liquid BRS: an approval does not let the reserve pay what it lacks.
+    let (mut f, _, c) = filed(OVER);
+    f.approve_claim(c).unwrap();
+    let mut s = f.state();
+    s.brs_balance = OVER - 1;
+    f.write_state(&s);
+    assert_mutav_err(f.pay_claim(c), MutavError::InsufficientLiquidBalance);
+
+    // Destination: only the payments account.
+    let (mut f, _, c) = filed(OVER);
+    f.approve_claim(c).unwrap();
+    let op = f.operator.insecure_clone();
+    let stranger = f.token_account(&op.pubkey());
+    let ix = f.pay_claim_ix(&op.pubkey(), c, &stranger);
+    assert_mutav_err(f.send(ix, &op), MutavError::InvalidPaymentsAccount);
+    f.pay_claim(c).expect("and paid to the payments account");
 }
 
 #[test]
@@ -489,9 +512,6 @@ fn approval_boundary_at_the_per_call_cap() {
     f.pay_claim(at).expect("exactly the cap, no approval");
     let over = Claim::on(&g, OVER);
     f.file_claim(over).unwrap();
-    // R$10k paid: the window still has R$10k; OVER needs it raised by 1.
-    f.set_config(vec![ReserveParam::MaxClaimPerPeriod(20_000 * BRL + 1)])
-        .unwrap();
     assert_mutav_err(f.pay_claim(over), MutavError::ClaimCallCapExceeded);
     f.approve_claim(over).unwrap();
     f.pay_claim(over).expect("approved");

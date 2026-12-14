@@ -193,15 +193,18 @@ pub fn handle_pay_claim(
         );
     }
 
-    // Rule 5: the sliding window (ADR 0019). The payments of the last
-    // `CLAIM_WINDOW_DAYS` UTC days, this one included, stay within the cap.
+    // Rule 5: the sliding window (ADR 0019, ADR 0039). Every payment is
+    // booked in the window; only an unapproved one must keep the payments of
+    // the last `CLAIM_WINDOW_DAYS` UTC days, this one included, within the
+    // cap, the operator's automatic-claim budget.
     let now = Clock::get()?.unix_timestamp;
     let state = &mut ctx.accounts.state;
     // The effective day: a clock step back keeps the anchor's day, and the
     // payment is booked there.
     let day = state.roll_claim_window(now.div_euclid(SECONDS_PER_DAY));
     require!(
-        state.claim_window_paid() + amount as u128 <= caps.max_claim_per_period as u128,
+        filing.approved_amount == amount
+            || state.claim_window_paid() + amount as u128 <= caps.max_claim_per_period as u128,
         MutavError::ClaimPeriodCapExceeded
     );
 
