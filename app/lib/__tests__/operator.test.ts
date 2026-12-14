@@ -43,6 +43,14 @@ describe("claim-payment cap window (31 daily buckets, ADR 0019)", () => {
     expect(claimCapRefusal(cap, 6_000n * BRL)).toBe("ClaimPeriodCapExceeded");
     expect(claimCapRefusal(cap, 5_000n * BRL)).toBeNull();
   });
+
+  it("lets an approved payment skip the period cap, only at the approved amount (ADR 0039)", () => {
+    const cap = claimCap(c, { claimDayBuckets: ring([[d0, 15_000n * BRL]]), claimDayAnchor: d0 }, d0 * DAY);
+    expect(claimCapRefusal(cap, 12_000n * BRL, 12_000n * BRL)).toBeNull();
+    expect(claimCapRefusal(cap, 6_000n * BRL, 6_000n * BRL)).toBeNull();
+    expect(claimCapRefusal(cap, 6_000n * BRL, 7_000n * BRL)).toBe("ClaimPeriodCapExceeded");
+    expect(claimCapRefusal(cap, 12_000n * BRL, 11_000n * BRL)).toBe("ClaimCallCapExceeded");
+  });
 });
 
 describe("operator work", () => {

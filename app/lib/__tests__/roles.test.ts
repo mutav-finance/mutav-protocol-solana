@@ -21,7 +21,7 @@ const SOURCE: Record<string, { file: string; struct: string }> = {
   retire_product: { file: "products", struct: "SetProductStatus" },
   set_protocol_config: { file: "set_config", struct: "SetProtocolConfig" },
   set_reserve_config: { file: "set_config", struct: "SetReserveConfig" },
-  propose_operator: { file: "roles", struct: "OperatorRoleUpdate" },
+  propose_operator: { file: "roles", struct: "ProposeOperator" },
   cancel_pending_operator: { file: "roles", struct: "OperatorRoleUpdate" },
   accept_operator: { file: "roles", struct: "AcceptOperator" },
   propose_destination: { file: "destinations", struct: "ProposeDestination" },
@@ -62,6 +62,7 @@ const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
   activate_product: "admin-or-veto",
   retire_product: "admin-or-veto",
   cancel_config_change: "admin-or-veto",
+  cancel_pending_operator: "admin-or-veto", // ADR 0040
 };
 
 function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "owner" | "upgrade-authority" | "proposed" | "none" {

@@ -28,7 +28,7 @@ import { fmtBrs, fmtPct, fmtTime, parseBrs } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
 import { WalletSign } from "@/components/admin/WalletSign";
 import { ACCOUNT_ROLES } from "@/lib/roles";
-import { operatorDay } from "@/lib/operator";
+import { operatorDay, operatorReadyAt } from "@/lib/operator";
 import { paymentsAlerts, type PendingConfigRow } from "@/lib/view";
 import { ProductRules } from "@/components/reserve/ProductRules";
 import { bytesToHex } from "@/lib/serde";
@@ -322,7 +322,7 @@ function RolesControl({ mode }: { mode: Mode }) {
   const bad = rolesError(req, reserve.protocol.admin);
   return (
     <AdminAction title="Operator and pauser keys" label="propose_role" mode={mode} request={bad ? null : req}>
-      <Facts now={<><Explorer value={reserve.config.operator} /> · <Explorer value={reserve.protocol.pauser} /></>} bound={m("set, distinct from the admin and from each other")} does="Proposes a new operator key (for example after revoke_operator) or a new pauser key; each new key signs accept_role within 72 hours (ADR 0020)." />
+      <Facts now={<><Explorer value={reserve.config.operator} /> · <Explorer value={reserve.protocol.pauser} /></>} bound={m("set, distinct from the admin and from each other")} does="Proposes a new operator key (for example after revoke_operator) or a new pauser key; each new key signs its accept itself. The pauser accepts within 72 hours (ADR 0020); the operator only after the config delay, then within 72 hours (ADR 0040). revoke_operator stays immediate." />
       <Grid>
         <TextField id="adm-operator" label="Operator" value={operator} onChange={setOperator} />
         <TextField id="adm-pauser" label="Pauser" value={pauser} onChange={setPauser} />
@@ -342,7 +342,8 @@ function Handovers({ mode }: { mode: Mode }) {
   const c = reserve.config;
   const p = reserve.protocol;
   const rows = [
-    { role: 1 as const, name: "operator", key: c.pendingOperator, readyAt: 0n, expiresAt: c.pendingOperatorExpiresAt },
+    // ADR 0040: the new operator accepts from the config delay after the proposal.
+    { role: 1 as const, name: "operator", key: c.pendingOperator, readyAt: operatorReadyAt(c.pendingOperatorExpiresAt), expiresAt: c.pendingOperatorExpiresAt },
     { role: 2 as const, name: "pauser", key: p.pendingPauser, readyAt: 0n, expiresAt: p.pendingPauserExpiresAt },
     // ADR 0034 decision 7: the new admin accepts from 24 h after the proposal.
     { role: 3 as const, name: "admin", key: p.pendingAdmin, readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt },
@@ -366,10 +367,12 @@ function Handovers({ mode }: { mode: Mode }) {
                   does={
                     r.role === 3
                       ? "The new admin signs accept_admin itself, from 24 hours after the proposal (ADR 0034). The pauser or a guardian may veto it before then. A Squads vault accepts through its own proposal, in the Squads app. The pauser or a guardian vetoes here from its own wallet (veto_admin); the admin cancels with a proposal."
-                      : `The proposed key signs ${r.role === 1 ? "accept_operator" : "accept_role"} from its own wallet. ${r.role === 1 ? "The program checks the new operator owns neither money account." : ""}`
+                      : r.role === 1
+                        ? "The proposed key signs accept_operator from its own wallet, from the config delay after the proposal (ADR 0040), then within 72 hours. The program checks the new operator owns neither money account. The admin cancels with a proposal; the pauser's or a guardian's direct veto is not in this console yet."
+                        : "The proposed key signs accept_role from its own wallet."
                   }
                 />
-                {early && <Note tone="dim">Not yet: the 24-hour wait ends {fmtTime(r.readyAt)}.</Note>}
+                {early && <Note tone="dim">Not yet: the {r.role === 3 ? "24-hour" : "config-delay"} wait ends {fmtTime(r.readyAt)}.</Note>}
                 {expired && <Note tone="warn">Expired: the admin cancels it and proposes again.</Note>}
                 <WalletSign
                   label={`Accept the ${r.name} role`}
