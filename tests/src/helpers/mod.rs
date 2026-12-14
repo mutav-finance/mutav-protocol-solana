@@ -1072,16 +1072,13 @@ impl Fixture {
         }
         let ix = self.propose_role_ix(&admin.pubkey(), role, key.pubkey());
         self.send(ix, &admin)?;
-        // An operator accepts after the config delay (ADR 0040); the clock is
-        // put back afterwards, as `loosen` does, so a test's timeline holds.
-        let now = clock(&self.svm).unix_timestamp;
+        // An operator accepts after the config delay (ADR 0040). The clock
+        // stays there: time never runs backwards in a test.
         if role == ROLE_OPERATOR {
             self.wait_operator_handover();
         }
         let ix = self.accept_role_ix(&key.pubkey(), role);
-        let res = self.send(ix, key);
-        set_time(&mut self.svm, now);
-        res
+        self.send(ix, key)
     }
 
     /// Moves the clock to when the pending operator may accept, after the

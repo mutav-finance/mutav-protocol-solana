@@ -636,6 +636,25 @@ fn the_pauser_or_a_guardian_vetoes_a_pending_operator() {
 }
 
 #[test]
+fn a_removed_guardian_may_not_veto_a_pending_operator() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let g = funded(&mut f);
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    let target = f.pdas.protocol;
+    let remove = guardian(&f, 0, d);
+    f.loosen(target, vec![remove], None).expect("remove the guardian");
+    assert_eq!(f.protocol().guardians, [d; 3]);
+    let new = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    let ix = f.cancel_pending_ix(&g.pubkey(), ROLE_OPERATOR);
+    assert_mutav_err(f.send(ix, &g), MutavError::Unauthorized);
+    assert_eq!(f.config().pending_operator, new.pubkey());
+}
+
+#[test]
 fn revoke_operator_stays_immediate_while_a_replacement_waits() {
     // Revoking never waits, even during a pending handover's delay; it also
     // drops the pending key (ADR 0020), so the replacement is proposed again

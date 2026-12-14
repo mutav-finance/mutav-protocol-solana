@@ -1433,6 +1433,9 @@ impl<'a> H<'a> {
                 let new = Keypair::new();
                 let res = self.f.handover(ROLE_OPERATOR, &new);
                 check!(self, res.is_ok(), "handover: {}", logs(&res));
+                // The accept waited the config delay (ADR 0040); the clock
+                // stays there.
+                self.m.now = clock(&self.f.svm).unix_timestamp;
                 self.old_op = std::mem::replace(&mut self.f.operator, new);
                 self.handed_over = true;
             }
