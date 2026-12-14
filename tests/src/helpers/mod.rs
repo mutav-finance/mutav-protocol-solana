@@ -1072,11 +1072,16 @@ impl Fixture {
         }
         let ix = self.propose_role_ix(&admin.pubkey(), role, key.pubkey());
         self.send(ix, &admin)?;
+        // An operator accepts after the config delay (ADR 0040); the clock is
+        // put back afterwards, as `loosen` does, so a test's timeline holds.
+        let now = clock(&self.svm).unix_timestamp;
         if role == ROLE_OPERATOR {
             self.wait_operator_handover();
         }
         let ix = self.accept_role_ix(&key.pubkey(), role);
-        self.send(ix, key)
+        let res = self.send(ix, key);
+        set_time(&mut self.svm, now);
+        res
     }
 
     /// Moves the clock to when the pending operator may accept, after the
@@ -1232,6 +1237,8 @@ impl Fixture {
                 .max()
                 .unwrap_or(0),
             "accept_admin" => self.protocol().pending_admin_ready_at,
+            // ADR 0040: the ready time is the expiry less the window.
+            "accept_operator" => self.config().pending_operator_expires_at - HANDOVER_WINDOW_SECS,
             "activate_config_change" => {
                 let a = self
                     .svm

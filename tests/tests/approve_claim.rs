@@ -417,6 +417,7 @@ fn approve_claim_works_with_the_operator_revoked() {
     let admin = f.admin.insecure_clone();
     let ix = f.propose_role_ix(&admin.pubkey(), ROLE_OPERATOR, new.pubkey());
     f.send(ix, &admin).unwrap();
+    f.wait_operator_handover(); // the config delay (ADR 0040)
     let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
     f.send(ix, &new).unwrap();
     let ix = f.pay_claim_ix(&new.pubkey(), c, &payments);

@@ -168,7 +168,7 @@ export const MUTAV_ERROR__DESTINATION_PENDING = 0x17ba; // 6074
 export const MUTAV_ERROR__NO_PENDING_DESTINATION = 0x17bb; // 6075
 /** DestinationNotReady: The destination delay has not passed */
 export const MUTAV_ERROR__DESTINATION_NOT_READY = 0x17bc; // 6076
-/** HandoverNotReady: The proposed admin may not accept before its delay has passed */
+/** HandoverNotReady: The proposed key may not accept before its delay has passed */
 export const MUTAV_ERROR__HANDOVER_NOT_READY = 0x17bd; // 6077
 /** RefsRootMismatch: The guarantee's refs_root is not the expected one */
 export const MUTAV_ERROR__REFS_ROOT_MISMATCH = 0x17be; // 6078
@@ -347,7 +347,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__GUARANTEE_NOT_ACTIVE]: `Guarantee is not active`,
     [MUTAV_ERROR__GUARANTEE_NOT_CLOSED]: `The guarantee is not closed`,
     [MUTAV_ERROR__HANDOVER_EXPIRED]: `The pending handover has expired`,
-    [MUTAV_ERROR__HANDOVER_NOT_READY]: `The proposed admin may not accept before its delay has passed`,
+    [MUTAV_ERROR__HANDOVER_NOT_READY]: `The proposed key may not accept before its delay has passed`,
     [MUTAV_ERROR__HANDOVER_PENDING]: `A handover is already pending for this role`,
     [MUTAV_ERROR__INCOME_EXCEEDS_INBOX]: `Amount exceeds the income inbox balance`,
     [MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL]: `Insufficient free capital`,

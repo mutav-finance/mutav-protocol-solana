@@ -166,7 +166,7 @@ pub enum MutavError {
     NoPendingDestination,
     #[msg("The destination delay has not passed")]
     DestinationNotReady,
-    #[msg("The proposed admin may not accept before its delay has passed")]
+    #[msg("The proposed key may not accept before its delay has passed")]
     HandoverNotReady,
     #[msg("The guarantee's refs_root is not the expected one")]
     RefsRootMismatch,
