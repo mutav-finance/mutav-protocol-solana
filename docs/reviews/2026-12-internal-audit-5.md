@@ -2,7 +2,7 @@
 
 *Review date: 2026-12-09. Target: PR #187 (`feat/layout-pass`) at [`41c854d`](https://github.com/mutav-finance/mutav-protocol-solana/commit/41c854d), against base [`5ed7769`](https://github.com/mutav-finance/mutav-protocol-solana/commit/5ed7769) (`main`, the pilot program). Reviewed by the MUTAV team with AI-assisted adversarial review. This is an internal review, not an independent audit.*
 
-**Status: final.** Merged with its fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) (`d30b1e8`, 2026-12-10). Of 30 findings (4 Medium, 15 Low, 11 Informational), 28 are closed, including all four Mediums: 26 fixed, NEW-P2-2 fixed in part, and S-R4-3 closed by #170. Two Informational findings stay open: AV-P1-1 and AV-P1-2. The follow-up review's 14 findings and the delta re-review's 4 are fixed or documented. Current status of every finding: [known issues](../security/audit-package/known-issues.md).
+**Status: final.** Merged with its fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) (`d30b1e8`, 2026-12-10). Of 30 findings (4 Medium, 15 Low, 11 Informational), 26 are fixed, including all four Mediums and S-R4-3 (closed by #170); NEW-P2-2 and AV-P2-4 are fixed in part (re-checked 2026-12-14). Two Informational findings stay open: AV-P1-1 and AV-P1-2. The follow-up review's 14 findings and the delta re-review's 4 are fixed or documented. Current status of every finding: [known issues](../security/audit-package/known-issues.md).
 
 This is an **internal review, not an independent audit.**
 
