@@ -368,7 +368,7 @@ Seeds: `["filing", reserve_config, agency_key, agency_seq: u32 LE, notice_ref_ha
 | 11 | `category` | `u8` | The guaranteed debt ([§3.13](#313-claim-categories)), a bit of the leg's `category_mask` |
 | 12 | `status` | `u8`: `FILED = 0`, `PAID = 1`, `WITHDRAWN = 2`, `SETTLED = 3` | `WITHDRAWN`: released by the protocol admin's `withdraw_filing` (ADR 0038 d5), nothing paid; terminal, reclaimable like `SETTLED` |
 | 13 | `flags` | `u8` | Bit 0 `PAYOUT_ADMIN_PATH`: paid with an `approve_claim` approval equal to the amount. Bit 1 `PAYOUT_BACKSTOP_REIMBURSEMENT`: reserved |
-| 14 | `revision` | `u16` | `0` at filing; a later `amend_claim` / `refile_claim` increments it. `approve_claim` must name it (ADR 0021 decision 8) |
+| 14 | `revision` | `u16` | `0` at filing; nothing in v1 changes it. `amend_claim` and `refile_claim`, which would increment it, are deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference. `approve_claim` must name it (ADR 0021 decision 8) |
 | 16 | `provision` | `u64` | Booked by `file_claim`, released by `pay_claim` or `withdraw_filing` |
 | 24 | `approved_amount` | `u64` | The exact amount the protocol admin approved. `0` = not approved |
 | 32 | `filed_at`, `accrued_until_ts` | `u32` ×2 | `accrued_until_ts`: the latest date the debt relates to |
@@ -1016,7 +1016,7 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
 - **Accounts:** `P`, `R`, `S` (writable, for the event sequence), the guarantee, `claim_filing` (writable), instructions sysvar. No token account.
 - **Rules:** nonce; the filing is known and `FILED` (`ClaimNotFiled`); `amount > 0` (`InvalidParameter`); `amount == filing.provision` (`ExpectedAmountMismatch`); `expected_revision == filing.revision` (`ClaimRevisionMismatch`). No cap is read.
 - **Effects:** `approved_amount = amount`, `approved_at = now`. Re-approving the same amount restarts the delay. **Event:** `ClaimApproved { agency_key, agency_seq, leg, notice_ref_hash, amount, revision, previous_amount, max_claim_per_call }`.
-- An approved payment skips the period cap of `pay_claim` rule 5 and still counts in the window ([ADR 0039](decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)), so an unusually large claim needs no cap raise. When it would not fit the window it pays only from `approved_at` plus the config delay.
+- An approved payment skips the period cap of `pay_claim` rule 5 and still counts in the window ([ADR 0039](decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)), so an unusually large claim needs no cap raise (the protocol admin can still raise `max_claim_per_period` through `propose_config_change`, a loosening with the config delay and a veto). When it would not fit the window it pays only from `approved_at` plus the config delay.
 
 #### `veto_approval(agency_key, agency_seq, notice_ref_hash)` **N**
 
@@ -1029,7 +1029,7 @@ The program counts only BRS it moved itself (§1 principle 2). Money that reache
 
 #### `withdraw_filing(agency_key, agency_seq, notice_ref_hash, amount, expected_revision)` **N**
 
-ADR 0038 d5 (#106): the reverse gear for a fake or mistaken filing, until `amend_claim` (ADR 0021) is built.
+ADR 0038 d5 (#106): the reverse gear for a fake or mistaken filing. `amend_claim`, `refile_claim` and `reinstate_guarantee` (ADR 0020, ADR 0021) are deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference (ADR 0040).
 
 - **Signer:** protocol admin. **Accounts:** `P`, `R`, `S` (writable), the book (writable, seeds from `agency_key`), the guarantee (writable), the filing (writable), instructions sysvar. Not pause-gated (it only reduces risk); moves no tokens.
 - **Rules:** the filing is `FILED` (`ClaimNotFiled`; a paid or settled filing has nothing to release); `amount > 0` (`InvalidParameter`), `amount == provision` (`ExpectedAmountMismatch`), `revision == expected_revision` (`ClaimRevisionMismatch`): the checks of `approve_claim`.
