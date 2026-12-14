@@ -476,6 +476,35 @@ fn an_approval_larger_than_the_period_cap_pays_without_a_raise() {
 }
 
 #[test]
+fn approval_not_the_amount_decides_the_period_cap() {
+    // The window is full (R$20k of R$20k). A claim at exactly the per-call
+    // cap needs no approval for rule 4, but an approval of its exact amount
+    // still lets it skip the period cap, and it is booked.
+    let (mut f, g) = book(60_000 * BRL, 30_000 * BRL, 0);
+    let g2 = f.registered(guarantee_args(unique_hash(), 30_000 * BRL, 0));
+    for k in [10_000 * BRL, 10_000 * BRL] {
+        let c = Claim::on(&g2, k);
+        f.file_claim(c).unwrap();
+        f.pay_claim(c).unwrap();
+    }
+    let at = Claim::on(&g, 10_000 * BRL);
+    f.file_claim(at).unwrap();
+    assert_mutav_err(f.pay_claim(at), MutavError::ClaimPeriodCapExceeded);
+    f.approve_claim(at).unwrap();
+    f.pay_claim(at).expect("approved at the per-call cap");
+    assert_eq!(f.state().claim_window_paid(), 30_000 * BRL as u128);
+
+    // An approval of any other amount (what an amendment would leave behind
+    // without its reset) is no approval: the period cap applies again.
+    let c = Claim::on(&g, 5_000 * BRL);
+    f.file_claim(c).unwrap();
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = 5_000 * BRL - 1;
+    f.write_claim_filing(&c, &x);
+    assert_mutav_err(f.pay_claim(c), MutavError::ClaimPeriodCapExceeded);
+}
+
+#[test]
 fn an_approved_claim_still_meets_every_other_rule() {
     // Above the per-call cap, an approval of any other amount does not count.
     let (mut f, _, c) = filed(OVER);
