@@ -7,7 +7,7 @@ The research behind MUTAV's design: the BRL assets and rails available on Solana
 - **Language.** Text describing MUTAV follows the project's terms: "reserve", "guarantee fee", "claim". Third-party names and quotes keep their own terms.
 - **Removals.** Personal data, private partner terms, keys or addresses of personal wallets, legal advice and counsel material, and notes on defects in MUTAV's code (those are tracked in [reviews and audits](../security/reviews-and-audits.md) and [known limitations](../security/known-limitations.md)) are left out.
 
-Pages with the status *Moved 2026-12-11* were copied from the founders' workspace on that date as written, without the curation above: only a header note and link fixes were added. They are dated research, not a spec; decisions live in the [ADRs](../decisions/).
+Pages with the status *Moved 2026-12-11* were copied from the founders' workspace on that date with a lighter pass than the curation above: language, disclosure and link fixes, a header note and dated *Since this research* notes; the rest is as written. They are dated research, not a spec; decisions live in the [ADRs](../decisions/).
 
 Nothing here is legal or investment advice. Business and legal research (pricing, partner terms, the counsel brief and MUTAV's regulatory analysis) stays private.
 
