@@ -657,8 +657,8 @@ fn with_guardian(f: &mut Fixture) -> Keypair {
 fn an_over_cap_approval_pays_only_after_the_config_delay() {
     // R$25k against a R$20k window: the approval alone does not pay at once.
     let (mut f, _, c) = filed(25_000 * BRL);
-    let now = clock(&f.svm).unix_timestamp;
     f.approve_claim(c).unwrap();
+    let now = clock(&f.svm).unix_timestamp;
     assert_eq!(f.claim_filing(&c).approved_at as i64, now);
     let ready = f.approval_ready_at(&c);
     assert_eq!(ready, now + DEFAULT_CONFIG_DELAY_SECS);
@@ -668,6 +668,35 @@ fn an_over_cap_approval_pays_only_after_the_config_delay() {
     set_time(&mut f.svm, ready);
     f.pay_claim(c).expect("after the delay");
     assert_eq!(f.state().claim_window_paid(), 25_000 * BRL as u128);
+}
+
+#[test]
+fn a_pre_upgrade_approval_is_re_approved_before_an_over_cap_payment() {
+    // An approval written by the binary before ADR 0039 has `approved_at`
+    // = 0. Over the cap it never counts as ready, however late.
+    let (mut f, _, c) = filed(25_000 * BRL);
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = 25_000 * BRL;
+    x.approved_at = 0;
+    f.write_claim_filing(&c, &x);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    let later = clock(&f.svm).unix_timestamp + 10 * DEFAULT_CONFIG_DELAY_SECS;
+    set_time(&mut f.svm, later);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    // Re-approved: `approved_at` is set and the delay runs from it.
+    f.approve_claim(c).unwrap();
+    assert_eq!(i64::from(f.claim_filing(&c).approved_at), later);
+    assert_mutav_err(f.pay_claim(c), MutavError::ApprovalNotReady);
+    set_time(&mut f.svm, later + DEFAULT_CONFIG_DELAY_SECS);
+    f.pay_claim(c).expect("after the delay from the re-approval");
+
+    // Within the cap the same pre-upgrade approval pays at once.
+    let (mut f, _, c) = filed(OVER);
+    let mut x = f.claim_filing(&c);
+    x.approved_amount = OVER;
+    x.approved_at = 0;
+    f.write_claim_filing(&c, &x);
+    f.pay_claim(c).expect("fits the window: approved_at is not read");
 }
 
 #[test]

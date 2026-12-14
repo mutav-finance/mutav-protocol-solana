@@ -1130,7 +1130,14 @@ impl Fixture {
     }
 
     /// `approve_claim` of `c` for `c.amount`, signed by the admin.
+    ///
+    /// The fixture clock starts at 0, and the program reads a zero
+    /// `approved_at` as a pre-ADR-0039 approval: an approval at 0 moves the
+    /// clock to 1 first, as a real cluster's clock is never 0.
     pub fn approve_claim(&mut self, c: Claim) -> TransactionResult {
+        if super::clock(&self.svm).unix_timestamp == 0 {
+            super::set_time(&mut self.svm, 1);
+        }
         let admin = self.admin.insecure_clone();
         let ix = self.approve_claim_ix(&admin.pubkey(), c, c.amount);
         self.send(ix, &admin)

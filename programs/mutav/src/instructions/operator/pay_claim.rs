@@ -217,6 +217,9 @@ pub fn handle_pay_claim(
             filing.approved_amount == amount,
             MutavError::ClaimPeriodCapExceeded
         );
+        // An approval from the binary before ADR 0039 has no `approved_at`:
+        // it is re-approved before an over-cap payment, so it waits too.
+        require!(filing.approved_at != 0, MutavError::ApprovalNotReady);
         // In i64 from a u32 and a delay bounded by MAX_CONFIG_DELAY_SECS: no
         // overflow.
         require!(
