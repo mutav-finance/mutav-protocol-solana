@@ -29,7 +29,7 @@ The review cycle and the status of each step are in [Reviews and audits](../revi
 
 | Date | Review | Commit | Report |
 |---|---|---|---|
-| 2026-10-09 to 2026-10-10 | Pre-devnet adversarial review (55 findings) | `f30664a` | [Report](https://github.com/mutav-finance/mutav-protocol-solana/blob/ab843408f4c2341f2cfd83acc5f2be2b1e109abf/docs/reviews/2026-10-pre-devnet-review.md), unmerged ([#94](https://github.com/mutav-finance/mutav-protocol-solana/pull/94)) |
+| 2026-10-09 to 2026-10-10 | Pre-devnet adversarial review (55 findings) | `f30664a` | [Report](../../reviews/2026-10-pre-devnet-review.md), dated history ([#94](https://github.com/mutav-finance/mutav-protocol-solana/pull/94)) |
 | 2026-10-11 | Internal security audit #1 (Wave 1) | `46ca747` | No standalone report; fixes in #51, #52, #54, #58 |
 | 2026-10-29 | Internal security audit #2 (30 findings) | see report | [Report](https://github.com/mutav-finance/mutav-protocol-solana/blob/81682c6df41846c716f8f265f2019154cde35b6a/docs/reviews/2026-10-internal-audit-2.md), unmerged ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) |
 | 2026-11-28 | Design review of `adjust_cover` | `8b418e4` | [Report](../../reviews/2026-11-28-adjust-cover-design-review.md) |
