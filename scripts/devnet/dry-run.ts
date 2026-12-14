@@ -11,8 +11,10 @@
  * deploy (deploy.ts) → initialize_protocol → create_product(1, 1) (its
  * activation waits the config delay, audit #5 NEW-P2-2) → init_reserve(0) (sandbox) →
  * init.ts's real promote step, refused while the roles and the root are not set
- * (audit #5 S-R4-5) → propose_operator and its accept (a set pauser is replaced
- * only after the config delay, audit #5 NEW-P2-1, so the pauser stays) →
+ * (audit #5 S-R4-5) → propose_operator, whose accept is refused before the
+ * config delay (ADR 0040; the 48 h default build cannot wait it here), then
+ * cancelled, so the first operator stays (a set pauser is replaced only after
+ * the config delay too, audit #5 NEW-P2-1, so the pauser stays) →
  * set_guardians (one guardian) → set_allowlist_root → destinations.ts
  * (compliance): propose_destination(4), after which activation is not yet
  * composable and promote is still refused on compliance_account (the 48 h
@@ -207,7 +209,7 @@ export async function dryRun(programKeypair?: string) {
     // Audit #5 S-R4-5: init.ts's real promote step, as a devnet config with one guardian (the vetoer floor and
     // the guardian check apply off localnet). Before the roles, the guardian and the root it must refuse.
     // A devnet file names a compliance account (config.ts requires it); here a wallet never funded.
-    const devnet: DeployConfig = { ...cfg, operator: op2!.address, cluster: 'devnet', guardians: [guardian!.address], complianceAccount: compliance!.address };
+    const devnet: DeployConfig = { ...cfg, cluster: 'devnet', guardians: [guardian!.address], complianceAccount: compliance!.address };
     // What promote checks once the compliance account is installed: no local validator can wait the 48 h
     // destination delay, so past that point the dry run carries the file without one (unset on chain too).
     const { complianceAccount: _unset, ...rotated } = devnet;
@@ -220,11 +222,25 @@ export async function dryRun(programKeypair?: string) {
     console.log(refused.split('\n').slice(0, 4).join('\n'));
 
     // The pauser is not rotated: replacing a set pauser waits the config delay (audit #5 NEW-P2-1).
-    step('propose_operator + accept (rotate the operator, ADR 0020)');
+    // ADR 0040: accept_operator waits config_delay_secs (48 h in this build), so the rotation is proposed,
+    // its early accept refused and the proposal cancelled; the first operator stays.
+    step('propose_operator, accept refused before the config delay, then cancel (ADR 0020, ADR 0040)');
     const before = await fetchChain(rpc, cfg);
-    await sendAs(vault!, await composeProposeRoles(rotated, before, vault!));
+    await sendAs(vault!, await composeProposeRoles({ ...rotated, operator: op2!.address }, before, vault!));
+    const pendingOp = (await fetchChain(rpc, cfg)).reserve;
+    const readyAt = pendingOp.pendingOperatorExpiresAt - 72n * 3_600n; // HANDOVER_WINDOW_SECS (program constant)
+    const nowOp = BigInt(Math.floor(Date.now() / 1000));
+    if (pendingOp.pendingOperator !== op2!.address) throw new Error(`pending operator is ${pendingOp.pendingOperator}`);
+    if (readyAt < nowOp + BigInt(cfg.configDelaySecs) - 120n) throw new Error(`accept_operator opens at ${readyAt}, before the config delay`);
     await airdrop(rpc, op2!.address, 1);
-    await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!)]);
+    const earlyAccept = await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!)]).then(
+      () => null,
+      (e: Error) => e.message,
+    );
+    if (!earlyAccept || !/HandoverNotReady|0x17bd/.test(earlyAccept)) throw new Error(`accept_operator was not refused before the delay: ${earlyAccept ?? 'it landed'}`);
+    console.log(`accept_operator refused until ${readyAt} (HandoverNotReady)`);
+    await sendAs(vault!, await composeProposeRoles(rotated, await fetchChain(rpc, cfg), vault!));
+    if ((await fetchChain(rpc, cfg)).reserve.pendingOperator !== address('11111111111111111111111111111111')) throw new Error('the pending operator was not cancelled');
 
     step('set_guardians (one guardian: with the pauser, two vetoers besides the admin)');
     await sendAs(vault!, await composeSetGuardians(rotated, (await fetchChain(rpc, cfg)).protocol, vault!));
@@ -266,7 +282,7 @@ export async function dryRun(programKeypair?: string) {
     const failures = postDeployChecks(pd!, chain, {
       upgradeAuthority: vault!.address,
       admin: vault!.address,
-      operator: op2!.address,
+      operator: op1!.address,
       pauser: pause1!.address,
       allowlistRoot: tree.root,
       sandboxed: false,
