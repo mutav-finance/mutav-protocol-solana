@@ -17,19 +17,20 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{BPS_DENOMINATOR, NAV_SCALE},
     coverage::nav_per_share,
+    errors::MutavError,
     math::{mul_div_u128, Rounding},
 };
 
 /// The NAV per share `refresh` publishes and the guard compares (spec §7):
-/// `0` exactly when no shares are outstanding, otherwise `nav_per_share`
-/// floored at `1` (10⁻⁹ BRS per share). The floor makes `0` unambiguous, so a
+/// `nav_per_share` floored at `1` (10⁻⁹ BRS per share). No shares outstanding
+/// is unreachable (`shares_outstanding >= LOCKED_MIN_SHARES`, ADR 0038 d1) and
+/// fails closed. The floor keeps `0` out of published values, so a
 /// collapse to NAV 0 with shares outstanding, and the recovery from it, are
 /// measured moves rather than skipped ones. Saturates at `u64::MAX`
 /// (ADR 0038 d1), so a cached figure can never stop `refresh`.
 pub fn published_nav(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
-    if shares_outstanding == 0 {
-        return Ok(0);
-    }
+    // Checked here: the saturation below would turn the error into u64::MAX.
+    require!(shares_outstanding != 0, MutavError::NoSharesOutstanding);
     Ok(nav_per_share(net_assets, shares_outstanding)
         .unwrap_or(u64::MAX)
         .max(1))
@@ -167,9 +168,9 @@ mod tests {
     }
 
     #[test]
-    fn published_nav_is_zero_only_without_shares() {
-        assert_eq!(published_nav(1_000, 0).unwrap(), 0);
-        assert_eq!(published_nav(0, 0).unwrap(), 0);
+    fn published_nav_refuses_no_shares_and_is_never_zero() {
+        assert!(published_nav(1_000, 0).is_err());
+        assert!(published_nav(0, 0).is_err());
         assert_eq!(published_nav(0, 1_000).unwrap(), 1);
         assert_eq!(published_nav(1_000, 1_000).unwrap(), 1_000_000_000);
         // Collapse and recovery with shares outstanding are measured.

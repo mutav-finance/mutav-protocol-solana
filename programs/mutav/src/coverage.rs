@@ -22,6 +22,7 @@ use anchor_lang::prelude::*;
 
 use crate::{
     constants::{BPS_DENOMINATOR, NAV_SCALE},
+    errors::MutavError,
     math::{mul_div, Rounding},
 };
 
@@ -97,13 +98,13 @@ pub fn net_assets(stable_assets: u64, provisions: u64) -> u64 {
 
 /// `floor(net_assets × NAV_SCALE / shares_outstanding)`. Pending deposits and
 /// redemptions are excluded by the caller's inputs.
-// TODO(spec: §4 — NAV per share with `shares_outstanding == 0` is undefined).
-// Returns 0 (no published NAV) until the spec says otherwise; fills price
-// through `assets_for` / `shares_for`, never through this value.
+///
+/// `shares_outstanding == 0` is unreachable: `init_reserve` books
+/// `LOCKED_MIN_SHARES` that no instruction moves, so `shares_outstanding >=
+/// LOCKED_MIN_SHARES` holds (ADR 0038 d1). It fails closed rather than
+/// publishing a made-up 0.
 pub fn nav_per_share(net_assets: u64, shares_outstanding: u64) -> Result<u64> {
-    if shares_outstanding == 0 {
-        return Ok(0);
-    }
+    require!(shares_outstanding != 0, MutavError::NoSharesOutstanding);
     mul_div(net_assets, NAV_SCALE, shares_outstanding, Rounding::Down)
 }
 
@@ -364,7 +365,7 @@ mod tests {
         // One share per BRS base unit is NAV 1.0.
         assert_eq!(nav_per_share(5_000_000, 5_000_000).unwrap(), NAV_SCALE);
         assert_eq!(nav_per_share(0, 3).unwrap(), 0);
-        assert_eq!(nav_per_share(10, 0).unwrap(), 0);
+        assert!(nav_per_share(10, 0).is_err());
         assert!(nav_per_share(u64::MAX, 1).is_err());
     }
 
