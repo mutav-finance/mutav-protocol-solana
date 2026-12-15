@@ -75,6 +75,14 @@ The pauser can revoke the operator, which pauses operator actions, claim payment
 
 A doubtful pauser cannot veto its own removal. Appoint another guardian before step 1 if the removal would leave fewer than two vetoers besides the admin ([Rotating a vetoer](#rotating-a-vetoer)). Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
 
+### Rogue pauser revoking operators
+
+A pauser that calls `revoke_operator` on every new operator stops on-chain claim payments; it cannot be outrun, only removed (PD-AV-5, accepted by the founder on 2026-12-15).
+
+1. Rotate the pauser through the protocol admin: the steps above, in that order. Do not propose an operator while the pauser is set; it would be revoked again.
+2. Pay bank-first meanwhile: MUTAV pays each landlord's claim by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+3. Expect at least 2 × the config delay (96 h at the 48 h default) plus the Squads time locks. If a guardian cancels the `RevokePauser` proposal as well, treat it as a pauser-plus-guardian compromise: only a program upgrade ends it ([Known limitations](known-limitations.md)).
+
 ### Rotating a vetoer
 
 Appoint the replacement before proposing any removal (audit #5 NEW-P2-1). Filling an empty guardian slot (`set_guardians`) is instant; removing or replacing a vetoer waits the config delay, and the removed key may not veto it. Keep at least two vetoers besides the admin (pauser and guardians) at every step: with one left, a compromised admin could fill the vacated seat with its own key and remove the last honest vetoer after one delay. `verify-proposal` fails a removal that leaves fewer than two, and the governance watch rates it CRITICAL.
