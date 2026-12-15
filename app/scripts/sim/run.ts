@@ -82,7 +82,10 @@ export class Run {
     const scale = o.scale ?? 100;
     const problems = scaleProblems(scale);
     if (problems.length) throw new Error(`scale ${scale} does not work:\n  ${problems.join("\n  ")}`);
-    for (const [flag, v] of [["--return-brs", o.returnBrs], ["--return-sol", o.returnSol]] as const) if (v !== undefined && !isAddress(v)) throw new Error(`${flag} is not an address: ${v}`);
+    for (const [flag, v] of [["--return-brs", o.returnBrs], ["--return-sol", o.returnSol]] as const) {
+      if (v === undefined && o.cluster === "devnet") throw new Error(`${flag} <wallet> is required on devnet: it is where the sweep sends what is left`);
+      if (v !== undefined && !isAddress(v)) throw new Error(`${flag} is not an address: ${v}`);
+    }
     const url = assertRpcUrl(o.url ?? DEFAULT_RPC[o.cluster], o.cluster);
     const dir = assertOutsideCheckouts(runPath(o.name, root), "run folder");
     if (existsSync(dir)) throw new Error(`run "${o.name}" already exists (${dir}); pick another name: a run is never overwritten`);

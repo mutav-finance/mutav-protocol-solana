@@ -112,7 +112,7 @@ export async function P3(sim: Sim) {
 
   // 13 an owner taken off the allowlist cannot deposit with the old proof, and can still leave.
   await sim.ok("13.without-investor-a", "admin", () => r.setAllowlist(["capital", "investorB"]));
-  await sim.refused("13.old-proof", "investorA", () => r.requestDeposit("investorA", min), "NotAllowlisted");
+  await sim.refused("48.old-proof", "investorA", () => r.requestDeposit("investorA", min), "NotAllowlisted");
   await sim.ok("52.removed-owner-leaves", "investorA", async () => r.requestRedeem("investorA", await r.sharesOf("investorA")));
   await sim.ok("54.removed-owner", "admin", () => r.fulfilRedeems(1));
   await sim.ok("55.removed-owner", "investorA", () => r.claimAssets("investorA", 11n));

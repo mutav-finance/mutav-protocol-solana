@@ -95,6 +95,12 @@ export const defaultKeysDir = () => join(tmpdir(), "mutav-pilot-localnet-keys");
 export type Role = "admin" | "operator" | "pauser" | "capital" | "treasuryOwner" | "paymentsOwner" | "deployer";
 export const ROLES: Role[] = ["admin", "operator", "pauser", "capital", "treasuryOwner", "paymentsOwner", "deployer"];
 
+/** Writes a new throwaway keypair file with `solana-keygen` (mode 600). Overwrites: check first. */
+export const newKeypairFile = (path: string, run: (cmd: string[], o?: { quiet?: boolean }) => string) =>
+  run(["solana-keygen", "new", "--no-bip39-passphrase", "--silent", "--force", "-o", path], { quiet: true });
+/** A throwaway keypair file as an in-memory signer. */
+export const keypairSigner = (path: string): Promise<KeyPairSigner> => createKeyPairSignerFromBytes(new Uint8Array(JSON.parse(readFileSync(path, "utf8"))));
+
 /**
  * A throwaway localnet keypair file per role, created with `solana-keygen` if
  * missing, then loaded into an in-memory signer. `override` paths (e.g.
@@ -106,9 +112,8 @@ export async function localKeys(dir: string, run: (cmd: string[], o?: { quiet?: 
   const out = {} as Record<Role, { path: string; signer: KeyPairSigner }>;
   for (const role of ROLES) {
     const path = override[role] ? assertOutsideRepo(override[role]!, `--${role}-keypair`) : join(dir, `${role}.json`);
-    if (!existsSync(path)) run(["solana-keygen", "new", "--no-bip39-passphrase", "--silent", "--force", "-o", path], { quiet: true });
-    const bytes = new Uint8Array(JSON.parse(readFileSync(path, "utf8")));
-    out[role] = { path, signer: await createKeyPairSignerFromBytes(bytes) };
+    if (!existsSync(path)) newKeypairFile(path, run);
+    out[role] = { path, signer: await keypairSigner(path) };
   }
   return out;
 }

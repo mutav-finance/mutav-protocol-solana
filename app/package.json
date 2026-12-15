@@ -16,6 +16,7 @@
     "localnet:up": "bun scripts/localnet.ts up",
     "localnet:down": "bun scripts/localnet.ts down",
     "seed": "bun scripts/seed.ts",
+    "sim": "bun --no-env-file scripts/simulate.ts",
     "postinstall": "node scripts/materialize-client.mjs",
     "client:refresh": "node scripts/materialize-client.mjs"
   },

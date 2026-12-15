@@ -93,6 +93,9 @@ export const MATRIX: Record<InstructionName, { row: number; gate: Actor[] | null
   MarkDownExternal: { row: 70, gate: ADMIN_AND_VETOERS },
 };
 
+/** Instructions with a step that only lands after a day or more: missing from a localnet rehearsal, covered by the soak on devnet. */
+export const NEEDS_THE_SOAK: InstructionName[] = ["FinalizeCoverAdjustment"];
+
 /** Instructions the runner only ever sees refused, with the reason. The coverage test allows no other gap. */
 export const NO_SUCCESSFUL_STEP: Partial<Record<InstructionName, string>> = {
   CloseClaimFiling: "reclaim waits at least 30 days after the guarantee closes: the happy path is LiteSVM only (tests/tests/reclaim.rs)",

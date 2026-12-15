@@ -26,7 +26,8 @@ async function ownAccounts(sim: Sim) {
     const rent = await sim.rpc.getMinimumBalanceForRentExemption(BigInt(space)).send();
     await sim.act(`create ${name}`, "deployer", [createAccount(bank, k[name], rent, space, owner), ...init]);
   };
-  await create("nonce", NONCE_SPACE, NONE, [initializeNonce(k.nonce.address, bank.address)]);
+  // The protocol admin is its authority: one more signer would not fit beside `init_reserve`.
+  await create("nonce", NONCE_SPACE, NONE, [initializeNonce(k.nonce.address, k.admin.address)]);
   // The freeze cases' mint: BRS is not ours to freeze.
   await create("testMint", MINT_SPACE, TOKEN_PROGRAM_ADDRESS, [initializeMint(k.testMint.address, 6, bank.address)]);
   await create("mint9", MINT_SPACE, TOKEN_PROGRAM_ADDRESS, [initializeMint(k.mint9.address, 9, bank.address)]);

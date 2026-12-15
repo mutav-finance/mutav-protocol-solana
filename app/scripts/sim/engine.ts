@@ -238,7 +238,13 @@ export class Sim {
     this.record(id, { done: true, pass, ...(l.sig && { sig: l.sig }) });
   }
 
-  private describe = (ixs: Instruction[]) => ixs.map(instructionName).filter((n) => n !== null && (n !== "Refresh" || ixs.length === 1)).join("+") || "other";
+  /** The MUTAV instructions of a step, the refreshes around them left out. The step's row must be one of theirs, or the coverage matrix would lie. */
+  private describe(id: string, ixs: Instruction[]): string {
+    const all = ixs.map(instructionName).filter((n) => n !== null);
+    const names = all.some((n) => n !== "Refresh") ? all.filter((n) => n !== "Refresh") : all.slice(0, 1);
+    if (names.length && !names.some((n) => MATRIX[n].row === parseInt(id, 10))) throw new Error(`step ${this.key(id)} is numbered for another row than ${names.join(", ")}`);
+    return names.join("+") || "other";
+  }
 
   /** A transaction that must land. Stops the phase when it does not. */
   async ok(id: string, signer: KeyName, build: Build): Promise<void> {
@@ -250,7 +256,7 @@ export class Sim {
       if (r.got === "ok") return this.finish(id, { signer, ix: before.ix ?? "other", expect: "ok", sig: before.sig, ...r });
     }
     const ixs = [await build()].flat();
-    const ix = this.describe(ixs);
+    const ix = this.describe(id, ixs);
     await this.probe(ixs, signer);
     const list = [setComputeUnitLimitInstruction(COMPUTE_UNITS), ...ixs];
     const s = await this.simulate(this.keys[signer].address, list);
@@ -274,7 +280,7 @@ export class Sim {
       if (landed === error || landed.startsWith("Custom(")) this.run.state.landed.push(error);
       else if (landed !== "expired") got = landed;
     }
-    this.finish(id, { signer, ix: this.describe(ixs), expect: error, got, cu: s.cu, ...onLedger });
+    this.finish(id, { signer, ix: this.describe(id, ixs), expect: error, got, cu: s.cu, ...onLedger });
   }
 
   /** Signers nobody holds here (a Squads vault): simulated, never sent. */
@@ -282,7 +288,7 @@ export class Sim {
     if (this.isDone(id)) return;
     const ixs = [await build()].flat();
     const s = await this.simulate(this.keys.deployer.address, ixs.map((ix) => resign(ix, signer, signer)));
-    this.finish(id, { signer: role, ix: this.describe(ixs), expect: error, got: s.got, cu: s.cu });
+    this.finish(id, { signer: role, ix: this.describe(id, ixs), expect: error, got: s.got, cu: s.cu });
   }
 
   /** Wrong signers and the durable nonce, once per instruction. */
@@ -306,7 +312,7 @@ export class Sim {
       // The cancels and retire_product take the sysvar too, but refuse a nonce only when the protocol admin signs.
       const refusesNonce = takesInstructionsSysvar(ix) && (signer === "admin" || name === "AcceptAdmin");
       if (refusesNonce && !this.run.state.probed.includes(nonceTag) && (await this.account(this.keys.nonce.address))) {
-        const s = await this.simulate(self, [advanceNonce(this.keys.nonce.address, this.keys.deployer.address), ...ixs]);
+        const s = await this.simulate(self, [advanceNonce(this.keys.nonce.address, this.keys.admin.address), ...ixs]);
         this.finish(`${row}.durable-nonce`, { signer, ix: name, expect: "DurableNonceRefused", got: s.got, cu: s.cu });
         this.run.state.probed.push(nonceTag);
         this.run.save();

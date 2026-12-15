@@ -11,7 +11,7 @@ const WALLET = "7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2";
 const root = () => realpathSync(mkdtempSync(join(tmpdir(), "sim-runs-")));
 /** Stands in for `solana-keygen`: writes a marker, never a key. */
 const keygen = (path: string) => (writeFileSync(path, "not a key"), PROGRAM);
-const create = (dir: string, o: Partial<Parameters<typeof Run.create>[0]> = {}) => Run.create({ name: "r1", cluster: "devnet", programId: PROGRAM, ...o }, keygen, dir);
+const create = (dir: string, o: Partial<Parameters<typeof Run.create>[0]> = {}) => Run.create({ name: "r1", cluster: "devnet", programId: PROGRAM, returnBrs: WALLET, returnSol: WALLET, ...o }, keygen, dir);
 
 describe("creating a run", () => {
   it("makes its own folder with one key per name, the config and an empty state, readable by the owner only", () => {
@@ -48,6 +48,7 @@ describe("creating a run", () => {
     expect(() => create(dir, { url: "https://api.mainnet-beta.solana.com" })).toThrow("mainnet");
     expect(() => create(dir, { scale: 1_000 })).toThrow("scale 1000 does not work");
     expect(() => create(dir, { returnBrs: "nobody" })).toThrow("--return-brs");
+    expect(() => create(dir, { returnSol: undefined })).toThrow("required on devnet");
     expect(readdirSync(dir)).toEqual([]);
   });
 
