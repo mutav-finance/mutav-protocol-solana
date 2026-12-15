@@ -155,7 +155,7 @@ Summary of [spec §14.5](../spec.md#145-upgrade-runbook).
 1. **Before merge.** ADR and spec update in the same PR. No diff in the `pay_claim` path. Layout, padding-preservation, `idl-compat` and full test suites green. Client published as a minor version, and indexers updated to tolerate new fields and events before the program changes.
 2. **Rehearse.** On a fork of the live cluster against real accounts, then on devnet with the same threshold and time lock.
 3. **Build and buffer.** `solana-verify build`; write the buffer; set the buffer authority to the upgrade vault; the buffer hash must equal the build hash. `upgrade-proposal.ts --expected-hash` re-checks this at `confirmed`: buffer owner, buffer authority, buffer hash, and ProgramData's upgrade authority. It sizes `ExtendProgramChecked` from the buffer itself.
-4. **Propose.** One Squads vault transaction: `ExtendProgramChecked` first if ProgramData is too small, then `Upgrade`, the IDL write and the verify record. Each signer reproduces the hash and decodes every instruction in the stored message. Any `SetAuthority` is a reason to reject.
+4. **Propose.** One Squads vault transaction: `ExtendProgramChecked` first if ProgramData is too small, then `Upgrade`, nothing else. The IDL write and the verify record follow in their own proposal after the upgrade executes. Each signer reproduces the hash and decodes every instruction in the stored message. Any `SetAuthority` is a reason to reject.
 5. **Execute and verify.** After the time lock. Check the on-chain hash with `solana-verify`, then smoke-check that `refresh` succeeds and carved fields read zero.
 6. **Enable features separately.** A feature bit is set later by its own time-locked `set_config`, after an observation period.
 

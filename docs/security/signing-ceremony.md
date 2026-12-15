@@ -7,7 +7,7 @@ Adapted from the "Safe multisig signing on Solana" research report (2026-10-31),
 ## Before the proposal exists
 
 1. **Write and commit the intent.** Open a PR adding `governance/intents/<cluster>/<first 8 chars of the multisig>/<index>.json`: the multisig, the transaction index it will take, the instructions with decoded arguments and accounts, and for an upgrade the tag and expected executable hash. The other member reviews it. The proposal is created only after the PR is merged.
-2. **For an upgrade, reproduce the build.** Each member runs `solana-verify build` at the tag on their own machine and records the hash. The buffer's authority is the upgrade **vault** PDA, not the multisig address.
+2. **For an upgrade, reproduce the build.** Each member runs `solana-verify build` at the tag on their own machine and records the hash (for a devnet release whose summary says features `short-delays`, append `-- --features short-delays`, [verify-proposal](verify-proposal.md)). The upgrade proposal holds only the `Upgrade` (and at most one `ExtendProgramChecked`); the Program Metadata IDL write and the verify-PDA write go in their own follow-up proposal, with its own intent, after the upgrade executes. The buffer's authority is the upgrade **vault** PDA, not the multisig address.
 
 ## Create the proposal
 

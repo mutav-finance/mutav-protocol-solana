@@ -17,8 +17,9 @@
  * - ProgramData: owned by the loader, its upgrade authority the vault.
  *
  * The Program Metadata IDL write and the verify-PDA write are produced by
- * their own CLIs (see .github/workflows/release.yml) and added to the same
- * vault transaction by the proposer. Reads the chain; signs nothing.
+ * their own CLIs (see .github/workflows/release.yml) and go in a follow-up
+ * vault transaction: verify-proposal refuses anything beside an Upgrade.
+ * Reads the chain; signs nothing.
  */
 import {
   AccountRole,

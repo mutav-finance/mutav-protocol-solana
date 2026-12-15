@@ -30,7 +30,8 @@ export type Account = { owner: Address; data: Uint8Array } | null;
 export const BUILD_HELP =
   'build the release locally and pass it with --so: check out the signed tag, run ' +
   '`solana-verify build --library-name mutav --base-image <VERIFY_BASE_IMAGE from .github/workflows/release.yml>` ' +
-  '(docs/security/verify-proposal.md), then `solana-verify get-executable-hash target/deploy/mutav.so` must print the intent\'s expectedHash';
+  '(for a devnet release whose summary says features short-delays, append `-- --features short-delays`; ' +
+  'docs/security/verify-proposal.md), then `solana-verify get-executable-hash target/deploy/mutav.so` must print the intent\'s expectedHash';
 
 /** Whether `hay` contains `needle` as a contiguous run. */
 export function containsBytes(hay: Uint8Array, needle: Uint8Array): boolean {

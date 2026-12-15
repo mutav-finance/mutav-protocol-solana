@@ -120,17 +120,18 @@ sequenceDiagram
   Dev->>Chain: Rehearse on a fork of the live cluster, then on devnet
   Rel->>Rel: Verifiable build, record the executable hash
   Rel->>Chain: Write buffer, set buffer authority to the upgrade vault
-  Rel->>Ms: One vault transaction: extend if needed, Upgrade, IDL write, verify record
+  Rel->>Ms: One vault transaction: extend if needed, then Upgrade
   Ms->>Ms: Reproduce the hash, decode every instruction, check the multisig
   Ms->>Chain: Approve, wait for the time lock, execute
   Chain-->>Dev: Verify the on-chain hash, smoke-check carved fields read zero
+  Rel->>Ms: Follow-up vault transaction: IDL write, verify record
 ```
 
 1. **Before merge.** ADR and spec update in the same PR. New fields carved from `_reserved`. No diff in the `pay_claim` path. CI green: layout and fixture tests, padding preservation, `idl-compat`, Codama regenerated with no diff, the full LiteSVM suite.
 2. **Rehearse.** Deploy the new binary over a Surfpool fork of the live cluster and run the fork tests against real accounts, including pending requests. Then run the full flow on devnet with the same threshold and time lock.
 3. **Build and buffer.** `release.yml` (manual) runs a verifiable build, records the executable hash, writes the buffer and sets its authority to the upgrade vault. The buffer hash must equal the build hash.
-4. **Propose.** One Squads vault transaction bundles `ExtendProgramChecked` first when the new binary is larger than ProgramData, then `Upgrade`, the IDL write and the verify record. [`upgrade-proposal.ts`](../../scripts/release/upgrade-proposal.ts) builds the upgrade instructions.
-5. **Review.** Each signer reproduces the hash from the tag and decodes every instruction in the stored message. Only the loader, Program Metadata and the verify program are allowed. Any `SetAuthority` is a reason to reject. Each signer also checks that the multisig has no config authority and the agreed time lock.
+4. **Propose.** One Squads vault transaction holds `ExtendProgramChecked` first when the new binary is larger than ProgramData, then `Upgrade`, and nothing else. The IDL write and the verify record go in a follow-up proposal, with its own intent, after the upgrade executes. [`upgrade-proposal.ts`](../../scripts/release/upgrade-proposal.ts) builds the upgrade instructions.
+5. **Review.** Each signer reproduces the hash from the tag and decodes every instruction in the stored message. Only the loader is allowed in the upgrade; the follow-up's intent pins the Program Metadata and verify-program writes by data hash. Any `SetAuthority` is a reason to reject. Each signer also checks that the multisig has no config authority and the agreed time lock.
 6. **Execute and verify.** Execute after the time lock. The on-chain hash must equal the build hash. Smoke checks: `refresh` succeeds, `VaultConfig` and `VaultState` decode with the new client, and every carved field reads zero.
 7. **Enable features later.** An optional feature is turned on by a separate, time-locked `set_config` after an observation period with the code live and the feature off.
 
