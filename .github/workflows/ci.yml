@@ -171,6 +171,10 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
 
+      # scripts/ is excluded from the app tsconfig; seed.ts runs only locally and in the e2e setup.
+      - name: Typecheck scripts (seed, localnet)
+        run: bun run typecheck:scripts
+
       - name: Unit tests (Vitest)
         run: bun run test --maxWorkers=2
 

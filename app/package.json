@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "typecheck:scripts": "tsc -p scripts/tsconfig.json --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
     "localnet:up": "bun scripts/localnet.ts up",
