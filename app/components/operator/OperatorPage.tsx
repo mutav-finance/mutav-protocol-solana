@@ -101,8 +101,11 @@ export function PayBound() {
       {kv("Left in the last 31 days", `${fmtBrs(cap.remaining)} of ${fmtBrs(cap.perPeriod)}`)}
       {kv("Reserve balance (liquid BRS)", fmtBrs(reserve.state.brsBalance))}
       {filed.map((c) => {
-        const refusal = claimCapRefusal(cap, c.provision, c.approvedAmount, approvalReadyAt(c.approvedAt, reserve.protocol.configDelaySecs), reserve.now);
-        return kv(`Preview · ${c.guaranteeId.slice(0, 8)}… ${fmtBrs(c.provision)}`, <span style={{ color: refusal ? "var(--color-error)" : "var(--color-success)" }}>{refusal ? `refused: ${refusal}` : "within the caps"}</span>);
+        const readyAt = approvalReadyAt(c.approvedAt, reserve.protocol.configDelaySecs);
+        const refusal = claimCapRefusal(cap, c.provision, c.approvedAmount, readyAt, reserve.now);
+        // No ready time: the approval predates ADR 0039 and waiting does not help.
+        const again = refusal === "ApprovalNotReady" && readyAt === null ? " (the approval carries no approval time: the Reserve Admin must approve it again)" : "";
+        return kv(`Preview · ${c.guaranteeId.slice(0, 8)}… ${fmtBrs(c.provision)}`, <span style={{ color: refusal ? "var(--color-error)" : "var(--color-success)" }}>{refusal ? `refused: ${refusal}${again}` : "within the caps"}</span>);
       })}
       <span>Never gated by required coverage: under-coverage does not stop a claim payment. The destination is fixed to the payments account.</span>
     </Bound>

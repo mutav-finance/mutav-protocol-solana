@@ -400,14 +400,19 @@ export function Claims({ mode }: { mode: Mode }) {
                 title={`Approve claim ${x.guaranteeId.slice(0, 8)}… · ${x.leg}`}
                 label="approve_claim"
                 mode={mode}
-                request={x.stage === "needs_approval" && x.agencyKey !== null && x.agencySeq !== null ? { kind: "approve_claim", agencyKey: x.agencyKey, agencySeq: x.agencySeq, filing: x.filing } : null}
+                request={(x.stage === "needs_approval" || (notReady && readyAt === null)) && x.agencyKey !== null && x.agencySeq !== null ? { kind: "approve_claim", agencyKey: x.agencyKey, agencySeq: x.agencySeq, filing: x.filing } : null}
               >
                 <Facts
                   now={m(`${CLAIM_STAGE_LABEL[x.stage]} · provision ${fmtBrs(x.provision)} · filed ${fmtTime(x.filedAt)}`)}
                   bound={m(`amount = the provision · its revision · ${fmtBrs(cap.remaining)} left of ${fmtBrs(cap.perPeriod)} in the last 31 days`)}
                   does="Approves the exact amount this claim pays above the operator's limit per payment (ADR 0021); the operator then sends pay_claim. The admin approves the amount, not the merits. The approved payment skips the 31-day cap but is booked in it (ADR 0039): no cap raise is needed, and it leaves less room for the operator's own payments. If it does not fit, it pays after the config delay, and the pauser or a guardian may veto it."
                 />
-                {notReady && <Note tone="dim">Over the 31-day cap: pays from {fmtTime(readyAt)} (the config delay, ADR 0039). The pauser or a guardian may veto the approval until then.</Note>}
+                {notReady &&
+                  (readyAt === null ? (
+                    <Note tone="warn">Over the 31-day cap, and this approval carries no approval time (it was made before ADR 0039): it cannot pay until it is approved again. The new approval pays after the config delay.</Note>
+                  ) : (
+                    <Note tone="dim">Over the 31-day cap: pays from {fmtTime(readyAt)} (the config delay, ADR 0039). The pauser or a guardian may veto the approval until then.</Note>
+                  ))}
                 <Note><Explorer value={x.filing} /></Note>
               </AdminAction>
             );
