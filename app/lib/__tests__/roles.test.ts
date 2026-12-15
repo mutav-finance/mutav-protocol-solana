@@ -54,7 +54,8 @@ const SOURCE: Record<string, { file: string; struct: string }> = {
 
 /**
  * Instructions whose signer is checked in the handler, not the accounts
- * struct: the admin, or a veto by the pauser or a guardian (`can_veto`).
+ * struct: the admin, or a veto by the pauser or a guardian (`can_veto`), or by
+ * a guardian alone (`cancel_pending_operator`, ADR 0040).
  */
 const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
   cancel_pending: "admin-or-veto",
@@ -62,7 +63,7 @@ const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
   activate_product: "admin-or-veto",
   retire_product: "admin-or-veto",
   cancel_config_change: "admin-or-veto",
-  cancel_pending_operator: "admin-or-veto", // ADR 0040
+  cancel_pending_operator: "admin-or-veto", // a guardian only, ADR 0040
 };
 
 function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "veto" | "owner" | "upgrade-authority" | "proposed" | "none" {

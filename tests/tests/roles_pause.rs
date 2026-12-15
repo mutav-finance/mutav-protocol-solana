@@ -135,8 +135,8 @@ fn every_admin_instruction_rejects_a_non_admin_signer() {
             f.unpause_ix(&k),
             f.clear_fulfil_halt_ix(&k),
         ];
-        // The pauser and a guardian may veto a pending operator (ADR 0040).
-        if k == operator.pubkey() || k == stranger.pubkey() {
+        // A guardian may veto a pending operator (ADR 0040); the pauser may not.
+        if k != guardian.pubkey() {
             ixs.push(f.cancel_pending_ix(&k, ROLE_OPERATOR));
         }
         for ix in ixs {
@@ -607,7 +607,10 @@ fn accept_operator_waits_the_config_delay_then_has_the_window() {
 }
 
 #[test]
-fn the_pauser_or_a_guardian_vetoes_a_pending_operator() {
+fn only_a_guardian_vetoes_a_pending_operator() {
+    // The pauser may not veto an operator hand-over (ADR 0040, amended
+    // 2026-12-14): with `revoke_operator` it could otherwise keep the reserve
+    // without an operator.
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let guardian = funded(&mut f);
@@ -618,25 +621,24 @@ fn the_pauser_or_a_guardian_vetoes_a_pending_operator() {
     let op = f.operator.insecure_clone();
     let stranger = funded(&mut f);
 
-    for vetoer in [&guardian, &pauser] {
-        let new = funded(&mut f);
-        propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
-        // Nobody else cancels: not the operator, not a stranger.
-        for k in [&op, &stranger] {
-            let ix = f.cancel_pending_ix(&k.pubkey(), ROLE_OPERATOR);
-            assert_mutav_err(f.send(ix, k), MutavError::Unauthorized);
-        }
-        let ix = f.cancel_pending_ix(&vetoer.pubkey(), ROLE_OPERATOR);
-        let meta = f.send(ix, vetoer).expect("veto during the delay");
-        let ev = events::<HandoverCancelled>(&meta);
-        assert_eq!((ev[0].role, ev[0].key), (ROLE_OPERATOR, new.pubkey()));
-        assert_eq!(f.config().pending_operator, Pubkey::default());
-        // After the delay the vetoed key finds nothing to accept.
-        assert_mutav_err(
-            accept(&mut f, ROLE_OPERATOR, &new),
-            MutavError::NoPendingHandover,
-        );
+    let new = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+    // Nobody else cancels: not the pauser, the operator or a stranger.
+    for k in [&pauser, &op, &stranger] {
+        let ix = f.cancel_pending_ix(&k.pubkey(), ROLE_OPERATOR);
+        assert_mutav_err(f.send(ix, k), MutavError::Unauthorized);
+        assert_eq!(f.config().pending_operator, new.pubkey());
     }
+    let ix = f.cancel_pending_ix(&guardian.pubkey(), ROLE_OPERATOR);
+    let meta = f.send(ix, &guardian).expect("veto during the delay");
+    let ev = events::<HandoverCancelled>(&meta);
+    assert_eq!((ev[0].role, ev[0].key), (ROLE_OPERATOR, new.pubkey()));
+    assert_eq!(f.config().pending_operator, Pubkey::default());
+    // After the delay the vetoed key finds nothing to accept.
+    assert_mutav_err(
+        accept(&mut f, ROLE_OPERATOR, &new),
+        MutavError::NoPendingHandover,
+    );
 }
 
 #[test]

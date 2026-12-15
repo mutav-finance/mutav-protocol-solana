@@ -428,8 +428,7 @@ pub fn handle_accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
 #[event_cpi]
 #[derive(Accounts)]
 pub struct OperatorRoleUpdate<'info> {
-    /// The protocol admin; also the pauser or a guardian (a veto, checked in
-    /// the handler).
+    /// The protocol admin; also a guardian (a veto, checked in the handler).
     pub admin: Signer<'info>,
 
     #[account(
@@ -556,15 +555,16 @@ pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Re
     Ok(())
 }
 
-/// The protocol admin clears a reserve's pending operator. The pauser or a guardian
-/// may veto it (ADR 0040), with no nonce check, so a veto stays fast.
+/// The protocol admin clears a reserve's pending operator. A guardian may veto
+/// it (ADR 0040), with no nonce check, so a veto stays fast. The pauser may not:
+/// it already clears a pending operator with `revoke_operator`.
 pub fn handle_cancel_pending_operator(ctx: Context<OperatorRoleUpdate>) -> Result<()> {
     let by = ctx.accounts.admin.key();
     if by == ctx.accounts.protocol.admin {
         refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     } else {
         require!(
-            ctx.accounts.protocol.can_veto(&by),
+            ctx.accounts.protocol.is_guardian(&by),
             MutavError::Unauthorized
         );
     }
