@@ -16,8 +16,8 @@
 //!   `cancel_pending_operator()`: the operator of one reserve, on its
 //!   `ReserveConfig`. The new operator may accept only after the config
 //!   delay; the pauser or a guardian may veto it meanwhile (ADR 0040).
-//! - `set_guardians(keys)`: the admin sets up to three pause-only guardian
-//!   keys in one step; a guardian can only `pause` and veto.
+//! - `set_guardians(keys)`: the admin sets up to three guardian keys in
+//!   one step; a guardian can only `pause`, `revoke_operator` and veto.
 //!
 //! None of them is pause-gated (ADR 0020).
 

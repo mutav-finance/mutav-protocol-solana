@@ -18,7 +18,9 @@ use mutav::{
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
+use solana_message::{Message, VersionedMessage};
 use solana_signer::Signer;
+use solana_transaction::versioned::VersionedTransaction;
 
 fn funded(f: &mut Fixture) -> Keypair {
     let k = Keypair::new();
@@ -256,13 +258,8 @@ fn set_guardians_sets_and_empties_slots() {
     let ev = events::<GuardiansUpdated>(&meta);
     assert_eq!(ev[0].guardians, [g0.pubkey(), d, g1.pubkey()]);
 
-    // A guardian pauses and does nothing else.
     f.send(f.pause_ix(&g1.pubkey()), &g1)
         .expect("guardian pauses");
-    assert_mutav_err(
-        f.send(f.revoke_operator_ix(&g1.pubkey()), &g1),
-        MutavError::Unauthorized,
-    );
 
     // Emptying a set slot waits the config delay (audit #5 NEW-P2-1).
     f.send(f.unpause_ix(&admin.pubkey()), &admin).unwrap();
@@ -1150,6 +1147,138 @@ fn revoke_operator_by_admin_and_not_others() {
     f.send(f.revoke_operator_ix(&admin.pubkey()), &admin)
         .expect("admin revokes");
     assert_eq!(f.config().operator, Pubkey::default());
+}
+
+/// ADR 0044 (audit #2 NEW-R1-5): any set guardian revokes at once.
+#[test]
+fn each_guardian_slot_revokes_the_operator() {
+    for slot in 0..3 {
+        let mut f = Fixture::new();
+        // Fees need shares outstanding (ADR 0023).
+        f.inject_shares(1_000 * BRL);
+        let admin = f.admin.insecure_clone();
+        let g = funded(&mut f);
+        let mut guardians = [Pubkey::default(); 3];
+        guardians[slot] = g.pubkey();
+        f.send(f.set_guardians_ix(&admin.pubkey(), guardians), &admin)
+            .unwrap();
+        let pending = funded(&mut f);
+        propose(&mut f, ROLE_OPERATOR, pending.pubkey()).unwrap();
+
+        let meta = f
+            .send(f.revoke_operator_ix(&g.pubkey()), &g)
+            .unwrap_or_else(|e| panic!("guardian {slot} revokes: {e:?}"));
+        assert_eq!(
+            fields(&meta),
+            vec![field::OPERATOR, field::PENDING_OPERATOR]
+        );
+        assert_eq!(events::<OperatorRevoked>(&meta)[0].by, g.pubkey());
+        let c = f.config();
+        assert_eq!(
+            (
+                c.operator,
+                c.pending_operator,
+                c.pending_operator_expires_at
+            ),
+            (Pubkey::default(), Pubkey::default(), 0)
+        );
+        // Operator instructions fail, and the key pending before the revoke
+        // finds nothing to accept even after its delay.
+        let (res, _) = f.contribute(1_000 * BRL);
+        assert_mutav_err(res, MutavError::Unauthorized);
+        assert_mutav_err(
+            accept(&mut f, ROLE_OPERATOR, &pending),
+            MutavError::NoPendingHandover,
+        );
+
+        // A newly proposed operator waits the config delay, then works.
+        let new = funded(&mut f);
+        propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
+        let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
+        assert_mutav_err(f.send(ix, &new), MutavError::HandoverNotReady);
+        accept(&mut f, ROLE_OPERATOR, &new).expect("after the delay");
+        f.operator = new;
+        let (res, _) = f.contribute(1_000 * BRL);
+        res.expect("new operator contributes");
+    }
+}
+
+#[test]
+fn guardians_set_or_empty_do_not_let_others_revoke() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let operator = f.operator.insecure_clone();
+    let (g, stranger) = (funded(&mut f), funded(&mut f));
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    for s in [&operator, &stranger] {
+        assert_mutav_err(
+            f.send(f.revoke_operator_ix(&s.pubkey()), s),
+            MutavError::Unauthorized,
+        );
+    }
+    // Two slots hold the default key. No one can sign for it, so signature
+    // checks are off here: the role check alone must refuse it.
+    let msg = Message::new_with_blockhash(
+        &[f.revoke_operator_ix(&d)],
+        Some(&f.payer.pubkey()),
+        &f.svm.latest_blockhash(),
+    );
+    let tx = VersionedTransaction {
+        signatures: vec![Default::default(); msg.header.num_required_signatures.into()],
+        message: VersionedMessage::Legacy(msg),
+    };
+    let mut svm = std::mem::take(&mut f.svm).with_sigverify(false);
+    assert_mutav_err(svm.send_transaction(tx), MutavError::Unauthorized);
+    f.svm = svm;
+    assert_eq!(f.config().operator, operator.pubkey());
+}
+
+/// The bound ADR 0044 accepts: a guardian being removed can still revoke,
+/// also an operator that has just accepted, but cannot veto or outlast its
+/// own removal.
+#[test]
+fn a_guardian_revokes_only_until_its_removal_activates() {
+    let mut f = Fixture::new();
+    let admin = f.admin.insecure_clone();
+    let g = funded(&mut f);
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+    f.send(ix, &admin).unwrap();
+    let first = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, first.pubkey()).unwrap();
+    accept(&mut f, ROLE_OPERATOR, &first).unwrap();
+
+    let target = f.pdas.protocol;
+    let remove = guardian(&f, 0, d);
+    let ix = f.propose_config_change_ix(&admin.pubkey(), target, vec![remove]);
+    f.send(ix, &admin).unwrap();
+    f.send(f.revoke_operator_ix(&g.pubkey()), &g)
+        .expect("revokes the operator that has just accepted");
+    let next = funded(&mut f);
+    propose(&mut f, ROLE_OPERATOR, next.pubkey()).unwrap();
+    f.send(f.revoke_operator_ix(&g.pubkey()), &g)
+        .expect("clears the next pending operator");
+    assert_eq!(f.config().pending_operator, d);
+    assert_mutav_err(
+        f.send(f.cancel_config_change_ix(&g.pubkey(), target), &g),
+        MutavError::CannotVetoOwnRemoval,
+    );
+
+    let now = clock(&f.svm).unix_timestamp;
+    let delay = f.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+    set_time(&mut f.svm, now + delay);
+    let payer = f.payer.insecure_clone();
+    f.send(f.activate_config_change_ix(target, None), &payer)
+        .expect("removal activates");
+    propose(&mut f, ROLE_OPERATOR, next.pubkey()).unwrap();
+    assert_mutav_err(
+        f.send(f.revoke_operator_ix(&g.pubkey()), &g),
+        MutavError::Unauthorized,
+    );
+    accept(&mut f, ROLE_OPERATOR, &next).expect("the next operator stays");
+    assert_eq!(f.config().operator, next.pubkey());
 }
 
 #[test]

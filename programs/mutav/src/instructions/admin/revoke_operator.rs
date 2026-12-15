@@ -1,4 +1,4 @@
-//! `revoke_operator` and `revoke_pauser` (spec §5.1; ADR 0020).
+//! `revoke_operator` and `revoke_pauser` (spec §5.1; ADR 0020, ADR 0044).
 
 use anchor_lang::prelude::*;
 
@@ -13,7 +13,7 @@ use crate::{
 #[event_cpi]
 #[derive(Accounts)]
 pub struct RevokeOperator<'info> {
-    /// The pauser or the admin. No time lock.
+    /// The pauser, the protocol admin or a guardian (ADR 0044). No time lock.
     pub signer: Signer<'info>,
 
     #[account(
@@ -29,7 +29,7 @@ pub struct RevokeOperator<'info> {
         seeds = [SEGMENT_SEED, &reserve_config.reserve_index.to_le_bytes()],
         bump = reserve_config.bump,
         constraint = reserve_config.is_supported() @ MutavError::UnsupportedVersion,
-        constraint = protocol.is_pauser_or_admin(&signer.key()) @ MutavError::Unauthorized,
+        constraint = protocol.can_pause(&signer.key()) @ MutavError::Unauthorized,
     )]
     pub reserve_config: Box<Account<'info, ReserveConfig>>,
 

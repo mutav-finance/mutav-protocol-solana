@@ -85,7 +85,7 @@ export type ProtocolConfig = {
   /** Protocol admin: the Squads vault. */
   admin: Address;
   pauser: Address;
-  /** Pause-only guardian keys. `Pubkey::default()` = empty slot. */
+  /** Guardian keys (ADR 0020, ADR 0044). `Pubkey::default()` = empty slot. */
   guardians: Array<Address>;
   /** Proposed admin. Default = none pending. */
   pendingAdmin: Address;
@@ -163,7 +163,7 @@ export type ProtocolConfigArgs = {
   /** Protocol admin: the Squads vault. */
   admin: Address;
   pauser: Address;
-  /** Pause-only guardian keys. `Pubkey::default()` = empty slot. */
+  /** Guardian keys (ADR 0020, ADR 0044). `Pubkey::default()` = empty slot. */
   guardians: Array<Address>;
   /** Proposed admin. Default = none pending. */
   pendingAdmin: Address;

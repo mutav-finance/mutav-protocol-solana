@@ -139,7 +139,7 @@ pub mod mutav {
         instructions::admin::roles::handle_cancel_pending(ctx, role)
     }
 
-    /// Set the three pause-only guardian slots in one step; the default key
+    /// Set the three guardian slots in one step; the default key
     /// empties a slot (ADR 0020). Admin.
     pub fn set_guardians(ctx: Context<AdminRoleUpdate>, guardians: [Pubkey; 3]) -> Result<()> {
         instructions::admin::roles::handle_set_guardians(ctx, guardians)
@@ -198,7 +198,7 @@ pub mod mutav {
     }
 
     /// Revoke the operator key immediately and clear the pending operator
-    /// key. Pauser or admin.
+    /// key. Pauser, protocol admin or a guardian.
     pub fn revoke_operator(ctx: Context<RevokeOperator>) -> Result<()> {
         instructions::admin::revoke_operator::handle_revoke_operator(ctx)
     }
