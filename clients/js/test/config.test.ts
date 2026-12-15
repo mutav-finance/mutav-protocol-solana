@@ -15,7 +15,12 @@ import {
   type ProtocolConfig,
   type ReserveConfig,
   type SettableConfig,
+  getProtocolConfigDecoder,
+  getProtocolParamDecoder,
+  getReserveConfigDecoder,
+  getReserveParamDecoder,
 } from '../src';
+import { unhex, vectors } from './vectors';
 
 const caps: Caps = {
   maxTvl: 1n,
@@ -228,5 +233,19 @@ describe('loosening directions (ADR 0038 d7, mirror of the program)', () => {
     expect(offCapLoosens(0n, 5n)).toBe(false);
     expect(offCapLoosens(5n, 0n)).toBe(true);
     expect(offCapLoosens(5n, 6n)).toBe(true);
+  });
+});
+
+// Fixed-input vectors from `ReserveParam::loosens` / `ProtocolParam::loosens`.
+describe('loosens vectors', () => {
+  test('reserve params match the program', () => {
+    const v = vectors.rules.reserveLoosens;
+    const cfg = getReserveConfigDecoder().decode(unhex(v.config));
+    for (const x of v.cases) expect([x.param, reserveParamLoosens(getReserveParamDecoder().decode(unhex(x.param)), cfg)]).toEqual([x.param, x.loosens]);
+  });
+  test('protocol params match the program', () => {
+    const v = vectors.rules.protocolLoosens;
+    const cfg = getProtocolConfigDecoder().decode(unhex(v.config));
+    for (const x of v.cases) expect([x.param, protocolParamLoosens(getProtocolParamDecoder().decode(unhex(x.param)), cfg)]).toEqual([x.param, x.loosens]);
   });
 });

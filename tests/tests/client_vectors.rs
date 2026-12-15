@@ -1,10 +1,10 @@
 //! Test vectors shared with the TypeScript client (plan Task 11).
 //!
 //! The Rust program is the reference. This test computes the math, PDA,
-//! allowlist, record-hash and instruction-encoding vectors from the program crate and
-//! compares them with `tests/fixtures/client/vectors.json`. The client's Bun
-//! tests (`clients/js/test/`) check the TypeScript mirror against the same
-//! file, so the two sides cannot drift apart silently.
+//! allowlist, record-hash, instruction-encoding and rule vectors from the
+//! program crate and compares them with `tests/fixtures/client/vectors.json`.
+//! The client's Bun tests (`clients/js/test/`) check the TypeScript mirror
+//! against the same file, so the two sides cannot drift apart silently.
 //!
 //! Regenerate after a deliberate change:
 //!
@@ -22,15 +22,19 @@
 
 use std::path::PathBuf;
 
-use anchor_lang::{prelude::Pubkey, InstructionData};
+use anchor_lang::{
+    prelude::Pubkey, AccountSerialize, AnchorDeserialize, AnchorSerialize, InstructionData, Space,
+};
 use mutav::{
     allowlist,
     constants::*,
     coverage::{is_underwater, nav_per_share, Coverage, CoverageInputs},
     errors::MutavError,
     hashing,
+    instructions::operator::sweep_income::is_valid_period,
     math::{assets_for, conversion_nav, mul_div, redeem_size_error, shares_for, Rounding},
-    state::CapsInput,
+    pricing::published_nav,
+    state::{CapsInput, ProtocolConfig, ReserveConfig, VaultState},
     Eligibility, InitReserveArgs, InitializeProtocolArgs, NavBounds, ProtocolParam,
     RegisterGuaranteeArgs, ReserveParam,
 };
@@ -1057,6 +1061,221 @@ fn record_hash_vectors(rng: &mut Rng) -> Value {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Rules: fixed inputs, no generator, so adding them moved no other vector
+// ---------------------------------------------------------------------------
+
+fn zeroed<T: AnchorDeserialize + Space>() -> T {
+    T::deserialize(&mut vec![0u8; T::INIT_SPACE].as_slice()).unwrap()
+}
+
+fn borsh_hex<T: AnchorSerialize>(x: &T) -> String {
+    let mut v = Vec::new();
+    x.serialize(&mut v).unwrap();
+    hex(&v)
+}
+
+fn account_hex<T: AccountSerialize>(x: &T) -> String {
+    let mut v = Vec::new();
+    x.try_serialize(&mut v).unwrap();
+    hex(&v)
+}
+
+fn rule_vectors() -> Value {
+    // `pricing::published_nav`: zero shares fail closed (`NoSharesOutstanding`).
+    let navs: [(u64, u64); 9] = [
+        (0, 0),
+        (1_000, 0),
+        (0, 1_000),
+        (1, 1_000_000_000_000),
+        (1_000, 1_000),
+        (3, 7),
+        (2_000_000_000, 1_000_000_000),
+        (MAX, 1),
+        (MAX, MAX),
+    ];
+
+    // `VaultState::roll_claim_window` then `claim_window_paid`, as `pay_claim`
+    // reads the window at `now`.
+    let anchor = 20_000i64;
+    let mut buckets = [0u64; CLAIM_WINDOW_DAYS];
+    for (i, b) in buckets.iter_mut().enumerate() {
+        *b = (i as u64 + 1) * 1_000;
+    }
+    let day = |d: i64| d * SECONDS_PER_DAY;
+    let nows = [
+        day(anchor - 10),
+        day(anchor),
+        day(anchor) + SECONDS_PER_DAY - 1,
+        day(anchor + 1),
+        day(anchor + 10),
+        day(anchor + 30),
+        day(anchor + 31),
+        day(anchor + 100),
+    ];
+    let windows: Vec<Value> = nows
+        .iter()
+        .map(|&now| {
+            let mut st: VaultState = zeroed();
+            st.claim_day_buckets = buckets;
+            st.claim_day_anchor = anchor;
+            st.roll_claim_window(now.div_euclid(SECONDS_PER_DAY));
+            json!({ "now": now.to_string(), "paid": st.claim_window_paid().to_string() })
+        })
+        .collect();
+
+    // `contribute_fees`: take = amount × fee_take_bps / 10_000, rounded down.
+    let mut takes = Vec::new();
+    for amount in [0u64, 1, 9_999, 10_000, 123_456_789, MAX] {
+        for bps in [0u16, 1, 2_500, MAX_FEE_TAKE_BPS] {
+            let take = mul_div(amount, bps as u64, BPS_DENOMINATOR as u64, Rounding::Down).unwrap();
+            takes.push(json!({
+                "amount": s(amount), "takeBps": bps, "take": s(take), "net": s(amount - take),
+            }));
+        }
+    }
+
+    // `sweep_income`: a `YYYYMM` month.
+    let periods: Vec<Value> = [
+        0u32,
+        200_000,
+        200_001,
+        200_012,
+        200_013,
+        202_600,
+        202_610,
+        202_612,
+        202_613,
+        999_912,
+        999_913,
+        1_000_001,
+        u32::MAX,
+    ]
+    .iter()
+    .map(|&p| json!({ "period": p, "valid": is_valid_period(p) }))
+    .collect();
+
+    // `ReserveParam::loosens` / `ProtocolParam::loosens`: one tightening (or
+    // no-op) and one loosening value per param, against a fixed config.
+    let mut c: ReserveConfig = zeroed();
+    c.coverage_ratio_bps = 5_000;
+    c.feature_flags = 1;
+    c.mutav_capital_wallet = Pubkey::new_from_array([7; 32]);
+    c.caps.max_tvl = 1_000;
+    c.caps.max_cover_per_guarantee = 2_000;
+    c.caps.max_claim_per_call = 300;
+    c.caps.max_claim_per_period = 400;
+    c.caps.min_request = 50;
+    c.caps.max_request = 600;
+    c.caps.max_nav_move_bps = 100;
+    c.caps.stress_buffer = 70;
+    c.caps.max_queue_wait_secs = 86_400;
+    c.caps.max_reinstate_age = 3_600;
+    c.caps.max_cover_adjust_bps = 450;
+    c.caps.max_new_cover_per_period = 900;
+    c.max_cover_adjust_until = 1_000;
+    c.product_mask = 0b0110;
+    c.risk_band_min = 2;
+    c.risk_band_max = 200;
+    c.close_delay_secs = 60;
+    c.settle_grace_secs = 120;
+    c.disabled_ops = DISABLED_OP_DEPOSITS;
+    use ReserveParam as R;
+    let reserve_params = [
+        R::CoverageRatioBps(5_001),
+        R::CoverageRatioBps(4_999),
+        R::FeatureFlags(1),
+        R::FeatureFlags(3),
+        R::MutavCapitalWallet(Pubkey::new_from_array([7; 32])),
+        R::MutavCapitalWallet(Pubkey::new_from_array([8; 32])),
+        R::MaxTvl(999),
+        R::MaxTvl(1_001),
+        R::MaxCoverPerGuarantee(1_999),
+        R::MaxCoverPerGuarantee(2_001),
+        R::MaxClaimPerCall(299),
+        R::MaxClaimPerCall(301),
+        R::MaxClaimPerPeriod(399),
+        R::MaxClaimPerPeriod(401),
+        R::MinRequest(51),
+        R::MinRequest(49),
+        R::MaxRequest(599),
+        R::MaxRequest(601),
+        R::MaxNavMoveBps(99),
+        R::MaxNavMoveBps(101),
+        R::StressBuffer(71),
+        R::StressBuffer(69),
+        R::MaxQueueWaitSecs(86_400),
+        R::MaxQueueWaitSecs(86_401),
+        R::MaxReinstateAge(3_600),
+        R::MaxReinstateAge(-1),
+        R::MaxCoverAdjustBps(449),
+        R::MaxCoverAdjustBps(451),
+        R::MaxCoverAdjustUntil(999),
+        R::MaxCoverAdjustUntil(1_001),
+        R::ProductMask(0b0010),
+        R::ProductMask(0b1000),
+        R::RiskBandMin(3),
+        R::RiskBandMin(1),
+        R::RiskBandMax(199),
+        R::RiskBandMax(201),
+        R::CloseDelaySecs(60),
+        R::CloseDelaySecs(61),
+        R::SettleGraceSecs(120),
+        R::SettleGraceSecs(0),
+        R::DisabledOps(DISABLED_OP_DEPOSITS | DISABLED_OP_RECLAIM),
+        R::DisabledOps(0),
+        R::DisabledOps(DISABLED_OP_DEPOSITS | DISABLED_OP_REDEEMS),
+        R::MaxNewCoverPerPeriod(800),
+        R::MaxNewCoverPerPeriod(901),
+        R::MaxNewCoverPerPeriod(0),
+        R::MaxOpenProvisions(0),
+        R::MaxOpenProvisions(5),
+    ];
+    let mut p: ProtocolConfig = zeroed();
+    p.fee_take_bps = 2_000;
+    p.min_coverage_ratio_bps = 1_000;
+    p.max_cover_adjust_bps_ceiling = 5_000;
+    p.config_delay_secs = 172_800;
+    let protocol_params = [
+        ProtocolParam::FeeTakeBps(1_999),
+        ProtocolParam::FeeTakeBps(2_001),
+        ProtocolParam::MinCoverageRatioBps(1_001),
+        ProtocolParam::MinCoverageRatioBps(999),
+        ProtocolParam::MaxCoverAdjustBpsCeiling(4_999),
+        ProtocolParam::MaxCoverAdjustBpsCeiling(5_001),
+        ProtocolParam::ConfigDelaySecs(172_801),
+        ProtocolParam::ConfigDelaySecs(172_799),
+    ];
+
+    json!({
+        "publishedNav": navs
+            .iter()
+            .map(|&(n, sh)| json!({ "netAssets": s(n), "sharesOutstanding": s(sh), "nav": res(published_nav(n, sh)) }))
+            .collect::<Vec<_>>(),
+        "claimWindow": {
+            "anchor": anchor.to_string(),
+            "buckets": buckets.iter().map(|b| s(*b)).collect::<Vec<_>>(),
+            "cases": windows,
+        },
+        "takeSplit": takes,
+        "incomePeriods": periods,
+        "reserveLoosens": {
+            "config": account_hex(&c),
+            "cases": reserve_params
+                .iter()
+                .map(|x| json!({ "param": borsh_hex(x), "loosens": x.loosens(&c) }))
+                .collect::<Vec<_>>(),
+        },
+        "protocolLoosens": {
+            "config": account_hex(&p),
+            "cases": protocol_params
+                .iter()
+                .map(|x| json!({ "param": borsh_hex(x), "loosens": x.loosens(&p) }))
+                .collect::<Vec<_>>(),
+        },
+    })
+}
+
 fn build() -> Value {
     let mut rng = Rng(0x4d55_5441_565f_5631); // "MUTAV_V1"
     json!({
@@ -1085,6 +1304,8 @@ fn build() -> Value {
         "records": record_hash_vectors(&mut Rng(0x5245_434f_5244_5331)),
         // ADR 0036 decision 15: own seed.
         "documents": document_vectors(&mut Rng(0x444f_4353_5f56_3135)),
+        // Audit 2026-12-14: fixed inputs, no generator.
+        "rules": rule_vectors(),
     })
 }
 

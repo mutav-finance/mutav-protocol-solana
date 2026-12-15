@@ -190,3 +190,32 @@ describe('capital rules parity (ADR 0029)', () => {
     expect(u.includes(true) && u.includes(false)).toBe(true);
   });
 });
+
+// Fixed-input rule vectors from the program (`rules` in vectors.json).
+describe('rule vectors', () => {
+  const r = vectors.rules;
+  test('publishedNav matches pricing::published_nav', () => {
+    for (const v of r.publishedNav) {
+      let got: string;
+      try {
+        got = publishedNav(BigInt(v.netAssets), BigInt(v.sharesOutstanding)).toString();
+      } catch {
+        got = 'error';
+      }
+      expect([v, got]).toEqual([v, v.nav]);
+    }
+  });
+  test('claimWindowPaid matches roll_claim_window + claim_window_paid', () => {
+    const state = { claimDayAnchor: BigInt(r.claimWindow.anchor), claimDayBuckets: r.claimWindow.buckets.map(BigInt) };
+    for (const v of r.claimWindow.cases) expect([v.now, claimWindowPaid(state, BigInt(v.now)).toString()]).toEqual([v.now, v.paid]);
+  });
+  test('takeSplit matches contribute_fees', () => {
+    for (const v of r.takeSplit) {
+      const t = takeSplit(BigInt(v.amount), v.takeBps);
+      expect([v, t.take.toString(), t.net.toString()]).toEqual([v, v.take, v.net]);
+    }
+  });
+  test('isValidIncomePeriod matches sweep_income::is_valid_period', () => {
+    for (const v of r.incomePeriods) expect([v.period, isValidIncomePeriod(v.period)]).toEqual([v.period, v.valid]);
+  });
+});
