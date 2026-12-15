@@ -19,7 +19,7 @@ MUTAV is the guarantor (*fiador*) of Brazilian rental leases. The program holds 
 | **Two separate roles.** | The operator runs guarantees and claims. The protocol admin, a multisig, sets the limits. Neither can do the other's job. The program refuses one key in two roles. |
 | **Claim payments are capped.** | Without an approval, the operator pays at most a cap per claim and a budget per 31 days. A larger payment needs the protocol admin's approval of the exact amount. The values are in [Parameters](../reserve-framework/parameters.md). |
 | **A claim payment is never blocked by the coverage gate.** | The coverage gate stops new guarantees and redemptions when the reserve is short. It never stops a claim payment. Neither does a pause. |
-| **Money leaves only to fixed destinations.** | A claim payment goes to the payments account. The fee take goes to the treasury account. A redemption or a cancelled deposit request goes back to its owner. Money that arrived unasked can be returned only to MUTAV's compliance account. No instruction sends reserve money anywhere else. |
+| **Money leaves only to fixed destinations.** | A claim payment goes to the payments account. The fee take goes to the treasury account. A redemption or a cancelled deposit request goes back to its owner. Money that arrived unasked can be returned only to MUTAV's compliance account. A reserve with an external slot can also send money to that slot's one pinned custody account; the pilot reserve has no slot. No instruction sends reserve money anywhere else. |
 | **Only booked money counts.** | The program counts the money it moved itself. A transfer sent straight into a reserve account does not change the share value until an authorised instruction books it. |
 | **Loosening waits, tightening is immediate.** | A change that raises a limit, replaces a destination account or hands over a role waits a delay written in the program, at least 24 hours for a setting and for a protocol-admin handover, and 48 hours for a destination account. During the wait the pauser or a guardian can cancel it. |
 | **An emergency stop that cannot trap money.** | The pauser or a guardian can pause new guarantees and capital flows at once. A pause never blocks a claim payment, and owners can still cancel their requests and collect what they are owed. |
@@ -47,7 +47,7 @@ It can pay claims up to the caps, and only into MUTAV's own payments account. It
 
 ### What is not built
 
-Some designed features are not in the program, for example partial fills of a large redemption, the exit fallback, and a second reserve asset. The list, with what happens today in each case, is in [Known limitations](known-limitations.md).
+Some designed features are not in the program, for example partial fills of a large redemption, the exit fallback, and a second stablecoin held by the reserve. The list, with what happens today in each case, is in [Known limitations](known-limitations.md).
 
 ### Audit status
 

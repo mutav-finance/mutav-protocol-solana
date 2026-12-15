@@ -243,7 +243,7 @@ The gate that holds capital fills while a missed-rent notice is open is not buil
 
 ### Adapter emergency
 
-Not built. The emergency actions for an adapter are a design of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed); no asset slot can be enabled ([Incident response](../security/incident-response.md#adapter-emergency)).
+Not built. The emergency actions for an adapter are a design of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed); no adapter slot can be created ([Incident response](../security/incident-response.md#adapter-emergency)).
 
 ## Sources
 

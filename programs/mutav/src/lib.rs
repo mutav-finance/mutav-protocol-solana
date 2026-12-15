@@ -21,7 +21,7 @@ pub mod token_guard;
 use anchor_lang::prelude::*;
 
 pub use instructions::*;
-pub use state::PendingParam;
+pub use state::{ExternalBounds, PendingParam};
 
 declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 
@@ -642,6 +642,57 @@ pub mod mutav {
         ref_hash: [u8; 32],
     ) -> Result<()> {
         instructions::admin::unsolicited::handle_return_unsolicited(ctx, source, amount, ref_hash)
+    }
+
+    /// Create the reserve's one external holdings slot (ADR 0043), inert:
+    /// every bound 0, value 0, no custody account. It moves nothing and
+    /// counts nothing. Protocol admin.
+    pub fn add_external_slot(ctx: Context<AddExternalSlot>) -> Result<()> {
+        instructions::admin::external::handle_add_external_slot(ctx)
+    }
+
+    /// Tighten the external slot's bounds at once (ADR 0043 d3). A
+    /// loosening is refused and goes through `propose_config_change`.
+    /// Protocol admin.
+    pub fn set_external_bounds(ctx: Context<ManageExternal>, bounds: ExternalBounds) -> Result<()> {
+        instructions::admin::external::handle_set_external_bounds(ctx, bounds)
+    }
+
+    /// Send `amount` of the settlement asset from `reserve` to the external
+    /// slot's pinned custody account, booked as external value at once
+    /// (ADR 0043 d5). Refused when paused, when the slot's value is stale or
+    /// marked down, over the cap, under the settlement floor, or when the
+    /// coverage gate would fail. Protocol admin.
+    pub fn move_to_custody(ctx: Context<MoveToCustody>, amount: u64) -> Result<()> {
+        instructions::admin::custody::handle_move_to_custody(ctx, amount)
+    }
+
+    /// Return `amount` of the settlement asset from the pinned custody
+    /// account to `reserve`: the amount measured on arrival is booked and
+    /// the external value falls by it, floored at 0 (ADR 0043 d5). Never
+    /// paused. Signed by the custody account's token authority.
+    pub fn return_from_custody(ctx: Context<ReturnFromCustody>, amount: u64) -> Result<()> {
+        instructions::admin::custody::handle_return_from_custody(ctx, amount)
+    }
+
+    /// Lower the external slot's posted value by `loss` on a new
+    /// attestation, at once (ADR 0043 d2); `loss = 0` confirms the value and
+    /// restarts its age. `attestation_hash` is the hash of the attestation
+    /// document. A raise goes through `propose_config_change`. Protocol
+    /// admin.
+    pub fn post_external_value(
+        ctx: Context<ManageExternal>,
+        loss: u64,
+        attestation_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::admin::external_value::handle_post_external_value(ctx, loss, attestation_hash)
+    }
+
+    /// Mark the external slot down at once, in NAV and in the coverage gate
+    /// (ADR 0041 d9). The markdown only rises here; lowering it goes through
+    /// `propose_config_change`. Protocol admin, pauser or a guardian.
+    pub fn mark_down_external(ctx: Context<MarkDownExternal>, markdown_bps: u16) -> Result<()> {
+        instructions::admin::external_value::handle_mark_down_external(ctx, markdown_bps)
     }
 }
 

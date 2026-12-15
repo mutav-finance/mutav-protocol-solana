@@ -11,11 +11,12 @@ import { fmtPct } from "@/lib/format";
 /** The terms; the coverage ratio is read from the config account, never typed in. */
 const terms = (coverageRatioBps: number): [string, string][] => [
   ["Reserve balance", "BRS in the reserve token account. Deposits waiting in line and redeemed BRS ready to collect are not counted."],
+  ["Stable assets", "Reserve balance, plus any other reserve asset after its haircut. The pilot holds BRS only, so the two are equal."],
   ["Coverage required", `What the reserve must hold: ${fmtPct(coverageRatioBps)} of remaining cover, never less than what is set aside for claims.`],
-  ["Free capital", "Reserve balance − coverage required. Gates new guarantees and redemptions, never a claim payment."],
-  ["Share price", "Net assets (reserve balance − set aside for claims) ÷ shares outstanding. Published on-chain at each refresh."],
+  ["Free capital", "Stable assets − coverage required. Gates new guarantees and redemptions, never a claim payment."],
+  ["Share price", "Net assets (total assets at par − set aside for claims) ÷ shares outstanding. Published on-chain at each refresh."],
   ["Set aside for claims", "Booked when a claim is filed, until it is paid. Already out of the share price."],
-  ["Mode", "Normal while the reserve balance covers what is required. Under-covered stops new guarantees and redemptions, never claim payments."],
+  ["Mode", "Normal while stable assets cover what is required. Under-covered stops new guarantees and redemptions, never claim payments."],
   ["Guarantee", "One limited fiança for one lease, recorded on-chain. Ceiling: unpaid rent + move-out debts, fixed at registration."],
   ["Unpaid rent", "Limit for rent and charges in arrears while the lease runs."],
   ["Move-out debts", "Limit for the tenant's debts up to and at the end of occupation."],

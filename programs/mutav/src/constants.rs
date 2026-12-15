@@ -80,6 +80,13 @@ pub const LOCKED_SHARES_SEED: &[u8] = b"locked_shares";
 /// `target` the `ReserveConfig` or the `ProtocolConfig`.
 pub const PENDING_CONFIG_SEED: &[u8] = b"pending_config";
 
+/// The state account of an asset slot (ADR 0041). The external slot
+/// (ADR 0043) is `["asset_state", reserve_config, "external"]`; a held slot
+/// (ADR 0042, not built) is `["asset_state", reserve_config, mint]`.
+pub const ASSET_STATE_SEED: &[u8] = b"asset_state";
+/// Third seed of the external slot: 8 bytes, never a 32-byte mint key.
+pub const EXTERNAL_SEED: &[u8] = b"external";
+
 /// `DepositRequest`: `["deposit", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
 pub const DEPOSIT_SEED: &[u8] = b"deposit";
 /// `RedeemRequest`: `["redeem", reserve_config, seq]`, `seq` as `u64` LE (spec §3.8).
@@ -94,10 +101,11 @@ pub const REDEEM_SEED: &[u8] = b"redeem";
 /// notice_ref_hash]`), built with the claim-notice gate. ADR 0036 adds the
 /// guarantee extension (`["extension", reserve_config, agency_key,
 /// agency_seq, k]`), the compressed registry tree and the hot record.
-/// ADR 0041 adds the per-asset accounts of a held asset slot, each at
-/// `[prefix, reserve_config, mint]`: its state, its token account and its
-/// pending deposits. Never reserve a bare `"asset"`: it prefixes all three.
-pub const RESERVED_SEED_PREFIXES: [&[u8]; 11] = [
+/// ADR 0041 adds the token account and the pending deposits of a held asset
+/// slot, each at `[prefix, reserve_config, mint]` (its state account,
+/// `"asset_state"`, is live since ADR 0043). Never reserve a bare `"asset"`:
+/// it prefixes all three.
+pub const RESERVED_SEED_PREFIXES: [&[u8]; 10] = [
     b"exit_buffer",
     b"exit_limit",
     b"instant_exit",
@@ -106,7 +114,6 @@ pub const RESERVED_SEED_PREFIXES: [&[u8]; 11] = [
     b"extension",
     b"registry_tree",
     b"hot",
-    b"asset_state",
     b"asset_vault",
     b"asset_escrow",
 ];
@@ -126,6 +133,16 @@ pub const PROGRAM_LAYOUT_VERSION: u8 = 1;
 /// Most asset slots one reserve may enable beside its settlement asset: the
 /// width of `ReserveConfig.adapter_bitmap` (ADR 0018, ADR 0019, ADR 0041).
 pub const MAX_ADAPTERS: u8 = 8;
+
+/// `ExternalSlot.kind` (ADR 0041 d4): `0` names no kind. `HELD = 1` and
+/// `ADAPTER = 2` are not built.
+pub const ASSET_KIND_EXTERNAL: u8 = 3;
+/// `ExternalSlot.flags` bit 0: a change that can raise the value NAV counts is
+/// pending (ADR 0043). Deposit fills are refused while it is set.
+pub const EXTERNAL_RAISE_PENDING: u8 = 1 << 0;
+/// `ExternalMoved.direction` (ADR 0043 d5).
+pub const EXTERNAL_OUT: u8 = 1;
+pub const EXTERNAL_BACK: u8 = 2;
 
 /// `10_000` basis points = 100%.
 pub const BPS_DENOMINATOR: u16 = 10_000;
@@ -163,8 +180,8 @@ pub const COVER_ADJUST_CLAIM_COOLDOWN_SECS: i64 = 60 * 86_400;
 pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
 /// Most `ReserveParam`s one `set_reserve_config` call may carry (ADR 0033):
-/// 23 variants today, append-only.
-pub const MAX_CONFIG_PARAMS: usize = 24;
+/// 25 variants today, append-only.
+pub const MAX_CONFIG_PARAMS: usize = 26;
 
 /// How long a proposed role or admin key may be accepted, from the proposal
 /// (ADR 0020): 72 hours. After that `accept_role` / `accept_admin` fail and the
@@ -417,6 +434,9 @@ pub const DEST_RENT_COLLECTOR: u8 = 3;
 /// MUTAV's compliance account on `ProtocolConfig`, where unsolicited money
 /// is returned (audit #5 R5T-2, design B).
 pub const DEST_COMPLIANCE: u8 = 4;
+/// The custody account of the reserve's external slot (ADR 0043 d5), on
+/// `ExternalSlot`: where `move_to_custody` sends the settlement asset.
+pub const DEST_CUSTODY: u8 = 5;
 
 /// Domain tags of the record hashes (ADR 0036 decision 9).
 pub const AGENCY_KEY_TAG: &[u8] = b"mutav:agency_key:v1";
@@ -476,6 +496,8 @@ pub const INCOME_RECEIPT_SIZE: usize = 143;
 pub const PENDING_CONFIG_SIZE: usize = 622;
 /// `OperatorKey` (audit #5 AV-P2-2): 8 + 1 + 1 + 32 + 4 + 8 + 16.
 pub const OPERATOR_KEY_SIZE: usize = 70;
+/// `ExternalSlot` (ADR 0043): 227 used, 157 reserved (R9: never closed).
+pub const EXTERNAL_SLOT_SIZE: usize = 384;
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated.field` ids (spec §9). Append-only. Top-level fields use
@@ -550,6 +572,14 @@ pub mod field {
     /// ADR 0038 d2 and d5 carves in `Caps`.
     pub const CAPS_MAX_NEW_COVER_PER_PERIOD: u16 = 124;
     pub const CAPS_MAX_OPEN_PROVISIONS: u16 = 125;
+    /// ADR 0041 carves: the settlement floor as its complement, and the
+    /// maximum age of the cached slot totals.
+    pub const MAX_HELD_BPS: u16 = 126;
+    pub const MAX_VALUE_AGE_SECS: u16 = 127;
+    /// ADR 0043: the custody destination of the external slot. Fields of
+    /// `ExternalSlot`, so not rows of `CONFIG_FIELDS`.
+    pub const CUSTODY_ACCOUNT: u16 = 128;
+    pub const PENDING_CUSTODY: u16 = 129;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -664,6 +694,8 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::CAPS_MAX_OPEN_PROVISIONS, "caps.max_open_provisions"),
     f(field::COMPLIANCE_ACCOUNT, "compliance_account"),
     f(field::PENDING_COMPLIANCE, "pending_compliance_account"),
+    f(field::MAX_HELD_BPS, "max_held_bps"),
+    f(field::MAX_VALUE_AGE_SECS, "max_value_age_secs"),
 ];
 
 #[cfg(test)]
@@ -693,7 +725,7 @@ mod tests {
     /// The seeds of the layout pass (ADR 0033 to 0036), every PDA of the new
     /// deploy. The pilot's `"claim"` is not listed: it prefixes `"claims"`,
     /// which is why `FILING_SEED` replaced it.
-    const LIVE_SEEDS: [&[u8]; 23] = [
+    const LIVE_SEEDS: [&[u8]; 24] = [
         PROTOCOL_SEED,
         SEGMENT_SEED,
         STATE_SEED,
@@ -717,6 +749,7 @@ mod tests {
         PENDING_CONFIG_SEED,
         UNASKED_SEED,
         OPERATOR_KEY_SEED,
+        ASSET_STATE_SEED,
     ];
 
     /// Spec §14.7 item 9: across every pair of live, reserved and retired
@@ -730,7 +763,7 @@ mod tests {
             .chain(RETIRED_SEEDS.iter())
             .copied()
             .collect();
-        assert_eq!(all.len(), 23 + 11 + 4);
+        assert_eq!(all.len(), 24 + 10 + 4);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(
@@ -777,6 +810,7 @@ mod tests {
                 "pending_config",
                 "unasked",
                 "operator_key",
+                "asset_state",
             ]
         );
         assert_eq!(
@@ -790,12 +824,21 @@ mod tests {
                 "extension",
                 "registry_tree",
                 "hot",
-                "asset_state",
                 "asset_vault",
                 "asset_escrow",
             ]
         );
         assert_eq!(s(&RETIRED_SEEDS), ["agency", "payout", "holder", "config"]);
+    }
+
+    /// The external slot's third seed can never be a held slot's mint key
+    /// (32 bytes), so the two kinds never share an address under
+    /// `"asset_state"` (ADR 0043 d1).
+    #[test]
+    fn the_external_seed_is_never_a_mint_key() {
+        assert_eq!(EXTERNAL_SEED, b"external");
+        assert_ne!(EXTERNAL_SEED.len(), 32);
+        assert_ne!(ASSET_KIND_EXTERNAL, 0, "a zeroed byte names no kind");
     }
 
     /// A negative control for the prefix check: the legacy `"claim"` seed
@@ -838,7 +881,7 @@ mod tests {
             END_RETURNS_ASSET | END_BY_GUARANTOR_NOTICE | END_DEFINED
         );
         assert_eq!(MAX_PRODUCTS, 64, "one bit of a u64 product_mask each");
-        assert!(MAX_CONFIG_PARAMS >= 23);
+        assert!(MAX_CONFIG_PARAMS >= 25);
         assert!(MIN_CONFIG_DELAY_SECS <= DEFAULT_CONFIG_DELAY_SECS);
         assert!(DEFAULT_CONFIG_DELAY_SECS <= MAX_CONFIG_DELAY_SECS);
     }

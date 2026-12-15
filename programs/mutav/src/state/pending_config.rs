@@ -6,6 +6,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{MAX_PENDING_PARAMS, PENDING_CONFIG_SIZE, PROGRAM_LAYOUT_VERSION},
     instructions::admin::set_config::{ProtocolParam, ReserveParam},
+    state::{ExternalBounds, ExternalSlot},
 };
 
 /// One param of a pending change. Append-only: the Borsh tag is the
@@ -35,9 +36,48 @@ pub enum PendingParam {
     RevokePauser {
         old: Pubkey,
     },
+    /// Raises the posted value of the target reserve's external slot by
+    /// `amount` (ADR 0043 d2), on the attestation document
+    /// `attestation_hash`. While it is pending, deposit fills are refused.
+    ExternalGain {
+        amount: u64,
+        attestation_hash: [u8; 32],
+    },
+    /// New bounds of the external slot (ADR 0043 d3), written whole.
+    ExternalBounds(ExternalBounds),
+    /// Lowers the external slot's markdown from `from` to `to`
+    /// (ADR 0041 d9). `from` binds it: activation refuses it once the
+    /// markdown is another value.
+    ExternalMarkdown {
+        from: u16,
+        to: u16,
+    },
 }
 
 impl PendingParam {
+    /// A param of the target reserve's external slot (ADR 0043).
+    pub fn is_external(&self) -> bool {
+        matches!(
+            self,
+            PendingParam::ExternalGain { .. }
+                | PendingParam::ExternalBounds(_)
+                | PendingParam::ExternalMarkdown { .. }
+        )
+    }
+
+    /// Can raise what `x` counts in NAV once it is activated (ADR 0043): a
+    /// gain, a lower markdown, or a higher cap or maximum age. The haircut
+    /// and the raise limit are not read by NAV.
+    pub fn raises_external(&self, x: &ExternalSlot) -> bool {
+        match self {
+            PendingParam::ExternalGain { .. } | PendingParam::ExternalMarkdown { .. } => true,
+            PendingParam::ExternalBounds(b) => {
+                b.cap_bps > x.cap_bps || b.max_age_secs > x.max_age_secs
+            }
+            _ => false,
+        }
+    }
+
     /// Takes the vetoer `k` away, so `k` may not cancel it (audit #5 NEW-P2-1).
     pub fn removes(&self, k: &Pubkey) -> bool {
         match self {
@@ -103,7 +143,26 @@ mod tests {
             PendingParam::RevokePauser {
                 old: Pubkey::new_unique(),
             },
+            PendingParam::ExternalGain {
+                amount: u64::MAX,
+                attestation_hash: [0xff; 32],
+            },
+            PendingParam::ExternalBounds(ExternalBounds {
+                cap_bps: u16::MAX,
+                haircut_bps: u16::MAX,
+                max_age_secs: u32::MAX,
+                raise_period_secs: u32::MAX,
+                max_raise_per_period: u64::MAX,
+            }),
+            PendingParam::ExternalMarkdown { from: 2, to: 1 },
         ];
+        for (tag, p) in widest.iter().enumerate() {
+            // Append-only: the Borsh tag is the variant index.
+            let mut v = vec![];
+            p.serialize(&mut v).unwrap();
+            assert_eq!(v[0] as usize, tag, "{p:?}");
+            assert_eq!(p.is_external(), tag >= 5, "{p:?}");
+        }
         for p in widest {
             let mut v = vec![];
             p.serialize(&mut v).unwrap();

@@ -28,13 +28,16 @@ use anchor_lang::{
 use mutav::{
     allowlist,
     constants::*,
-    coverage::{is_underwater, nav_per_share, Coverage, CoverageInputs},
+    coverage::{
+        after_cut, counted_par, is_underwater, nav_per_share, settlement_floor, Coverage,
+        CoverageInputs,
+    },
     errors::MutavError,
     hashing,
     instructions::operator::sweep_income::is_valid_period,
     math::{assets_for, conversion_nav, mul_div, redeem_size_error, shares_for, Rounding},
     pricing::published_nav,
-    state::{CapsInput, ProtocolConfig, ReserveConfig, VaultState},
+    state::{CapsInput, ExternalSlot, ProtocolConfig, ReserveConfig, VaultState},
     Eligibility, InitReserveArgs, InitializeProtocolArgs, NavBounds, ProtocolParam,
     RegisterGuaranteeArgs, ReserveParam,
 };
@@ -198,6 +201,195 @@ fn coverage_case(i: &CoverageInputs) -> Value {
     })
 }
 
+/// The valuation seam and the external slot's valuation (ADR 0041,
+/// ADR 0043): cuts, the cap, the settlement floor, and coverage with slot
+/// totals. Fixed inputs, no generator, so no other vector moves.
+fn seam_vectors() -> Value {
+    let amounts = [0u64, 3, 50_000_000_000, MAX];
+    let bps = [
+        0u16,
+        1,
+        1_000,
+        3_333,
+        5_000,
+        9_999,
+        10_000,
+        10_001,
+        u16::MAX,
+    ];
+    let mut cut = vec![];
+    let mut counted = vec![];
+    let mut floor = vec![];
+    for b in bps {
+        for v in amounts {
+            cut.push(json!({ "value": s(v), "cutBps": b, "out": s(after_cut(v, b)) }));
+            for markdown in [0u16, 2_000] {
+                for brs in [0u64, 40_000_000_000, MAX] {
+                    counted.push(json!({
+                        "value": s(v),
+                        "markdownBps": markdown,
+                        "capBps": b,
+                        "brsBalance": s(brs),
+                        "out": s(counted_par(v, markdown, b, brs)),
+                    }));
+                }
+            }
+            for (provisions, per_period) in [(0u64, 0u64), (5_000, 10_000), (MAX, 1)] {
+                floor.push(json!({
+                    "minSettlementBps": b,
+                    "totalAssets": s(v),
+                    "provisions": s(provisions),
+                    "maxClaimPerPeriod": s(per_period),
+                    "out": s(settlement_floor(b, v, provisions, per_period)),
+                }));
+            }
+        }
+    }
+    let base = CoverageInputs {
+        brs_balance: 100_000,
+        held_par: 20_000,
+        held_haircut: 18_000,
+        settlement_floor: 0,
+        remaining_cover_total: 110_000,
+        coverage_ratio_bps: 10_000,
+        provisions: 5_000,
+        stress_buffer: 0,
+    };
+    let cases = [
+        base,
+        // The floor keeps settlement back; one above the balance leaves 0.
+        CoverageInputs {
+            settlement_floor: 90_000,
+            ..base
+        },
+        CoverageInputs {
+            settlement_floor: 100_001,
+            ..base
+        },
+        // A floor below the provisions never loosens the budget.
+        CoverageInputs {
+            settlement_floor: 1,
+            ..base
+        },
+        // No slot value: under-covered on the settlement asset alone.
+        CoverageInputs {
+            held_par: 0,
+            held_haircut: 0,
+            ..base
+        },
+        // A 100% haircut: NAV counts the slot, the gate does not.
+        CoverageInputs {
+            held_haircut: 0,
+            ..base
+        },
+        // Totals that do not fit saturate.
+        CoverageInputs {
+            held_par: MAX,
+            held_haircut: MAX,
+            ..base
+        },
+        CoverageInputs {
+            brs_balance: 0,
+            ..base
+        },
+    ];
+    let coverage: Vec<Value> = cases
+        .iter()
+        .map(|i| {
+            let o = Coverage::compute(i).unwrap();
+            json!({
+                "input": {
+                    "brsBalance": s(i.brs_balance),
+                    "heldPar": s(i.held_par),
+                    "heldHaircut": s(i.held_haircut),
+                    "settlementFloor": s(i.settlement_floor),
+                    "remainingCoverTotal": s(i.remaining_cover_total),
+                    "coverageRatioBps": i.coverage_ratio_bps,
+                    "provisions": s(i.provisions),
+                    "stressBuffer": s(i.stress_buffer),
+                },
+                "output": {
+                    "totalAssets": s(o.total_assets),
+                    "stableAssets": s(o.stable_assets),
+                    "coverageRequired": s(o.coverage_required),
+                    "surplus": s(o.surplus),
+                    "freeCapital": s(o.free_capital),
+                    "liquidBudget": s(o.liquid_budget),
+                    "netAssets": s(o.net_assets),
+                    "mode": o.mode(),
+                    "deficit": s(o.deficit()),
+                },
+            })
+        })
+        .collect();
+    json!({
+        "afterCut": cut,
+        "countedPar": counted,
+        "settlementFloor": floor,
+        "coverage": coverage,
+        "heldTotals": held_vectors(),
+        "externalCounted": external_vectors(),
+    })
+}
+
+/// The cached totals as a gate counts them (`VaultState::held`): at, before
+/// and past the maximum age, before the valuation, and with no limit.
+fn held_vectors() -> Vec<Value> {
+    let mut st = VaultState::deserialize(&mut &vec![0u8; VaultState::INIT_SPACE][..]).unwrap();
+    (st.held_par_total, st.held_value_total, st.held_valued_at) = (20_000, 18_000, 1_000);
+    let mut out = vec![];
+    for max_age in [0u32, 1, 60, u32::MAX] {
+        for now in [0i64, 999, 1_000, 1_001, 1_060, 1_061, 1 << 33] {
+            let (par, haircut) = st.held(now, max_age);
+            out.push(json!({
+                "maxValueAgeSecs": max_age,
+                "heldParTotal": s(st.held_par_total),
+                "heldValueTotal": s(st.held_value_total),
+                "heldValuedAt": st.held_valued_at.to_string(),
+                "now": now.to_string(),
+                "out": { "par": s(par), "haircut": s(haircut) },
+            }));
+        }
+    }
+    out
+}
+
+/// The external slot valued now (`ExternalSlot::counted`, `is_fresh`).
+fn external_vectors() -> Vec<Value> {
+    let mut x = ExternalSlot::deserialize(&mut &vec![0u8; ExternalSlot::INIT_SPACE][..]).unwrap();
+    x.posted_at = 1_000;
+    let mut out = vec![];
+    for (value, cap, haircut, markdown) in [
+        (0u64, 3_000u16, 1_000u16, 0u16),
+        (10_000_000_001, 3_000, 1_000, 0),
+        (10_000_000_001, 1_000, 1_000, 0),
+        (10_000_000_001, 3_000, 3_333, 1),
+        (10_000_000_001, 10_000, 0, 10_000),
+        (10_000_000_001, 0, 0, 0),
+        (MAX, 10_000, 10_000, 0),
+    ] {
+        (x.value, x.cap_bps, x.haircut_bps, x.markdown_bps) = (value, cap, haircut, markdown);
+        for (max_age, now) in [(0u32, 1_000i64), (60, 0), (60, 1_060), (60, 1_061)] {
+            x.max_age_secs = max_age;
+            for brs in [0u64, 40_000_000_000] {
+                let (par, cut) = x.counted(brs, now);
+                out.push(json!({
+                    "value": s(value),
+                    "capBps": cap,
+                    "haircutBps": haircut,
+                    "markdownBps": markdown,
+                    "maxAgeSecs": max_age,
+                    "postedAt": x.posted_at.to_string(),
+                    "brsBalance": s(brs),
+                    "now": now.to_string(),
+                    "out": { "fresh": x.is_fresh(now), "par": s(par), "haircut": s(cut) },
+                }));
+            }
+        }
+    }
+    out
+}
+
 fn coverage_vectors(rng: &mut Rng) -> Value {
     let base = CoverageInputs {
         brs_balance: 60_000,
@@ -205,6 +397,7 @@ fn coverage_vectors(rng: &mut Rng) -> Value {
         coverage_ratio_bps: 10_000,
         provisions: 2_000,
         stress_buffer: 0,
+        ..Default::default()
     };
     let mut cases = vec![
         base,
@@ -286,6 +479,7 @@ fn coverage_vectors(rng: &mut Rng) -> Value {
             coverage_ratio_bps: c,
             provisions: prov,
             stress_buffer: stress,
+            ..Default::default()
         });
     }
     Value::Array(cases.iter().map(coverage_case).collect())
@@ -1180,6 +1374,8 @@ fn rule_vectors() -> Value {
     c.close_delay_secs = 60;
     c.settle_grace_secs = 120;
     c.disabled_ops = DISABLED_OP_DEPOSITS;
+    c.max_held_bps = 2_000;
+    c.max_value_age_secs = 3_600;
     use ReserveParam as R;
     let reserve_params = [
         R::CoverageRatioBps(5_001),
@@ -1230,6 +1426,10 @@ fn rule_vectors() -> Value {
         R::MaxNewCoverPerPeriod(0),
         R::MaxOpenProvisions(0),
         R::MaxOpenProvisions(5),
+        R::MaxHeldBps(1_999),
+        R::MaxHeldBps(2_001),
+        R::MaxValueAgeSecs(3_599),
+        R::MaxValueAgeSecs(3_601),
     ];
     let mut p: ProtocolConfig = zeroed();
     p.fee_take_bps = 2_000;
@@ -1306,6 +1506,8 @@ fn build() -> Value {
         "documents": document_vectors(&mut Rng(0x444f_4353_5f56_3135)),
         // Audit 2026-12-14: fixed inputs, no generator.
         "rules": rule_vectors(),
+        // ADR 0041, ADR 0043: fixed inputs, no generator.
+        "seam": seam_vectors(),
     })
 }
 

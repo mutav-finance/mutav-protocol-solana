@@ -200,7 +200,7 @@ export function RegisterForm({ onRefusedPreview, p = "", aside }: { onRefusedPre
               {!preview.fits && preview.refusal && <Note tone="error">{REFUSAL_TEXT[preview.refusal]}</Note>}
               <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
                 {kv("New cover", fmtBrs(preview.newCover))}
-                {kv("Reserve balance", fmtBrs(preview.stableAssets))}
+                {kv("Stable assets", fmtBrs(preview.stableAssets))}
                 {kv("Coverage required after", `${fmtBrs(preview.coverageRequiredAfter)} (${fmtPct(reserve.config.coverageRatioBps)} of cover)`)}
                 {kv("Free capital", fmtBrs(preview.freeCapitalBefore))}
                 {kv("Free capital after", `${preview.headroomAfter < 0n ? "−" : ""}${fmtBrs(preview.headroomAfter < 0n ? -preview.headroomAfter : preview.headroomAfter)}`, preview.headroomAfter < 0n ? "var(--color-error)" : "var(--color-success)")}

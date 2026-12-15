@@ -28,14 +28,14 @@ The split follows two rules. The program and the client are the audited surface:
 | Module | Responsibility |
 |---|---|
 | [`lib.rs`](../../programs/mutav/src/lib.rs) | Thin dispatch: one entry per instruction. Each handler lives under `instructions/`. Read the handlers for the rules; some doc comments in `lib.rs` are out of date |
-| [`instructions/admin/`](../../programs/mutav/src/instructions/admin/) | Protocol and reserve setup (`init.rs`), products (`products.rs`), immediate configuration and delayed configuration changes (`config_change.rs`), destinations (`destinations.rs`), roles and handovers, pause, the allowlist root, the halt clear, claim approval (`approve_claim.rs`), its veto (`veto_approval.rs`), filing withdrawal (`withdraw_filing.rs`) and unsolicited money |
+| [`instructions/admin/`](../../programs/mutav/src/instructions/admin/) | Protocol and reserve setup (`init.rs`), products (`products.rs`), the external holdings slot (`external.rs`, `external_value.rs`, `custody.rs`), immediate configuration and delayed configuration changes (`config_change.rs`), destinations (`destinations.rs`), roles and handovers, pause, the allowlist root, the halt clear, claim approval (`approve_claim.rs`), its veto (`veto_approval.rs`), filing withdrawal (`withdraw_filing.rs`) and unsolicited money |
 | [`instructions/operator/`](../../programs/mutav/src/instructions/operator/) | Agency books, the guarantee and claim cycle, cover adjustment, guarantee fees and issuer income |
 | [`instructions/capital/`](../../programs/mutav/src/instructions/capital/) | Deposit and redemption requests, fills, cancels and claims |
 | [`instructions/public/`](../../programs/mutav/src/instructions/public/) | Permissionless instructions: `refresh.rs`, `advance_queue_head.rs`, `skim.rs` and record closing (`reclaim.rs`) |
 | [`state/`](../../programs/mutav/src/state/) | Account structs, one file per account family, each with a compile-time size assertion |
-| [`coverage.rs`](../../programs/mutav/src/coverage.rs) | Pure functions: coverage required, surplus, liquid budget, net assets, NAV per share, the underwater test |
+| [`coverage.rs`](../../programs/mutav/src/coverage.rs) | Pure functions: coverage required, surplus, liquid budget, the settlement floor, what a slot counts, net assets, NAV per share, the underwater test |
 | [`math.rs`](../../programs/mutav/src/math.rs) | Fixed-point math in `u128`, checked, rounded in the reserve's favour |
-| [`pricing.rs`](../../programs/mutav/src/pricing.rs) | The published NAV and the NAV-move guard. The settlement asset is valued at par; the program reads no price |
+| [`pricing.rs`](../../programs/mutav/src/pricing.rs) | The published NAV and the NAV-move guard. The settlement asset is valued at par; an external slot counts at its posted value; the program reads no price |
 | [`hashing.rs`](../../programs/mutav/src/hashing.rs) | Record hashes: a guarantee's state, a filing's final state, and the fold of the closed-history root |
 | [`allowlist.rs`](../../programs/mutav/src/allowlist.rs) | Domain-separated Merkle proofs for allowlisted entry |
 | [`token_guard.rs`](../../programs/mutav/src/token_guard.rs) | The mint guard. Every check fails closed |

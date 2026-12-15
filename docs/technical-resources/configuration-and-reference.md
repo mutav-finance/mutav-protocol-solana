@@ -4,7 +4,7 @@ This page lists the constants compiled into the MUTAV reserve program, the value
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: [`constants.rs`](../../programs/mutav/src/constants.rs), [`instructions/admin/set_config.rs`](../../programs/mutav/src/instructions/admin/set_config.rs), [`instructions/admin/mod.rs`](../../programs/mutav/src/instructions/admin/mod.rs) (the bounds) and [`state/pending_config.rs`](../../programs/mutav/src/state/pending_config.rs).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: [`constants.rs`](../../programs/mutav/src/constants.rs), [`instructions/admin/set_config.rs`](../../programs/mutav/src/instructions/admin/set_config.rs), [`instructions/admin/mod.rs`](../../programs/mutav/src/instructions/admin/mod.rs) (the bounds) [`state/pending_config.rs`](../../programs/mutav/src/state/pending_config.rs) and [`state/external.rs`](../../programs/mutav/src/state/external.rs).
 
 What this page does not hold:
 
@@ -38,11 +38,11 @@ A constant changes only with a program upgrade.
 | `MAX_COVERAGE_RATIO_BPS` | 10,000 | Highest coverage ratio (1.0). |
 | `MAX_FEE_TAKE_BPS` | 3,000 | Highest fee take (30%). |
 | `MAX_COVER_ADJUST_BPS` | 5,000 | Highest cover-adjustment cap (50% per adjustment). |
-| `MAX_CONFIG_PARAMS` | 24 | Most params in one `set_reserve_config` call. `ReserveParam` has 23 variants. |
+| `MAX_CONFIG_PARAMS` | 26 | Most params in one `set_reserve_config` call. `ReserveParam` has 25 variants. |
 | `MAX_PENDING_PARAMS` | 8 | Most params in one pending config change. |
 | `MAX_LEGS` | 4 | Legs per guarantee. Leg ids are 1 to 4. |
 | `MAX_PRODUCTS` | 64 | Product ids are 1 to 64, one bit each in `product_mask`. |
-| `MAX_ADAPTERS` | 8 | Most asset slots beside the settlement asset. None can be enabled. |
+| `MAX_ADAPTERS` | 8 | Most asset slots beside the settlement asset. The program can enable one, the external slot. |
 | `MAX_FULFIL_BATCH` | 8 | Most requests one fill call may fill. |
 | `CLAIM_WINDOW_DAYS` | 31 | Days in the claim-payment window and in the new-cover window. |
 | `SUB_MINIMUM_EXIT_FLOOR_DIVISOR` | 10 | An exit of the balance below `min_request` is worth at least `min_request / 10`. |
@@ -94,13 +94,16 @@ Statuses, kinds and selectors are `u8` values, never Borsh enums. They are appen
 | End reason | 1 to 7, defined per product in `end_reason_rules`. Bits: bit 7 `END_DEFINED`, bit 0 `END_RETURNS_ASSET`, bit 1 `END_BY_GUARANTOR_NOTICE`. |
 | `amend_refs` reason | `AMEND_ADDENDUM` 1, `AMEND_CORRECTION` 2, `AMEND_BENEFICIARY_CHANGE` 3, `AMEND_OTHER` 4 |
 | `Product.ref_schema` | `REF_SCHEMA_V1` 1 |
-| Destination kind | `DEST_PAYMENTS` 1, `DEST_TREASURY` 2, `DEST_RENT_COLLECTOR` 3, `DEST_COMPLIANCE` 4 |
+| Destination kind | `DEST_PAYMENTS` 1, `DEST_TREASURY` 2, `DEST_RENT_COLLECTOR` 3, `DEST_COMPLIANCE` 4, `DEST_CUSTODY` 5 (the external slot's custody account) |
 | Role | `ROLE_OPERATOR` 1, `ROLE_PAUSER` 2, `ROLE_ADMIN` 3. `propose_role` and `accept_role` take `ROLE_PAUSER` only. `cancel_pending` takes `ROLE_PAUSER` or `ROLE_ADMIN`. `ROLE_OPERATOR` appears only in role events. |
 | `IncomeReceipt.kind` | `ISSUER_STATEMENT` 0 (seed `"income"`), `FEE` 1 (seed `"fee"`), `UNSOLICITED` 2 and `BACKSTOP` 3 (both at seed `"unasked"`) |
 | `skim` account | `SKIM_RESERVE` 0, `SKIM_PENDING_DEPOSITS` 1, `SKIM_CLAIMS` 2 |
 | `advance_queue_head` queue | `QUEUE_DEPOSIT` 1, `QUEUE_REDEEM` 2 |
 | `FulfilHaltRaised.source` | `HALT_SOURCE_REFRESH` 1 |
 | `AgencyBookDrift.field` | `BOOK_DRIFT_COVER` 1, `BOOK_DRIFT_PROVISIONS` 2 |
+| `ExternalSlot.kind` | `ASSET_KIND_EXTERNAL` 3. 0 names no kind. 1 and 2 are meant for held and adapter slots, which are not built. |
+| `ExternalSlot.flags` | bit 0 `EXTERNAL_RAISE_PENDING` (a change that can raise the counted value is pending). Any other bit is refused. |
+| `ExternalMoved.direction` | `EXTERNAL_OUT` 1, `EXTERNAL_BACK` 2 |
 | `ReserveConfig.status_flags` | bit 0 `RESERVE_SANDBOX`. Any other bit is refused. |
 | `ReserveConfig.disabled_ops` | bit 0 `DISABLED_OP_DEPOSITS` (stops `request_deposit` and `fulfil_deposits`), bit 2 `DISABLED_OP_RECLAIM` (stops record reclaim). Bit 1 is refused: no redemption stop exists. |
 | `feature_flags` | bit 0 `INSTANT_EXIT`, not supported. The field must be 0. |
@@ -111,15 +114,15 @@ Arguments that are Borsh enums, also append-only:
 |---|---|
 | `Eligibility` | `Merkle { proof }` |
 | `UnsolicitedSource` | `Unsolicited`, `PendingRedemptionsSurplus`, `Foreign`, `Lamports` |
-| `ReserveParam` | 23 variants, below |
+| `ReserveParam` | 25 variants, below |
 | `ProtocolParam` | 4 variants, below |
-| `PendingParam` | 5 variants, below |
+| `PendingParam` | 8 variants, below |
 
 ## Settable parameters
 
 A *tightening* lowers risk and a *loosening* raises it. `set_reserve_config` and `set_protocol_config` apply a tightening at once and refuse a call that holds any loosening (`LooseningNeedsDelay`). A loosening goes through `propose_config_change`, waits the config delay and is applied by `activate_config_change`, unless it is vetoed first. Every change is validated against the whole resulting config. The client mirrors the direction rules in `reserveParamLoosens` and `protocolParamLoosens`.
 
-### `ReserveParam` (23 variants)
+### `ReserveParam` (25 variants)
 
 In variant order. The "Field id" is the `field` of the `ConfigUpdated` event.
 
@@ -148,6 +151,8 @@ In variant order. The "Field id" is the `field` of the `ConfigUpdated` event.
 | 20 | `DisabledOps(u8)` | `disabled_ops` | 120 | Bits 0 and 2 only. | Clearing a bit |
 | 21 | `MaxNewCoverPerPeriod(u64)` | `caps.max_new_cover_per_period` | 124 | Any value. 0 is off. | Raising it, or turning it off |
 | 22 | `MaxOpenProvisions(u64)` | `caps.max_open_provisions` | 125 | Any value. 0 is off. | Raising it, or turning it off |
+| 23 | `MaxHeldBps(u16)` | `max_held_bps` | 126 | At most 10,000. 0 is a settlement floor of 100%. | Higher |
+| 24 | `MaxValueAgeSecs(u32)` | `max_value_age_secs` | 127 | Any value. 0: the cached slot totals never count. Needs a `refresh` in the same slot. | Higher |
 
 For the two caps whose 0 means off, a first value set from 0 is a tightening.
 
@@ -162,7 +167,7 @@ One `set_protocol_config` call holds at most 4 params. The field id is the `fiel
 | 2 | `MaxCoverAdjustBpsCeiling(u16)` | `max_cover_adjust_bps_ceiling` | 25 | At most 5,000. | Higher |
 | 3 | `ConfigDelaySecs(i64)` | `config_delay_secs` | 28 | From `MIN_CONFIG_DELAY_SECS` to 30 days. | Lower |
 
-### `PendingParam` (5 variants)
+### `PendingParam` (8 variants)
 
 What one pending config change may hold. A change targets either one `ReserveConfig` or the `ProtocolConfig`.
 
@@ -173,14 +178,33 @@ What one pending config change may hold. A change targets either one `ReserveCon
 | 2 | `AgencyExposureLimit { agency_key, limit }` | Reserve | Sets `AgencyBook.exposure_limit`. At most one per change. Raising a limit or turning it off must come this way; a first or lower limit can also be set at once with `set_agency_exposure_limit`. |
 | 3 | `Guardian { slot, key, old }` | Protocol | Sets guardian slot 0 to 2 from `old` to `key`. The default key empties the slot. Must be the only param of its change. |
 | 4 | `RevokePauser { old }` | Protocol | Clears the pauser `old` and any pending pauser. Must be the only param of its change. |
+| 5 | `ExternalGain { amount, attestation_hash }` | Reserve | Raises the external slot's booked value by `amount`, within `max_raise_per_period`. Stores the hash of the attestation document. |
+| 6 | `ExternalBounds(ExternalBounds)` | Reserve | Writes the external slot's five bounds whole ([below](#external-slot-bounds)). |
+| 7 | `ExternalMarkdown { from, to }` | Reserve | Lowers the external slot's markdown from `from` to `to`. Fails at activation if the markdown is no longer `from` (`ExternalMarkdownChanged`). |
 
 A `Guardian` or `RevokePauser` change fails at activation if `old` is no longer in place (`StaleRoleTarget`), and `old` itself may not cancel it (`CannotVetoOwnRemoval`).
+
+One change holds at most one of each external-slot param, and it then takes the slot as its one remaining account. While a change that can raise the counted value is pending (a gain, a lower markdown, a higher `cap_bps` or `max_age_secs`), deposit fills are refused (`ExternalRaisePending`).
+
+### External slot bounds
+
+The five fields of `ExternalBounds`, stored on `ExternalSlot` ([ADR 0043](../decisions/0043-external-holdings-slot.md)). All start at 0, which makes the slot inert. No value is decided. `set_external_bounds` applies a tightening at once and refuses a loosening; a loosening is a pending `ExternalBounds`.
+
+| Field | Meaning | Bounds | A loosening is |
+|---|---|---|---|
+| `cap_bps` | The value counts up to this share of total assets at par. | At most 10,000. | Higher |
+| `haircut_bps` | Cut from the counted value in the coverage gate only. | At most 10,000. | Lower |
+| `max_age_secs` | A post older than this counts 0. 0: it never counts. | Any value. | Higher |
+| `raise_period_secs` | The fixed window of `max_raise_per_period`. | Above 0 when `max_raise_per_period` is not 0. | Lower |
+| `max_raise_per_period` | The most the booked value may be raised in one window, in base units. 0: no raise. | Any value. | Higher |
 
 ### Parameters set by other instructions
 
 | Field | Set by | Delay |
 |---|---|---|
 | `payments_account`, `treasury_account`, `rent_collector`, `compliance_account` | `propose_destination`, then `activate_pending_destination` | 48 h, with a veto |
+| `ExternalSlot.custody_account` | `propose_destination` (kind 5), then `activate_pending_destination` | 48 h, with a veto |
+| `ExternalSlot.markdown_bps` | `mark_down_external` (higher only). Lowering it is a pending `ExternalMarkdown` | None to raise it |
 | `operator` | `propose_operator`, then `accept_operator` | The config delay, with a veto |
 | `admin` (the protocol admin) | `propose_admin`, then `accept_admin` | 24 h, with a veto |
 | `pauser` | `propose_role`, then `accept_role`, when no pauser is set | None |
@@ -196,11 +220,11 @@ A `Guardian` or `RevokePauser` change fails at activation if `old` is no longer 
 
 | Parameter | Field | Value | Notes |
 |---|---|---|---|
-| Settlement floor | None | 100% (the settlement asset only; every asset slot is empty) | Defined in [specification section 8](../spec.md#8-caps) and not stored or enforced by the program. Its base and its second term are open ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [Assets and income](../reserve-framework/assets-and-income.md)). |
+| Settlement floor | `max_held_bps`, its complement | Not decided. Starts at 0, a floor of 100% | Limits `fulfil_redeems` while the external slot holds value, and `move_to_custody`. Never `pay_claim`. The formula is in the [Math reference](math-reference.md#settlement-floor), the rule in [specification section 8](../spec.md#8-caps). The confirmation of its second term is open ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
 
 ## `ConfigUpdated` field ids
 
-`ConfigUpdated` (reserve) and `ProtocolConfigUpdated` (protocol) carry a `field` id with the old and new value. Integers are little-endian in the first bytes of the 32-byte value and zero-padded; keys and hashes are stored as they are. Ids are append-only. 51 ids are in use.
+`ConfigUpdated` (reserve) and `ProtocolConfigUpdated` (protocol) carry a `field` id with the old and new value. Integers are little-endian in the first bytes of the 32-byte value and zero-padded; keys and hashes are stored as they are. Ids are append-only. 55 ids are in use.
 
 | Field id | Field | Can change |
 |---:|---|---|
@@ -254,6 +278,10 @@ A `Guardian` or `RevokePauser` change fails at activation if `old` is no longer 
 | 123 | `pending_treasury_account` | Yes |
 | 124 | `caps.max_new_cover_per_period` | Yes |
 | 125 | `caps.max_open_provisions` | Yes |
+| 126 | `max_held_bps` | Yes |
+| 127 | `max_value_age_secs` | Yes |
+| 128 | `ExternalSlot.custody_account` | Yes |
+| 129 | `ExternalSlot.pending_custody_account` | Yes |
 | 206 | `caps.max_nav_move_bps` | Yes |
 
 Retired ids, never reused: 13, 17, 102, 105, 106, 109, 200 to 205 and 300 to 319.

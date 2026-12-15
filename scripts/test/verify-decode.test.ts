@@ -1,8 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import { AccountRole, createNoopSigner, getAddressEncoder, type Instruction } from '@solana/kit';
 import {
+  getAddExternalSlotInstruction,
   getAmendRefsInstruction,
   getBookUnsolicitedInstruction,
+  getMarkDownExternalInstruction,
+  getMoveToCustodyInstruction,
+  getPostExternalValueInstruction,
+  getSetExternalBoundsInstruction,
   getReturnUnsolicitedInstruction,
   UnsolicitedSource,
   getCreateProductInstruction,
@@ -133,6 +138,53 @@ describe('MUTAV (Codama client)', () => {
       expect(d.risks[0]!.level).toBe(level as never);
       expect(d.fatal).toBeUndefined();
     }
+  });
+
+  test('the external slot instructions decode with their risk (ADR 0043)', () => {
+    const admin = createNoopSigner(VAULT);
+    const base = { protocol: A, reserveConfig: B, state: C, external: testAddress(50), eventAuthority: testAddress(8), program: MUTAV_PROGRAM_ADDRESS };
+    const bounds = { capBps: 2_000, haircutBps: 1_000, maxAgeSecs: 86_400, raisePeriodSecs: 86_400, maxRaisePerPeriod: 5n };
+    const cases: [Instruction, string, string][] = [
+      [getAddExternalSlotInstruction({ ...base, admin, payer: admin }), 'add_external_slot', 'high'],
+      [getSetExternalBoundsInstruction({ ...base, admin, bounds }), 'set_external_bounds', 'caution'],
+      [getPostExternalValueInstruction({ ...base, admin, loss: 7n, attestationHash: new Uint8Array(32).fill(9) }), 'post_external_value', 'high'],
+      [getMarkDownExternalInstruction({ ...base, signer: admin, markdownBps: 500 }), 'mark_down_external', 'caution'],
+      [
+        getMoveToCustodyInstruction({ ...base, admin, reserve: testAddress(15), custodyAccount: testAddress(51), vaultAuthority: testAddress(13), reserveMint: testAddress(52), amount: 1_000n }),
+        'move_to_custody',
+        'critical',
+      ],
+    ];
+    for (const [ix, name, level] of cases) {
+      const d = roundTrip(ix);
+      expect(d.name).toBe(name);
+      expect(d.risks[0]!.level).toBe(level as never);
+      expect(d.fatal).toBeUndefined();
+    }
+    expect(roundTrip(cases[2]![0]).args).toMatchObject({ loss: '7', attestationHash: '09'.repeat(32) });
+
+    // The custody destination and the delayed changes: the slot is the remaining account.
+    const slot = { address: testAddress(50), role: AccountRole.WRITABLE };
+    const dest = getProposeDestinationInstruction({ ...base, admin, newAccount: testAddress(51), otherAccount: testAddress(12), kind: 5 });
+    const d = roundTrip({ ...dest, accounts: [...dest.accounts, slot] });
+    expect(d.remaining).toMatchObject([{ name: 'remaining[0]', address: testAddress(50), writable: true }]);
+    expect(d.risks.some((r) => r.level === 'critical' && r.note.includes('custody account'))).toBe(true);
+    const change = getProposeConfigChangeInstruction({
+      ...base,
+      admin,
+      payer: admin,
+      pendingConfig: testAddress(21),
+      target: B,
+      params: [
+        { __kind: 'ExternalGain', amount: 300n, attestationHash: new Uint8Array(32).fill(1) },
+        { __kind: 'ExternalBounds', fields: [bounds] },
+        { __kind: 'ExternalMarkdown', from: 500, to: 0 },
+      ],
+    });
+    const notes = roundTrip({ ...change, accounts: [...change.accounts, slot] }).risks.map((r) => `${r.level}: ${r.note}`);
+    expect(notes.some((n) => n.startsWith('critical') && n.includes('by 300 base units'))).toBe(true);
+    expect(notes.some((n) => n.startsWith('critical') && n.includes('bounds whole'))).toBe(true);
+    expect(notes.some((n) => n.startsWith('high') && n.includes('from 500 to 0 bps'))).toBe(true);
   });
 
   test('a propose_config_change that removes a guardian or revokes the pauser carries a critical vetoer risk (audit #5 NEW-P2-1)', () => {

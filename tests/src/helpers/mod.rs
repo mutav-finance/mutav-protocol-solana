@@ -4,6 +4,7 @@
 
 pub mod book;
 pub mod capital;
+pub mod external;
 pub mod income;
 pub mod mints;
 pub mod products;
@@ -12,6 +13,7 @@ pub mod unsolicited;
 
 pub use book::*;
 pub use capital::*;
+pub use external::*;
 pub use income::*;
 pub use products::*;
 pub use unsolicited::*;
@@ -831,6 +833,8 @@ pub fn all_params(c: &ReserveConfig) -> Vec<ReserveParam> {
         DisabledOps(c.disabled_ops),
         MaxNewCoverPerPeriod(k.max_new_cover_per_period),
         MaxOpenProvisions(k.max_open_provisions),
+        MaxHeldBps(c.max_held_bps),
+        MaxValueAgeSecs(c.max_value_age_secs),
     ]
 }
 
@@ -1135,8 +1139,21 @@ impl Fixture {
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
-            .to_account_metas(None),
+            .to_account_metas(None)
+            .into_iter()
+            .chain(self.custody_metas(kind))
+            .collect(),
         )
+    }
+
+    /// The remaining account of a custody destination (`DEST_CUSTODY`,
+    /// ADR 0043): the reserve's external slot, writable. None otherwise.
+    fn custody_metas(&self, kind: u8) -> Vec<anchor_lang::prelude::AccountMeta> {
+        if kind == DEST_CUSTODY {
+            vec![self.external_meta(true)]
+        } else {
+            vec![]
+        }
     }
 
     /// `activate_pending_destination(kind)` of `new`; no signer.
@@ -1152,7 +1169,10 @@ impl Fixture {
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
-            .to_account_metas(None),
+            .to_account_metas(None)
+            .into_iter()
+            .chain(self.custody_metas(kind))
+            .collect(),
         )
     }
 
@@ -1168,7 +1188,10 @@ impl Fixture {
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
-            .to_account_metas(None),
+            .to_account_metas(None)
+            .into_iter()
+            .chain(self.custody_metas(kind))
+            .collect(),
         )
     }
 
@@ -1178,6 +1201,7 @@ impl Fixture {
             DEST_PAYMENTS => self.config().pending_payments_at,
             DEST_TREASURY => self.config().pending_treasury_at,
             DEST_COMPLIANCE => self.protocol().pending_compliance_at,
+            DEST_CUSTODY => self.external().pending_custody_at,
             _ => self.protocol().pending_rent_collector_at,
         }
     }
@@ -1188,6 +1212,7 @@ impl Fixture {
             DEST_PAYMENTS => self.config().pending_payments_expires_at,
             DEST_TREASURY => self.config().pending_treasury_expires_at,
             DEST_COMPLIANCE => self.protocol().pending_compliance_expires_at,
+            DEST_CUSTODY => self.external().pending_custody_expires_at,
             _ => self.protocol().pending_rent_collector_expires_at,
         }
     }
@@ -1200,6 +1225,7 @@ impl Fixture {
             DEST_PAYMENTS => self.config().pending_payments_account,
             DEST_TREASURY => self.config().pending_treasury_account,
             DEST_COMPLIANCE => self.protocol().pending_compliance_account,
+            DEST_CUSTODY => self.external().pending_custody_account,
             _ => self.protocol().pending_rent_collector,
         };
         if pending != *new {
@@ -1353,6 +1379,12 @@ impl Fixture {
         target: Pubkey,
         params: Vec<mutav::PendingParam>,
     ) -> Instruction {
+        // An external-slot param takes the slot, writable (ADR 0043).
+        let slot = if params.iter().any(|p| p.is_external()) {
+            vec![self.external_meta(true)]
+        } else {
+            vec![]
+        };
         self.ix(
             mutav::instruction::ProposeConfigChange { target, params }.data(),
             mutav::accounts::ProposeConfigChange {
@@ -1367,8 +1399,24 @@ impl Fixture {
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
-            .to_account_metas(None),
+            .to_account_metas(None)
+            .into_iter()
+            .chain(slot)
+            .collect(),
         )
+    }
+
+    /// The external slot as the remaining account of activating or
+    /// cancelling the pending change of `target`, when it carries a param
+    /// for the slot (ADR 0043).
+    fn pending_slot_metas(&self, target: &Pubkey) -> Vec<anchor_lang::prelude::AccountMeta> {
+        let Some(a) = self.svm.get_account(&pending_config_pda(target)) else {
+            return vec![];
+        };
+        match mutav::state::PendingConfigChange::try_deserialize(&mut a.data.as_slice()) {
+            Ok(p) if p.params.iter().any(|x| x.is_external()) => vec![self.external_meta(true)],
+            _ => vec![],
+        }
     }
 
     /// `activate_config_change` for `target`, with the book of `agency_key`
@@ -1408,6 +1456,7 @@ impl Fixture {
                 .collect();
             metas.extend(operator_key_metas(&keys));
         }
+        metas.extend(self.pending_slot_metas(&target));
         self.ix(mutav::instruction::ActivateConfigChange {}.data(), metas)
     }
 
@@ -1424,7 +1473,10 @@ impl Fixture {
                 event_authority: self.pdas.event_authority,
                 program: mutav::ID,
             }
-            .to_account_metas(None),
+            .to_account_metas(None)
+            .into_iter()
+            .chain(self.pending_slot_metas(&target))
+            .collect(),
         )
     }
 

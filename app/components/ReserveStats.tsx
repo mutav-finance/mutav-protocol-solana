@@ -24,7 +24,7 @@ export function ReserveStats({ r, badges, sticky = false }: { r: ReserveView; ba
         <StatusBadge bordered color={covered ? "var(--color-success)" : "var(--color-error)"} label={`MODE · ${covered ? "NORMAL" : "UNDER-COVERED"}`} ariaLabel={`Mode: ${MODE_LABEL(s.mode)}`} />
       </div>
       <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))" }}>
-        <MetricCard dense label="Reserve balance" tooltip="BRS in the reserve token account." value={<Money brs={r.coverage.stableAssets} block />} />
+        <MetricCard dense label="Reserve balance" tooltip="BRS in the reserve token account." value={<Money brs={s.brsBalance} block />} />
         <MetricCard dense label="Coverage required" tooltip="What the reserve must hold for the cover outstanding." value={<Money brs={r.coverage.coverageRequired} block />} />
         <MetricCard dense label="Free capital" tooltip="Free for new guarantees and redemptions." value={<Money brs={r.coverage.freeCapital} block />} />
         <MetricCard dense label="Set aside for claims" tooltip="For claims filed, not yet paid." value={<Money brs={s.provisions} block />} />

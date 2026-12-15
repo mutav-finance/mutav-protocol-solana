@@ -119,6 +119,11 @@ fn all_events() -> Vec<EventRow> {
         ProtocolConfigChangeProposed,
         ProtocolConfigChangeActivated,
         ProtocolConfigChangeCancelled,
+        ExternalSlotAdded,
+        ExternalBoundsSet,
+        ExternalMarkdownSet,
+        ExternalValuePosted,
+        ExternalMoved,
     )
 }
 

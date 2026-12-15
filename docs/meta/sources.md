@@ -124,7 +124,7 @@ Only the provisions cited in the spec or the litepaper are listed. The program r
 | Devnet mint | Nora's devnet BRS, `BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4`, classic SPL Token, 6 decimals ([explorer](https://explorer.solana.com/address/BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4?cluster=devnet)) |
 | Mainnet mint | Set at deploy |
 | Issuer income | Nora's revenue share reaches the reserve through the income inbox and `sweep_income` ([ADR 0017](../decisions/0017-brs-income-intake.md)). Its terms are open (spec §12 Q48) |
-| Other assets | A reserve can hold other assets through asset slots of three kinds: held ([ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md)), adapter and external ([ADR 0043](../decisions/0043-external-holdings-slot.md)). None is built or enabled |
+| Other assets | A reserve can hold other assets through asset slots of three kinds: held ([ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md)), adapter and external ([ADR 0043](../decisions/0043-external-holdings-slot.md)). Only the external kind is built, inert until its parameters are set; the pilot reserve has no slot |
 | First adapter candidate | Etherfuse stablebonds (TESOURO), pending a BRS path ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)) and the items open with Etherfuse ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), [Open questions](open-questions.md#open-questions)): <https://etherfuse.com/products/stablebonds>, <https://docs.etherfuse.com/price-feeds> |
 
 ## Comparable programs studied for design patterns

@@ -143,6 +143,39 @@ const REGISTRY: &[(&str, &str, &str, usize, &str)] = &[
         1,
         "nav_per_share_is_the_floor",
     ),
+    // A markdown or a haircut on a slot's value, down (ADR 0041): the
+    // reserve never counts more than the cut leaves.
+    (
+        "coverage.rs",
+        "after_cut",
+        "/",
+        1,
+        "a_cut_and_the_floor_match_an_exact_oracle",
+    ),
+    // The cap's limit on a slot's counted value, down (ADR 0043).
+    (
+        "coverage.rs",
+        "counted_par",
+        "mul_div_u128",
+        1,
+        "the_counted_value_is_within_its_cap",
+    ),
+    (
+        "coverage.rs",
+        "counted_par",
+        "Rounding::Down",
+        1,
+        "the_counted_value_is_within_its_cap",
+    ),
+    // The settlement floor's share term, up (ADR 0041 d5): the reserve
+    // never keeps less than the share.
+    (
+        "coverage.rs",
+        "settlement_floor",
+        "div_ceil",
+        1,
+        "a_cut_and_the_floor_match_an_exact_oracle",
+    ),
     // NAV-move guard inflow counter, up (a fall is never understated).
     (
         "pricing.rs",

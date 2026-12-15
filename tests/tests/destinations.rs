@@ -275,7 +275,9 @@ fn activation_needs_the_pending_key_and_a_known_kind() {
         let other = fresh(&mut f, kind);
         assert_mutav_err(activate(&mut f, kind, &other), MutavError::InvalidParameter);
     }
-    for kind in [0, 5, u8::MAX] {
+    // Kind 5 is the custody account of an external slot (ADR 0043), which
+    // this reserve does not have: `tests/tests/external.rs`.
+    for kind in [0, 6, u8::MAX] {
         let new = fresh(&mut f, DEST_PAYMENTS);
         assert_mutav_err(propose(&mut f, kind, &new), MutavError::InvalidParameter);
         assert_mutav_err(activate(&mut f, kind, &new), MutavError::InvalidParameter);

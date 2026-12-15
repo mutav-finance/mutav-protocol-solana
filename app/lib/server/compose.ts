@@ -117,7 +117,9 @@ import {
   UnsolicitedSource,
   getUnpauseInstruction,
   operatorKeyPda,
+  withExternalSlot,
   withOperatorKeyMarkers,
+  withPendingExternalSlot,
   ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
   findOwnerTokenAddress,
   TOKEN_PROGRAM_ADDRESS,
@@ -270,10 +272,14 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
     }
     return getProposeConfigChangeInstruction({ ...both, admin: signer, payer: signer, pendingConfig, target, params }, o);
   };
+  /** A gate that takes the reserve's external slot, if it has one, as its first remaining account (ADR 0043). */
+  const gate = (ix: Instruction) => withExternalSlot(ix, { address: config, adapterCount: r.config.adapterCount }, o);
   const refreshIx = () =>
-    getRefreshInstruction(
-      { ...both, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims },
-      o,
+    gate(
+      getRefreshInstruction(
+        { ...both, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims },
+        o,
+      ),
     );
   // The NAV the admin sees now, ± a tolerance (ADR 0023): a proposal that
   // executes after a larger move is refused with `NavOutOfBounds`. Fills
@@ -284,7 +290,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (draft.min > draft.max) throw new ComposeError("NAV bounds: min must be ≤ max");
       return draft;
     }
-    const sol = coverageFromAccounts(r.config, r.state);
+    const sol = coverageFromAccounts(r.config, r.state, { now: r.now, external: r.external });
     if (published && r.state.sharesOutstanding === 0n) throw new ComposeError("no shares outstanding: the program refuses to publish a NAV");
     const nav = published ? publishedNav(sol.netAssets, r.state.sharesOutstanding) : conversionNav(r.state.sharesOutstanding, sol.netAssets);
     return navBoundsAround(nav, DEFAULT_NAV_TOLERANCE_BPS);
@@ -348,8 +354,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
   switch (req.kind) {
     // ── public ──────────────────────────────────────────────────────────────
     case "refresh": {
-      // `refresh` takes no remaining accounts (no settlement deadline, ADR 0019).
-      return [refreshIx()];
+      return [await refreshIx()];
     }
     case "skim": {
       // ADR 0024: permissionless; the program pins `source` to the account named.
@@ -811,16 +816,16 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       // first one that is not.
       const { count, end } = await allowlistedDepositFill(ctx, req.count);
       const seqs = queueSeqs(r.state.depositHead, end, count === 0 ? 0 : req.count);
-      const ix = getFulfilDepositsInstruction(
+      const ix = await gate(getFulfilDepositsInstruction(
         { ...both, admin: signer, pendingDeposits: a.pendingDeposits, reserve: a.reserve, vaultAuthority: a.vaultAuthority, reserveMint: mint, tokenProgram, count, navBounds: navBounds(req.navBounds) },
         o,
-      );
+      ));
       const pdas = await Promise.all(seqs.map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0]));
       return [withRemaining(ix, pdas.map((p) => ({ address: p, role: AccountRole.WRITABLE })))];
     }
     case "fulfil_redeems": {
       const seqs = queueSeqs(r.state.redeemHead, r.state.nextRedeemSeq, req.count);
-      const ix = getFulfilRedeemsInstruction(
+      const ix = await gate(getFulfilRedeemsInstruction(
         {
           ...both,
           admin: signer,
@@ -837,7 +842,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
           navBounds: navBounds(req.navBounds),
         },
         o,
-      );
+      ));
       const pdas = await Promise.all(seqs.map(async (seq) => (await findRedeemRequestPda({ config, seq }, o))[0]));
       return [withRemaining(ix, pdas.map((p) => ({ address: p, role: AccountRole.WRITABLE })))];
     }
@@ -969,14 +974,19 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       if (r.now > p.expiresAt) throw new ComposeError(`the ${req.target} config change expired at ${p.expiresAt}; the admin proposes it again`);
       const exposure = p.params.find((x) => x.__kind === "AgencyExposureLimit");
       const book = exposure && exposure.__kind === "AgencyExposureLimit" ? await bookPda(config, exposure.agencyKey, o) : undefined;
-      const ix = getActivateConfigChangeInstruction(
-        { ...both, treasuryAccount: r.config.treasuryAccount, paymentsAccount: r.config.paymentsAccount, book, pendingConfig, payer: p.payer },
+      const ix = await withPendingExternalSlot(
+        getActivateConfigChangeInstruction(
+          { ...both, treasuryAccount: r.config.treasuryAccount, paymentsAccount: r.config.paymentsAccount, book, pendingConfig, payer: p.payer },
+          o,
+        ),
+        config,
+        p.params,
         o,
       );
       // A reserve change may move the coverage figures: refresh first, as the set_config bundle does.
       // A guardian change carries the new key's operator marker (audit #5 AV-P2-2).
       const guardians = p.params.flatMap((x) => (x.__kind === "Guardian" ? [x.key] : []));
-      return req.target === "reserve" ? [refreshIx(), ix] : [await withOperatorKeyMarkers(ix, guardians, o)];
+      return req.target === "reserve" ? [await refreshIx(), ix] : [await withOperatorKeyMarkers(ix, guardians, o)];
     }
     case "cancel_config_change":
     case "veto_config_change": {
@@ -984,7 +994,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       // Others veto a vetoer's removal, not that vetoer (audit #5 NEW-P2-1): the program refuses it until expiry.
       const own = p.params.some((x) => (x.__kind === "Guardian" && x.old === signerAddress && x.key !== signerAddress) || (x.__kind === "RevokePauser" && x.old === signerAddress));
       if (own && r.now < p.expiresAt) throw new ComposeError("this change removes your key: another guardian, the pauser or the admin may veto it, not you");
-      return [getCancelConfigChangeInstruction({ ...both, authority: signer, pendingConfig, payer: p.payer }, o)];
+      return [await withPendingExternalSlot(getCancelConfigChangeInstruction({ ...both, authority: signer, pendingConfig, payer: p.payer }, o), config, p.params, o)];
     }
     case "withdraw_filing": {
       // ADR 0038 d5: releases exactly the provision of a filed, unpaid claim, at the revision read here.
@@ -1112,7 +1122,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
         // c, the NAV-move bound and the stress buffer need a refresh in the same
         // slot before set_reserve_config, and one after it so the mode reflects
         // the new values at once.
-        out.push(...(configParamsNeedRefresh(tight) ? [refreshIx(), setConfig, refreshIx()] : [setConfig]));
+        out.push(...(configParamsNeedRefresh(tight) ? [await refreshIx(), setConfig, await refreshIx()] : [setConfig]));
       }
       if (loose.length) out.push(await proposeConfigChange(config, loose.map((x) => ({ __kind: "Reserve", fields: [x] }) as PendingParam)));
       return out;
@@ -1239,6 +1249,8 @@ function settable(c: ReserveConfig) {
     closeDelaySecs: c.closeDelaySecs,
     settleGraceSecs: c.settleGraceSecs,
     disabledOps: c.disabledOps,
+    maxHeldBps: c.maxHeldBps,
+    maxValueAgeSecs: c.maxValueAgeSecs,
     caps: {
       ...capsInputFromConfig(c.caps),
       maxCoverAdjustBps: c.caps.maxCoverAdjustBps,

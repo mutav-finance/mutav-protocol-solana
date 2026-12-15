@@ -40,6 +40,7 @@ fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
         coverage_ratio_bps: c.coverage_ratio_bps,
         provisions: s.provisions,
         stress_buffer: c.caps.stress_buffer,
+        ..Default::default()
     })
     .unwrap()
 }

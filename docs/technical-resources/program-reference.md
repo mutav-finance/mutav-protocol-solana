@@ -4,7 +4,7 @@ This page lists every instruction, event and error of the MUTAV reserve program 
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: 64 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 76 events ([`events.rs`](../../programs/mutav/src/events.rs)), 97 errors, codes 6000 to 6096 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 70 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 81 events ([`events.rs`](../../programs/mutav/src/events.rs)), 106 errors, codes 6000 to 6105 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`.
 
 Accounts, seeds and sizes are in [Accounts](../architecture/accounts.md). Constants, enum values and settable parameters are in [Configuration and reference](configuration-and-reference.md). Roles and who may veto what are explained in [Governance and keys](../security/governance-and-keys.md).
 
@@ -14,14 +14,15 @@ Accounts, seeds and sizes are in [Accounts](../architecture/accounts.md). Consta
 - **Accounts.** There is one `ProtocolConfig` and one `ReserveConfig` per reserve. A reserve instruction takes the `ReserveConfig` and its `VaultState`, both checked by seeds.
 - **Version guard.** An account with a newer layout version or an unknown status fails with `UnsupportedVersion`.
 - **Selectors.** A `u8` selector argument (role, kind, queue, reason, leg) starts at 1. Zero or an unknown value fails with `InvalidParameter`. The `skim` account selector is the one exception: it starts at 0.
-- **Pause.** One flag on `ProtocolConfig` pauses every reserve. Seven instructions check it: `request_deposit`, `request_redeem`, `fulfil_deposits`, `fulfil_redeems`, `register_guarantee`, `adjust_cover` and `finalize_cover_adjustment`. Nothing else does. `pay_claim` is never paused.
-- **Coverage gate.** Four instructions need the reserve in normal mode and covered: `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment` and `fulfil_redeems`. The formulas are in the [Math reference](math-reference.md).
+- **Pause.** One flag on `ProtocolConfig` pauses every reserve. Eight instructions check it: `request_deposit`, `request_redeem`, `fulfil_deposits`, `fulfil_redeems`, `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment` and `move_to_custody`. Nothing else does. `pay_claim` is never paused.
+- **Coverage gate.** Four instructions need the reserve in normal mode and covered: `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment` and `fulfil_redeems`. `move_to_custody` checks after the move that the reserve still holds its required coverage. The formulas are in the [Math reference](math-reference.md).
 - **Durable nonces.** An instruction signed by the protocol admin refuses a transaction that advances a durable nonce (`DurableNonceRefused`), so a signature cannot be collected and replayed later. `initialize_protocol`, `pause`, `revoke_operator`, `cancel_config_change`, `accept_role`, `accept_operator` and the vetoes by the pauser or a guardian have no such check. `accept_admin` has it.
 - **Program delays.** A change that increases risk waits inside the program: the config delay (`ProtocolConfig.config_delay_secs`), the destination delay or the handover delay. The values are in [Configuration and reference](configuration-and-reference.md#delays-and-windows). The protocol admin is a Squads multisig with its own time lock, which is outside the program and not listed here.
 - **Rent payers.** `open_agency_book`, `register_guarantee`, `adjust_cover` and `file_claim` take a separate `payer` that must not be the operator key (`InvalidParameter`).
 - **Frozen token accounts.** An instruction that moves the settlement asset refuses a frozen source or destination with `ReserveFrozen`. A frozen `reserve` account counts as 0 in the coverage figures.
 - **Events.** Events are emitted by a self-CPI signed by the event authority PDA. A reserve event carries `reserve` and `event_seq`. A protocol event carries `protocol` (or `product`) and `config_seq`. See [Events](#events).
 - **Errors.** Each entry names the errors particular to the instruction. `Unauthorized`, `UnsupportedVersion`, `MathOverflow` and Anchor's own account errors (wrong seeds, account already in use) can occur on any of them.
+- **The external slot.** On a reserve that has one, `refresh`, `fulfil_deposits` and `fulfil_redeems` take the slot account as their first remaining account. A config change that holds an external-slot param, and the three destination instructions with kind 5, take it writable as a remaining account. A missing or wrong account fails with `AssetSlotMismatch`.
 - **Corrections.** `amend_claim`, `refile_claim` and `reinstate_guarantee` are deferred, with none planned. To correct a filing, the protocol admin withdraws it with `withdraw_filing` and the operator files again under a new notice reference. A close is final. See [Known limitations](../security/known-limitations.md#deferred-features).
 
 ## Signer matrix
@@ -94,6 +95,12 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 | 62 | `classify_unsolicited` | Protocol admin | Runs | No | None |
 | 63 | `book_unsolicited` | Protocol admin | Runs | No | None |
 | 64 | `return_unsolicited` | Protocol admin | Runs | No | None |
+| 65 | `add_external_slot` | Protocol admin | Runs | No | None. The slot starts inert. |
+| 66 | `set_external_bounds` | Protocol admin | Runs | No | None. Tightening only. |
+| 67 | `move_to_custody` | Protocol admin | Refused | Checked after the move | None. The custody account itself waits the destination delay. |
+| 68 | `return_from_custody` | The custody account's token authority | Runs | No | None |
+| 69 | `post_external_value` | Protocol admin | Runs | No | None. Lowers or confirms the value; a raise is a config change. |
+| 70 | `mark_down_external` | Protocol admin, pauser or a guardian | Runs | No | None. Raises the markdown only. |
 
 ## Instructions
 
@@ -162,7 +169,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 ### `set_reserve_config`
 
-- **Arguments:** `params: Vec<ReserveParam>`, 1 to 24 values (`MAX_CONFIG_PARAMS`), each field at most once.
+- **Arguments:** `params: Vec<ReserveParam>`, 1 to 26 values (`MAX_CONFIG_PARAMS`), each field at most once.
 - **Signer:** protocol admin.
 - **Rules:** [spec 5.1][s51] and [spec 8][s8]. No param may loosen. The whole resulting config is validated, with the money-account owner rules. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs a `refresh` in the same slot first.
 - **Effects:** applies the params at once and recomputes the cached `coverage_required`.
@@ -261,16 +268,16 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 ### `propose_destination`
 
-- **Arguments:** `kind: u8`: `DEST_PAYMENTS` (1), `DEST_TREASURY` (2), `DEST_RENT_COLLECTOR` (3) or `DEST_COMPLIANCE` (4). The new key is the `new_account` account.
+- **Arguments:** `kind: u8`: `DEST_PAYMENTS` (1), `DEST_TREASURY` (2), `DEST_RENT_COLLECTOR` (3), `DEST_COMPLIANCE` (4) or `DEST_CUSTODY` (5). The new key is the `new_account` account. Kind 5 takes the external slot as a remaining account.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.1][s51]. Kinds 1 and 2: a plain token account of the settlement asset (no delegate, no close authority, not frozen), not owned by the vault authority, the capital wallet or the operator, and not the other money account. Kinds 3 and 4: not the default key and not an account of this program. Kind 4 also: owned by the system program and never an operator key. No live proposal of that kind is pending.
+- **Rules:** [spec 5.1][s51]. Kinds 1 and 2: a plain token account of the settlement asset (no delegate, no close authority, not frozen), not owned by the vault authority, the capital wallet or the operator, and not the other money account. Kinds 3 and 4: not the default key and not an account of this program. Kind 4 also: owned by the system program and never an operator key. Kind 5: a plain token account of the settlement asset, not owned by the vault authority, the operator, the capital wallet, the protocol admin, the pauser or a guardian, and not the payments or treasury account. No live proposal of that kind is pending.
 - **Effects:** records the pending key. It may be activated 48 h later (`DESTINATION_DELAY_SECS`), for 72 h. Until then every flow keeps the current account.
-- **Errors:** `InvalidParameter`, `InvalidPaymentsAccount`, `InvalidTreasuryAccount`, `InvalidMint`, `RolesNotDistinct`, `DestinationPending`, `DurableNonceRefused`.
-- **Events:** kinds 1 and 2: `ConfigUpdated`, `DestinationProposed`. Kinds 3 and 4: `ProtocolConfigUpdated`, `ProtocolDestinationProposed`.
+- **Errors:** `InvalidParameter`, `InvalidPaymentsAccount`, `InvalidTreasuryAccount`, `InvalidCustodyAccount`, `InvalidMint`, `AssetSlotMismatch`, `RolesNotDistinct`, `DestinationPending`, `DurableNonceRefused`.
+- **Events:** kinds 1, 2 and 5: `ConfigUpdated`, `DestinationProposed`. Kinds 3 and 4: `ProtocolConfigUpdated`, `ProtocolDestinationProposed`.
 
 ### `activate_pending_destination`
 
-- **Arguments:** `kind: u8`.
+- **Arguments:** `kind: u8`. Kind 5 takes the external slot as a remaining account.
 - **Signer:** anyone.
 - **Rules:** [spec 5.1][s51]. A destination of that kind is pending, `new_account` is the pending key, the delay has passed and the 72 h window is open. The checks of `propose_destination` run again on the current state.
 - **Effects:** installs the key and clears the pending one.
@@ -279,11 +286,11 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 ### `cancel_pending_destination`
 
-- **Arguments:** `kind: u8`.
+- **Arguments:** `kind: u8`. Kind 5 takes the external slot as a remaining account.
 - **Signer:** protocol admin, pauser or a guardian.
 - **Rules:** [spec 5.1][s51]. A destination of that kind is pending.
 - **Effects:** clears the pending key.
-- **Errors:** `NoPendingDestination`, `InvalidParameter`, `DurableNonceRefused` (protocol admin only).
+- **Errors:** `NoPendingDestination`, `InvalidParameter`, `AssetSlotMismatch`, `DurableNonceRefused` (protocol admin only).
 - **Events:** `ConfigUpdated`, `DestinationCancelled`, or `ProtocolConfigUpdated`, `ProtocolDestinationCancelled`.
 
 ### `set_allowlist_root`
@@ -486,11 +493,11 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 ### `fulfil_deposits`
 
-- **Arguments:** `count: u8` (1 to 8), `nav_bounds: NavBounds { min, max }`. Remaining accounts: the request PDAs from the queue head, in order.
+- **Arguments:** `count: u8` (1 to 8), `nav_bounds: NavBounds { min, max }`. Remaining accounts: the external slot if the reserve has one, then the request PDAs from the queue head, in order.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.5][s55]. Not paused. Deposits not stopped. No halt, the reserve not underwater, and no NAV move beyond the guard's bound. Each fill's conversion NAV lies within `nav_bounds`. The batch stops at a request that would mint no shares or that misses its price limit. Stable assets plus the batch stay within `max_tvl`. Allowed while the reserve is under-covered.
+- **Rules:** [spec 5.5][s55]. Not paused. Deposits not stopped. No halt, the reserve not underwater, and no NAV move beyond the guard's bound. Each fill's conversion NAV lies within `nav_bounds`. The batch stops at a request that would mint no shares or that misses its price limit. Total assets at par plus the batch stay within `max_tvl`. Allowed while the reserve is under-covered. On a reserve with an external slot: no change that can raise its counted value is pending (`ExternalRaisePending`), and its whole booked value counts at par (`ExternalValueStale`, `ExternalMarkedDown`, `ExternalCapExceeded`).
 - **Effects:** marks requests `FULFILLED` in strict queue order, moves their escrow into `reserve`, raises `shares_outstanding` and re-anchors the NAV-move guard.
-- **Errors:** `InvalidParameter`, `Paused`, `DepositsStopped`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `PriceLimitNotMet`, `TvlCapExceeded`, `QueueOrderViolation`, `ReserveFrozen`, `FeatureNotSupported`, `DurableNonceRefused`.
+- **Errors:** `InvalidParameter`, `Paused`, `DepositsStopped`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `PriceLimitNotMet`, `TvlCapExceeded`, `QueueOrderViolation`, `ReserveFrozen`, `AssetSlotMismatch`, `ExternalRaisePending`, `ExternalValueStale`, `ExternalMarkedDown`, `ExternalCapExceeded`, `FeatureNotSupported`, `DurableNonceRefused`.
 - **Events:** `DepositFilled` per fill, `DepositsFulfilled`.
 
 ### `claim_shares`
@@ -522,11 +529,11 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 ### `fulfil_redeems`
 
-- **Arguments:** `count: u8` (1 to 8), `max_assets: u64`, `nav_bounds: NavBounds { min, max }`. Remaining accounts: the request PDAs from the queue head, in order.
+- **Arguments:** `count: u8` (1 to 8), `max_assets: u64`, `nav_bounds: NavBounds { min, max }`. Remaining accounts: the external slot if the reserve has one, then the request PDAs from the queue head, in order.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.5][s55]. Not paused. Normal mode and covered. No halt, not underwater, no NAV move beyond the guard's bound. Whole fills only, each at its own NAV within `nav_bounds`. Each fill fits the smallest of what is left of `max_assets`, the free capital and the liquid budget. The batch stops at a head worth nothing or one that misses its price limit. A call that fills nothing fails.
+- **Rules:** [spec 5.5][s55]. Not paused. Normal mode and covered. No halt, not underwater, no NAV move beyond the guard's bound. Whole fills only, each at its own NAV within `nav_bounds`. Each fill fits the smallest of what is left of `max_assets`, the free capital and the liquid budget. While the external slot has a booked value, the liquid budget keeps the settlement floor back ([Math reference](math-reference.md#settlement-floor)). The batch stops at a head worth nothing or one that misses its price limit. A call that fills nothing fails.
 - **Effects:** marks requests `FILLED` in strict queue order, burns their shares, moves the assets from `reserve` to `claims` and re-anchors the NAV-move guard.
-- **Errors:** `InvalidParameter`, `Paused`, `UnderCovered`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `PriceLimitNotMet`, `QueueOrderViolation`, `ReserveFrozen`, `FeatureNotSupported`, `DurableNonceRefused`.
+- **Errors:** `InvalidParameter`, `Paused`, `UnderCovered`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `PriceLimitNotMet`, `QueueOrderViolation`, `ReserveFrozen`, `AssetSlotMismatch`, `FeatureNotSupported`, `DurableNonceRefused`.
 - **Events:** `RedeemFilled` per fill, `RedeemsFulfilled`.
 
 ### `claim_assets`
@@ -551,9 +558,9 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** none.
 - **Signer:** anyone.
-- **Rules:** [spec 5.8][s58], [spec 6][s6], [spec 7][s7]. A reserve with an asset slot fails closed.
-- **Effects:** reports frozen reserve token accounts, recomputes and stores `coverage_required`, `nav_per_share` and `mode`, and runs the NAV-move guard against its baseline. A move beyond the bound sets `fulfil_halted`. It never moves the baseline.
-- **Errors:** `FeatureNotSupported`.
+- **Rules:** [spec 5.8][s58], [spec 6][s6], [spec 7][s7]. On a reserve with an external slot, that account comes first in the remaining accounts. A reserve with more than one slot fails closed.
+- **Effects:** values the external slot into the cached totals, reports frozen reserve token accounts, recomputes and stores `coverage_required`, `nav_per_share` and `mode`, and runs the NAV-move guard against its baseline. A move beyond the bound sets `fulfil_halted`. It never moves the baseline.
+- **Errors:** `AssetSlotMismatch`, `FeatureNotSupported`.
 - **Events:** `ReserveFrozenDetected` per frozen account, `FulfilHaltRaised`, `ModeChanged`, `StateRefreshed`.
 
 ### `close_claim_filing`
@@ -614,27 +621,27 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** `target: Pubkey` (the `ReserveConfig` or the `ProtocolConfig`), `params: Vec<PendingParam>`, 1 to 8 values (`MAX_PENDING_PARAMS`).
 - **Signer:** protocol admin, plus a payer who gets the rent back.
-- **Rules:** [spec 5.1][s51]. A reserve target takes `Reserve` params and one `AgencyExposureLimit`. A protocol target takes `Protocol`, `Guardian` and `RevokePauser` params. A `Guardian` or `RevokePauser` param stands alone in its proposal. The change is validated on a copy of the config. One change per target can be pending.
-- **Effects:** creates the `PendingConfigChange`. It may be activated after the config delay, for 72 h.
-- **Errors:** `InvalidParameter`, `DuplicateParam`, `VetoerChangeMustStandAlone`, `StaleRoleTarget`, `RolesNotDistinct`, `DurableNonceRefused`.
+- **Rules:** [spec 5.1][s51]. A reserve target takes `Reserve` params, one `AgencyExposureLimit` and at most one each of `ExternalGain`, `ExternalBounds` and `ExternalMarkdown`; with any of those three the external slot is the one remaining account. A protocol target takes `Protocol`, `Guardian` and `RevokePauser` params. A `Guardian` or `RevokePauser` param stands alone in its proposal. The change is validated on a copy of the config. One change per target can be pending.
+- **Effects:** creates the `PendingConfigChange`. It may be activated after the config delay, for 72 h. A change that can raise the external slot's counted value sets its pending-raise flag, which stops deposit fills.
+- **Errors:** `InvalidParameter`, `DuplicateParam`, `VetoerChangeMustStandAlone`, `StaleRoleTarget`, `RolesNotDistinct`, `AssetSlotMismatch`, `ExternalRaiseLimitExceeded`, `ExternalMarkdownChanged`, `DurableNonceRefused`.
 - **Event:** `ConfigChangeProposed` or `ProtocolConfigChangeProposed`, which carry the params.
 
 ### `activate_config_change`
 
-- **Arguments:** none. Accounts include the agency book for an `AgencyExposureLimit` param and, as a remaining account, the new key's `OperatorKey` marker address for a `Guardian` param.
+- **Arguments:** none. Accounts include the agency book for an `AgencyExposureLimit` param and, as a remaining account, the new key's `OperatorKey` marker address for a `Guardian` param or the external slot for an external-slot param.
 - **Signer:** anyone.
 - **Rules:** [spec 5.1][s51]. The delay has passed and the 72 h window is open. Every check of `set_reserve_config` or `set_protocol_config` runs again. A role param still finds the key it removes in place.
-- **Effects:** applies the change and closes the `PendingConfigChange` to its payer.
-- **Errors:** `ConfigChangeNotReady`, `HandoverExpired`, `StaleRoleTarget`, `RolesNotDistinct`, `RefreshRequired`, and the errors of the two setters.
-- **Events:** `ConfigUpdated` or `ProtocolConfigUpdated` per changed field; `AgencyExposureLimitSet`, `PauserRevoked` or `GuardiansUpdated` where they apply; then `ConfigChangeActivated` or `ProtocolConfigChangeActivated`.
+- **Effects:** applies the change and closes the `PendingConfigChange` to its payer. With an external-slot param it also clears the pending-raise flag and values the slot again.
+- **Errors:** `ConfigChangeNotReady`, `HandoverExpired`, `StaleRoleTarget`, `RolesNotDistinct`, `RefreshRequired`, `AssetSlotMismatch`, `ExternalRaiseLimitExceeded`, `ExternalMarkdownChanged`, and the errors of the two setters.
+- **Events:** `ConfigUpdated` or `ProtocolConfigUpdated` per changed field; `AgencyExposureLimitSet`, `PauserRevoked`, `GuardiansUpdated`, `ExternalValuePosted`, `ExternalBoundsSet` or `ExternalMarkdownSet` where they apply; then `ConfigChangeActivated` or `ProtocolConfigChangeActivated`.
 
 ### `cancel_config_change`
 
 - **Arguments:** none.
 - **Signer:** protocol admin, pauser or a guardian. Anyone once the change has expired.
 - **Rules:** [spec 5.1][s51]. A pauser or guardian that the change removes may not cancel it; the others may.
-- **Effects:** closes the `PendingConfigChange` to its payer.
-- **Errors:** `CannotVetoOwnRemoval`.
+- **Effects:** closes the `PendingConfigChange` to its payer. If it holds an external-slot param, the slot is the one remaining account and its pending-raise flag is cleared.
+- **Errors:** `CannotVetoOwnRemoval`, `AssetSlotMismatch`.
 - **Event:** `ConfigChangeCancelled` or `ProtocolConfigChangeCancelled`.
 
 ### `skim`
@@ -668,14 +675,70 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** `source: UnsolicitedSource` (`Unsolicited`, `PendingRedemptionsSurplus`, `Foreign` or `Lamports`), `amount: u64`, `ref_hash: [u8; 32]` (names the original transfer). There is no destination argument.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.3b][s53b]. Money goes only to `ProtocolConfig.compliance_account`, or to a token account it owns. The `to` account is left out only to burn surplus shares, with source `PendingRedemptionsSurplus`. `amount` is at most the source's untracked balance. A `Foreign` mint is a classic SPL Token mint that is neither the settlement asset nor the share mint. Never from `reserve` or the income inbox. A burn needs a `refresh` in the same slot and leaves at least `LOCKED_MIN_SHARES` outstanding.
+- **Rules:** [spec 5.3b][s53b]. Money goes only to `ProtocolConfig.compliance_account`, or to a token account it owns. The `to` account is left out only to burn surplus shares, with source `PendingRedemptionsSurplus`. `amount` is at most the source's untracked balance. A `Foreign` mint is a classic SPL Token mint that is neither the settlement asset nor the share mint, and none is returned while the reserve has an asset slot (`FeatureNotSupported`). Never from `reserve` or the income inbox. A burn needs a `refresh` in the same slot and leaves at least `LOCKED_MIN_SHARES` outstanding.
 - **Effects:** transfers the tokens or lamports, or burns the shares. A burn lowers `shares_outstanding` and credits the NAV-move guard.
 - **Errors:** `InvalidParameter`, `ComplianceAccountNotSet`, `InvalidReturnSource`, `InvalidMint`, `InvalidTokenProgram`, `UnsolicitedExceedsBalance`, `ReserveFrozen`, `FeatureNotSupported`, `RefreshRequired`, `DurableNonceRefused`.
 - **Event:** `UnsolicitedReturned { source, from, mint, amount, destination, ref_hash, burned_surplus_shares_total }`.
 
+### `add_external_slot`
+
+The six instructions below are the external holdings slot ([ADR 0043](../decisions/0043-external-holdings-slot.md)): assets in custody outside the program, counted at a value the protocol admin posts and a third party attests. The slot is built and inert until its parameters are set. No value is decided, the pilot reserve has no slot, and the slot needs an external audit before its cap leaves 0.
+
+- **Arguments:** none.
+- **Signer:** protocol admin, plus a payer for the rent.
+- **Rules:** [spec 5.7][s57]. The reserve has no slot yet.
+- **Effects:** creates the `ExternalSlot` with every bound 0, value 0 and no custody account. Sets `adapter_count` to 1 and bit 0 of `adapter_bitmap`. It moves nothing and counts nothing.
+- **Errors:** `FeatureNotSupported`, `DurableNonceRefused`.
+- **Event:** `ExternalSlotAdded`.
+
+### `set_external_bounds`
+
+- **Arguments:** `bounds: ExternalBounds { cap_bps, haircut_bps, max_age_secs, raise_period_secs, max_raise_per_period }`, written whole.
+- **Signer:** protocol admin.
+- **Rules:** [spec 5.7][s57]. Tightening only; a loosening goes through `propose_config_change` (`ExternalBounds`). The bounds and the loosening directions are in [Configuration and reference](configuration-and-reference.md#external-slot-bounds).
+- **Effects:** writes the bounds and values the slot again, so a lower cap or a higher haircut counts at once.
+- **Errors:** `LooseningNeedsDelay`, `InvalidParameter`, `DurableNonceRefused`.
+- **Event:** `ExternalBoundsSet`.
+
+### `move_to_custody`
+
+- **Arguments:** `amount: u64`.
+- **Signer:** protocol admin.
+- **Rules:** [spec 5.7][s57]. Not paused. `reserve` is not frozen and `amount` is at most the tracked balance. The destination is the slot's pinned custody account, and the checks of `propose_destination` kind 5 run again on it. After the move: the post is fresh, the slot is not marked down, the whole booked value is within the cap, the settlement balance is at or above the settlement floor, and the reserve holds its required coverage with the external portion at its haircut.
+- **Effects:** sends `amount` from `reserve` to the custody account and books it as external value at once. NAV does not move.
+- **Errors:** `InvalidParameter`, `Paused`, `InvalidCustodyAccount`, `InvalidMint`, `UnsupportedMintExtension`, `InvalidTokenProgram`, `ReserveFrozen`, `InsufficientLiquidBalance`, `PostCpiCheckFailed`, `ExternalValueStale`, `ExternalMarkedDown`, `ExternalCapExceeded`, `SettlementFloorBreached`, `UnderCovered`, `DurableNonceRefused`.
+- **Event:** `ExternalMoved` (`direction` 1).
+
+### `return_from_custody`
+
+- **Arguments:** `amount: u64`.
+- **Signer:** the custody account's own token authority. Not a protocol role.
+- **Rules:** [spec 5.7][s57]. Only from the slot's pinned custody account. Never refused for pause, cap, floor, age or markdown.
+- **Effects:** sends `amount` back to `reserve`. The amount measured on arrival is booked, and the booked value falls by it, floored at 0. A return above the booked value raises NAV, and the NAV-move guard measures it.
+- **Errors:** `InvalidParameter`, `InvalidCustodyAccount`, `InvalidMint`, `InvalidTokenProgram`, `PostCpiCheckFailed`.
+- **Event:** `ExternalMoved` (`direction` 2).
+
+### `post_external_value`
+
+- **Arguments:** `loss: u64`, `attestation_hash: [u8; 32]` (the hash of the attestation document the post is based on).
+- **Signer:** protocol admin.
+- **Rules:** [spec 5.7][s57]. A lowering is never refused. A raise is never posted here: it is a pending `ExternalGain`.
+- **Effects:** lowers the booked value by `loss`, floored at 0, restarts the age of the post and stores the hash. `loss` 0 confirms the value, and on a stale value makes it count again at once. The program cannot check the document.
+- **Errors:** `DurableNonceRefused`.
+- **Event:** `ExternalValuePosted`.
+
+### `mark_down_external`
+
+- **Arguments:** `markdown_bps: u16`.
+- **Signer:** protocol admin, pauser or a guardian.
+- **Rules:** [spec 5.7][s57]. Strictly higher than the markdown in place and at most 10,000. Lowering it is a pending `ExternalMarkdown`. No nonce check.
+- **Effects:** cuts the slot's value in NAV and in the coverage gate at once. While the markdown is not 0, nothing more goes to custody, and no deposit is filled while the slot has a booked value.
+- **Errors:** `InvalidParameter`.
+- **Event:** `ExternalMarkdownSet`.
+
 ## Events
 
-76 events, in the order of `events.rs`. The "Log" column says which sequence numbers the event:
+81 events, in the order of `events.rs`. The "Log" column says which sequence numbers the event:
 
 - **Reserve:** the event carries `reserve` and `event_seq`. `VaultState.event_seq` counts the reserve's events with no gap, and `VaultState.event_hash` folds every one of them, so a reader can prove it saw them all ([Client SDK](client-sdk.md#reading-events)).
 - **Protocol:** the event carries `protocol` (or `product`) and `config_seq`, counted on `ProtocolConfig.config_seq`. Protocol events are numbered and not hashed.
@@ -761,10 +824,15 @@ The "Fields" column leaves out `reserve`, `protocol`, `event_seq`, `config_seq` 
 | 74 | `UnsolicitedClassified` | Reserve | `classify_unsolicited` | `amount`, `inbox_after`, `unsolicited_after` |
 | 75 | `UnsolicitedBooked` | Reserve | `book_unsolicited` | `ref_hash`, `kind`, `amount`, `unsolicited_total`, `backstop_total`, `brs_balance` |
 | 76 | `UnsolicitedReturned` | Reserve | `return_unsolicited` | `source`, `from`, `mint`, `amount`, `destination`, `ref_hash`, `burned_surplus_shares_total` |
+| 77 | `ExternalSlotAdded` | Reserve | `add_external_slot` | `slot`, `slot_index` |
+| 78 | `ExternalBoundsSet` | Reserve | `set_external_bounds`, `activate_config_change` | `old`, `new` |
+| 79 | `ExternalMarkdownSet` | Reserve | `mark_down_external`, `activate_config_change` | `by`, `old_bps`, `new_bps` |
+| 80 | `ExternalValuePosted` | Reserve | `post_external_value`, `activate_config_change` | `value_before`, `value_after`, `attestation_hash` |
+| 81 | `ExternalMoved` | Reserve | `move_to_custody`, `return_from_custody` | `direction`, `custody_account`, `amount`, `value_before`, `value_after`, `brs_balance_after` |
 
 ## Errors
 
-97 errors, in enum order. The list is append-only, so a code never changes. The Message column is the program's own text. `EndBeforeRegistration` (6084) is kept only to hold its number: no instruction raises it.
+106 errors, in enum order. The list is append-only, so a code never changes. The Message column is the program's own text. `EndBeforeRegistration` (6084) is kept only to hold its number: no instruction raises it.
 
 | Code | Name | Message |
 |---:|---|---|
@@ -865,6 +933,15 @@ The "Fields" column leaves out `reserve`, `protocol`, `event_seq`, `config_seq` 
 | 6094 | `ComplianceAccountNotSet` | No compliance account is set: propose one with propose_destination(4) |
 | 6095 | `ApprovalNotReady` | An approved claim payment over the period cap waits the config delay from its approval |
 | 6096 | `ClaimNotApproved` | The claim filing holds no approval |
+| 6097 | `AssetSlotMismatch` | The reserve's asset slot account is missing or is not the expected one |
+| 6098 | `ExternalCapExceeded` | The external portion is above its cap |
+| 6099 | `SettlementFloorBreached` | The settlement balance would fall below the settlement floor |
+| 6100 | `ExternalValueStale` | The posted external value is older than its maximum age |
+| 6101 | `ExternalMarkedDown` | The external slot is marked down: nothing is sent to custody and no deposit is filled |
+| 6102 | `ExternalRaisePending` | A change that can raise the external value is pending: deposit fills wait for it |
+| 6103 | `ExternalRaiseLimitExceeded` | The raise would exceed the external slot's limit for the period |
+| 6104 | `ExternalMarkdownChanged` | The markdown changed since this lowering was proposed |
+| 6105 | `InvalidCustodyAccount` | Invalid custody account |
 
 ## Sources
 
@@ -881,6 +958,7 @@ The "Fields" column leaves out `reserve`, `protocol`, `event_seq`, `config_seq` 
 [s53b]: ../spec.md#53b-unsolicited-money-and-backstops-adr-0024
 [s54]: ../spec.md#54-claims-and-payouts-operator
 [s55]: ../spec.md#55-investor-capital-async
+[s57]: ../spec.md#57-reserve-allocation-protocol-admin-through-adapters
 [s58]: ../spec.md#58-public
 [s59]: ../spec.md#59-record-reclaim-permissionless
 [s6]: ../spec.md#6-under-coverage-mode

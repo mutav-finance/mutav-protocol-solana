@@ -4,9 +4,10 @@
 //! curve)` with staleness and deviation bounds) is built later
 //! (`TODO(plan: TESOURO pricing built later, Tasks 8–9)`): until then this
 //! binary holds no TESOURO position (it has no adapter instructions, and
-//! `StalePrice` was removed by ADR 0019). A reserve with adapters fails closed
-//! with `FeatureNotSupported`, raised by `split_adapter_accounts` in `refresh`,
-//! `fulfil_deposits` and `fulfil_redeems`.
+//! `StalePrice` was removed by ADR 0019). The one slot it knows is the external
+//! one, at its posted value (ADR 0043). `split_adapter_accounts` values it in
+//! `refresh`, `fulfil_deposits` and `fulfil_redeems`, and a reserve with more
+//! slots fails closed there (`FeatureNotSupported`).
 //!
 //! The NAV-move guard: a NAV-per-share move of more than
 //! `price.max_nav_move_bps` in one `refresh` sets `fulfil_halted`, measured

@@ -33,7 +33,7 @@ use crate::{
     constants::{DEPOSIT_SEED, REDEEM_SEED},
     errors::MutavError,
     pricing::{guard_nav, nav_move_exceeds, published_nav},
-    state::{ReserveConfig, VaultState},
+    state::{ExternalSlot, ReserveConfig, VaultState},
 };
 
 /// The NAV per share range (`NAV_SCALE`) a fill may run at (ADR 0023).
@@ -133,18 +133,32 @@ pub(crate) fn require_eligible(
 /// The remaining accounts of a gate (`refresh`, `fulfil_deposits`,
 /// `fulfil_redeems`): the first `reserve_config.adapter_count` are the state
 /// accounts of the enabled asset slots, in bitmap order (ADR 0018, ADR 0027,
-/// ADR 0041), the rest follow (request PDAs). This binary values no slot, so
-/// a reserve with asset slots fails closed (`FeatureNotSupported`); with
-/// `adapter_count == 0` every remaining account is passed through unchanged.
+/// ADR 0041), the rest follow (request PDAs). With `adapter_count == 0`
+/// every remaining account is passed through unchanged.
+///
+/// With one slot, the reserve's external slot (ADR 0043), that account is
+/// read, checked and valued into the reserve's cached totals
+/// ([`ExternalSlot::value_into`]), so the gate runs on a current value. A
+/// missing or wrong account is `AssetSlotMismatch`. This binary knows no
+/// other slot: a higher count fails closed (`FeatureNotSupported`).
 pub(crate) fn split_adapter_accounts<'a, 'info>(
-    reserve_config: &ReserveConfig,
+    reserve_config: &Account<ReserveConfig>,
+    state: &mut VaultState,
     remaining: &'a [AccountInfo<'info>],
-) -> Result<&'a [AccountInfo<'info>]> {
-    require!(
-        reserve_config.adapter_count == 0,
-        MutavError::FeatureNotSupported
-    );
-    Ok(remaining)
+    now: i64,
+) -> Result<(Option<Box<ExternalSlot>>, &'a [AccountInfo<'info>])> {
+    match reserve_config.adapter_count {
+        0 => Ok((None, remaining)),
+        1 => {
+            let (first, rest) = remaining
+                .split_first()
+                .ok_or(MutavError::AssetSlotMismatch)?;
+            let slot = ExternalSlot::load(first, &reserve_config.key())?;
+            slot.value_into(state, now);
+            Ok((Some(slot), rest))
+        }
+        _ => err!(MutavError::FeatureNotSupported),
+    }
 }
 
 /// `caps.min_request ≤ assets ≤ caps.max_request` (spec §5.5, §8).

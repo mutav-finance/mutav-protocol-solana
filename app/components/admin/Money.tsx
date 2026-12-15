@@ -20,7 +20,7 @@ import { ixLabel, MAX_APPROVALS_PER_PROPOSAL } from "@/lib/tx-kinds";
 import { WalletSign } from "@/components/admin/WalletSign";
 import { conversionNav, navBoundsAround } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtPct, fmtShares, fmtSharePrice, fmtTime, parseBrs } from "@/lib/format";
-import { deadSeqsAtHead, depositHead, redeemHead, type HeadStatus } from "@/lib/queue";
+import { deadSeqsAtHead, depositHead, externalStopOf, redeemHead, type HeadStatus } from "@/lib/queue";
 import { approvalReadyAt, claimCap, claimCapRefusal } from "@/lib/operator";
 import { incomeSummary } from "@/lib/reserve-assets";
 import type { Role } from "@/lib/roles";
@@ -113,7 +113,7 @@ function Deposits({ mode }: { mode: Mode }) {
   const c = reserve.config;
   const [count, setCount] = useState("8");
   const nb = useNavBounds("adm-dep-nav");
-  const head = depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null);
+  const head = depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null, externalStopOf(reserve));
   return (
     <Sub id="money-deposits" title="Capital deposits" badge={<RoleTag role="admin" prefix="filled by the" />}>
       <Contexts>

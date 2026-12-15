@@ -90,7 +90,7 @@ export function Overview() {
         <aside className="flex min-w-0 flex-col gap-10">
           <Needs panel="overview.activity">
             <RecentActivity r={r} rows={flows} />
-            <HistoryChart rows={flows} stableAssets={r.coverage.stableAssets} now={r.now} windowStart={d.ledger.windowStart ?? null} />
+            <HistoryChart rows={flows} stableAssets={r.state.brsBalance} now={r.now} windowStart={d.ledger.windowStart ?? null} />
           </Needs>
         </aside>
       </div>
@@ -159,8 +159,8 @@ function Hero({ r, l }: { r: ReserveView; l: Ledger | null }) {
         <HeroAmount
           phrase="Reserve balance"
           tip="BRS in the reserve token account. Deposits waiting in line and BRS owed to filled redemptions are not counted."
-          value={fmtBrs(sol.stableAssets)}
-          usd={sol.stableAssets}
+          value={fmtBrs(s.brsBalance)}
+          usd={s.brsBalance}
           color="var(--color-accent)"
           size="clamp(44px, 6.5vw, 72px)"
         >
@@ -331,7 +331,7 @@ function WhereCapitalSits({ r, l }: { r: ReserveView; l: Ledger | null }) {
           </div>
         ))}
         <div className={`${grid} bg-(--color-surface-2) [border-color:#3A3D44]`}>
-          <span className="font-body text-(--color-text) text-[13px] font-medium">Reserve balance</span>
+          <span className="font-body text-(--color-text) text-[13px] font-medium">Stable assets</span>
           <Mono style={{ ...NUM, fontSize: 14, fontWeight: 700, textAlign: "right", color: "var(--color-text)" }}>{fmtBrs(c.stableAssets)}</Mono>
           <Mono style={{ ...NUM, fontSize: 12, textAlign: "right", color: "var(--color-text-2)" }}>100%</Mono>
         </div>

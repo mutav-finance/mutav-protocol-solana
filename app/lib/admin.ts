@@ -59,6 +59,8 @@ export const CONFIG_FIELD_NOT_EDITED: Record<string, string> = {
   maxNewCoverPerPeriod: "the new-cover budget (ADR 0038 d2) is R$1.35M per 31 days, set at init_reserve; changed with the deploy scripts (lower at once, raise after the config delay)",
   maxOpenProvisions: "the open-provisions cap (ADR 0038 d5) stays off (0) until its value is decided; set with the deploy scripts",
   configDelaySecs: "the delay of a loosening config change (ADR 0038 d7, 48 h); changed only with the deploy scripts",
+  maxHeldBps: "the settlement floor's complement (ADR 0041): 0, everything in the settlement asset, until the founders set the external slot's parameters",
+  maxValueAgeSecs: "the maximum age of the cached slot totals (ADR 0041): 0, no slot value counts, until the founders set the external slot's parameters",
 };
 
 // ── General controls ────────────────────────────────────────────────────────

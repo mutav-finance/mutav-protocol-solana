@@ -91,7 +91,7 @@ export function snapshot(r: ReserveView): Snap {
   const s = r.state;
   const sol = r.coverage;
   return {
-    "Reserve balance": { v: sol.stableAssets, fmt: fmtBrs as never },
+    "Reserve balance": { v: s.brsBalance, fmt: fmtBrs as never },
     "Coverage required": { v: sol.coverageRequired, fmt: fmtBrs as never },
     "Free capital": { v: sol.freeCapital, fmt: fmtBrs as never },
     "Set aside for claims": { v: s.provisions, fmt: fmtBrs as never },

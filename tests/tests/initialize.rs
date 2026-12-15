@@ -139,7 +139,7 @@ fn initialize_creates_the_reserve() {
     // Pilot defaults: no features, zero padding.
     assert_eq!(c.feature_flags, 0);
     assert_eq!(c.caps._reserved, [0; 14]);
-    assert_eq!(c._reserved, [0; 496]);
+    assert_eq!(c._reserved, [0; 490]);
     assert_eq!(c.max_cover_adjust_until, 0);
     assert_eq!(f.protocol().reserve_count, 1);
 
@@ -174,7 +174,7 @@ fn initialize_creates_the_reserve() {
     assert!(!s.fulfil_halted);
     assert_eq!((s.income_total, s.inflow_nav), (0, 0));
     assert_eq!((s.unsolicited_total, s.backstop_total), (0, 0));
-    assert_eq!(s._reserved, [0; 396]);
+    assert_eq!(s._reserved, [0; 372]);
 
     // Share mint: 6 dp, mint and freeze authority = vault authority; the
     // supply is the locked minimum (ADR 0038 d1).

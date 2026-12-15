@@ -143,6 +143,51 @@ export const surplus = (stableAssets: bigint, coverageRequired: bigint) =>
 /** Liquid BRS a redemption fill may use: `max(0, brs_balance − provisions)`. */
 export const liquidBudget = (brsBalance: bigint, provisions: bigint) => satSub(u64(brsBalance), u64(provisions));
 
+/**
+ * `value × (10_000 − cutBps) / 10_000`, rounded down (`coverage::after_cut`): a
+ * value after a markdown or a haircut (ADR 0041). A cut of 100% or more leaves 0.
+ */
+export function afterCut(value: bigint, cutBps: number): bigint {
+  const keep = satSub(BPS_DENOMINATOR, BigInt(cutBps));
+  return (u64(value, 'value') * keep) / BPS_DENOMINATOR;
+}
+
+/**
+ * What an asset slot's value counts at par (`coverage::counted_par`, ADR 0043):
+ * the value after the emergency markdown, at most `capBps` of total assets at
+ * par, where total assets include the counted value itself:
+ * `floor(brsBalance × cap / (10_000 − cap))`. A cap of 0 counts nothing; a cap
+ * of 100% sets no limit. Saturates at `u64::MAX`.
+ */
+export function countedPar(value: bigint, markdownBps: number, capBps: number, brsBalance: bigint): bigint {
+  const marked = afterCut(value, markdownBps);
+  const cap = BigInt(capBps);
+  if (cap >= BPS_DENOMINATOR) return marked;
+  const raw = (u64(brsBalance, 'brsBalance') * cap) / (BPS_DENOMINATOR - cap);
+  const limit = raw > U64_MAX ? U64_MAX : raw;
+  return marked < limit ? marked : limit;
+}
+
+/**
+ * The settlement floor (`coverage::settlement_floor`, ADR 0041 decision 5): the
+ * least settlement asset the reserve keeps while a slot holds value,
+ * `max(ceil(minSettlementBps × totalAssets / 10_000), provisions +
+ * maxClaimPerPeriod)`, on total assets at par. The sum saturates. `pay_claim`
+ * never reads it.
+ */
+export function settlementFloor(
+  minSettlementBps: number,
+  totalAssets: bigint,
+  provisions: bigint,
+  maxClaimPerPeriod: bigint,
+): bigint {
+  const share = BigInt(minSettlementBps) < BPS_DENOMINATOR ? BigInt(minSettlementBps) : BPS_DENOMINATOR;
+  const byShare = (u64(totalAssets, 'totalAssets') * share + BPS_DENOMINATOR - 1n) / BPS_DENOMINATOR;
+  const sum = u64(provisions, 'provisions') + u64(maxClaimPerPeriod, 'maxClaimPerPeriod');
+  const claims = sum > U64_MAX ? U64_MAX : sum;
+  return byShare > claims ? byShare : claims;
+}
+
 export const netAssets = (stableAssets: bigint, provisions: bigint) =>
   satSub(u64(stableAssets), u64(provisions));
 
@@ -171,6 +216,12 @@ export const LOCKED_MIN_SHARES = 10_000_000n;
 
 export type CoverageInputs = {
   brsBalance: bigint;
+  /** The asset slots at par, for NAV (ADR 0041). Omitted = `0n`: no slot. */
+  heldPar?: bigint;
+  /** The asset slots at their haircut, for the coverage gate. Omitted = `0n`. */
+  heldHaircut?: bigint;
+  /** `settlementFloor(…)` while a slot holds value; omitted or `0n` = only the provisions are kept back. */
+  settlementFloor?: bigint;
   remainingCoverTotal: bigint;
   coverageRatioBps: number;
   provisions: bigint;
@@ -179,7 +230,9 @@ export type CoverageInputs = {
 };
 
 export type Coverage = {
-  /** The tracked BRS balance: the pilot reserve holds BRS only (ADR 0019). */
+  /** Every asset at par: the settlement balance plus the slots' par total. The base of NAV, the floor and `max_tvl`. */
+  totalAssets: bigint;
+  /** Every asset at its haircut: the settlement balance plus the slots' haircut total. What the coverage gate counts. */
   stableAssets: bigint;
   coverageRequired: bigint;
   surplus: bigint;
@@ -196,17 +249,22 @@ export type Coverage = {
 
 /** Every spec §4 quantity for one snapshot (the program's `Coverage::compute`). */
 export function computeCoverage(i: CoverageInputs): Coverage {
-  const stable = u64(i.brsBalance);
+  // Saturating, as the program: a slot's value never makes a valuation fail.
+  const satAdd = (a: bigint, b: bigint) => (a + b > U64_MAX ? U64_MAX : a + b);
+  const total = satAdd(u64(i.brsBalance), u64(i.heldPar ?? 0n, 'heldPar'));
+  const stable = satAdd(i.brsBalance, u64(i.heldHaircut ?? 0n, 'heldHaircut'));
   const required = coverageRequired(i.remainingCoverTotal, i.coverageRatioBps, i.provisions, i.stressBuffer);
   const sur = surplus(stable, required);
   const underCovered = stable < required;
+  const floor = u64(i.settlementFloor ?? 0n, 'settlementFloor');
   return {
+    totalAssets: total,
     stableAssets: stable,
     coverageRequired: required,
     surplus: sur,
     freeCapital: sur,
-    liquidBudget: liquidBudget(i.brsBalance, i.provisions),
-    netAssets: netAssets(stable, i.provisions),
+    liquidBudget: liquidBudget(i.brsBalance, floor > i.provisions ? floor : i.provisions),
+    netAssets: netAssets(total, i.provisions),
     mode: underCovered ? MODE_UNDER_COVERED : MODE_NORMAL,
     underCovered,
     deficit: satSub(required, stable),

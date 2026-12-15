@@ -277,6 +277,17 @@ function pendingParamDetail(p: PendingParam, ctx: DecodeContext, delay: string):
     const stale = now !== undefined && now !== p.old ? ` (the pauser is now ${keyOrEmpty(now)}: activation will refuse it)` : "";
     return { label: "pauser", value: `${keyOrEmpty(p.old)} → empty${stale} (the pending pauser is cleared too): removes a vetoer, ${delay}; the pauser may not veto it`, warn: true };
   }
+  // The external holdings slot (ADR 0043). Its on-chain values are not read here: compare by hand.
+  if (p.__kind === "ExternalGain") {
+    return { label: "external value", value: `+${fmtBrs(p.amount)} on attestation ${bytesToHex(Uint8Array.from(p.attestationHash))}: raises a posted value, ${delay}; deposit fills wait while it is pending`, warn: true };
+  }
+  if (p.__kind === "ExternalBounds") {
+    const b = p.fields[0];
+    return { label: "external slot bounds", value: `cap ${b.capBps} bps, haircut ${b.haircutBps} bps, maximum age ${b.maxAgeSecs} s, raise limit ${fmtBrs(b.maxRaisePerPeriod)} per ${b.raisePeriodSecs} s (written whole; on-chain values not read): ${delay}`, warn: true };
+  }
+  if (p.__kind === "ExternalMarkdown") {
+    return { label: "external slot markdown", value: `${p.from} → ${p.to} bps: undoes an emergency markdown, ${delay}`, warn: true };
+  }
   const param = p.fields[0];
   const field = p.__kind === "Reserve" ? RESERVE_FIELD[p.fields[0].__kind] : PROTOCOL_FIELD[p.fields[0].__kind];
   const to = String(param.fields[0]);

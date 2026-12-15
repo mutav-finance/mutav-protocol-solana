@@ -280,6 +280,8 @@ impl Fixture {
             program: mutav::ID,
         }
         .to_account_metas(None);
+        // The reserve's asset slot first, if it has one (ADR 0043).
+        metas.extend(self.slot_metas());
         metas.extend(
             seqs.iter()
                 .map(|s| AccountMeta::new(deposit_pda(&config, *s), false)),
@@ -431,6 +433,7 @@ impl Fixture {
             program: mutav::ID,
         }
         .to_account_metas(None);
+        metas.extend(self.slot_metas());
         metas.extend(
             seqs.iter()
                 .map(|s| AccountMeta::new(redeem_pda(&config, *s), false)),
@@ -829,9 +832,10 @@ impl Fixture {
 }
 
 impl Fixture {
-    /// `refresh` (spec §5.8). It takes no remaining accounts.
+    /// `refresh` (spec §5.8). Its one remaining account is the reserve's
+    /// asset slot, if it has one (ADR 0043).
     pub fn refresh_ix(&self) -> Instruction {
-        let metas = mutav::accounts::Refresh {
+        let mut metas = mutav::accounts::Refresh {
             protocol: self.pdas.protocol,
             reserve_config: self.pdas.config,
             state: self.pdas.state,
@@ -843,6 +847,7 @@ impl Fixture {
             program: mutav::ID,
         }
         .to_account_metas(None);
+        metas.extend(self.slot_metas());
         Instruction::new_with_bytes(mutav::ID, &mutav::instruction::Refresh {}.data(), metas)
     }
 

@@ -4,7 +4,7 @@ This page lists the value each reserve parameter takes in the pilot plan, what t
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: field names and what enforces them from the program code, values from the decisions named in each row.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: field names and what enforces them from the program code, values from the decisions named in each row.
 
 How to read it:
 
@@ -34,7 +34,7 @@ The formula is explained in [Coverage model](coverage-model.md).
 
 | Parameter | Field | What it limits | Pilot value | Source |
 |---|---|---|---|---|
-| Maximum stable assets | `caps.max_tvl` | The stable assets after a deposit fill. It is a ceiling, not a target and not the reserve's size. | R$1,000,000 (1,000,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Maximum total assets | `caps.max_tvl` | Total assets, at par, after a deposit fill. It is a ceiling, not a target and not the reserve's size. | R$1,000,000 (1,000,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
 | Cover per guarantee | `caps.max_cover_per_guarantee` | The total cover of one guarantee, at registration and after a cover adjustment. | R$120,000 (120,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
 | New cover per 31 days | `caps.max_new_cover_per_period` | The cover added in any 31 UTC days by registrations and cover adjustments. 0 is off. | R$1,350,000 (1,350,000,000,000) | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 2 (founder decision, 2026-12-08) |
 | Agency exposure limit | `AgencyBook.exposure_limit` | The remaining cover one agency's book may reach with new cover. 0 is off. Set per agency with `set_agency_exposure_limit`. | 0 (off) for every agency | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 3 (founder decision, 2026-12-08) |
@@ -80,7 +80,9 @@ How the two claim caps work ([ADR 0039](../decisions/0039-approved-claim-payment
 | Parameter | Field | Value | Set by | Notes |
 |---|---|---|---|---|
 | Settlement asset | `reserve_mint` | BRS, 6 decimals | Protocol admin at `init_reserve` | Fixed for the life of the reserve. |
-| Settlement floor | None | 100% (the settlement asset only; every asset slot is empty) | n/a | Defined in [spec section 8](../spec.md#8-caps), not stored or enforced by the program ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [Assets and income](assets-and-income.md)). |
+| Settlement floor | `max_held_bps` | Not decided. Starts at 0, a floor of 100% | Protocol admin | The share of total assets that may sit outside the settlement asset. Read only once the reserve has an external slot ([spec section 8](../spec.md#8-caps), [Assets and income](assets-and-income.md#settlement-floor)). |
+| Maximum age of the slot totals | `max_value_age_secs` | Not decided. Starts at 0: slot totals never count | Protocol admin | How long the cached value of an asset slot counts after it was last valued ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
+| External slot bounds | `ExternalSlot`: `cap_bps`, `haircut_bps`, `max_age_secs`, `raise_period_secs`, `max_raise_per_period` | Not decided. All start at 0: the slot is inert | Protocol admin | The pilot reserve has no slot ([ADR 0043](../decisions/0043-external-holdings-slot.md), [Configuration and reference](../technical-resources/configuration-and-reference.md#external-slot-bounds)). |
 | Fee take | `ProtocolConfig.fee_take_bps` | 20% (2,000 bps) | Protocol admin | MUTAV's share of each guarantee fee the operator contributes. The rest goes to the reserve. [ADR 0028](../decisions/0028-pilot-parameters.md). |
 | Take on issuer income | None | None | n/a | No field. All issuer income goes to the reserve. |
 | Treasury account | `treasury_account` | An address set per deployment | Protocol admin, through `propose_destination` | Receives the fee take. |
@@ -105,7 +107,7 @@ Record reclaim closes the accounts of closed guarantees and their claim filings 
 | Parameter | Field | What it delays | Value | Source |
 |---|---|---|---|---|
 | Config delay | `ProtocolConfig.config_delay_secs` | A loosening config change, the activation of a product, a new operator's acceptance, and an approved claim payment that does not fit the 31-day budget. | 48 hours on the default build | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 7 |
-| Destination delay | Program constant | A change of the payments, treasury, rent-collector or compliance account. | 48 hours | [Configuration and reference](../technical-resources/configuration-and-reference.md#delays-and-windows) |
+| Destination delay | Program constant | A change of the payments, treasury, rent-collector or compliance account, or of the external slot's custody account. | 48 hours | [Configuration and reference](../technical-resources/configuration-and-reference.md#delays-and-windows) |
 | Handover delay | Program constant | The acceptance of a new protocol admin. | 24 hours | [Configuration and reference](../technical-resources/configuration-and-reference.md#delays-and-windows) |
 
 The `short-delays` test build, for localnet and devnet only, sets these three to 60 seconds ([Status](../status.md#what-runs-where)).

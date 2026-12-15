@@ -8,11 +8,11 @@ The program is built with `opt-level = "z"` (size over speed): the binary was 72
 
 ## Current figures
 
-This table holds the latest figure this page has for each of the 64 instructions, in the order of `lib.rs`. No figure is new: each is copied from the runs kept under [History](#history).
+This table holds the latest figure this page has for each of the 70 instructions, in the order of `lib.rs`. No figure is new: each is copied from the runs kept under [History](#history).
 
 - **When:** measured on 2026-12-10 with `compute_unit_table`, in LiteSVM, at `opt-level = "z"`.
-- **What changed since:** the figures were taken before [ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) and [ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md) (PR #202) changed `pay_claim`, `approve_claim`, `propose_operator` and `accept_operator`, and before the audit-fix PR #203.
-- **Not measured:** `veto_approval`.
+- **What changed since:** the figures were taken before [ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) and [ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md) (PR #202) changed `pay_claim`, `approve_claim`, `propose_operator` and `accept_operator`, and before the audit-fix PR #203. PR [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) (ADR 0041, ADR 0043) then added the valuation of asset slots to `refresh`, both fills and every instruction that reads the coverage figures, and the external slot to the config-change and destination instructions. Those figures were not measured again.
+- **Not measured:** `veto_approval` and the six instructions of the external holdings slot.
 - **Next:** every figure is measured again at the freeze commit.
 
 A single number is one call on one fixture. A range is the lowest and highest of 12 fresh fixtures. CU figures move with PDA bump searches, which depend on the mint, wallet and request addresses. A real cluster charges the same CU for the same work.
@@ -83,6 +83,12 @@ A single number is one call on one fixture. A range is the lowest and highest of
 | 62 | `classify_unsolicited` | 59,159 |  |
 | 63 | `book_unsolicited` | 67,214 |  |
 | 64 | `return_unsolicited` | 52,395 | Source `Unsolicited`. The other sources read 45,343 to 53,865 in the run before, and the last run added 33 to each. |
+| 65 | `add_external_slot` | Not measured | Added by PR #211. |
+| 66 | `set_external_bounds` | Not measured | Added by PR #211. |
+| 67 | `move_to_custody` | Not measured | Added by PR #211. |
+| 68 | `return_from_custody` | Not measured | Added by PR #211. |
+| 69 | `post_external_value` | Not measured | Added by PR #211. |
+| 70 | `mark_down_external` | Not measured | Added by PR #211. |
 
 Bundles and calls through Squads v4, from the same runs:
 
@@ -111,7 +117,7 @@ No instruction comes within 30% of the 1,400,000 maximum. The `compute_unit_tabl
 
 ## Limits the composers set
 
-Each limit was set at about 1.5 times the worst case measured when it was chosen, rounded up, except `pay_claim`. The limits were checked against [`scripts/devnet/lib/compute.ts`](../../scripts/devnet/lib/compute.ts) and [`app/lib/server/compose.ts`](../../app/lib/server/compose.ts) at `c02bc72`. The "Latest worst case" column is the figure from the tables above, and the last column is the limit divided by it.
+Each limit was set at about 1.5 times the worst case measured when it was chosen, rounded up, except `pay_claim`. The limits were checked against [`scripts/devnet/lib/compute.ts`](../../scripts/devnet/lib/compute.ts) and [`app/lib/server/compose.ts`](../../app/lib/server/compose.ts) at `4014cfb`. The "Latest worst case" column is the figure from the tables above, and the last column is the limit divided by it.
 
 | Transaction | Constant | Latest worst case | `SetComputeUnitLimit` | Ratio |
 |---|---|---:|---:|---:|

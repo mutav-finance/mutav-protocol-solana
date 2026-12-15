@@ -23,6 +23,16 @@
 //!   AV-P2-2). A role param stands alone in its
 //!   proposal (`VetoerChangeMustStandAlone`, audit #5 R5P-1).
 //!
+//! - External-slot params (ADR 0043): a raise of the posted value
+//!   (`ExternalGain`), new bounds (`ExternalBounds`) and a lower markdown
+//!   (`ExternalMarkdown`) of the target reserve's external slot. A proposal
+//!   that carries one takes the slot as its one remaining account, writable,
+//!   in all three instructions. A change that can raise the value NAV
+//!   counts (`PendingParam::raises_external`) sets the slot's
+//!   `EXTERNAL_RAISE_PENDING` flag, which stops deposit fills until the
+//!   change is activated or cancelled. One change per reserve is pending at a
+//!   time (the PDA), so clearing the flag never drops another's.
+//!
 //! `set_reserve_config` / `set_protocol_config` apply tightening params at
 //! once and refuse loosening ones (`LooseningNeedsDelay`). One slot per
 //! config: a second proposal fails on the existing account. The three
@@ -41,11 +51,13 @@ use crate::{
     errors::MutavError,
     events::{
         emit_config_changes, AgencyExposureLimitSet, ConfigChangeActivated, ConfigChangeCancelled,
-        ConfigChangeProposed, ConfigChanges, GuardiansUpdated, PauserRevoked,
-        ProtocolConfigChangeActivated, ProtocolConfigChangeCancelled, ProtocolConfigChangeProposed,
+        ConfigChangeProposed, ConfigChanges, ExternalBoundsSet, ExternalMarkdownSet,
+        ExternalValuePosted, GuardiansUpdated, PauserRevoked, ProtocolConfigChangeActivated,
+        ProtocolConfigChangeCancelled, ProtocolConfigChangeProposed,
     },
     state::{
-        AgencyBook, PendingConfigChange, PendingParam, ProtocolConfig, ReserveConfig, VaultState,
+        AgencyBook, ExternalSlot, PendingConfigChange, PendingParam, ProtocolConfig, ReserveConfig,
+        VaultState,
     },
 };
 
@@ -58,6 +70,9 @@ struct Split {
     guardians: Vec<(u8, Pubkey, Pubkey)>,
     /// The pauser to revoke.
     revoke_pauser: Option<Pubkey>,
+    /// The params of the reserve's external slot (ADR 0043), at most one of
+    /// each kind.
+    external: Vec<PendingParam>,
 }
 
 fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
@@ -71,6 +86,7 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
         exposure: None,
         guardians: vec![],
         revoke_pauser: None,
+        external: vec![],
     };
     for p in params {
         match (*p, protocol_target) {
@@ -91,6 +107,14 @@ fn split(params: &[PendingParam], protocol_target: bool) -> Result<Split> {
             (PendingParam::RevokePauser { old }, true) => {
                 require!(s.revoke_pauser.is_none(), MutavError::DuplicateParam);
                 s.revoke_pauser = Some(old);
+            }
+            (x, false) if x.is_external() => {
+                let kind = std::mem::discriminant(&x);
+                require!(
+                    !s.external.iter().any(|q| std::mem::discriminant(q) == kind),
+                    MutavError::DuplicateParam
+                );
+                s.external.push(x);
             }
             _ => return err!(MutavError::InvalidParameter),
         }
@@ -130,6 +154,44 @@ fn apply_role_params(p: &mut ProtocolConfig, s: &Split, ch: &mut ConfigChanges) 
         ch.set(ids[slot as usize], &mut p.guardians[slot as usize], key);
     }
     check_guardians(p, &p.guardians)
+}
+
+/// The reserve's external slot, read from the one remaining account of a
+/// proposal that carries a param for it; `None` when it carries none.
+fn external_slot(
+    params: &[PendingParam],
+    reserve: &Pubkey,
+    remaining: &[AccountInfo],
+) -> Result<Option<Box<ExternalSlot>>> {
+    if params.is_empty() {
+        return Ok(None);
+    }
+    let info = remaining.first().ok_or(MutavError::AssetSlotMismatch)?;
+    ExternalSlot::load(info, reserve).map(Some)
+}
+
+/// Applies the external-slot params (ADR 0043): a gain within its raise
+/// limit, new bounds, a lower markdown.
+fn apply_external_params(x: &mut ExternalSlot, params: &[PendingParam], now: i64) -> Result<()> {
+    for p in params {
+        match *p {
+            PendingParam::ExternalGain {
+                amount,
+                attestation_hash,
+            } => x.post_gain(amount, attestation_hash, now)?,
+            PendingParam::ExternalBounds(b) => x.set_bounds(&b)?,
+            PendingParam::ExternalMarkdown { from, to } => x.lower_markdown(from, to)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A raise of the external value is among `params`.
+fn has_gain(params: &[PendingParam]) -> bool {
+    params
+        .iter()
+        .any(|p| matches!(p, PendingParam::ExternalGain { .. }))
 }
 
 /// `target` is this reserve's config (`false`) or the protocol (`true`).
@@ -229,6 +291,15 @@ pub fn handle_propose_config_change(
             x.apply(&mut r, &mut ch);
         }
         validate_reserve_config(&r, &a.protocol, now)?;
+    }
+    // External-slot params: a dry run on a copy, as above. A pending raise
+    // is flagged on the slot, so deposit fills wait for it (ADR 0043).
+    if let Some(mut x) = external_slot(&s.external, &target, ctx.remaining_accounts)? {
+        apply_external_params(&mut x.clone(), &s.external, now)?;
+        if s.external.iter().any(|p| p.raises_external(&x)) {
+            x.set_raise_pending(true);
+            x.store(&ctx.remaining_accounts[0])?;
+        }
     }
     let delay = a.protocol.config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
     let ready_at = now.checked_add(delay).ok_or(MutavError::MathOverflow)?;
@@ -432,6 +503,51 @@ pub fn handle_activate_config_change(mut ctx: Context<ActivateConfigChange>) -> 
             }
         );
     }
+    // The external slot (ADR 0043): applied with every check run again,
+    // the pending-raise flag cleared, and the slot re-valued.
+    if let Some(mut x) = external_slot(&s.external, &target, ctx.remaining_accounts)? {
+        let before = x.clone();
+        apply_external_params(&mut x, &s.external, now)?;
+        x.set_raise_pending(false);
+        x.value_into(&mut ctx.accounts.state, now);
+        x.store(&ctx.remaining_accounts[0])?;
+        let by = ctx.accounts.protocol.admin;
+        if has_gain(&s.external) {
+            emit_event!(
+                ctx,
+                ExternalValuePosted {
+                    reserve: target,
+                    ts: now,
+                    value_before: before.value,
+                    value_after: x.value,
+                    attestation_hash: x.attestation_hash,
+                }
+            );
+        }
+        if x.bounds() != before.bounds() {
+            emit_event!(
+                ctx,
+                ExternalBoundsSet {
+                    reserve: target,
+                    ts: now,
+                    old: before.bounds(),
+                    new: x.bounds(),
+                }
+            );
+        }
+        if x.markdown_bps != before.markdown_bps {
+            emit_event!(
+                ctx,
+                ExternalMarkdownSet {
+                    reserve: target,
+                    ts: now,
+                    by,
+                    old_bps: before.markdown_bps,
+                    new_bps: x.markdown_bps,
+                }
+            );
+        }
+    }
     emit_event!(
         ctx,
         ConfigChangeActivated {
@@ -505,6 +621,17 @@ pub fn handle_cancel_config_change(ctx: Context<CancelConfigChange>) -> Result<(
         );
     }
     let target = a.pending_config.target;
+    // A cancelled raise of the external value is no longer pending: the
+    // slot's flag is cleared, so deposit fills may run again (ADR 0043).
+    if a.pending_config.params.iter().any(|p| p.is_external()) {
+        let info = ctx
+            .remaining_accounts
+            .first()
+            .ok_or(MutavError::AssetSlotMismatch)?;
+        let mut x = ExternalSlot::load(info, &target)?;
+        x.set_raise_pending(false);
+        x.store(info)?;
+    }
     if is_protocol_target(&target, &a.protocol.key(), &a.reserve_config.key())? {
         emit_protocol_event!(
             ctx,

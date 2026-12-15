@@ -138,6 +138,20 @@ export type VaultState = {
    */
   unclaimedShares: bigint;
   /**
+   * The asset slots' value at their haircut, as last valued (ADR 0041
+   * d6, d8): what the coverage gate counts beside `brs_balance`. `0`
+   * with no slot. Read through [`VaultState::held`], never directly.
+   * Carved from `_reserved`.
+   */
+  heldValueTotal: bigint;
+  /**
+   * The asset slots' value at par, as last valued: what NAV and the
+   * settlement floor count. Carved from `_reserved`.
+   */
+  heldParTotal: bigint;
+  /** When both totals were last valued. Carved from `_reserved`. */
+  heldValuedAt: bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -240,6 +254,20 @@ export type VaultStateArgs = {
    */
   unclaimedShares: number | bigint;
   /**
+   * The asset slots' value at their haircut, as last valued (ADR 0041
+   * d6, d8): what the coverage gate counts beside `brs_balance`. `0`
+   * with no slot. Read through [`VaultState::held`], never directly.
+   * Carved from `_reserved`.
+   */
+  heldValueTotal: number | bigint;
+  /**
+   * The asset slots' value at par, as last valued: what NAV and the
+   * settlement floor count. Carved from `_reserved`.
+   */
+  heldParTotal: number | bigint;
+  /** When both totals were last valued. Carved from `_reserved`. */
+  heldValuedAt: number | bigint;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
    * the ADR 0012 counters 16, the registry tree and root 64.
@@ -309,7 +337,10 @@ export function getVaultStateEncoder(): FixedSizeEncoder<VaultStateArgs> {
       ["backstopTotal", getU64Encoder()],
       ["burnedSurplusSharesTotal", getU64Encoder()],
       ["unclaimedShares", getU64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 396)],
+      ["heldValueTotal", getU64Encoder()],
+      ["heldParTotal", getU64Encoder()],
+      ["heldValuedAt", getI64Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 372)],
       ["eventSeq", getU64Encoder()],
       ["eventHash", fixEncoderSize(getBytesEncoder(), 32)],
       ["reservedTail", fixEncoderSize(getBytesEncoder(), 24)],
@@ -366,7 +397,10 @@ export function getVaultStateDecoder(): FixedSizeDecoder<VaultState> {
     ["backstopTotal", getU64Decoder()],
     ["burnedSurplusSharesTotal", getU64Decoder()],
     ["unclaimedShares", getU64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 396)],
+    ["heldValueTotal", getU64Decoder()],
+    ["heldParTotal", getU64Decoder()],
+    ["heldValuedAt", getI64Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 372)],
     ["eventSeq", getU64Decoder()],
     ["eventHash", fixDecoderSize(getBytesDecoder(), 32)],
     ["reservedTail", fixDecoderSize(getBytesDecoder(), 24)],

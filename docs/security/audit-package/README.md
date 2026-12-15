@@ -6,13 +6,13 @@ This is the entry page for an external auditor of the MUTAV reserve program. It 
 
 ## Target
 
-The target is the program on `main`, at a freeze commit that is not chosen yet. `main` is at `c02bc72` (2026-12-15). The scope and the known-issues pages were checked against that commit; the threat model's line references are still those of `d30b1e8`. All three are refreshed at the freeze.
+The target is the program on `main`, at a freeze commit that is not chosen yet. The scope page was recounted on the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb` (2026-12-15). The known-issues page was checked at `c02bc72`; the threat model's line references are still those of `d30b1e8`. All three are refreshed at the freeze.
 
 What `main` holds:
 
 - The layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), merged 2026-12-10): ADRs 0033 to 0036, with ADR 0038 and the full ADR 0024 set. Internal audit #5 reviewed it.
-- Built after internal audit #5: [ADR 0039](../../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) (approved claim payments and `veto_approval`), [ADR 0040](../../decisions/0040-accept-operator-waits-the-config-delay.md) (a new operator waits the config delay) and [ADR 0041](../../decisions/0041-multi-asset-reserves-by-default.md) (a settlement asset plus asset slots; only the settlement asset is live). ADR 0039 and ADR 0040 merged in #202. ADR 0041 merged in #205, after the fixes of the last internal audit (#203).
-- Accepted and not built: [ADR 0042](../../decisions/0042-brl-stablecoins-held-directly.md) (BRL stablecoins held directly) and [ADR 0043](../../decisions/0043-external-holdings-slot.md) (external holdings).
+- Built after internal audit #5: [ADR 0039](../../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) (approved claim payments and `veto_approval`), [ADR 0040](../../decisions/0040-accept-operator-waits-the-config-delay.md) (a new operator waits the config delay), [ADR 0041](../../decisions/0041-multi-asset-reserves-by-default.md) (a settlement asset plus asset slots) and [ADR 0043](../../decisions/0043-external-holdings-slot.md) (the external holdings slot, built and inert until its parameters are set). ADR 0039 and ADR 0040 merged in #202. ADR 0041 merged in #205, after the fixes of the last internal audit (#203); its valuation rules and ADR 0043 are #211.
+- Accepted and not built: [ADR 0042](../../decisions/0042-brl-stablecoins-held-directly.md) (BRL stablecoins held directly).
 
 Every pull request that changed the program since the v1 devnet program, including those after internal audit #5, is listed in [Status: what changed since v1](../../status.md#what-changed-since-v1).
 

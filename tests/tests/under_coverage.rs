@@ -22,6 +22,7 @@ fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
         coverage_ratio_bps: c.coverage_ratio_bps,
         provisions: s.provisions,
         stress_buffer: c.caps.stress_buffer,
+        ..Default::default()
     })
     .unwrap()
 }
@@ -393,6 +394,7 @@ fn admin_clears_the_halt_and_resets_the_baseline() {
         coverage_ratio_bps: f.config().coverage_ratio_bps,
         provisions: s.provisions,
         stress_buffer: f.config().caps.stress_buffer,
+        ..Default::default()
     })
     .unwrap();
     let nav = mutav::pricing::published_nav(sol.net_assets, s.shares_outstanding).unwrap();

@@ -49,6 +49,7 @@ fn coverage(c: &ReserveConfig, s: &VaultState) -> Coverage {
         coverage_ratio_bps: c.coverage_ratio_bps,
         provisions: s.provisions,
         stress_buffer: c.caps.stress_buffer,
+        ..Default::default()
     })
     .unwrap()
 }
@@ -983,12 +984,58 @@ fn the_cooldown_sum_cannot_overflow() {
     assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
 }
 
+/// Any state of the reserve's external slot and of the seam around it
+/// (ADR 0041, ADR 0043), as stored values: the booked value, the bounds, the
+/// markdown, the post's time, a pending raise, the cached totals and their
+/// time, the settlement floor and the maximum age of the totals.
+#[derive(Clone, Debug)]
+struct SlotState {
+    value: u64,
+    cap_bps: u16,
+    haircut_bps: u16,
+    markdown_bps: u16,
+    max_age_secs: u32,
+    posted_at: i64,
+    raise_pending: bool,
+    held_par: u64,
+    held_haircut: u64,
+    held_valued_at: i64,
+    max_held_bps: u16,
+    max_value_age_secs: u32,
+}
+
+fn slot_state() -> impl Strategy<Value = SlotState> {
+    let amount = || prop_oneof![Just(0u64), 0u64..=1u64 << 50, Just(u64::MAX)];
+    (
+        (amount(), any::<u16>(), any::<u16>(), any::<u16>()),
+        (any::<u32>(), any::<i64>(), any::<bool>()),
+        (amount(), amount(), any::<i64>()),
+        (any::<u16>(), any::<u32>()),
+    )
+        .prop_map(|(v, post, held, reserve)| SlotState {
+            value: v.0,
+            cap_bps: v.1,
+            haircut_bps: v.2,
+            markdown_bps: v.3,
+            max_age_secs: post.0,
+            posted_at: post.1,
+            raise_pending: post.2,
+            held_par: held.0,
+            held_haircut: held.1,
+            held_valued_at: held.2,
+            max_held_bps: reserve.0,
+            max_value_age_secs: reserve.1,
+        })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig { cases: 32, failure_persistence: Some(Box::new(FileFailurePersistence::WithSource("regressions"))), ..ProptestConfig::default() })]
 
     /// `pay_claim` is never refused by the coverage gate, for
     /// under-coverage or by the book (spec §1 principle 4, §5.4 rule 8; ADR
-    /// 0036 T2 criterion 3): fuzz `stable_assets` far below
+    /// 0036 T2 criterion 3), nor because of any state of the reserve's
+    /// external slot, the cached slot totals or the settlement floor
+    /// (ADR 0041 d5, ADR 0043 d4: it reads none of them): fuzz `stable_assets` far below
     /// `coverage_required`, the stored mode, other provisions, the pause
     /// flag, any coverage ratio in `[0.10, 2.0]` (ADR 0016; above 1.0 only
     /// as a stored value from an older binary), any stress buffer, up to
@@ -1012,11 +1059,22 @@ proptest! {
         stale_cap: bool,
         income in 0u64..=10_000,
         book_drift_pct in 0u64..=100,
+        slot in proptest::option::weighted(0.75, slot_state()),
     ) {
         let cover = cover * BRL;
         // A reserve always holds its locked minimum (ADR 0038 d1), so covers
         // below it still get a reserve of at least that.
         let (mut f, k) = book(cover.max(LOCKED_MIN_SHARES), cover, 0);
+        // The external slot, in any state: stale, marked down, over its
+        // cap, with a raise pending, with any bound.
+        if let Some(x) = &slot {
+            f.add_external_slot().unwrap();
+            let mut e = f.external();
+            (e.value, e.posted_at, e.max_age_secs) = (x.value, x.posted_at, x.max_age_secs);
+            (e.cap_bps, e.haircut_bps, e.markdown_bps) = (x.cap_bps, x.haircut_bps, x.markdown_bps);
+            e.flags = if x.raise_pending { EXTERNAL_RAISE_PENDING } else { 0 };
+            f.write_external(&e);
+        }
         let filed = (cover * filed_frac / 100).max(1);
         // `pay_claim` pays exactly the provision (ADR 0021).
         let amount = filed;
@@ -1064,8 +1122,16 @@ proptest! {
         // Any c the program accepts, below and above 1.0 (ADR 0016).
         cfg.coverage_ratio_bps = coverage_ratio_bps;
         cfg.caps.stress_buffer = stress_buffer;
+        if let Some(x) = &slot {
+            // Any settlement floor and any age limit of the cached totals.
+            (cfg.max_held_bps, cfg.max_value_age_secs) = (x.max_held_bps, x.max_value_age_secs);
+        }
         f.write_config(&cfg);
         let mut s = f.state();
+        if let Some(x) = &slot {
+            (s.held_par_total, s.held_value_total, s.held_valued_at) =
+                (x.held_par, x.held_haircut, x.held_valued_at);
+        }
         s.mode = if under_covered { MODE_UNDER_COVERED } else { MODE_NORMAL };
         s.remaining_cover_total += raised + extra_cover;
         s.provisions += extra_provisions;
@@ -1090,9 +1156,17 @@ proptest! {
             assert_mutav_err(f.pay_claim(c), MutavError::ClaimNeedsApproval);
             f.approve_claim(c).unwrap();
         }
+        let slot_before = slot.as_ref().map(|_| f.raw(&f.external_pda()));
         let res = f.pay_claim(c);
         prop_assert!(res.is_ok(), "refused: {:?}", res.as_ref().err().map(|e| &e.err));
         let after = f.state();
+        // It wrote none of the seam either: the slot and the cached totals
+        // are as they were.
+        prop_assert_eq!(slot.as_ref().map(|_| f.raw(&f.external_pda())), slot_before);
+        prop_assert_eq!(
+            (after.held_par_total, after.held_value_total, after.held_valued_at),
+            (s.held_par_total, s.held_value_total, s.held_valued_at)
+        );
         prop_assert_eq!(after.mode, s.mode);
         prop_assert_eq!(after.brs_balance, s.brs_balance - amount);
         prop_assert_eq!(after.provisions, s.provisions - filed);

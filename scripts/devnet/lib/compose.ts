@@ -59,6 +59,7 @@ import {
   getSetReserveConfigInstruction,
   productPda,
   operatorKeyPda,
+  withExternalSlot,
   withOperatorKeyMarkers,
   expectBytes32,
   type CapsInput,
@@ -687,21 +688,18 @@ export async function composeSetCaps(cfg: DeployConfig, chain: Chain, admin: Tra
     opts(cfg),
   );
   if (!configParamsNeedRefresh(params)) return [...out, setConfig];
-  const refresh = getRefreshInstruction(
-    {
-      protocol: a.protocol,
-      reserveConfig: a.config,
-      state: a.state,
-      reserve: a.reserve,
-      pendingDeposits: a.pendingDeposits,
-      pendingRedemptions: a.pendingRedemptions,
-      claims: a.claims,
-      eventAuthority: a.eventAuthority,
-      program: cfg.programId,
-    },
+  const refresh = await composeRefresh(cfg, current);
+  return [...out, refresh, setConfig, refresh];
+}
+
+/** `refresh`, with the reserve's external slot as its remaining account when it has one (ADR 0043). */
+async function composeRefresh(cfg: DeployConfig, reserve: Pick<ReserveConfig, 'adapterCount'>): Promise<Instruction> {
+  const a = await reserveOf(cfg);
+  const ix = getRefreshInstruction(
+    { protocol: a.protocol, reserveConfig: a.config, state: a.state, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims, eventAuthority: a.eventAuthority, program: cfg.programId },
     opts(cfg),
   );
-  return [...out, refresh, setConfig, refresh];
+  return withExternalSlot(ix, { address: a.config, adapterCount: reserve.adapterCount }, opts(cfg));
 }
 
 /** The file's reserve params that `composeSetCaps` would write, all of them (tightening and loosening). */
@@ -768,10 +766,7 @@ export async function composeActivateConfigChange(
   guardianKeys: readonly Address[] = [],
 ): Promise<Instruction[]> {
   const a = await reserveOf(cfg);
-  const refresh = getRefreshInstruction(
-    { protocol: a.protocol, reserveConfig: a.config, state: a.state, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims, eventAuthority: a.eventAuthority, program: cfg.programId },
-    opts(cfg),
-  );
+  const refresh = await composeRefresh(cfg, chain.reserve);
   const activate = getActivateConfigChangeInstruction(
     {
       protocol: a.protocol,

@@ -4,7 +4,7 @@ This page says which assets a reserve holds and how income reaches it. It is for
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-In short: every reserve has one **settlement asset**, the token that fees arrive in and claims are paid in. On the pilot it is BRS, a BRL token on Solana issued by Nora. The design leaves room for up to 8 more assets per reserve, called **asset slots**. No slot can be enabled in the current program, so the pilot reserve holds BRS only. Money enters through four booking paths: guarantee fees, issuer income, capital deposits and bookings of unsolicited or backstop money by the protocol admin.
+In short: every reserve has one **settlement asset**, the token that fees arrive in and claims are paid in. On the pilot it is BRS, a BRL token on Solana issued by Nora. The design leaves room for up to 8 more assets per reserve, called **asset slots**. One kind is built, the external slot, and it is inert until its parameters are set. The pilot reserve has no slot and holds BRS only. Money enters through four booking paths: guarantee fees, issuer income, capital deposits and bookings of unsolicited or backstop money by the protocol admin.
 
 ## The settlement asset
 
@@ -24,9 +24,17 @@ Deployed mint addresses are in [`deployments/devnet.json`](../../deployments/dev
 
 ## Settlement floor
 
-`min_settlement_bps` is the minimum share of stable assets held in the settlement token (liquid BRS, the token fees come in and claims go out in). All adapters together may use only the share above it ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)).
+The settlement floor is the least settlement asset (liquid BRS, the token fees come in and claims go out in) a reserve keeps while an asset slot holds value. Everything else the reserve holds must fit above it ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md), [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md) decision 5).
 
-The floor is a design rule, not a stored value. The current program has no floor field and no instruction that reads one. While every slot is empty the floor is 100% by construction: nothing can leave BRS. [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md) decision 5 defines the floor for the day a slot holds value, and [spec section 8](../spec.md#8-caps) gives its formula and where it will be enforced. It is never enforced on `pay_claim`. Two parts of the formula are still open ([ADR 0041, open questions](../decisions/0041-multi-asset-reserves-by-default.md#open-questions)).
+```text
+settlement_floor = max( ceil((10_000 − max_held_bps) × total_assets / 10_000),
+                        provisions + max_claim_per_period )
+```
+
+- **Stored as its complement.** `ReserveConfig.max_held_bps` is the share of total assets, at par, that may sit outside the settlement asset. 0, the starting value, means a floor of 100%. Raising it is a loosening and waits the config delay. No value is decided.
+- **Where it applies.** `fulfil_redeems` keeps it back while the external slot's booked value is above 0, and `move_to_custody` refuses to go below it (`SettlementFloorBreached`). It is never enforced on `pay_claim`.
+- **Without a slot** nothing can leave BRS, so the floor has nothing to limit.
+- **Still open:** the confirmation of the second term, `provisions + max_claim_per_period` ([ADR 0041, open questions](../decisions/0041-multi-asset-reserves-by-default.md#open-questions)). The program is built on it. The full rule is in [spec section 8](../spec.md#8-caps).
 
 ## Asset slots
 
@@ -36,16 +44,17 @@ Every reserve is one settlement asset plus up to 8 asset slots ([ADR 0041](../de
 |---|---|---|---|
 | Held | A token account the reserve owns, holding another asset directly | [ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md) | Accepted, not built |
 | Adapter | A position reached through a pinned adapter program | [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) | Proposed, not built |
-| External | Assets in custody outside the program, with a posted and attested value | [ADR 0043](../decisions/0043-external-holdings-slot.md) | Accepted, not built |
+| External | Assets in custody outside the program, with a posted and attested value | [ADR 0043](../decisions/0043-external-holdings-slot.md) | Built, inert until its parameters are set |
 
 What the current program contains:
 
-- **Two fields.** `ReserveConfig.adapter_count` and `ReserveConfig.adapter_bitmap` hold the count and the bitmap of enabled slots. The field names are kept from an earlier design; they cover slots of any kind. Both are 0, and no instruction sets them. `MAX_ADAPTERS = 8` is the width of the bitmap.
-- **No slot can be enabled.** There is no instruction that creates, fills or values a slot.
-- **A non-zero count fails closed.** `refresh`, `fulfil_deposits` and `fulfil_redeems` refuse a reserve whose `adapter_count` is not 0 (`FeatureNotSupported`). `return_unsolicited` returns no foreign token while the count or any bitmap bit is set.
-- **Room reserved.** The seed prefixes `asset_state`, `asset_vault`, `asset_escrow` and `adapter_state` are reserved, and padding is earmarked for the fields a slot needs ([spec section 14.2](../spec.md#142-padding-and-version)).
+- **Two fields.** `ReserveConfig.adapter_count` and `ReserveConfig.adapter_bitmap` hold the count and the bitmap of enabled slots. The field names are kept from an earlier design; they cover slots of any kind. Both are 0 until `add_external_slot` sets the count to 1 and bit 0 of the bitmap. `MAX_ADAPTERS = 8` is the width of the bitmap.
+- **One external slot per reserve.** `add_external_slot` creates it with every bound 0. It then counts nothing and takes nothing. No instruction creates a held or an adapter slot, and none removes a slot.
+- **The slot is valued at every gate that takes it.** `refresh`, `fulfil_deposits` and `fulfil_redeems` take the slot account first and refuse a missing or wrong one (`AssetSlotMismatch`). The other gates read the totals cached on `VaultState`, which count 0 once they are older than `max_value_age_secs`.
+- **More than one slot fails closed.** `refresh` and both fills refuse a reserve whose `adapter_count` is above 1 (`FeatureNotSupported`). `return_unsolicited` returns no foreign token while the count or any bitmap bit is set.
+- **Room reserved.** The seed prefixes `asset_vault`, `asset_escrow` and `adapter_state` are reserved for the kinds that are not built. `asset_state` is in use by the external slot ([spec section 14.2](../spec.md#142-padding-and-version)).
 
-When slots are built, another asset will count at par for NAV and at a haircut (a percentage cut for prudence) in the coverage gate (ADR 0041 decision 6).
+Another asset counts at par for NAV and at a haircut (a percentage cut for prudence) in the coverage gate (ADR 0041 decision 6).
 
 ### Held BRL stablecoins (ADR 0042)
 
@@ -55,9 +64,12 @@ When slots are built, another asset will count at par for NAV and at a haircut (
 
 ### External holdings (ADR 0043)
 
-- **What.** Assets held in custody outside the program, with a value the protocol admin posts on chain and a third party attests. One capped slot.
+- **What.** Assets held in custody outside the program, with a value the protocol admin posts on chain and a third party attests. One capped slot per reserve.
 - **Why.** It is a way to hold income-bearing assets before adapters exist. It is a bounded exception to the rule that NAV is computed from amounts the program moved ([ADR 0004](../decisions/0004-onchain-nav-internal-accounting.md)).
-- **Status.** Accepted on 2026-12-15 and not built. The slot stays unusable until it is built and its parameters are set. The cap, the haircut, the attester and the legal home of the assets are open: [ADR 0043, open questions](../decisions/0043-external-holdings-slot.md#open-questions).
+- **Moves.** The settlement asset leaves only to one pinned custody account, with `move_to_custody`, and comes back with `return_from_custody`. The amount moved is booked at once, so a move out leaves NAV where it was.
+- **Value.** A lowering applies at once. A raise waits the config delay, can be vetoed and is limited per period. A post that is too old counts 0. The pauser or a guardian can mark the slot down at once.
+- **Never liquid.** Claim payments and redemptions use the settlement asset only.
+- **Status.** Accepted on 2026-12-15. Built, and inert until its parameters are set, each through its delay. It still needs an external audit before its cap leaves 0. What it adds to trust and the limits of the build are in [Known limitations](../security/known-limitations.md#the-external-holdings-slot). The cap, the haircut, the attester and the legal home of the assets are open: [ADR 0043, open questions](../decisions/0043-external-holdings-slot.md#open-questions).
 
 ### Adapters (ADR 0027)
 
@@ -125,7 +137,7 @@ Allowlisted capital providers, including MUTAV's own capital wallet, deposit BRS
 
 ## Booking paths compared
 
-Checked against `main` at `c02bc72`.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`.
 
 | Inflow | Instruction | Signer | Mints shares | Record | Counts in `inflow_nav` |
 |---|---|---|---|---|---|

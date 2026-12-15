@@ -1,7 +1,8 @@
 //! `fulfil_redeems(count, max_assets, nav_bounds)` (spec §5.5; ADR 0023).
 //! Admin. Strict FIFO from
 //! `redeem_head`, out of `free_capital` and `liquid_budget` only, whole fills
-//! each at its own NAV. Refused while the reserve is underwater
+//! each at its own NAV. While an asset slot holds value, `liquid_budget`
+//! keeps the settlement floor back (ADR 0041 d5), not only the provisions. Refused while the reserve is underwater
 //! (`ReserveUnderwater`, ADR 0022) and across a NAV move the guard would halt
 //! (inline guard, ADR 0023). A head worth 0 BRS is never filled (ADR 0029);
 //! the last shares out clear the guard's baseline.
@@ -17,7 +18,7 @@ use crate::instructions::capital::reanchor_guard;
 use crate::instructions::vault_transfer;
 use crate::{
     constants::*,
-    coverage::{Coverage, CoverageInputs},
+    coverage::{settlement_floor, Coverage, CoverageInputs},
     errors::MutavError,
     events::{RedeemFilled, RedeemsFulfilled},
     instructions::capital::{
@@ -94,8 +95,9 @@ pub struct FulfilRedeems<'info> {
 /// `InsufficientFreeCapital` (spec §5.5). With BRS only, `liquid_budget ≥
 /// free_capital` holds at any `c`, because `coverage_required` includes the
 /// provisions by construction (`max(ceil(c × remaining_cover_total),
-/// provisions)`, ADR 0016), so the liquid term binds only once TESOURO is
-/// held.
+/// provisions)`, ADR 0016), so the liquid term binds only once an asset
+/// slot holds value: then `liquid_budget` keeps the settlement floor back
+/// (ADR 0041 d5).
 pub fn nothing_filled_error(admin_left: u64, free_capital: u64, liquid_budget: u64) -> MutavError {
     if liquid_budget < free_capital && liquid_budget < admin_left {
         MutavError::InsufficientLiquidBalance
@@ -120,6 +122,15 @@ pub fn handle_fulfil_redeems(
     nav_bounds: NavBounds,
 ) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    // The asset slots are valued first, so the batch is priced on a current
+    // value (ADR 0041 d6); the accounts after them are the requests.
+    let now = Clock::get()?.unix_timestamp;
+    let (slot, requests) = split_adapter_accounts(
+        &ctx.accounts.reserve_config,
+        &mut ctx.accounts.state,
+        ctx.remaining_accounts,
+        now,
+    )?;
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
@@ -133,9 +144,30 @@ pub fn handle_fulfil_redeems(
     require!(state.mode == MODE_NORMAL, MutavError::UnderCovered);
     require!(!state.fulfil_halted, MutavError::FulfilHalted);
 
+    // The asset slots' totals hold for the whole batch (ADR 0041 d6).
+    let (held_par, held_haircut) = state.held(now, reserve_config.max_value_age_secs);
+    // The settlement floor (ADR 0041 d5) applies while a slot holds value,
+    // even a value that counts 0 (stale, marked down or over its cap): the
+    // assets are still outside the reserve. It is measured before each
+    // fill; a fill lowers total assets, so the floor after it is never
+    // higher. `pay_claim` never reads it.
+    let floor_applies = slot.is_some_and(|x| x.value > 0);
     let snapshot = |brs_balance: u64| {
+        let floor = if floor_applies {
+            settlement_floor(
+                reserve_config.min_settlement_bps(),
+                brs_balance.saturating_add(held_par),
+                state.provisions,
+                reserve_config.caps.max_claim_per_period,
+            )
+        } else {
+            0
+        };
         Coverage::compute(&CoverageInputs {
             brs_balance,
+            held_par,
+            held_haircut,
+            settlement_floor: floor,
             remaining_cover_total: state.remaining_cover_total,
             coverage_ratio_bps: reserve_config.c_eff(&ctx.accounts.protocol),
             provisions: state.provisions,
@@ -152,7 +184,6 @@ pub fn handle_fulfil_redeems(
     )?;
 
     let config_key = reserve_config.key();
-    let now = Clock::get()?.unix_timestamp;
     let next_seq = state.next_redeem_seq;
     let mut seq = state.redeem_head;
     let mut brs_balance = state.brs_balance;
@@ -161,7 +192,6 @@ pub fn handle_fulfil_redeems(
     let mut fills: Vec<Fill> = Vec::with_capacity(count as usize);
     let mut blocked: Option<MutavError> = None;
 
-    let requests = split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     for info in requests.iter() {
         if seq >= next_seq || fills.len() >= count as usize {
             break;
@@ -299,6 +329,9 @@ pub fn handle_fulfil_redeems(
     // leave, so the supply never reaches zero (ADR 0038 d1).
     let net_after = Coverage::compute(&CoverageInputs {
         brs_balance,
+        held_par,
+        held_haircut,
+        settlement_floor: 0,
         remaining_cover_total: state.remaining_cover_total,
         coverage_ratio_bps: ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
         provisions: state.provisions,

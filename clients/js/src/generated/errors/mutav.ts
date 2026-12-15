@@ -208,6 +208,24 @@ export const MUTAV_ERROR__COMPLIANCE_ACCOUNT_NOT_SET = 0x17ce; // 6094
 export const MUTAV_ERROR__APPROVAL_NOT_READY = 0x17cf; // 6095
 /** ClaimNotApproved: The claim filing holds no approval */
 export const MUTAV_ERROR__CLAIM_NOT_APPROVED = 0x17d0; // 6096
+/** AssetSlotMismatch: The reserve's asset slot account is missing or is not the expected one */
+export const MUTAV_ERROR__ASSET_SLOT_MISMATCH = 0x17d1; // 6097
+/** ExternalCapExceeded: The external portion is above its cap */
+export const MUTAV_ERROR__EXTERNAL_CAP_EXCEEDED = 0x17d2; // 6098
+/** SettlementFloorBreached: The settlement balance would fall below the settlement floor */
+export const MUTAV_ERROR__SETTLEMENT_FLOOR_BREACHED = 0x17d3; // 6099
+/** ExternalValueStale: The posted external value is older than its maximum age */
+export const MUTAV_ERROR__EXTERNAL_VALUE_STALE = 0x17d4; // 6100
+/** ExternalMarkedDown: The external slot is marked down: nothing is sent to custody and no deposit is filled */
+export const MUTAV_ERROR__EXTERNAL_MARKED_DOWN = 0x17d5; // 6101
+/** ExternalRaisePending: A change that can raise the external value is pending: deposit fills wait for it */
+export const MUTAV_ERROR__EXTERNAL_RAISE_PENDING = 0x17d6; // 6102
+/** ExternalRaiseLimitExceeded: The raise would exceed the external slot's limit for the period */
+export const MUTAV_ERROR__EXTERNAL_RAISE_LIMIT_EXCEEDED = 0x17d7; // 6103
+/** ExternalMarkdownChanged: The markdown changed since this lowering was proposed */
+export const MUTAV_ERROR__EXTERNAL_MARKDOWN_CHANGED = 0x17d8; // 6104
+/** InvalidCustodyAccount: Invalid custody account */
+export const MUTAV_ERROR__INVALID_CUSTODY_ACCOUNT = 0x17d9; // 6105
 
 export type MutavError =
   | typeof MUTAV_ERROR__ACCRUED_AFTER_LIABILITY_END
@@ -218,6 +236,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__AGENCY_SEQ_MISMATCH
   | typeof MUTAV_ERROR__APPROVAL_NOT_READY
   | typeof MUTAV_ERROR__ASSET_NOT_RETURNED
+  | typeof MUTAV_ERROR__ASSET_SLOT_MISMATCH
   | typeof MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL
   | typeof MUTAV_ERROR__CATEGORY_NOT_ALLOWED
   | typeof MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED
@@ -245,6 +264,12 @@ export type MutavError =
   | typeof MUTAV_ERROR__END_BEFORE_REGISTRATION
   | typeof MUTAV_ERROR__EXCEEDS_REMAINING_COVER
   | typeof MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH
+  | typeof MUTAV_ERROR__EXTERNAL_CAP_EXCEEDED
+  | typeof MUTAV_ERROR__EXTERNAL_MARKDOWN_CHANGED
+  | typeof MUTAV_ERROR__EXTERNAL_MARKED_DOWN
+  | typeof MUTAV_ERROR__EXTERNAL_RAISE_LIMIT_EXCEEDED
+  | typeof MUTAV_ERROR__EXTERNAL_RAISE_PENDING
+  | typeof MUTAV_ERROR__EXTERNAL_VALUE_STALE
   | typeof MUTAV_ERROR__FEATURE_NOT_SUPPORTED
   | typeof MUTAV_ERROR__FILING_NOT_CLOSABLE
   | typeof MUTAV_ERROR__FILING_STILL_OPEN
@@ -259,6 +284,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__INCOME_EXCEEDS_INBOX
   | typeof MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL
   | typeof MUTAV_ERROR__INSUFFICIENT_LIQUID_BALANCE
+  | typeof MUTAV_ERROR__INVALID_CUSTODY_ACCOUNT
   | typeof MUTAV_ERROR__INVALID_GUARANTEE_STATUS
   | typeof MUTAV_ERROR__INVALID_INCOME_KIND
   | typeof MUTAV_ERROR__INVALID_INCOME_SOURCE
@@ -299,6 +325,7 @@ export type MutavError =
   | typeof MUTAV_ERROR__RESERVE_SANDBOXED
   | typeof MUTAV_ERROR__RESERVE_UNDERWATER
   | typeof MUTAV_ERROR__ROLES_NOT_DISTINCT
+  | typeof MUTAV_ERROR__SETTLEMENT_FLOOR_BREACHED
   | typeof MUTAV_ERROR__STALE_ROLE_TARGET
   | typeof MUTAV_ERROR__TVL_CAP_EXCEEDED
   | typeof MUTAV_ERROR__UNAUTHORIZED
@@ -319,6 +346,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__AGENCY_SEQ_MISMATCH]: `agency_seq is not the agency book's next sequence`,
     [MUTAV_ERROR__APPROVAL_NOT_READY]: `An approved claim payment over the period cap waits the config delay from its approval`,
     [MUTAV_ERROR__ASSET_NOT_RETURNED]: `This claim category needs the asset returned first`,
+    [MUTAV_ERROR__ASSET_SLOT_MISMATCH]: `The reserve's asset slot account is missing or is not the expected one`,
     [MUTAV_ERROR__CANNOT_VETO_OWN_REMOVAL]: `A vetoer may not veto its own removal`,
     [MUTAV_ERROR__CATEGORY_NOT_ALLOWED]: `The claim category is not allowed on this leg of the product`,
     [MUTAV_ERROR__CLAIM_CALL_CAP_EXCEEDED]: `Above the per-call claim cap without a matching approval`,
@@ -346,6 +374,12 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__END_BEFORE_REGISTRATION]: `Unused (was: liability end before registration)`,
     [MUTAV_ERROR__EXCEEDS_REMAINING_COVER]: `Amount exceeds the remaining cover`,
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,
+    [MUTAV_ERROR__EXTERNAL_CAP_EXCEEDED]: `The external portion is above its cap`,
+    [MUTAV_ERROR__EXTERNAL_MARKDOWN_CHANGED]: `The markdown changed since this lowering was proposed`,
+    [MUTAV_ERROR__EXTERNAL_MARKED_DOWN]: `The external slot is marked down: nothing is sent to custody and no deposit is filled`,
+    [MUTAV_ERROR__EXTERNAL_RAISE_LIMIT_EXCEEDED]: `The raise would exceed the external slot's limit for the period`,
+    [MUTAV_ERROR__EXTERNAL_RAISE_PENDING]: `A change that can raise the external value is pending: deposit fills wait for it`,
+    [MUTAV_ERROR__EXTERNAL_VALUE_STALE]: `The posted external value is older than its maximum age`,
     [MUTAV_ERROR__FEATURE_NOT_SUPPORTED]: `Feature not supported by this program version`,
     [MUTAV_ERROR__FILING_NOT_CLOSABLE]: `The claim filing is not settled, or its settle grace has not passed`,
     [MUTAV_ERROR__FILING_STILL_OPEN]: `The claim filing is still open: settle it with settle_payout`,
@@ -360,6 +394,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__INCOME_EXCEEDS_INBOX]: `Amount exceeds the income inbox balance`,
     [MUTAV_ERROR__INSUFFICIENT_FREE_CAPITAL]: `Insufficient free capital`,
     [MUTAV_ERROR__INSUFFICIENT_LIQUID_BALANCE]: `Insufficient liquid balance`,
+    [MUTAV_ERROR__INVALID_CUSTODY_ACCOUNT]: `Invalid custody account`,
     [MUTAV_ERROR__INVALID_GUARANTEE_STATUS]: `The guarantee's status does not allow this`,
     [MUTAV_ERROR__INVALID_INCOME_KIND]: `Only UNSOLICITED or BACKSTOP may be booked`,
     [MUTAV_ERROR__INVALID_INCOME_SOURCE]: `Income source is not the reserve's income inbox`,
@@ -400,6 +435,7 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__RESERVE_SANDBOXED]: `The reserve is in its sandbox: no new cover`,
     [MUTAV_ERROR__RESERVE_UNDERWATER]: `NAV per share is below the smallest published unit while shares are outstanding`,
     [MUTAV_ERROR__ROLES_NOT_DISTINCT]: `Roles must be distinct keys`,
+    [MUTAV_ERROR__SETTLEMENT_FLOOR_BREACHED]: `The settlement balance would fall below the settlement floor`,
     [MUTAV_ERROR__STALE_ROLE_TARGET]: `The key this change removes is no longer in place`,
     [MUTAV_ERROR__TVL_CAP_EXCEEDED]: `TVL cap exceeded`,
     [MUTAV_ERROR__UNAUTHORIZED]: `Signer is not authorized for this instruction`,

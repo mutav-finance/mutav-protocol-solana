@@ -20,11 +20,13 @@ import {
   fetchIncomeInbox,
   getAgencyBookDecoder,
   getPendingConfigChangeDecoder,
+  externalSlotPda,
   pendingConfigPda,
   getIncomeReceiptDecoder,
   fetchLiveDepositRequests,
   fetchLiveRedeemRequests,
   bookPda,
+  decodeExternalSlot,
   decodeProduct,
   decodeProtocolConfig,
   decodeReserveConfig,
@@ -237,14 +239,17 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   );
   // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
   const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
-  const [{ fixed: [mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], extra: productAccs }, inbox, program] = await Promise.all([
-    fetchBatched([config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited], productAddrs, (xs) => fetchEncodedAccounts(rpc, xs, READ)),
+  // ADR 0043: the reserve's external slot, if it has one.
+  const externalAddr = config.adapterCount > 0 ? [await externalSlotPda(addresses.config, o)] : [];
+  const [{ fixed: [mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc, externalAcc], extra: productAccs }, inbox, program] = await Promise.all([
+    fetchBatched([config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited, ...externalAddr], productAddrs, (xs) => fetchEncodedAccounts(rpc, xs, READ)),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
     cachedProgramFacts(env.programId, () => readProgramFacts(env)),
   ]);
   const products = productAccs.flatMap((a) => (a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: decodeProduct(a).data }] : []));
   const clock = clockFacts(clockAcc!);
+  const external = externalAcc?.exists ? decodeExternalSlot(externalAcc).data : null;
   return {
     cluster: env.cluster,
     programId: env.programId,
@@ -254,7 +259,8 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
     config,
     state,
     products,
-    coverage: coverageFromAccounts(config, state),
+    external,
+    coverage: coverageFromAccounts(config, state, { now: clock.now, external }),
     now: clock.now,
     slot: clock.slot,
     token: tokenFacts(config.reserveMint, mintAcc!, reserveAcc!),

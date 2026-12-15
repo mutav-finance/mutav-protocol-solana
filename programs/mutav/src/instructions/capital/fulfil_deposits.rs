@@ -2,7 +2,10 @@
 //! `deposit_head`, priced at the NAV at fulfil. Allowed in under-coverage: it
 //! is the recapitalization path (ADR 0008). Refused while the reserve is
 //! underwater (`ReserveUnderwater`, ADR 0022) and across a NAV move the guard
-//! would halt (inline guard, ADR 0023). The first shares seed the guard's
+//! would halt (inline guard, ADR 0023), and while a raise of the external
+//! slot's value is pending (`ExternalRaisePending`) or the slot's booked
+//! value does not fully count (`ExternalValueStale`, `ExternalMarkedDown`,
+//! `ExternalCapExceeded`; ADR 0043). The first shares seed the guard's
 //! baseline.
 
 use anchor_lang::prelude::*;
@@ -83,6 +86,27 @@ pub fn handle_fulfil_deposits(
     nav_bounds: NavBounds,
 ) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    // The asset slots are valued first, so the batch is priced on a current
+    // value (ADR 0041 d6); the accounts after them are the requests.
+    let now = Clock::get()?.unix_timestamp;
+    let (slot, requests) = split_adapter_accounts(
+        &ctx.accounts.reserve_config,
+        &mut ctx.accounts.state,
+        ctx.remaining_accounts,
+        now,
+    )?;
+    // No deposit is filled while a raise of the external value is pending
+    // (ADR 0043): a known raise is not sold at the price before it.
+    // Nor while part of the booked value does not count: it can come back,
+    // at once when a post confirms it, and the new shares would take part.
+    if let Some(x) = &slot {
+        require!(!x.raise_pending(), MutavError::ExternalRaisePending);
+        x.require_fully_counted(
+            &ctx.accounts.state,
+            ctx.accounts.reserve_config.max_value_age_secs,
+            now,
+        )?;
+    }
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
@@ -107,7 +131,6 @@ pub fn handle_fulfil_deposits(
     )?;
 
     let config_key = reserve_config.key();
-    let now = Clock::get()?.unix_timestamp;
     let next_seq = state.next_deposit_seq;
     let mut seq = state.deposit_head;
     let mut shares_outstanding = state.shares_outstanding;
@@ -115,7 +138,6 @@ pub fn handle_fulfil_deposits(
     let (mut fills, mut total_assets, mut total_shares) = (0u8, 0u64, 0u64);
     let (mut from_seq, mut to_seq, mut batch_nav) = (0u64, 0u64, 0u64);
 
-    let requests = split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     let mut filled: Vec<DepositFilled> = Vec::with_capacity(count as usize);
     let mut blocked: Option<MutavError> = None;
     for info in requests.iter() {
@@ -210,8 +232,8 @@ pub fn handle_fulfil_deposits(
         }
     }
 
-    // TVL cap on the whole batch.
-    let tvl_after = (before.stable_assets as u128) + (total_assets as u128);
+    // TVL cap on the whole batch, on total assets at par (ADR 0041 d6).
+    let tvl_after = (before.total_assets as u128) + (total_assets as u128);
     require!(
         tvl_after <= reserve_config.caps.max_tvl as u128,
         MutavError::TvlCapExceeded

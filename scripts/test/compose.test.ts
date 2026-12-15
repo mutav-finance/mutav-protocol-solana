@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { address, createNoopSigner, type Address, type Instruction, type ReadonlyUint8Array } from '@solana/kit';
+import { AccountRole, address, createNoopSigner, type Address, type Instruction, type ReadonlyUint8Array } from '@solana/kit';
 import {
   ACCEPT_OPERATOR_DISCRIMINATOR,
   ACCEPT_ROLE_DISCRIMINATOR,
@@ -19,6 +19,7 @@ import {
   SET_PROTOCOL_CONFIG_DISCRIMINATOR,
   SET_RESERVE_CONFIG_DISCRIMINATOR,
   getProposeRoleInstructionDataDecoder,
+  externalSlotPda,
   operatorKeyPda,
   reservePda,
   type ProtocolConfig,
@@ -330,6 +331,15 @@ describe('composeSetCaps', () => {
   test('a change that needs a refresh is wrapped: refresh, set_reserve_config, refresh', async () => {
     const ixs = await composeSetCaps({ ...cfg, coverageRatioBps: cfg.coverageRatioBps + 100 }, onChain(), admin);
     expect(names(ixs)).toEqual(['refresh', 'set_reserve_config', 'refresh']);
+  });
+
+  test('refresh takes the external slot on a reserve with one (ADR 0043)', async () => {
+    const c = onChain();
+    const ixs = await composeSetCaps({ ...cfg, coverageRatioBps: cfg.coverageRatioBps + 100 }, { ...c, reserve: { ...c.reserve, adapterCount: 1 } }, admin);
+    const o = { programAddress: cfg.programId };
+    const slot = { address: await externalSlotPda(await reservePda(cfg.reserveIndex, o), o), role: AccountRole.READONLY };
+    for (const refresh of [ixs[0]!, ixs[2]!]) expect(refresh.accounts!.at(-1)).toEqual(slot);
+    expect(ixs[1]!.accounts).not.toContainEqual(slot);
   });
 
   test('a change that needs none is set_reserve_config alone', async () => {

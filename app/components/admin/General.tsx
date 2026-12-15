@@ -220,6 +220,10 @@ function paramText(x: PendingConfigRow["data"]["params"][number]): string {
   const k = (a: string) => (a === "11111111111111111111111111111111" ? "empty" : a);
   if (x.__kind === "Guardian") return `guardian slot ${x.slot} ${k(x.old)} → ${k(x.key)} (not vetoable by ${k(x.old)})`;
   if (x.__kind === "RevokePauser") return `pauser ${x.old} → empty (revoked; not vetoable by it)`;
+  // The external holdings slot (ADR 0043): a raise of its posted value, its bounds, a lower markdown.
+  if (x.__kind === "ExternalGain") return `external value +${fmtBrs(x.amount)} on attestation ${bytesToHex(new Uint8Array(x.attestationHash))} (deposit fills wait while it is pending)`;
+  if (x.__kind === "ExternalBounds") return `external slot bounds → ${json(x.fields[0])}`;
+  if (x.__kind === "ExternalMarkdown") return `external slot markdown ${x.from} → ${x.to} bps`;
   const [inner] = x.fields as unknown as [{ __kind: string; fields: unknown[] }];
   return `${x.__kind.toLowerCase()} ${inner.__kind} → ${json(inner.fields[0])}`;
 }

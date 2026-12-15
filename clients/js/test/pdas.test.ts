@@ -16,8 +16,12 @@ import {
   protocolPda,
   reservePda,
   TOKEN_PROGRAM_ADDRESS,
+  externalSlotPda,
   operatorKeyPda,
+  withExternalSlot,
   withOperatorKeyMarkers,
+  withPendingExternalSlot,
+  type PendingParam,
 } from '../src';
 import { unhex, vectors } from './vectors';
 
@@ -114,5 +118,34 @@ describe('withOperatorKeyMarkers (audit #5 AV-P2-2)', () => {
     expect(out.data).toBe(ix.data);
     const [want] = await getProgramDerivedAddress({ programAddress: MUTAV_PROGRAM_ADDRESS, seeds: [new TextEncoder().encode('operator_key'), getAddressEncoder().encode(k1)] });
     expect(await operatorKeyPda(k1, { programAddress: MUTAV_PROGRAM_ADDRESS })).toBe(want);
+  });
+});
+
+describe('the external slot as a remaining account (ADR 0043)', () => {
+  const o = { programAddress: MUTAV_PROGRAM_ADDRESS };
+  const reserve = address(expected.config);
+  const ix = { programAddress: MUTAV_PROGRAM_ADDRESS, accounts: [] as { address: Address; role: AccountRole }[] };
+
+  test('the address', async () => {
+    const enc = new TextEncoder();
+    const [want] = await getProgramDerivedAddress({ programAddress: MUTAV_PROGRAM_ADDRESS, seeds: [enc.encode('asset_state'), getAddressEncoder().encode(reserve), enc.encode('external')] });
+    expect(await externalSlotPda(reserve, o)).toBe(want);
+  });
+
+  test('a gate takes it read-only, only on a reserve with a slot', async () => {
+    expect(await withExternalSlot(ix, { address: reserve, adapterCount: 0 }, o)).toBe(ix);
+    expect((await withExternalSlot(ix, { address: reserve, adapterCount: 1 }, o)).accounts).toEqual([{ address: await externalSlotPda(reserve, o), role: AccountRole.READONLY }]);
+  });
+
+  test('a config change takes it writable, only with a param for it', async () => {
+    const other: PendingParam = { __kind: 'Reserve', fields: [{ __kind: 'MaxHeldBps', fields: [1] }] };
+    expect(await withPendingExternalSlot(ix, reserve, [other], o)).toBe(ix);
+    for (const p of [
+      { __kind: 'ExternalGain', amount: 1n, attestationHash: new Uint8Array(32) },
+      { __kind: 'ExternalBounds', fields: [{ capBps: 1, haircutBps: 0, maxAgeSecs: 1, raisePeriodSecs: 0, maxRaisePerPeriod: 0n }] },
+      { __kind: 'ExternalMarkdown', from: 2, to: 1 },
+    ] satisfies PendingParam[]) {
+      expect((await withPendingExternalSlot(ix, reserve, [other, p], o)).accounts).toEqual([{ address: await externalSlotPda(reserve, o), role: AccountRole.WRITABLE }]);
+    }
   });
 });

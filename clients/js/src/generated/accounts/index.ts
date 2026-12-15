@@ -9,6 +9,7 @@
 export * from "./agencyBook";
 export * from "./claimFiling";
 export * from "./depositRequest";
+export * from "./externalSlot";
 export * from "./guarantee";
 export * from "./incomeReceipt";
 export * from "./pendingAdjustment";

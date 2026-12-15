@@ -24,7 +24,7 @@ The program is new, upgradeable and unaudited. It has had internal reviews only,
 | Closed records | The account of an old guarantee or claim no longer exists | The full record is in events, and a running hash lets a reader prove the event history is complete |
 | Test build on devnet | The program delays are 60 seconds on that build | The build is for localnet and devnet only |
 | Unsolicited money | None on NAV until booked | Untracked; `skim` moves it aside, then the protocol admin books it or returns it through MUTAV's compliance account |
-| Other reserve assets | None: no asset but BRS can be held | Designs are accepted and not built; see [Other assets](#other-assets) |
+| Other reserve assets | None: the pilot reserve holds BRS only | One slot for external holdings is built and inert; other designs are not built; see [Other assets](#other-assets) |
 
 ## Claims
 
@@ -88,15 +88,15 @@ This trust in the issuer is disclosed rather than hidden.
 
 ### Other assets
 
-A share is backed by BRS only. The program reserves room for a reserve to hold other assets in up to 8 asset slots ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)), and **no slot is live**: no instruction can enable one, and enabling one needs a program upgrade. Three designs exist. None is built. Each would add risk a holder should know about before it is ever switched on.
+A share is backed by BRS only. The program reserves room for a reserve to hold other assets in up to 8 asset slots ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)), and **the pilot reserve has no slot**. Three designs exist. One is built, the external slot, and it is inert until its parameters are set. Each would add risk a holder should know about before it is ever switched on.
 
 | Design | Status | What it would add for a holder |
 |---|---|---|
 | A second BRL stablecoin held directly ([ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md)) | Accepted 2026-12-15, not built. The ADR finds no coin that qualifies | A second issuer's freeze and de-peg risk. It would spread issuer risk for NAV and coverage. It would not keep claims paying through a BRS freeze, because claims are paid only in the settlement asset |
-| A capped portion held outside the program ([ADR 0043](../decisions/0043-external-holdings-slot.md)) | Accepted 2026-12-15, not built. Its cap and other parameters are not set, and the slot is unusable until they are | **Custody risk:** the assets would sit in a custody multisig, and its signers could move them with no program check. **Valuation risk:** the value would be a number posted by the protocol admin and attested by a third party on a fixed cadence, not read by the program. A wrong post would overstate NAV and coverage. Between attestations, holders would enter and leave at a NAV that includes a number nobody outside can check that day |
+| A capped portion held outside the program ([ADR 0043](../decisions/0043-external-holdings-slot.md)) | Accepted and built 2026-12-15, inert. Its cap and other parameters are not set. Setting them waits a delay with a veto, and the slot needs an external audit before its cap leaves 0 | **Custody risk:** the assets would sit in a custody multisig, and its signers could move them with no program check. **Valuation risk:** the value would be a number posted by the protocol admin and attested by a third party on a fixed cadence, not read by the program. A wrong post would overstate NAV and coverage. Between attestations, holders would enter and leave at a NAV that includes a number nobody outside can check that day |
 | Assets behind adapter programs ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | Proposed, amended by ADR 0041. Not built | The risk of each asset, its venue and its price source |
 
-ADR 0043 states plainly that it is a bounded exception to the rule that NAV is computed only from amounts the program moved. Its bounds are a cap as a share of assets, raises that are delayed, rate-limited and open to veto, a posted value that expires, a haircut in the coverage gate, and no role in paying claims or redemptions. See [Assets and income](../reserve-framework/assets-and-income.md).
+ADR 0043 states plainly that it is a bounded exception to the rule that NAV is computed only from amounts the program moved. Its bounds are a cap as a share of assets, raises that are delayed, rate-limited and open to veto, a posted value that expires, a haircut in the coverage gate, and no role in paying claims or redemptions. What it adds to trust, and the limits of the build, are in [Known limitations](../security/known-limitations.md#the-external-holdings-slot). See also [Assets and income](../reserve-framework/assets-and-income.md).
 
 ### Issuer income
 
@@ -133,7 +133,7 @@ The operator registers guarantees, books fees and income, and files and pays cla
 | Upgrade authority | A second Squads multisig with a longer time lock. |
 | Time locks | Squads settings. [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) sets 24 hours (protocol admin) and 7 days (upgrade) for the real pilot, with floors of 300 s and 3,600 s for devnet. Every protocol-admin action waits for the time lock, its own `pause` included. The pauser and guardians pause without delay. |
 | Config delay | On top of the time lock, a change that loosens a limit waits a delay in the program (`config_delay_secs`: default 48 hours, never below 24 hours) and is then applied by anyone. A tightening applies at once. |
-| Destination delay | A new payments, treasury, rent-collector or compliance account takes effect only 48 hours after it is proposed. |
+| Destination delay | A new payments, treasury, rent-collector, compliance or external custody account takes effect only 48 hours after it is proposed. |
 | Vetoes | The pauser or a guardian can cancel a pending config change, a pending destination, a pending protocol-admin handover, a claim approval and a cover adjustment, with no time lock. |
 | Role changes | Two-step: the new key must accept. A new protocol admin can accept only 24 hours after it is proposed. A new operator can accept only after the config delay. A pending key expires 72 hours after it can be accepted. |
 | Parameter bounds | The program refuses out-of-range values, for example `c` below 0.10 or above 1.0, a fee take above 30%, a 31-day claim budget below the per-call cap, or a stress buffer above `max_tvl`. |
@@ -173,7 +173,7 @@ The one list of deferred and not-built features is [Known limitations](../securi
 | Share transfer restriction | Not built. Reserve shares are classic SPL tokens and transfer freely |
 | Take on issuer income | None. The program has no field for one |
 | Backstop amount | Not set and not on chain |
-| Other reserve assets | None live. See [Other assets](#other-assets) |
+| Other reserve assets | None on the pilot reserve. The external slot is built and inert. See [Other assets](#other-assets) |
 
 ## Protections that must exist before outside capital
 

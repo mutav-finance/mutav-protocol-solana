@@ -75,6 +75,8 @@ describe('configParamsDiff', () => {
     closeDelaySecs: 0n,
     settleGraceSecs: 0n,
     disabledOps: 0,
+    maxHeldBps: 0,
+    maxValueAgeSecs: 0,
     caps,
   };
 
@@ -134,6 +136,18 @@ describe('configParamsDiff', () => {
   ]);
   expect(params.map((p) => getReserveParamEncoder().encode(p)[0])).toEqual([15, 16, 17, 18, 19, 20]);
   });
+
+  test('the asset-slot settings (ADR 0041) are tags 23 and 24; the value age needs a refresh', () => {
+    const params = configParamsDiff(base, { ...base, maxHeldBps: 2_000, maxValueAgeSecs: 86_400 });
+    expect(params).toEqual([
+      { __kind: 'MaxHeldBps', fields: [2_000] },
+      { __kind: 'MaxValueAgeSecs', fields: [86_400] },
+    ]);
+    expect(params.map((p) => getReserveParamEncoder().encode(p)[0])).toEqual([23, 24]);
+    expect(configParamsNeedRefresh([params[0]!])).toBe(false);
+    expect(configParamsNeedRefresh([params[1]!])).toBe(true);
+    expect(() => configParamsDiff(base, { ...base, maxValueAgeSecs: 2 ** 32 })).toThrow('next.maxValueAgeSecs');
+  });
 });
 
 describe('configParamsDiff: every field is type- and range-checked (#151)', () => {
@@ -148,6 +162,8 @@ describe('configParamsDiff: every field is type- and range-checked (#151)', () =
     closeDelaySecs: 0n,
     settleGraceSecs: 0n,
     disabledOps: 0,
+    maxHeldBps: 0,
+    maxValueAgeSecs: 0,
     caps,
   };
   const diff = (over: Record<string, unknown>, capsOver: Record<string, unknown> = {}) => () =>

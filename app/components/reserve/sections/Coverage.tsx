@@ -205,7 +205,7 @@ function HowTheCeilingWorks({ r, k, byRatio, floor }: { r: ReserveView; k: Cover
   const s = r.coverage;
   const fig = { color: "var(--color-text)" } as const;
   const steps: [string, ReactNode][] = [
-    [`Reserve: ${fmtBrs(s.stableAssets)}.`, "The BRS held in the reserve token account."],
+    [`Stable assets: ${fmtBrs(s.stableAssets)}.`, "The BRS in the reserve token account, plus any other reserve asset after its haircut."],
     [
       `${c} ratio, or the stress floor.`,
       <>
@@ -216,7 +216,7 @@ function HowTheCeilingWorks({ r, k, byRatio, floor }: { r: ReserveView; k: Cover
       `Maximum cover: ${fmtBrs(k.ceiling)}.`,
       k.blockedBy
         ? `No new guarantee fits while ${CEILING_BLOCK[k.blockedBy]}.`
-        : `${k.binding === "stress" ? "While the floor applies, total cover can grow only up to the reserve balance itself." : `The reserve divided by ${c}.`} A new lease is accepted while total remaining cover stays at or below this.`,
+        : `${k.binding === "stress" ? "While the floor applies, total cover can grow only up to the stable assets themselves." : `Stable assets divided by ${c}.`} A new lease is accepted while total remaining cover stays at or below this.`,
     ],
   ];
   const binds =
@@ -301,7 +301,7 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
   // The third sum only when it closes exactly (not under-covered).
   if (s.stableAssets >= s.coverageRequired && s.stableAssets - s.coverageRequired === s.freeCapital)
     totals.push([
-      { label: "Reserve balance", value: fmtBrs(s.stableAssets) },
+      { label: "Stable assets", value: fmtBrs(s.stableAssets) },
       { op: "−", label: "Coverage required", value: fmtBrs(s.coverageRequired) },
       { op: "=", label: "Free capital", value: fmtBrs(s.freeCapital), result: true },
     ]);
@@ -321,7 +321,7 @@ export function Coverage({ r, l }: { r: ReserveView; l: Ledger }) {
           <span className="font-body text-(--color-text-2) flex flex-col gap-1 leading-relaxed">
             <span>
               {`Held to back the guarantees: ${fmtPctOf(s.coverageRequired, s.stableAssets)} of the `}
-              <span className="whitespace-nowrap">{fmtBrs(s.stableAssets)}</span> reserve.
+              <span className="whitespace-nowrap">{fmtBrs(s.stableAssets)}</span> in stable assets.
             </span>
             <span>
               {s.coverageRequired > coverageRequired(r.state.remainingCoverTotal, r.config.coverageRatioBps, 0n, 0n)

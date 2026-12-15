@@ -9,11 +9,12 @@
  * be on the current allowlist (a de-listed owner's deposit is parked by the
  * admin, ADR 0030, not filled).
  */
-import { assetsFor, isUnderwater, sharesFor, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
+import { assetsFor, externalDepositStop, isUnderwater, sharesFor, type ExternalDepositStop, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtShares } from "./format";
-import { capitalQueue, type Ledger } from "./view";
+import { capitalQueue, type Ledger, type ReserveView } from "./view";
 
-type Solv = { netAssets: bigint; stableAssets: bigint; freeCapital: bigint; liquidBudget: bigint; underCovered: boolean };
+/** `totalAssets` is every asset at par (ADR 0041): the base of `max_tvl`. Omitted = `stableAssets` (no asset slot). */
+type Solv = { netAssets: bigint; stableAssets: bigint; totalAssets?: bigint; freeCapital: bigint; liquidBudget: bigint; underCovered: boolean };
 
 export type HeadStatus = {
   side: "deposit" | "redeem";
@@ -31,24 +32,37 @@ export type HeadStatus = {
 
 const lim = (side: "deposit" | "redeem", limit: bigint) => (side === "deposit" ? `${fmtShares(limit)} shares` : fmtBrs(limit));
 
+const EXTERNAL_STOP: Record<ExternalDepositStop, string> = {
+  ExternalRaisePending: "a change that can raise the external holdings' counted value is pending: it is activated or cancelled first",
+  ExternalValueStale: "the external holdings' posted value is too old to count: the protocol admin posts it again first",
+  ExternalMarkedDown: "the external holdings are marked down: the markdown is lowered or the loss is posted first",
+  ExternalCapExceeded: "the external holdings are above their cap: money comes back from custody first",
+};
+
+/** Why the reserve's external slot stops every deposit fill now (ADR 0043), or null. */
+export const externalStopOf = (r: Pick<ReserveView, "config" | "state" | "external" | "now">) => (r.external ? externalDepositStop(r.config, r.state, r.external, r.now) : null);
+
 export function depositHead(
   config: Pick<ReserveConfig, "caps"> & { paused: boolean },
   state: Pick<VaultState, "depositHead" | "redeemHead" | "sharesOutstanding" | "fulfilHalted">,
   sol: Solv,
   ledger: Pick<Ledger, "deposits" | "redeems">,
   allowlist: readonly string[] | null,
+  external: ExternalDepositStop | null = null,
 ): HeadStatus | null {
   const head = capitalQueue(state, ledger).deposits[0];
   if (!head) return null;
   const req = ledger.deposits.find((d) => d.address === head.address)!.data;
   const shares = sharesFor(req.assets, state.sharesOutstanding, sol.netAssets);
   const stuck: string[] = [];
+  if (external) stuck.push(EXTERNAL_STOP[external]);
   if (config.paused) stuck.push("the reserve is paused");
   if (state.fulfilHalted) stuck.push("fulfilment is halted by the NAV-move guard: clear_fulfil_halt first");
   if (isUnderwater(sol.netAssets, state.sharesOutstanding)) stuck.push("the reserve is underwater: the share price is below its smallest unit, so the program refuses every fill");
   if (shares === 0n) stuck.push("it would mint 0 shares at NAV now");
   else if (req.minSharesOut > 0n && shares < req.minSharesOut) stuck.push(`its price limit is not met: ${fmtShares(shares)} shares at NAV now, the owner asks for at least ${lim("deposit", req.minSharesOut)}. The owner cancels it, the admin parks it, or the price recovers`);
-  if (sol.stableAssets + req.assets > config.caps.maxTvl) stuck.push(`the reserve would pass max TVL: ${fmtBrs(sol.stableAssets)} + ${fmtBrs(req.assets)} > ${fmtBrs(config.caps.maxTvl, 0)}`);
+  const total = sol.totalAssets ?? sol.stableAssets;
+  if (total + req.assets > config.caps.maxTvl) stuck.push(`the reserve would pass max TVL: ${fmtBrs(total)} + ${fmtBrs(req.assets)} > ${fmtBrs(config.caps.maxTvl, 0)}`);
   if (allowlist && !allowlist.includes(req.owner)) stuck.push("its owner is not on the current allowlist: the admin parks it instead of filling it");
   return { side: "deposit", seq: req.seq, owner: req.owner, value: req.assets, shares, limit: req.minSharesOut, stuck };
 }
@@ -73,7 +87,7 @@ export function redeemHead(
   if (value === 0n) stuck.push("it is worth 0 BRS at NAV now");
   const budget = [sol.freeCapital, sol.liquidBudget, ...(maxAssets !== null ? [maxAssets] : [])].reduce((a, b) => (b < a ? b : a));
   if (value > budget) {
-    const which = budget === sol.freeCapital ? "free capital" : budget === sol.liquidBudget ? "the liquid balance net of provisions" : "the max BRS of this fill";
+    const which = budget === sol.freeCapital ? "free capital" : budget === sol.liquidBudget ? "the liquid balance net of provisions and of any settlement floor" : "the max BRS of this fill";
     stuck.push(`it needs ${fmtBrs(value)} and only ${fmtBrs(budget)} is available (${which}); whole requests only, so the queue waits behind it`);
   }
   if (req.minAssetsOut > 0n && value < req.minAssetsOut) stuck.push(`its price limit is not met: ${fmtBrs(value)} at NAV now, the owner asks for at least ${lim("redeem", req.minAssetsOut)}. The owner cancels it, the admin parks it, or the price recovers`);
