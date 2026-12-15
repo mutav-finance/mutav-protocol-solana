@@ -32,6 +32,7 @@ import {
   decodeMutavEvents,
   fetchClaimFilingsForGuarantee,
   findDepositRequestPda,
+  findProgramDataAddress,
   findRedeemRequestPda,
   findReserveAddresses,
   listGuaranteesByBook,
@@ -48,7 +49,7 @@ import {
   untrackedSurplus,
 } from "@mutav-finance/mutav-protocol-solana";
 import { getAddressDecoder, type MaybeEncodedAccount } from "@solana/kit";
-import { bookProblems, reconcileListing, type CapitalEvent, type ClaimPayment, type GuaranteeRow, type Ledger, type LedgerAccounts, type LedgerHistory, type PaymentsFacts, type ReserveView, type Row, type TokenFacts } from "../view";
+import { bookProblems, reconcileListing, type CapitalEvent, type ClaimPayment, type GuaranteeRow, type Ledger, type LedgerAccounts, type LedgerHistory, type PaymentsFacts, type ProgramFacts, type ReserveView, type Row, type TokenFacts } from "../view";
 import { bytesToHex, fromHex } from "../serde";
 import { assertGenesis } from "../cluster";
 import { serverEnv, type ServerEnv } from "./env";
@@ -169,6 +170,26 @@ export async function mapLimit<A, B>(xs: readonly A[], fn: (x: A) => Promise<B>,
   return out;
 }
 
+/**
+ * The head of a `ProgramData` account (upgradeable loader): [0..4) variant 3,
+ * [4..12) last deploy slot, [12] upgrade-authority option, [13..45) the
+ * authority. Undefined when the account is missing or is not a ProgramData.
+ */
+export function programFacts(programData: string, d: Uint8Array | null): ProgramFacts | undefined {
+  if (!d || d.length < 45 || new DataView(d.buffer, d.byteOffset, d.byteLength).getUint32(0, true) !== 3) return undefined;
+  return { programData, upgradeAuthority: d[12] === 1 ? getAddressDecoder().decode(d.subarray(13, 45)) : null };
+}
+
+/** It changes only at an upgrade or a hand-over of the authority: read once a minute, not on every poll. */
+const PROGRAM_TTL_MS = 60_000;
+
+/** Who can upgrade the program. Reads 45 bytes in its own call: the account holds the whole executable. */
+async function readProgramFacts(env: ServerEnv): Promise<ProgramFacts | undefined> {
+  const programData = await findProgramDataAddress({ programAddress: env.programId });
+  const { value } = await rpcFor(env).getAccountInfo(programData, { ...READ, encoding: "base64", dataSlice: { offset: 0, length: 45 } }).send();
+  return programFacts(programData, value ? (b64.encode(value.data[0]) as Uint8Array) : null);
+}
+
 /** Product versions probed per product id the reserve accepts (read in ACCOUNT_BATCH batches). */
 const MAX_PRODUCT_VERSIONS = 4;
 
@@ -193,11 +214,12 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   );
   // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
   const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
-  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], productAccs, inbox] = await Promise.all([
+  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], productAccs, inbox, program] = await Promise.all([
     fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited], READ),
     Promise.all(chunks(productAddrs).map((c) => fetchEncodedAccounts(rpc, c, READ))).then((x) => x.flat()),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
+    cachedRead(`program:${env.programId}`, () => readProgramFacts(env), { ttlMs: PROGRAM_TTL_MS }).then((c) => c.value),
   ]);
   const products = productAccs.flatMap((a) => (a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: decodeProduct(a).data }] : []));
   const clock = clockFacts(clockAcc!);
@@ -221,6 +243,7 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
       surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!) ?? 0n, pendingDeposits: tokenAmount(pdAcc!) ?? 0n, claims: tokenAmount(claimsAcc!) ?? 0n }),
     },
     payments: paymentsFacts(env, paymentsAcc!),
+    program,
     pendingConfigs: ([["protocol", protoPending!], ["reserve", reservePending!]] as const).flatMap(([scope, a]) =>
       a.exists && a.programAddress === env.programId ? [{ scope, address: a.address as string, data: getPendingConfigChangeDecoder().decode(a.data as Uint8Array) }] : [],
     ),

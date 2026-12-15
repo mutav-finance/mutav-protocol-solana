@@ -119,6 +119,8 @@ export type ReserveAddressesView = {
   claims: string;
   /** Money sent unasked, until the protocol admin books or returns it (ADR 0024). */
   unsolicited: string;
+  /** Holds the minimum shares minted and locked at launch (ADR 0038 d1). */
+  lockedShares: string;
   eventAuthority: string;
   /** The `ProtocolConfig` every reserve belongs to. */
   protocol: string;
@@ -132,6 +134,16 @@ export type TokenFacts = {
   supply: bigint | null;
   reserveFrozen: boolean;
 };
+
+/** The program's upgrade authority as its `ProgramData` account stores it; null: none, the program cannot be upgraded. */
+export type ProgramFacts = { programData: string; upgradeAuthority: string | null };
+
+/** Who can upgrade the program, in words, from the `ProgramData` read. Never assumed to be the Reserve Admin. */
+export function upgradeAuthorityNote(r: Pick<ReserveView, "program" | "protocol">): string {
+  if (!r.program) return "not read: no ProgramData account was found for this program";
+  if (r.program.upgradeAuthority === null) return "the program cannot be upgraded";
+  return r.program.upgradeAuthority === r.protocol.admin ? "the same key as the Reserve Admin" : "not the Reserve Admin key";
+}
 
 /** What /api/reserve returns. */
 export type ReserveView = {
@@ -162,6 +174,8 @@ export type ReserveView = {
   unsolicited?: { balance: bigint; surplus: { reserve: bigint; pendingDeposits: bigint; claims: bigint } };
   /** The payments token account's SPL facts, for the watcher alert (absent in older reads and tests). */
   payments?: PaymentsFacts;
+  /** Read from the program's `ProgramData` account. Absent when that account was not found (a program loaded without the upgradeable loader) and in older fixtures. */
+  program?: ProgramFacts;
   /**
    * Live pending config changes (ADR 0038 d7) of the protocol and of this
    * reserve: at most one per target (absent in older reads and tests).

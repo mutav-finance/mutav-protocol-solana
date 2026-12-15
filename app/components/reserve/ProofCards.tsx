@@ -8,7 +8,7 @@
 import { Explorer } from "@/components/Explorer";
 import { Mono } from "@/components/Mono";
 import { Lead } from "@/components/reserve/sections/shared";
-import type { ReserveView } from "@/lib/view";
+import { upgradeAuthorityNote, type ReserveView } from "@/lib/view";
 
 type Extra = { label: string; value: React.ReactNode; note?: string };
 
@@ -46,7 +46,12 @@ export function ProofCards({ r }: { r: ReserveView }) {
           address={r.programId}
           rpc={rpc}
           what={["The code that enforces the reserve's rules.", "Every capital movement, fee and claim payment runs through it."]}
-          extra={{ label: "Upgrade authority", value: <Explorer value={r.protocol.admin} rpc={rpc} />, note: "Reserve Admin (Squads multisig)" }}
+          extra={{
+            label: "Upgrade authority",
+            // Read from the program's ProgramData account, never taken to be the Reserve Admin.
+            value: r.program?.upgradeAuthority ? <Explorer value={r.program.upgradeAuthority} rpc={rpc} /> : <Mono style={{ fontSize: 12 }}>{r.program ? "none" : "unknown"}</Mono>,
+            note: upgradeAuthorityNote(r),
+          }}
         />
         <Card title="Reserve token account" address={r.addresses.reserve} rpc={rpc} what={["Where the reserve balance sits.", "Only the program can move it, and only by its rules."]} />
         <Card

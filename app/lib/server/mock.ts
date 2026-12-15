@@ -333,6 +333,7 @@ async function build() {
     slot: 400_020_500n,
     token: { mint: keys.mint, mintOwner: TOKEN_PROGRAM_ADDRESS, freezeAuthority: null, supply: 1_000_000n * BRL, reserveFrozen: false },
     incomeInbox: { address: await addressOf("income-inbox"), exists: true, amount: 300n * BRL },
+    program: { programData: await addressOf("program-data"), upgradeAuthority: keys.admin },
   };
   const ledger: Ledger = {
     capitalEvents: [

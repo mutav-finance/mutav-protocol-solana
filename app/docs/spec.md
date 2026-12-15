@@ -48,7 +48,7 @@ Money: BRS primary; US$ hint from PTAX/BCB, display only. Every amount shows in 
 - **Capital queue:** pending deposits and redemptions in FIFO order.
 - **Disclosures:** BRS is issued by Nora; its freeze authority is a single Nora wallet; a freeze stops outflows until thawed. Pilot capital is MUTAV's own. Built-later features (partial fills, claim notices, adapters).
 - A "Refresh" button that sends the permissionless `refresh` instruction from any connected wallet.
-- Links to every account on a Solana explorer (devnet).
+- **Verify:** the program and its upgrade authority (read from the program's `ProgramData` account and compared with the Reserve Admin key, never assumed), the Reserve Admin, pauser, operator, capital wallet and each set guardian as public keys, both mints and every token account, each linked to a Solana explorer (devnet). Public keys only: no holder names, devices or signing logistics.
 
 ### `/operator` Operator console
 
