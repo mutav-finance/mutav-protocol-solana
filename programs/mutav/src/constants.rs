@@ -94,7 +94,10 @@ pub const REDEEM_SEED: &[u8] = b"redeem";
 /// notice_ref_hash]`), built with the claim-notice gate. ADR 0036 adds the
 /// guarantee extension (`["extension", reserve_config, agency_key,
 /// agency_seq, k]`), the compressed registry tree and the hot record.
-pub const RESERVED_SEED_PREFIXES: [&[u8]; 8] = [
+/// ADR 0041 adds the per-asset accounts of a held asset slot, each at
+/// `[prefix, reserve_config, mint]`: its state, its token account and its
+/// pending deposits. Never reserve a bare `"asset"`: it prefixes all three.
+pub const RESERVED_SEED_PREFIXES: [&[u8]; 11] = [
     b"exit_buffer",
     b"exit_limit",
     b"instant_exit",
@@ -103,6 +106,9 @@ pub const RESERVED_SEED_PREFIXES: [&[u8]; 8] = [
     b"extension",
     b"registry_tree",
     b"hot",
+    b"asset_state",
+    b"asset_vault",
+    b"asset_escrow",
 ];
 
 /// Seeds of PDAs retired (ADR 0019; `"config"` by ADR 0033). No PDA may ever
@@ -117,8 +123,8 @@ pub const RETIRED_SEEDS: [&[u8]; 4] = [b"agency", b"payout", b"holder", b"config
 /// Layout version written by `init` and accepted by this binary (spec §14.2 R1b).
 pub const PROGRAM_LAYOUT_VERSION: u8 = 1;
 
-/// Most adapters one reserve may whitelist: the width of
-/// `VaultConfig.adapter_bitmap` (ADR 0018, ADR 0019).
+/// Most asset slots one reserve may enable beside its settlement asset: the
+/// width of `ReserveConfig.adapter_bitmap` (ADR 0018, ADR 0019, ADR 0041).
 pub const MAX_ADAPTERS: u8 = 8;
 
 /// `10_000` basis points = 100%.
@@ -715,7 +721,7 @@ mod tests {
             .chain(RETIRED_SEEDS.iter())
             .copied()
             .collect();
-        assert_eq!(all.len(), 23 + 8 + 4);
+        assert_eq!(all.len(), 23 + 11 + 4);
         for (i, a) in all.iter().enumerate() {
             for b in &all[i + 1..] {
                 assert!(
@@ -775,6 +781,9 @@ mod tests {
                 "extension",
                 "registry_tree",
                 "hot",
+                "asset_state",
+                "asset_vault",
+                "asset_escrow",
             ]
         );
         assert_eq!(s(&RETIRED_SEEDS), ["agency", "payout", "holder", "config"]);
