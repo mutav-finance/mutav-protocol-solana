@@ -2,8 +2,9 @@
 //! `deposit_head`, priced at the NAV at fulfil. Allowed in under-coverage: it
 //! is the recapitalization path (ADR 0008). Refused while the reserve is
 //! underwater (`ReserveUnderwater`, ADR 0022) and across a NAV move the guard
-//! would halt (inline guard, ADR 0023). The first shares seed the guard's
-//! baseline.
+//! would halt (inline guard, ADR 0023), and while a raise of the external
+//! slot's value is pending (`ExternalRaisePending`, ADR 0043). The first
+//! shares seed the guard's baseline.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
@@ -86,12 +87,18 @@ pub fn handle_fulfil_deposits(
     // The asset slots are valued first, so the batch is priced on a current
     // value (ADR 0041 d6); the accounts after them are the requests.
     let now = Clock::get()?.unix_timestamp;
-    let (_slot, requests) = split_adapter_accounts(
+    let (slot, requests) = split_adapter_accounts(
         &ctx.accounts.reserve_config,
         &mut ctx.accounts.state,
         ctx.remaining_accounts,
         now,
     )?;
+    // No deposit is filled while a raise of the external value is pending
+    // (ADR 0043): a known raise is not sold at the price before it.
+    require!(
+        !slot.is_some_and(|x| x.raise_pending()),
+        MutavError::ExternalRaisePending
+    );
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;

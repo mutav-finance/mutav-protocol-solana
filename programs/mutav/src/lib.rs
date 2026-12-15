@@ -674,4 +674,24 @@ pub mod mutav {
     pub fn return_from_custody(ctx: Context<ReturnFromCustody>, amount: u64) -> Result<()> {
         instructions::admin::custody::handle_return_from_custody(ctx, amount)
     }
+
+    /// Lower the external slot's posted value by `loss` on a new
+    /// attestation, at once (ADR 0043 d2); `loss = 0` confirms the value and
+    /// restarts its age. `attestation_hash` is the hash of the attestation
+    /// document. A raise goes through `propose_config_change`. Protocol
+    /// admin.
+    pub fn post_external_value(
+        ctx: Context<ManageExternal>,
+        loss: u64,
+        attestation_hash: [u8; 32],
+    ) -> Result<()> {
+        instructions::admin::external_value::handle_post_external_value(ctx, loss, attestation_hash)
+    }
+
+    /// Mark the external slot down at once, in NAV and in the coverage gate
+    /// (ADR 0041 d9). The markdown only rises here; lowering it goes through
+    /// `propose_config_change`. Protocol admin, pauser or a guardian.
+    pub fn mark_down_external(ctx: Context<MarkDownExternal>, markdown_bps: u16) -> Result<()> {
+        instructions::admin::external_value::handle_mark_down_external(ctx, markdown_bps)
+    }
 }
