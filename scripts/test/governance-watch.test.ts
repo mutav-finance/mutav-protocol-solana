@@ -948,6 +948,33 @@ describe('kitSource.mutavEvents', () => {
     }) as typeof fetch;
     await expect(kitSource('http://127.0.0.1:1').mutavEvents('sig', expected().program.id)).rejects.toThrow('not found');
   });
+
+  test('an HTTP 429 (public-RPC rate limit) is retried with backoff, then the call succeeds', async () => {
+    let calls = 0;
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      calls++;
+      if (calls === 1) return new Response('rate limited', { status: 429, statusText: 'Too Many Requests' });
+      const { id } = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: [] }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    expect(await kitSource('http://127.0.0.1:1', [0]).signatures(expected().program.id, { limit: 10 })).toEqual([]);
+    expect(calls).toBe(2);
+  });
+
+  test('429 retries are bounded and other HTTP errors are not retried', async () => {
+    let calls = 0;
+    let status = 429;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response('no', { status, statusText: 'no' });
+    }) as unknown as typeof fetch;
+    await expect(kitSource('http://127.0.0.1:1', [0, 0]).signatures(expected().program.id, { limit: 10 })).rejects.toThrow();
+    expect(calls).toBe(3);
+    calls = 0;
+    status = 500;
+    await expect(kitSource('http://127.0.0.1:1', [0, 0]).signatures(expected().program.id, { limit: 10 })).rejects.toThrow();
+    expect(calls).toBe(1);
+  });
 });
 
 describe('checkLimits (ADR 0038)', () => {

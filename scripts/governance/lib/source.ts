@@ -3,7 +3,18 @@
  * tests pass fixture data and no test touches the network. `kitSource` is the
  * live implementation over `@solana/kit`; every call is a read.
  */
-import { address, getBase58Decoder, getBase64Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
+import {
+  address,
+  createDefaultRpcTransport,
+  createSolanaRpcFromTransport,
+  getBase58Decoder,
+  getBase64Encoder,
+  isSolanaError,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  type Address,
+  type ReadonlyUint8Array,
+  type RpcTransport,
+} from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
   decodeMutavEvents,
@@ -16,7 +27,7 @@ import {
   type AgencyBook,
   type PendingAdjustment,
 } from '../../../clients/js/src';
-import { accountInfo, rpcFor } from '../../devnet/lib/rpc';
+import { accountInfo } from '../../devnet/lib/rpc';
 
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
 
@@ -95,8 +106,27 @@ type RawTx = {
 const balances = (xs: RawBalance[] | null | undefined) =>
   (xs ?? []).map((b) => ({ accountIndex: Number(b.accountIndex), amount: String(b.uiTokenAmount.amount) }));
 
-export function kitSource(url: string): WatchSource {
-  const rpc = rpcFor(url);
+/**
+ * Retries HTTP 429 after each delay in turn; any other error, or a 429 past the
+ * last delay, is thrown. The 7-day beneficiary scan can burst past a public
+ * RPC's per-method cap, and one rate limit must not turn the run into an error.
+ */
+function retrying429(transport: RpcTransport, delaysMs: readonly number[]): RpcTransport {
+  return (async (config: Parameters<RpcTransport>[0]) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await transport(config);
+      } catch (e) {
+        const limited = isSolanaError(e, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && e.context.statusCode === 429;
+        if (!limited || i >= delaysMs.length) throw e;
+        await new Promise((r) => setTimeout(r, delaysMs[i]));
+      }
+    }
+  }) as RpcTransport;
+}
+
+export function kitSource(url: string, retryDelaysMs: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000]): WatchSource {
+  const rpc = createSolanaRpcFromTransport(retrying429(createDefaultRpcTransport({ url }), retryDelaysMs));
   /** Every program account of one type: `getProgramAccounts` by data size and discriminator. */
   async function byDiscriminator<T>(programId: Address, size: number, disc: ReadonlyUint8Array, decoder: { decode(b: Uint8Array): T }) {
     const rows = (await rpc

@@ -99,7 +99,7 @@ Repository → Settings → Secrets and variables → Actions:
 | `RESEND_API_KEY` | Secret | A Resend API key with sending access only, restricted to the sender domain. |
 | `ALERT_FROM` | Variable | The sender, for example `MUTAV governance <governance@alerts.mutav.finance>`, on a domain verified in Resend. |
 | `ALERT_TO` | Variable | Comma-separated recipients (at most 50): both founders, and the third key holder once there is one. |
-| `DEVNET_RPC_URL` | Variable, or secret | Optional. A devnet RPC of your choice; store it as a secret when the URL carries an API key. Without it the public devnet RPC is used, which rate-limits `getProgramAccounts`. |
+| `DEVNET_RPC_URL` | Variable, or secret | Optional. A devnet RPC of your choice; store it as a secret when the URL carries an API key. Without it the public devnet RPC is used, which rate-limits calls per method; the watcher retries an HTTP 429 with backoff (about 30 s in total) before the check becomes a run error. |
 
 If any alert setting is missing, the alert step fails the run with a message naming it; the API key is never printed.
 
