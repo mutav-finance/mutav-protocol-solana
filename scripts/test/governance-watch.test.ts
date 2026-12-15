@@ -294,8 +294,9 @@ function tokenBytes(amount: bigint) {
 
 const noIntents = () => false;
 
-/** The one walk of the reserve state that the event checks share. */
-const scanned = (f: Fake, e: ExpectedState, o?: { pageSize: number; maxPages: number }) => scanReserveState(source(f), e, NOW, o);
+/** A walk of the reserve state: the 7 d of the beneficiary rule unless `windowSecs` says the 7 h of the short checks. */
+const scanned = (f: Fake, e: ExpectedState, o?: { pageSize: number; maxPages: number }, windowSecs = 7 * 86_400) =>
+  scanReserveState(source(f), e, NOW, windowSecs, o);
 
 const stateAddress = async (e: ExpectedState) => (await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id })).state;
 
@@ -391,7 +392,7 @@ describe('runChecks', () => {
     expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['reserve state scan', 'unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
   });
 
-  test('one walk of the reserve state serves the three event checks: each transaction is read once', async () => {
+  test('two walks of the reserve state serve the three event checks: 7 h for the short ones, then 7 d', async () => {
     const e = expected();
     const f = await matching(e);
     const state = await stateAddress(e);
@@ -412,10 +413,41 @@ describe('runChecks', () => {
     };
     const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
     expect(r.errors).toEqual([]);
-    expect(walks.filter((a) => a === state)).toHaveLength(1);
+    // One page each: the 7 h walk reads no transaction here, the 7 d walk reads each once.
+    expect(walks.filter((a) => a === state)).toHaveLength(2);
     expect(reads.sort()).toEqual(['s0', 's1', 's2', 's3']);
     expect(r.ran).toEqual(expect.arrayContaining(['reserve state scan', 'unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
     expect(r.findings.map((x) => [x.check, x.severity])).toEqual([['beneficiary changes', 'CRITICAL']]);
+  });
+
+  test('an unserved transaction older than 7 h fails only the 7 d checks: the short ones still report', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // An allowlist root set and a classify an hour ago; the node has dropped a transaction of 6 days ago.
+    f.sigs = [
+      { signature: 'recent', blockTime: NOW - 3_600, err: null },
+      { signature: 'gone', blockTime: NOW - 6 * 86_400, err: null },
+    ];
+    f.events = { recent: [{ name: 'AllowlistRootUpdated', event: { root: new Uint8Array(32).fill(0xab) } }, { name: 'UnsolicitedClassified', event: { amount: 7_000_000n } }] };
+    f.txs = { recent: { accountKeys: [], pre: [], post: [] } };
+    const src = source(f);
+    const { mutavEvents } = src;
+    src.mutavEvents = async (s, p) => {
+      if (s === 'gone') throw new Error(`transaction ${s} not found`);
+      return mutavEvents(s, p);
+    };
+    const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
+    expect(exitCode(r)).toBe(2);
+    expect(r.errors).toEqual([
+      { check: 'reserve state scan', message: 'transaction gone not found' },
+      { check: 'beneficiary changes', message: 'transaction gone not found' },
+    ]);
+    expect(r.ran).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings']));
+    expect(r.findings.map((x) => [x.check, x.severity])).toEqual([
+      ['unsolicited moves', 'HIGH'],
+      ['immediate loosenings', 'HIGH'],
+    ]);
+    expect(r.findings[1]!.message).toContain('set_allowlist_root');
   });
 
   test('findings without errors exit 1', async () => {
@@ -1005,20 +1037,37 @@ describe('checkBeneficiaryChangesOnChain (ADR 0036 decision 15c)', () => {
   });
 });
 
-describe('scanReserveState (the one walk the event checks share)', () => {
-  test('the safety cap is one HIGH "scan incomplete", never silence; a covered window is quiet', async () => {
+describe('scanReserveState (the walks the event checks share)', () => {
+  test('the safety cap is one HIGH "scan incomplete" that says which windows are covered; a covered scan is quiet', async () => {
     const e = expected();
     const f = await matching(e);
     f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - i, err: null }));
-    const out = stateScanFindings(await scanned(f, e, { pageSize: 1, maxPages: 2 }), e);
+    const out = stateScanFindings(await scanned(f, e, { pageSize: 1, maxPages: 2 }), e, NOW);
     expect(out.map((x) => [x.severity, x.check, x.message.includes('stopped at the bound')])).toEqual([['HIGH', 'reserve state scan', true]]);
     expect(out[0]!.message).toContain('scan incomplete: 2 signatures read, window not covered');
-    // It says how far back it read, so the reader knows which windows are short.
     expect(out[0]!.message).toContain(new Date((NOW - 1) * 1000).toISOString());
-    expect(stateScanFindings(await scanned(f, e), e)).toEqual([]);
+    // Stopped 1 s back: neither window is covered.
+    expect(out[0]!.message).toContain('7.0 h window NOT covered');
+    expect(out[0]!.message).toContain('7.0 d window NOT covered');
+    // Stopped 8 h back: the short checks saw their whole window, the beneficiary rule did not.
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - i * 8 * 3_600, err: null }));
+    const [far] = stateScanFindings(await scanned(f, e, { pageSize: 1, maxPages: 2 }), e, NOW);
+    expect(far!.message).toContain('7.0 h window covered');
+    expect(far!.message).toContain('7.0 d window NOT covered');
+    expect(stateScanFindings(await scanned(f, e), e, NOW)).toEqual([]);
   });
 
-  test('it reads back to the longest window (7 d) and stops there; failed transactions are not fetched', async () => {
+  test('a capped scan still yields the findings of what it read', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - i, err: null }));
+    f.events = { s0: [{ name: 'UnsolicitedClassified', event: { amount: 7_000_000n } }] };
+    const scan = await scanned(f, e, { pageSize: 1, maxPages: 2 }, e.reserve.outflowWindowSecs);
+    expect(scan.complete).toBe(false);
+    expect(checkUnsolicitedMoves(scan, e, NOW).map((x) => [x.severity, x.message.includes('classify_unsolicited moved 7 BRS')])).toEqual([['HIGH', true]]);
+  });
+
+  test('it reads back to the start of its window and stops there; failed transactions are not fetched', async () => {
     const e = expected();
     const f = await matching(e);
     f.sigs = [
@@ -1030,6 +1079,7 @@ describe('scanReserveState (the one walk the event checks share)', () => {
     const scan = await scanned(f, e);
     expect(scan.events.map((x) => [x.signature, x.blockTime])).toEqual([['in', NOW - 6 * 86_400]]);
     expect(scan).toMatchObject({ read: 2, complete: true });
+    expect(await scanned(f, e, undefined, e.reserve.outflowWindowSecs)).toMatchObject({ events: [], read: 0, complete: true });
   });
 });
 

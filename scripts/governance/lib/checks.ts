@@ -778,38 +778,43 @@ const scanIncomplete = (check: string, label: string, scan: WalkEnd, what: strin
 export const STATE_SCAN = { pageSize: 1000, maxPages: 10 };
 
 /**
- * The one walk of the reserve state's transactions that the event checks
- * share (`checkUnsolicitedMoves`, `checkImmediateLoosenings`,
- * `checkBeneficiaryChangesOnChain`): back to the longest of their windows
- * (the 7 d of the beneficiary rule), each transaction fetched and decoded
- * once; each check then filters by its own window. The reserve state is the
- * one fixed account that `amend_refs`, `classify_unsolicited`,
- * `return_unsolicited`, `promote_reserve` and `set_allowlist_root` all take.
+ * A walk of the reserve state's transactions back `windowSecs`, for the
+ * event checks. The watch runs two: the last `reserve.outflowWindowSecs`
+ * (7 h) for `checkUnsolicitedMoves` and `checkImmediateLoosenings`, then the
+ * 7 d of `checkBeneficiaryChangesOnChain`. The source keeps each transaction
+ * for the run, so the second walk fetches none of the first's again; and a
+ * transaction older than 7 h that the RPC does not serve fails the 7 d
+ * check only, never the two that report what happened since the last run.
+ * The reserve state is the one fixed account that `amend_refs`,
+ * `classify_unsolicited`, `return_unsolicited`, `promote_reserve` and
+ * `set_allowlist_root` all take.
  * Expected `getTransaction` calls per run: docs/security/governance-watch.md.
  * shortcut: every run re-reads the whole window (no cursor is kept between runs), and over 10 000 state transactions a week hits the cap every run; keep a cursor, or feed the events from the platform event indexer, before the reserve nears that.
  */
-export async function scanReserveState(src: WatchSource, e: ExpectedState, nowSecs: number, o: ScanBound = STATE_SCAN): Promise<EventScan> {
+export async function scanReserveState(src: WatchSource, e: ExpectedState, nowSecs: number, windowSecs: number, o: ScanBound = STATE_SCAN): Promise<EventScan> {
   const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
-  const windowSecs = Math.max(e.reserve.outflowWindowSecs, DEFAULT_BENEFICIARY_CHANGES.windowSecs);
   return scanEvents(src, e.program.id, at.state, nowSecs - windowSecs, o);
 }
 
 /**
  * A reserve state scan stopped at its cap is one HIGH, for the three checks
  * that read it: what is older than the point it reached was not read. The
- * message names that point, so the reader sees which windows are short.
+ * message says, for each window, whether the scan got past its start. A
+ * window is covered only when the oldest signature read is older than its
+ * start (one at the very start could have unread neighbours of the same second).
  */
-export function stateScanFindings(scan: EventScan, e: ExpectedState): Finding[] {
+export function stateScanFindings(scan: EventScan, e: ExpectedState, nowSecs: number): Finding[] {
   if (scan.complete) return [];
-  const hours = (e.reserve.outflowWindowSecs / 3600).toFixed(1);
-  const days = (DEFAULT_BENEFICIARY_CHANGES.windowSecs / 86_400).toFixed(1);
+  const covered = (windowSecs: number) => (scan.oldest !== null && scan.oldest < nowSecs - windowSecs ? 'covered' : 'NOT covered');
+  const short = e.reserve.outflowWindowSecs;
+  const long = DEFAULT_BENEFICIARY_CHANGES.windowSecs;
   const reached = scan.oldest === null ? '' : `, at ${iso(scan.oldest)}`;
   return [
     scanIncomplete(
       'reserve state scan',
       `reserve ${e.reserveConfig.reserveIndex}`,
       scan,
-      `the reserve state scan stopped at the bound${reached}: older transactions were not read, so unsolicited moves and immediate loosenings (last ${hours} h) or beneficiary changes (last ${days} d) before that point are not reported`,
+      `the reserve state scan stopped at the bound${reached}, and nothing older was read: ${(short / 3600).toFixed(1)} h window ${covered(short)} (unsolicited moves, immediate loosenings); ${(long / 86_400).toFixed(1)} d window ${covered(long)} (beneficiary changes)`,
     ),
   ];
 }
@@ -820,7 +825,7 @@ export function stateScanFindings(scan: EventScan, e: ExpectedState): Finding[] 
  * `UnsolicitedClassified` and `UnsolicitedReturned` in the last
  * `reserve.outflowWindowSecs` (longer than the 6 h schedule, so each run
  * covers the time since the last) is HIGH: check it against the runbook.
- * Reads the shared reserve state scan (`scanReserveState`).
+ * Reads the 7 h reserve state scan (`scanReserveState`).
  */
 export function checkUnsolicitedMoves(scan: EventScan, e: ExpectedState, nowSecs: number): Finding[] {
   const check = 'unsolicited moves';
@@ -857,7 +862,7 @@ const PRODUCT_ACTIVE = 1;
  * is the alert that leaves time to veto (retire the draft), and its
  * activation (`ProductStatusChanged` to ACTIVE) is still reported. Each one
  * in the last `reserve.outflowWindowSecs` is HIGH: confirm it was a planned
- * admin act. The reserve's events come from the shared reserve state scan
+ * admin act. The reserve's events come from the 7 h reserve state scan
  * (`scanReserveState`); the `ProtocolConfig`'s from its own walk of that
  * window, at most `pageSize × maxPages` signatures (500), and a walk stopped
  * at that bound is HIGH too.
@@ -1004,9 +1009,9 @@ export function checkBeneficiaryChanges(
 
 /**
  * `checkBeneficiaryChanges` over the chain: the `RefsAmended` events of the
- * shared reserve state scan (`scanReserveState`), which reads back the rule's
- * own 7 d (`DEFAULT_BENEFICIARY_CHANGES.windowSecs`; a 7 h scan would miss
- * one change a day) and reports a scan stopped at its cap once, as HIGH.
+ * reserve state scan (`scanReserveState`) over the rule's own 7 d
+ * (`DEFAULT_BENEFICIARY_CHANGES.windowSecs`; a 7 h scan would miss one change
+ * a day). A scan stopped at its cap is reported once, as HIGH.
  * The reserve state is the one fixed account every `amend_refs` writes: the
  * guarantee and agency book are per guarantee and per agency (not known to
  * the watch), and the operator key misses changes signed before a rotation.
