@@ -2,16 +2,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, getRead } from "./api";
 
+/**
+ * Data on screen that is not the newest read: the server answered with its
+ * last good value or the RPC is rate limiting ("busy"), or the newest read
+ * failed ("failed"). The one word every page uses for it.
+ */
+export type Behind = "busy" | "failed";
+
+/** Null while the read is current, and before any data is in (nothing on screen to be behind). */
+export function behindOf(p: { data: unknown; error: unknown; stale: boolean }): Behind | null {
+  if (p.data === null) return null;
+  if (p.stale || (p.error instanceof ApiError && p.error.busy)) return "busy";
+  return p.error ? "failed" : null;
+}
+
 export type Poll<T> = {
   data: T | null;
   error: ApiError | Error | null;
   loading: boolean;
   /** Wall-clock time of the chain read behind `data` (the server's read time when stale). */
   updatedAt: number | null;
-  /** `data` is the last good value, served while the RPC is busy. */
-  stale: boolean;
-  /** The RPC is rate limiting (stale data or a 503): the poll is backing off and retrying. */
-  busy: boolean;
+  /** `data` is the last good value, not the newest read: the poll is backing off and retrying. */
+  behind: Behind | null;
   refresh: () => Promise<void>;
 };
 
@@ -124,6 +136,5 @@ export function usePoll<T>(url: string, intervalMs = 10_000, until?: (data: T) =
   const refresh = useCallback(async () => {
     await read(true);
   }, [read]);
-  const busy = stale || (error instanceof ApiError && error.busy);
-  return { data, error, loading, updatedAt, stale, busy, refresh };
+  return { data, error, loading, updatedAt, behind: behindOf({ data, error, stale }), refresh };
 }

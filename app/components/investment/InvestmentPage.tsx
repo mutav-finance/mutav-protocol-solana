@@ -21,6 +21,7 @@ import { Mono } from "@/components/Mono";
 import { PageHeader } from "@/components/PageHeader";
 import { ReadError, ReadPending } from "@/components/Section";
 import { SimulationNote } from "@/components/SimulationNote";
+import { StateBanner } from "@/components/reserve/StateBanner";
 import { CLUSTER } from "@/lib/client/env";
 import { LiveProvider } from "@/components/demo/shared";
 import { QueueEntries } from "./QueueEntries";
@@ -108,6 +109,8 @@ export function InvestmentPage() {
         {d && (
           <LiveProvider value={{ reserve: d.reserve, ledger: d.ledger, refresh }}>
             <div className="flex w-full flex-col gap-6">
+              {/* invData null: the wallet's read is not on screen (its own error shows below). */}
+              <StateBanner r={d.reserve} read={poll.behind ?? accounts.behind ?? (invData ? inv.behind : null)} composes />
               <div className="flex flex-col gap-2">
                 <Stats r={d.reserve} />
                 <SimulationNote />

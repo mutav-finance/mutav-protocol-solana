@@ -36,7 +36,7 @@ describe("panelStatus with a 503 history read", () => {
 describe("readStatus", () => {
   it("is ready with data, even the last good value while busy", () => {
     expect(readStatus({ data: {}, error: null })).toBe("ready");
-    expect(readStatus({ data: {}, error: busy, busy: true })).toBe("ready");
+    expect(readStatus({ data: {}, error: busy })).toBe("ready");
   });
   it("is loading before the first answer, busy on a 503, error otherwise", () => {
     expect(readStatus({ data: null, error: null })).toBe("loading");
@@ -66,14 +66,26 @@ describe("usePoll: the first read never waits for a visible tab", async () => {
   });
 });
 
-describe("behindReads", () => {
+describe("behind: the one word for data on screen that is not the newest read", async () => {
+  const { behindOf } = await import("../client/use-poll");
+  const { ApiError } = await import("../client/api");
   const ok = { data: {}, error: null, stale: false };
-  it("names the reads of a panel that show their last good value", () => {
-    expect(behindReads("flows", { reserve: ok, accounts: ok, history: ok })).toEqual([]);
-    expect(behindReads("flows", { reserve: ok, accounts: { ...ok, error: new Error("503") }, history: { ...ok, stale: true } })).toEqual(["accounts", "history"]);
+  const of = (p: Parameters<typeof behindOf>[0]) => ({ behind: behindOf(p) });
+  it("is busy on the server's last good value or a rate-limited read, failed on any other error, null while current", () => {
+    expect(behindOf(ok)).toBeNull();
+    expect(behindOf({ ...ok, stale: true })).toBe("busy");
+    expect(behindOf({ ...ok, error: new ApiError("Chain busy", 503, null, false, true) })).toBe("busy");
+    expect(behindOf({ ...ok, error: new Error("HTTP 502") })).toBe("failed");
   });
-  it("leaves out a read with no data yet, a read the panel does not need, and the reserve read", () => {
-    expect(behindReads("flows", { reserve: { ...ok, stale: true }, accounts: ok, history: { data: null, error: new Error("503") } })).toEqual([]);
-    expect(behindReads("coverage", { reserve: ok, accounts: ok, history: { ...ok, stale: true } })).toEqual([]);
+  it("is null before any data is in: nothing on screen is behind", () => {
+    expect(behindOf({ data: null, error: new Error("503"), stale: false })).toBeNull();
+  });
+  it("behindReads names the reads of a panel that show their last good value", () => {
+    expect(behindReads("flows", { reserve: of(ok), accounts: of(ok), history: of(ok) })).toEqual([]);
+    expect(behindReads("flows", { reserve: of(ok), accounts: of({ ...ok, error: new Error("503") }), history: of({ ...ok, stale: true }) })).toEqual(["accounts", "history"]);
+  });
+  it("behindReads leaves out a read with no data yet, a read the panel does not need, and the reserve read", () => {
+    expect(behindReads("flows", { reserve: of({ ...ok, stale: true }), accounts: of(ok), history: of({ data: null, error: new Error("503"), stale: false }) })).toEqual([]);
+    expect(behindReads("coverage", { reserve: of(ok), accounts: of(ok), history: of({ ...ok, stale: true }) })).toEqual([]);
   });
 });

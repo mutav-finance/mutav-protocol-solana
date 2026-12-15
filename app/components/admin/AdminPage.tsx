@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 import { Page, ReadError } from "@/components/Section";
 import { MoneyProvider } from "@/components/MoneyProvider";
 import { ReserveStats } from "@/components/ReserveStats";
+import { StateBanner } from "@/components/reserve/StateBanner";
 import { RoleTag } from "@/components/RoleTag";
 import { LiveProvider, Note } from "@/components/demo/shared";
 import { PendingSetConfig, type Mode } from "@/components/admin/shared";
@@ -96,6 +97,7 @@ export function AdminPage() {
       {d && (
         <LiveProvider value={{ reserve: d.reserve, ledger: d.ledger, refresh: async () => { await Promise.all([poll.refresh(), sq.refresh()]); } }}>
           <PendingSetConfig.Provider value={sq.data?.configured ? pendingSetConfig(sq.data.multisig.proposals) : null}>
+          <StateBanner r={d.reserve} read={poll.behind ?? sq.behind} composes />
           <ReserveStats r={d.reserve} />
           <SectionNav />
           {mode?.via === "direct" && (

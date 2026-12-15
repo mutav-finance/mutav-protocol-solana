@@ -19,6 +19,7 @@ import { RoleLine, RoleTag } from "@/components/RoleTag";
 import { MetricCard } from "@/components/MetricCard";
 import { Money, MoneyProvider } from "@/components/MoneyProvider";
 import { ReserveStats } from "@/components/ReserveStats";
+import { StateBanner } from "@/components/reserve/StateBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWallet } from "@/components/WalletProvider";
@@ -350,6 +351,7 @@ export function OperatorPage() {
       {!d && !poll.error && <p className="font-mono" style={{ fontSize: 12, color: "var(--color-text-3)" }}>Reading the chain…</p>}
       {d && (
         <LiveProvider value={{ reserve: d.reserve, ledger: d.ledger, refresh: async () => { await Promise.all([poll.refresh(), history.refresh()]); } }}>
+          <StateBanner r={d.reserve} read={poll.behind} composes />
           <ReserveStats r={d.reserve} badges={<Who r={d.reserve} />} />
           <Section id="console" title="Console" kicker={locked ? "Read-only" : "Operator wallet connected"} action={<RoleLine items={[{ role: "operator", prefix: "every action signed by" }]}>The program checks the signer; the wallet signs; the app holds no key.</RoleLine>}>
             {d && address && address === d.reserve.config.pendingOperator && (
