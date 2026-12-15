@@ -28,7 +28,7 @@ import {
 } from '../../../clients/js/src';
 import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
-import { BPF_LOADER_UPGRADEABLE_ID, programDataHash } from '../../devnet/lib/hash';
+import { BPF_LOADER_UPGRADEABLE_ID, checkBuildFlavour, programDataHash } from '../../devnet/lib/hash';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
 import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 import { decodeProposal, squadsProposalAddress, squadsTransactionAddress } from '../../release/lib/squads-tx';
@@ -143,8 +143,11 @@ export async function checkProposals(
   return out;
 }
 
-/** Upgrade authority and executable hash of the deployed program: any drift is CRITICAL. */
-export async function checkProgram(src: WatchSource, e: ExpectedState['program']): Promise<Finding[]> {
+/**
+ * Upgrade authority and executable hash of the deployed program: any drift is CRITICAL.
+ * So is a `short-delays` build off localnet and devnet (#188), whatever hash the file expects.
+ */
+export async function checkProgram(src: WatchSource, e: ExpectedState['program'], cluster: string): Promise<Finding[]> {
   const crit = (message: string): Finding => ({ severity: 'CRITICAL', check: 'program', message: `program ${e.id}: ${message}` });
   const prog = await src.account(e.id);
   if (!prog) return [crit('program account not found')];
@@ -157,6 +160,7 @@ export async function checkProgram(src: WatchSource, e: ExpectedState['program']
   if (ua !== e.upgradeAuthority) out.push(crit(`upgrade authority is ${ua ?? 'none (immutable)'}, expected ${e.upgradeAuthority}`));
   const h = programDataHash(pd.data);
   if (h !== e.executableHash) out.push(crit(`executable hash is ${h}, expected ${e.executableHash} (an upgrade happened)`));
+  out.push(...checkBuildFlavour(pd.data, cluster, 'ProgramData').map(crit));
   return out;
 }
 

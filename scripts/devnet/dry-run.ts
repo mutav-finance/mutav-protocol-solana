@@ -321,6 +321,8 @@ export async function dryRun(programKeypair?: string) {
       pauser: pause1!.address,
       allowlistRoot: tree.root,
       sandboxed: false,
+      // The dry run deploys the short-delays build; any cluster but localnet and devnet refuses it (#188).
+      cluster: 'localnet',
     });
     if (chain.reserve.caps.maxTvl !== 100_000n * BRL) failures.push('caps.maxTvl not updated');
     if (chain.reserve.caps.maxNavMoveBps !== 10_000) failures.push('caps.maxNavMoveBps not written');
