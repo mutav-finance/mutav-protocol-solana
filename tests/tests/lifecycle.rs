@@ -236,7 +236,8 @@ fn record_liability_end_refusals() {
 /// Audit #5 L-P1-1: an end backdated to just after registration, recorded
 /// years later, cannot start the claims tail in the past. The tail runs from
 /// the UTC day after the recording, so the guarantee stays in required
-/// coverage, and claims can be filed, for the full tail.
+/// coverage, and open to filings, for the full tail. A debt that accrues
+/// within the liability (rule 8) must still have accrued by the stated end.
 #[test]
 fn a_backdated_end_cannot_skip_the_claims_tail() {
     let (mut f, k, s) = setup();
@@ -251,6 +252,14 @@ fn a_backdated_end_cannot_skip_the_claims_tail() {
     );
     let until = (recorded / DAY + 1) * DAY + tail();
     assert_eq!(g.tail_until(&f.product(1, 1)).unwrap(), until);
+    // The tail is open, but a category-1 debt accrued after the stated end is
+    // refused.
+    let before = snap(&f, &k, s);
+    assert_mutav_err(
+        f.file_claim(Claim::at(k, s, BRL).accrued_until((T0 + 2) as u32)),
+        MutavError::AccruedAfterLiabilityEnd,
+    );
+    assert_eq!(snap(&f, &k, s), before);
     for t in [recorded, until - 1, until] {
         set_time(&mut f.svm, t);
         let before = snap(&f, &k, s);
