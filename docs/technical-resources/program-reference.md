@@ -171,7 +171,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** `params: Vec<ReserveParam>`, 1 to 26 values (`MAX_CONFIG_PARAMS`), each field at most once.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.1][s51] and [spec 8][s8]. No param may loosen. The whole resulting config is validated, with the money-account owner rules. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs a `refresh` in the same slot first.
+- **Rules:** [spec 5.1][s51] and [spec 8][s8]. No param may loosen. The whole resulting config is validated, with the money-account owner rules. A change of `coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer` or `max_value_age_secs` needs a `refresh` in the same slot first.
 - **Effects:** applies the params at once and recomputes the cached `coverage_required`.
 - **Errors:** `LooseningNeedsDelay`, `DuplicateParam`, `InvalidParameter`, `FeatureNotSupported`, `RefreshRequired`, `InvalidTreasuryAccount`, `InvalidPaymentsAccount`, `DurableNonceRefused`.
 - **Event:** one `ConfigUpdated` per changed field.
@@ -585,7 +585,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** none. The account to sweep is the `target` account.
 - **Signer:** anyone.
-- **Rules:** [spec 5.9][s59]. The rent collector is set. The target is a `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee` or `ClaimFiling` of this program that holds lamports above its rent-exempt minimum.
+- **Rules:** [spec 5.9][s59]. The rent collector is set. The target is a `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling`, `ExternalSlot` or `OperatorKey` of this program that holds lamports above its rent-exempt minimum.
 - **Effects:** moves the excess lamports to the rent collector.
 - **Errors:** `RentCollectorNotSet`, `InvalidParameter`.
 - **Event:** `RentWithdrawn`, the one event with no sequence number.

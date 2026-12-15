@@ -1,5 +1,5 @@
 //! Investor allowlist Merkle proofs (spec §5.5): every `request_*` carries a
-//! proof of `owner` against `VaultConfig.investor_allowlist_root`.
+//! proof of `owner` against `ReserveConfig.investor_allowlist_root`.
 //!
 //! Encoding (domain-separated SHA-256, sorted pairs, so a proof is a plain
 //! list of sibling hashes):
