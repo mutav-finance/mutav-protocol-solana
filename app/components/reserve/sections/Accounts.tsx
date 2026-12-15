@@ -3,13 +3,14 @@
 /**
  * /reserve · Accounts. Answers "who can act on the reserve, and where do I
  * check it?". Lead: the three accounts a reader checks first (ProofCards),
- * then the four keys that sign. Then the program and every
- * account it uses, grouped by job, each with copy and Explorer. Addresses come
- * from /api/ledger; nothing is hardcoded.
+ * then the keys that sign, the guardians included. Then the program, its
+ * upgrade authority and every account it uses, grouped by job, each with copy
+ * and Explorer. Addresses come from /api/reserve; nothing is hardcoded.
  */
 import type { ReactNode } from "react";
 import { PauserTag, RoleTag } from "@/components/RoleTag";
-import { type ReserveView } from "@/lib/view";
+import { upgradeAuthorityNote, type ReserveView } from "@/lib/view";
+import { UNSET_ADDRESS } from "@/lib/reserve-assets";
 import { ACCOUNT_ROLES, type AccountRole } from "@/lib/roles";
 import { Section } from "@/components/Section";
 import { ProofCards } from "@/components/reserve/ProofCards";
@@ -33,7 +34,6 @@ const PLAIN_NOTE: Record<string, string> = {
   "receives the fee take of contribute_fees": "Receives the MUTAV fee",
   "receives pay_claim": "Receives claim payments",
   "program-owned; Nora pays issuer income here, outside NAV until swept": "Issuer income waits here until swept",
-  "upgrade authority: the Reserve Admin": "Upgradable by the Reserve Admin",
   "issued by Nora": "Issued by Nora",
 };
 
@@ -68,10 +68,14 @@ function AccountRow({ row, last }: { row: Row; last: boolean }) {
 
 export function Accounts({ r }: { r: ReserveView }) {
   const P = ACCOUNT_ROLES.program;
+  const NO_ROLE: AccountRole = { role: null, note: "" };
+  const upgradeAuthority = r.program?.upgradeAuthority ?? null;
+  // The three guardian slots of the protocol settings; the default key is an empty slot.
+  const guardians = r.protocol.guardians.filter((g) => g !== UNSET_ADDRESS);
 
   // Hero: the keys that sign. What a verifier checks first.
   const signers: Signer[] = [
-    { name: "Reserve Admin (Squads multisig)", address: r.protocol.admin, a: ACCOUNT_ROLES.admin, does: "Governs the reserve. Also the program's upgrade authority." },
+    { name: "Reserve Admin (Squads multisig)", address: r.protocol.admin, a: ACCOUNT_ROLES.admin, does: "Governs the reserve." },
     {
       name: "Pauser",
       address: r.protocol.pauser,
@@ -82,10 +86,14 @@ export function Accounts({ r }: { r: ReserveView }) {
     },
     { name: "Operator", address: r.config.operator, a: ACCOUNT_ROLES.operator, does: "Registers guarantees and pays claims, within the caps." },
     { name: "MUTAV capital wallet", address: r.config.mutavCapitalWallet, a: ACCOUNT_ROLES.capital, does: "Requests deposits and redemptions through the queue, like any approved wallet." },
+    ...guardians.map((g, i): Signer => ({ name: `Guardian ${i + 1}`, address: g, a: NO_ROLE, does: "May pause and veto a pending change. Cannot move money." })),
   ];
 
-  // The root every account below derives from: always visible.
-  const program: Row = { name: "Program", address: r.programId, a: { role: null, note: "upgrade authority: the Reserve Admin" } };
+  // The root every account below derives from, and who can upgrade it (read from ProgramData): always visible.
+  const program: Row[] = [
+    { name: "Program", address: r.programId, a: NO_ROLE },
+    ...(upgradeAuthority ? [{ name: "Upgrade authority", address: upgradeAuthority, a: NO_ROLE }] : []),
+  ];
 
   // Ordered by what a reader looks for: where money lands, then state, escrows, mints.
   const groups: Group[] = [
@@ -97,15 +105,19 @@ export function Accounts({ r }: { r: ReserveView }) {
         { name: "Issuer income account", address: r.incomeInbox.address, a: ACCOUNT_ROLES.incomeInbox },
         { name: "MUTAV fee account", address: r.config.treasuryAccount, a: ACCOUNT_ROLES.treasury },
         { name: "Payments account", address: r.config.paymentsAccount, a: ACCOUNT_ROLES.payments },
+        ...(r.protocol.complianceAccount !== UNSET_ADDRESS ? [{ name: "Compliance account (unsolicited money returns)", address: r.protocol.complianceAccount, a: NO_ROLE }] : []),
       ],
     },
     {
       id: "state",
       title: "Reserve state",
       rows: [
+        // The same tag as the reserve settings, without their note.
+        { name: "Protocol settings", address: r.addresses.protocol, a: { role: "admin", note: "" } },
         { name: "Reserve settings", address: r.addresses.config, a: ACCOUNT_ROLES.config },
         { name: "Reserve state", address: r.addresses.state, a: P },
         { name: "Reserve authority", address: r.addresses.vaultAuthority, a: P },
+        ...(r.program ? [{ name: "Program data (code and upgrade authority)", address: r.program.programData, a: NO_ROLE }] : []),
       ],
     },
     {
@@ -116,6 +128,8 @@ export function Accounts({ r }: { r: ReserveView }) {
         { name: "Deposits waiting in line", address: r.addresses.pendingDeposits, a: P },
         { name: "Redemptions waiting in line", address: r.addresses.pendingRedemptions, a: P },
         { name: "Collection account (redeemed BRS)", address: r.addresses.claims, a: P },
+        { name: "Unsolicited money account (outside the reserve balance)", address: r.addresses.unsolicited, a: P },
+        { name: "Locked minimum shares", address: r.addresses.lockedShares, a: P },
       ],
     },
     {
@@ -132,7 +146,7 @@ export function Accounts({ r }: { r: ReserveView }) {
     <div className="flex flex-col gap-8">
       {/* [B] Hero: who signs. One strip, 1px dividers, full addresses. */}
       <div className="flex flex-col gap-3">
-        <BlockHead id="accounts-signers" title="Who signs" />
+        <BlockHead id="accounts-signers" title="Who signs" note={`${guardians.length} of the ${r.protocol.guardians.length} guardian slots ${guardians.length === 1 ? "is" : "are"} set.`} />
         <ul aria-labelledby="accounts-signers" className="bg-(--color-border) m-0 grid list-none grid-cols-1 gap-px border p-0 md:grid-cols-2">
           {signers.map((s) => (
             <li key={s.name} className="bg-(--color-surface) flex flex-col gap-4 p-6">
@@ -155,8 +169,11 @@ export function Accounts({ r }: { r: ReserveView }) {
 
         <div className="flex flex-col border" aria-labelledby="accounts-all" role="group">
           <ul className="bg-(--color-surface) m-0 list-none border-b p-0">
-            <AccountRow row={program} last />
+            {program.map((row, i) => (
+              <AccountRow key={row.name} row={row} last={i === program.length - 1} />
+            ))}
           </ul>
+          <p className="font-body text-(--color-text-3) m-0 border-b px-6 py-3 text-xs">Upgrade authority: {upgradeAuthorityNote(r)}.</p>
           {groups.map((g, gi) => (
             <details key={g.id} open={g.open} className={`group ${gi < groups.length - 1 ? "border-b" : ""}`}>
               <summary className="font-body text-(--color-text-2) hover:text-(--color-text) flex cursor-pointer list-none items-center gap-3 px-6 py-3 [&::-webkit-details-marker]:hidden">

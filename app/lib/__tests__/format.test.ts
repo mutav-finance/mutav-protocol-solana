@@ -118,6 +118,10 @@ describe("the /reserve read line", () => {
     expect(liveLine(now, 0n)).toEqual({ fresh: false, text: "Read every 10 s · not yet refreshed on-chain" });
     expect(fmtAgeShort(2n * 86_400n + 5n)).toBe("2d");
   });
+  it("is never Live after a failed read or on a stale answer, and names the snapshot time", () => {
+    expect(liveLine(now, now - 30n, "failed")).toEqual({ fresh: false, text: "Last read failed · snapshot of 2026-10-07 00:00:00 UTC · retrying" });
+    expect(liveLine(now, now - 30n, "busy")).toEqual({ fresh: false, text: "Chain busy · snapshot of 2026-10-07 00:00:00 UTC · retrying" });
+  });
 });
 
 describe("fmtUsd", () => {

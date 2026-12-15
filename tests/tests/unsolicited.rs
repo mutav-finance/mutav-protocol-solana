@@ -622,6 +622,103 @@ fn foreign_tokens_go_back_and_protected_mints_never_do() {
     );
 }
 
+/// ADR 0041: the settlement asset never leaves as a "foreign" token, from
+/// any account that holds it.
+#[test]
+fn the_settlement_mint_never_leaves_as_foreign() {
+    let mut f = funded();
+    let compliance = f.set_compliance();
+    let to = f.token_account(&compliance);
+    stray_to_unsolicited(&mut f, 5 * BRL);
+    f.pay_income(5 * BRL);
+    for stray in [f.pdas.pending_deposits, f.pdas.claims] {
+        f.mint_brs(&stray, 5 * BRL);
+    }
+    for from in [
+        f.pdas.reserve,
+        f.pdas.pending_deposits,
+        f.pdas.claims,
+        f.pdas.unsolicited,
+        f.income_inbox(),
+    ] {
+        let before = f.balance(&from);
+        assert!(before >= 5 * BRL);
+        let mut acc = f.return_brs_accounts(to);
+        acc.from = from;
+        assert_mutav_err(
+            f.return_unsolicited(acc, Foreign, 1),
+            MutavError::InvalidReturnSource,
+        );
+        assert_eq!(f.balance(&from), before);
+    }
+    assert_eq!(f.balance(&to), 0);
+}
+
+/// ADR 0041: while a reserve has any asset slot, no token leaves as
+/// "foreign". This binary cannot tell a slot's mint from a stranger's, so
+/// every mint counts as a reserve asset, whatever account holds it.
+#[test]
+fn a_reserve_with_asset_slots_returns_no_foreign_token() {
+    let mut f = funded();
+    let payer = f.payer.insecure_clone();
+    let fa = f.freeze_authority.pubkey();
+    let other = create_brs_mint(&mut f.svm, &payer, &fa);
+    let auth = f.pdas.authority;
+    let held = f.create_ata(&auth, &other, &TOKEN_PROGRAM);
+    litesvm_token::MintTo::new(&mut f.svm, &payer, &other, &held, 50)
+        .send()
+        .unwrap();
+    let compliance = f.set_compliance();
+    let sender = f.create_ata(&compliance, &other, &TOKEN_PROGRAM);
+    // The accounts a held slot would use, at the reserved seeds: a vault
+    // and an escrow holding the asset, and a program-owned state account.
+    let config = f.pdas.config;
+    let slot_pda = |seed: &[u8]| {
+        Pubkey::find_program_address(&[seed, config.as_ref(), other.as_ref()], &mutav::ID).0
+    };
+    let vault = slot_pda(b"asset_vault");
+    let escrow = slot_pda(b"asset_escrow");
+    let state = slot_pda(b"asset_state");
+    let token = f.svm.get_account(&held).unwrap();
+    f.svm.set_account(vault, token.clone()).unwrap();
+    f.svm.set_account(escrow, token.clone()).unwrap();
+    let mut owned = token;
+    owned.owner = mutav::ID;
+    f.svm.set_account(state, owned).unwrap();
+
+    let acc = |from| ReturnAccounts {
+        from,
+        to: Some(sender),
+        mint: Some(other),
+        token_program: Some(TOKEN_PROGRAM),
+    };
+    let set_slots = |f: &mut Fixture, count: u8, bitmap: u8| {
+        let mut c = f.config();
+        (c.adapter_count, c.adapter_bitmap) = (count, bitmap);
+        f.write_config(&c);
+    };
+    // A slot by count, or by any bitmap bit alone.
+    for (count, bitmap, err) in [
+        (1, 0, MutavError::FeatureNotSupported),
+        (0, 1, MutavError::InvalidReturnSource),
+        (0, 1 << 7, MutavError::InvalidReturnSource),
+    ] {
+        set_slots(&mut f, count, bitmap);
+        for from in [held, vault, escrow, state] {
+            assert_mutav_err(f.return_unsolicited(acc(from), Foreign, 1), err);
+        }
+    }
+    for from in [held, vault, escrow] {
+        assert_eq!(f.balance(&from), 50);
+    }
+    assert_eq!(f.balance(&sender), 0);
+    // With no slot the plain account returns as before.
+    set_slots(&mut f, 0, 0);
+    f.return_unsolicited(acc(held), Foreign, 50)
+        .expect("return");
+    assert_eq!(f.balance(&sender), 50);
+}
+
 #[test]
 fn lamports_go_back_above_the_rent_exempt_minimum() {
     let mut f = funded();

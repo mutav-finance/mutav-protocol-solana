@@ -131,11 +131,11 @@ pub(crate) fn require_eligible(
 }
 
 /// The remaining accounts of a gate (`refresh`, `fulfil_deposits`,
-/// `fulfil_redeems`): the first `reserve_config.adapter_count` are the `AdapterState`
-/// PDAs in bitmap order (ADR 0018, ADR 0027), the rest follow (request PDAs).
-/// This binary values no adapter, so a reserve with adapters fails closed
-/// (`FeatureNotSupported`); with `adapter_count == 0` every remaining
-/// account is passed through unchanged.
+/// `fulfil_redeems`): the first `reserve_config.adapter_count` are the state
+/// accounts of the enabled asset slots, in bitmap order (ADR 0018, ADR 0027,
+/// ADR 0041), the rest follow (request PDAs). This binary values no slot, so
+/// a reserve with asset slots fails closed (`FeatureNotSupported`); with
+/// `adapter_count == 0` every remaining account is passed through unchanged.
 pub(crate) fn split_adapter_accounts<'a, 'info>(
     reserve_config: &ReserveConfig,
     remaining: &'a [AccountInfo<'info>],

@@ -45,6 +45,9 @@ pub struct ReserveConfig {
     /// `SUPPORTED_FEATURES = 0`.
     pub feature_flags: u64,
     pub mutav_capital_wallet: Pubkey,
+    // The count and bitmap of enabled asset slots, of any kind (ADR 0041):
+    // bit k is slot k + 1; slot 0 is the settlement asset `reserve_mint`.
+    // Both are 0 in this binary. (`//`, not `///`: the IDL must not move.)
     pub adapter_count: u8,
     pub adapter_bitmap: u8,
     pub pending_operator: Pubkey,
@@ -102,6 +105,20 @@ impl ReserveConfig {
     /// `true` only for the current, non-revoked operator.
     pub fn is_operator(&self, key: &Pubkey) -> bool {
         self.operator != Pubkey::default() && *key == self.operator
+    }
+
+    /// `true` when `mint` belongs to this reserve and can never leave as a
+    /// "foreign" token: the settlement mint, the share mint, and the mint of
+    /// every asset slot (ADR 0041). This binary cannot read a slot's mint, so
+    /// while any slot exists every mint counts: fail closed.
+    pub fn is_reserve_asset_mint(&self, mint: &Pubkey) -> bool {
+        // TODO(spec: ADR 0041 level 2) replace the slot clause with "the mint
+        // of a slot whose bit is set"; never delete it. A slot counts while its
+        // bit is set, even with inputs disabled or impaired.
+        self.adapter_count != 0
+            || self.adapter_bitmap != 0
+            || *mint == self.reserve_mint
+            || *mint == self.share_mint
     }
 
     /// The effective coverage ratio (ADR 0033 §5): the reserve's own, never
@@ -190,6 +207,25 @@ mod tests {
         c.operator = op;
         assert!(c.is_operator(&op));
         assert!(!c.is_operator(&Pubkey::new_unique()));
+    }
+
+    #[test]
+    fn a_reserve_asset_mint_is_never_foreign() {
+        let mut c = zeroed();
+        (c.reserve_mint, c.share_mint) = (Pubkey::new_unique(), Pubkey::new_unique());
+        let other = Pubkey::new_unique();
+        // No slot: only the settlement and share mints.
+        assert!(c.is_reserve_asset_mint(&c.reserve_mint));
+        assert!(c.is_reserve_asset_mint(&c.share_mint));
+        assert!(!c.is_reserve_asset_mint(&other));
+        // Any slot, by count or by any bitmap bit: every mint.
+        c.adapter_count = 1;
+        assert!(c.is_reserve_asset_mint(&other));
+        c.adapter_count = 0;
+        for k in 0..8 {
+            c.adapter_bitmap = 1 << k;
+            assert!(c.is_reserve_asset_mint(&other), "bit {k}");
+        }
     }
 
     #[test]

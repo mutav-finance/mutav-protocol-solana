@@ -2,6 +2,8 @@
 
 Reports of the reviews and audits of this repository, newest first. Every review is dated and names the commit it covered. Internal reviews are not independent audits. The review cycle and status of each step are in [`docs/security/reviews-and-audits.md`](../security/reviews-and-audits.md).
 
+The pilot app lists the rows that link a report on its Verify tab: a row added or changed here is changed in [`app/lib/reviews.ts`](../../app/lib/reviews.ts) in the same PR (a unit test compares the two).
+
 Reports written before the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), 2026-12-10) are published as dated history: each describes the code at the commit it reviewed, which the layout pass later reset. The current status of every finding is in the audit package's [known issues](../security/audit-package/known-issues.md).
 
 | Date | Review | Commit covered | Status |

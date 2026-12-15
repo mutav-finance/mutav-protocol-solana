@@ -240,7 +240,7 @@ export function Flows({ r, l }: { r: ReserveView; l: Ledger }) {
           }
         />
         <div className="grid grid-cols-1 gap-px border lg:grid-cols-2" style={{ background: "var(--color-border)" }}>
-          <FlowGroup title="Net from guarantees" note="Guarantee fees and issuer income, minus claim payments." net={earned} bars={earnings} />
+          <FlowGroup title="Income and claims" note="Guarantee fees and issuer income are separate lines. Claim payments are subtracted." net={earned} bars={earnings} />
           <FlowGroup title="Capital" note="Capital provider money filled in and out of the reserve. Not income." net={capital} bars={capitalBars} />
         </div>
       </div>
@@ -284,7 +284,7 @@ export function Flows({ r, l }: { r: ReserveView; l: Ledger }) {
           How these figures are counted
         </summary>
         <ul className="font-body text-(--color-text-2) m-0 mt-4 flex flex-col gap-2 pl-6 text-sm leading-relaxed">
-          <li>Net from guarantees = guarantee fees net + issuer income net − claim payments. Capital net = capital in − capital out. A deposit is not income.</li>
+          <li>Income and claims net = guarantee fees net + issuer income net − claim payments. Issuer income comes from the BRS issuer, not from guarantees. Capital net = capital in − capital out. A deposit is not income.</li>
           <li>Every total here is a lifetime total from the reserve&apos;s state account.</li>
           <li>Capital in includes the 10 BRS of locked minimum shares MUTAV deposited at launch (ADR 0038).</li>
           <li>Each side has its own scale. Totals are since launch; the period filter applies to the ledger only.</li>
