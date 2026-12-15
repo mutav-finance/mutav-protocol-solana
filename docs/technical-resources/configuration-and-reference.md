@@ -220,7 +220,7 @@ The five fields of `ExternalBounds`, stored on `ExternalSlot` ([ADR 0043](../dec
 
 | Parameter | Field | Value | Notes |
 |---|---|---|---|
-| Settlement floor | `max_held_bps`, its complement | Not decided. Starts at 0, a floor of 100% | Limits `fulfil_redeems` while the external slot holds value, and `move_to_custody`. Never `pay_claim`. The formula is in the [Math reference](math-reference.md#settlement-floor), the rule in [specification section 8](../spec.md#8-caps). The confirmation of its second term is open ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
+| Settlement floor | `max_held_bps`, its complement | Not decided. Starts at 0, a floor of 100% | Limits `fulfil_redeems` while the external slot holds value, and `move_to_custody`. Never `pay_claim`. The formula is in the [Math reference](math-reference.md#settlement-floor), the rule in [specification section 8](../spec.md#8-caps). Its second term is confirmed as built (founder decision, 2026-12-15; [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
 
 ## `ConfigUpdated` field ids
 

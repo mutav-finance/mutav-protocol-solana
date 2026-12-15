@@ -285,7 +285,7 @@ settlement_floor   = max( ceil(min_settlement_bps × total_assets / 10_000),
 - `fulfil_redeems` applies it while the slot's booked value is above 0, even when the value counts 0. It is measured before each fill.
 - `move_to_custody` applies it after the move.
 - `pay_claim` never reads it.
-- `max_held_bps` starts at 0, a floor of 100%. No value is decided. The confirmation of the second term is open ([Assets and income](../reserve-framework/assets-and-income.md#settlement-floor)).
+- `max_held_bps` starts at 0, a floor of 100%. No value is decided. The second term is confirmed as built (founder decision, 2026-12-15; [Assets and income](../reserve-framework/assets-and-income.md#settlement-floor)).
 
 ## Accounting invariants
 
