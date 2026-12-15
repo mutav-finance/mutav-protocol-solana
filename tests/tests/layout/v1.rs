@@ -725,10 +725,12 @@ fn padding_holds_every_planned_carve() {
     // ReserveConfig: phase-2 `ExitParams` (275), the backstop amount and
     // commitment (8 + 32), ADR 0034 d2 per-reserve pause (`paused` 1,
     // `paused_until` 8, three fast-pause timestamps 24). The PC-43 cap moved
-    // to `Caps` (ADR 0038 d2), releasing 8.
-    let reserve_planned = 275 + (8 + 32) + (1 + 8 + 24);
-    assert_eq!(reserve_planned, 348);
-    assert_eq!(padding_of(RESERVE_CONFIG) - reserve_planned, 148);
+    // to `Caps` (ADR 0038 d2), releasing 8. ADR 0041 earmarks the
+    // settlement floor (`u16`) and the maximum age of a cached slot value
+    // (`u32`).
+    let reserve_planned = 275 + (8 + 32) + (1 + 8 + 24) + (2 + 4);
+    assert_eq!(reserve_planned, 354);
+    assert_eq!(padding_of(RESERVE_CONFIG) - reserve_planned, 142);
     assert!(padding_of(RESERVE_CONFIG) - reserve_planned >= SINGLETON_FLOOR);
     // `Caps` after the ADR 0038 carves: a later `max_guarantees` (8) fits.
     assert_eq!(padding_of(CAPS), 14);
@@ -739,15 +741,16 @@ fn padding_holds_every_planned_carve() {
     // `tree_registry` + `registry_root`. `nav_guard_baseline` (ADR 0038 d4)
     // is carved. The event sequence and hash (ADR 0036 decision 14e) are
     // appended after `_reserved` with 24 more reserved, so these earmarks
-    // are untouched.
-    let state_planned = (88 + 8 + 4 + 16) + (32 + 32);
-    assert_eq!(state_planned, 180);
+    // are untouched. ADR 0041 earmarks the cached value of the asset slots:
+    // a haircut total and a par total (`u64` each) and their time (`i64`).
+    let state_planned = (88 + 8 + 4 + 16) + (32 + 32) + (8 + 8 + 8);
+    assert_eq!(state_planned, 204);
     let state_reserved = VAULT_STATE.iter().find(|f| f.0 == "_reserved").unwrap().2;
     // `unsolicited_total` and `backstop_total` (ADR 0024, layout pass 2.13)
     // and `burned_surplus_shares_total` (audit #5 R5P-4) and
     // `unclaimed_shares` (audit #5 F-P2-1) were carved from the front: 32 of
     // the 248 spare.
-    assert_eq!(state_reserved - state_planned, 216);
+    assert_eq!(state_reserved - state_planned, 192);
     assert!(state_reserved - state_planned >= SINGLETON_FLOOR);
     assert_eq!(VAULT_STATE.last().unwrap(), &("_reserved_tail", 1160, 24));
 
@@ -782,6 +785,8 @@ fn padding_holds_every_planned_carve() {
     // RedeemRequest: the rest of the ADR 0010 partial fills
     // (`assets_claimed`, `fill_count`, `last_fill_at`).
     assert!(padding_of(REDEEM_REQUEST) >= 8 + 2 + 8);
+    // DepositRequest: `asset_slot: u8` (0 = the settlement asset, ADR 0041).
+    assert_eq!(padding_of(DEPOSIT_REQUEST) - 1, 55);
 
     // The structs carry the padding of the tables.
     assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 177);
