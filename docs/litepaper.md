@@ -6,7 +6,7 @@
 
 This is a draft published for feedback, not an offer of any security or investment. It describes a program running on Solana devnet that has had internal review only and no independent audit. Read the [Important notice](#important-notice); to comment, see [How to comment](#how-to-comment).
 
-> **Status of this paper (2026-12-15).** This is a dated paper, corrected for errors only. Section 8 and Table 3 describe the v1 devnet program (34 instructions, one `VaultConfig` account), which devnet still runs. The program on `main` differs: it has segmented reserves, products, agency books and a guarantee lifecycle with a claims tail. See [Status](status.md).
+> **Status of this paper (2026-12-15).** This is the litepaper v0.5 of 2026-10-15, a dated paper corrected for errors only. Section 8 and Table 3 describe the earlier v1 design, the v1 devnet program (34 instructions, one `VaultConfig` account). The current program differs: it has segmented reserves, products, agency books and a guarantee lifecycle with a claims tail. What runs where today, and the path to mainnet, are in [Status](status.md).
 
 *A guarantee is a promise to pay if someone else doesn't. MUTAV puts that promise on a public chain, so that anyone can check what a guarantor owes, what backs it, and that the money backing it cannot leave while claims need it.*
 

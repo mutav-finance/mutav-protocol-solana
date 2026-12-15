@@ -191,7 +191,9 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
       <span class="chip">Live on devnet · mainnet pilot gated</span>
     </div>
     <p class="disclaimer">This is a draft published for feedback, not an offer of any security or investment. It describes a program running on Solana devnet that has had internal review only and no independent audit. Read the <a href="#important-notice">Important notice</a>; to comment, see <a href="#how-to-comment">How to comment</a>.</p>
-    <p class="disclaimer"><strong>Status of this paper (2026-12-15).</strong> This is a dated paper, corrected for errors only. Where it describes the program, it describes the v1 devnet program (34 instructions, one <code>VaultConfig</code> account), which devnet still runs. The program on <code>main</code> differs: it has segmented reserves, products, agency books and a guarantee lifecycle with a claims tail. See <a href="../status.md">Status</a>.</p>
+    <p class="disclaimer"><strong>Status of this paper (2026-12-15).</strong> This is the pilot paper v0.1 of 2026-10-15, a dated paper corrected for errors only. Where it describes the program, it describes the earlier v1 design, the v1 devnet program (34 instructions, one <code>VaultConfig</code> account). The current program differs: it has segmented reserves, products, agency books and a guarantee lifecycle with a claims tail. What runs where today is in <a href="../status.md">Status</a>.</p>
+    <p class="disclaimer">The first mainnet phase of the pilot is planned as a Squads vault holding BRS without this program: until the audited program is deployed, the rules in this paper are enforced by MUTAV’s app and the multisig members, not on chain (<a href="../status.md#path-to-mainnet">Status: path to mainnet</a>; <a href="../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md#11-phased-path-and-what-to-freeze-now">ADR 0036, section 11</a>).</p>
+    <p class="disclaimer">The capital figures in section 5 and Appendix A are the plan recorded in <a href="../decisions/0028-pilot-parameters.md">ADR 0028</a> on 2026-10-11 and MUTAV’s business plan of that date. They are not a commitment and not the current reserve size.</p>
     <p class="plain-lede"><em>MUTAV pays landlords when tenants default, through their agencies, as their fiador. This paper covers its first deployment: rental guarantees in Brazil. How the reserve works on-chain is in the <a href="../litepaper.html">protocol litepaper</a>; this paper assumes it.</em></p>
   </div>
 </header>
@@ -200,8 +202,8 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <section id="summary" class="level2">
 <h2>Summary</h2>
 <p>MUTAV is an institutional <em>fiador</em>. It gives Brazilian tenants a paid rental guarantee through the real-estate agencies that already run their leases, so no personal guarantor or locked-up deposit is needed. The guarantee is a limited <em>fiança</em> (Lei 8.245/91 art. 37 II; Civil Code arts. 818 ff.): a personal guarantee contract between MUTAV, as fiador, and the landlord. MUTAV is not an insurer, and the product is not <em>seguro-fiança</em>. Each partner agency pays MUTAV one consolidated bill a month, by boleto or PIX, for the guarantee fees of all its leases.</p>
-<p>The pilot runs on the <code>mutav</code> Solana program described in the <a href="../litepaper.html">protocol litepaper</a>: it records every guarantee with its remaining <em>valor afiançado</em> (the fiança’s R$ ceiling), lets capital leave the reserve only from surplus over required coverage, and never refuses a claim payment for coverage or a pause. This paper covers what is specific to Brazil: the market, the legal nature of the guarantee, the agency’s product, the pilot’s parameters and economics, the BRL stablecoin, the regulatory perimeter and the start conditions.</p>
-<p>The program is live on devnet (release <code>v1.0.0-devnet</code>, demo reserve at reserve.mutav.finance); a capped mainnet pilot follows once its start conditions are met (program cap R$1M; planned capital per <a href="../decisions/0028-pilot-parameters.md">ADR 0028</a>: R$120k to start plus R$170k a month from month 2, reaching the cap in month 6). The reserve is not open to public investment. During the pilot it runs only on MUTAV’s own capital. Nothing here promises a return to anyone.</p>
+<p>The pilot is built for the <code>mutav</code> Solana program described in the <a href="../litepaper.html">protocol litepaper</a>. Its first mainnet phase runs without the program, as a Squads vault holding BRS, with these rules enforced by MUTAV’s app and the multisig members; the audited program follows (<a href="../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md#11-phased-path-and-what-to-freeze-now">ADR 0036, section 11</a>). Once deployed, the program records every guarantee with its remaining <em>valor afiançado</em> (the fiança’s R$ ceiling), lets capital leave the reserve only from surplus over required coverage, and never refuses a claim payment for coverage or a pause. This paper covers what is specific to Brazil: the market, the legal nature of the guarantee, the agency’s product, the pilot’s parameters and economics, the BRL stablecoin, the regulatory perimeter and the start conditions.</p>
+<p>The program is live on devnet (release <code>v1.0.0-devnet</code>, demo reserve at reserve.mutav.finance); a capped mainnet pilot follows once its start conditions are met, first without the program as above (program cap R$1M; planned capital per <a href="../decisions/0028-pilot-parameters.md">ADR 0028</a>: R$120k to start plus R$170k a month from month 2, reaching the cap in month 6). The reserve is not open to public investment. During the pilot it runs only on MUTAV’s own capital. Nothing here promises a return to anyone.</p>
 </section>
 <section id="1-the-brazilian-rental-guarantee-market" class="level2">
 <h2><span class="num">01</span>The Brazilian rental guarantee market</h2>
@@ -485,7 +487,7 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <td>Done</td>
 </tr>
 <tr>
-<td>MUTAV platform (app.mutav.finance, protocol admin.mutav.finance): agency onboarding, lease and guarantee registration, score-banded pricing, monthly consolidated agency bills, PIX settlement in sandbox, audit log, protocol admin console</td>
+<td>MUTAV platform (app.mutav.finance, admin.mutav.finance): agency onboarding, lease and guarantee registration, score-banded pricing, monthly consolidated agency bills, PIX settlement in sandbox, audit log, admin console</td>
 <td>Built, pre-launch. Boleto issuance waits on a licensed payment provider, not yet contracted (it needs the company’s CNPJ)</td>
 </tr>
 <tr>
@@ -762,6 +764,12 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <td>2026-12-15</td>
 <td>Corrections only</td>
 <td>No design change. A status box under the title; “protocol admin” as the role name; key-custody detail removed; the deferred instructions (<code>amend_claim</code>, <code>refile_claim</code>, <code>reinstate_guarantee</code>) no longer tied to an upgrade; notes on what the program on <code>main</code> adds (the guarantee lifecycle and claim categories, the per-agency exposure limit, approved claim payments); the path to mainnet linked to the status page</td>
+</tr>
+<tr>
+<td>v0.1, corrected</td>
+<td>2026-12-15</td>
+<td>Corrections only</td>
+<td>The Summary and the status box say that the first mainnet phase runs without the program, as Status does; the status box dates the capital figures; the host <code>admin.mutav.finance</code> and the name “admin console” restored</td>
 </tr>
 </tbody>
 </table></div>
