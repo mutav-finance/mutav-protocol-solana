@@ -90,7 +90,7 @@ const kv = (k: string, v: ReactNode) => (
   </div>
 );
 
-function PayBound() {
+export function PayBound() {
   const { reserve, ledger } = useLive();
   const cap = claimCap(reserve.config, reserve.state, reserve.now);
   const filed = claimsTimeline(ledger).filter((c) => isUnpaid(c.stage));
