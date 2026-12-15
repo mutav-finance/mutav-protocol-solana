@@ -29,8 +29,8 @@ use mutav::{
     allowlist,
     constants::*,
     coverage::{
-        after_cut, counted_par, is_underwater, nav_per_share, settlement_floor, Coverage,
-        CoverageInputs,
+        after_cut, counted_par, is_underwater, nav_per_share, settlement_floor,
+        settlement_floor_holds, Coverage, CoverageInputs,
     },
     errors::MutavError,
     hashing,
@@ -245,11 +245,38 @@ fn seam_vectors() -> Value {
             }
         }
     }
+    // ADR 0045: the balance left, the booked value, and the floor's inputs.
+    let holds: Vec<Value> = [
+        // The share term, at the unit: 112 booked and a floor of 70%.
+        (261_333_334u64, 112_000_000u64, 7_000u16, 0u64, 0u64),
+        (261_333_333, 112_000_000, 7_000, 0, 0),
+        // The claim term, at the unit.
+        (15_000, 112_000_000, 0, 5_000, 10_000),
+        (14_999, 112_000_000, 0, 5_000, 10_000),
+        // A 100% floor, with one unit booked and with none.
+        (MAX - 1, 1, 10_000, 0, 0),
+        (0, 0, 10_000, MAX, MAX),
+        // Shares above 100% are 100%; sums that do not fit saturate.
+        (5, 1, u16::MAX, 0, 0),
+        (5, MAX, 1, 0, 0),
+        (MAX, MAX, 10_000, MAX, 1),
+    ]
+    .iter()
+    .map(|&(left, booked, b, provisions, per_period)| {
+        json!({
+            "brsAfter": s(left),
+            "booked": s(booked),
+            "minSettlementBps": b,
+            "provisions": s(provisions),
+            "maxClaimPerPeriod": s(per_period),
+            "out": settlement_floor_holds(left, booked, b, provisions, per_period),
+        })
+    })
+    .collect();
     let base = CoverageInputs {
         brs_balance: 100_000,
         held_par: 20_000,
         held_haircut: 18_000,
-        settlement_floor: 0,
         remaining_cover_total: 110_000,
         coverage_ratio_bps: 10_000,
         provisions: 5_000,
@@ -257,20 +284,6 @@ fn seam_vectors() -> Value {
     };
     let cases = [
         base,
-        // The floor keeps settlement back; one above the balance leaves 0.
-        CoverageInputs {
-            settlement_floor: 90_000,
-            ..base
-        },
-        CoverageInputs {
-            settlement_floor: 100_001,
-            ..base
-        },
-        // A floor below the provisions never loosens the budget.
-        CoverageInputs {
-            settlement_floor: 1,
-            ..base
-        },
         // No slot value: under-covered on the settlement asset alone.
         CoverageInputs {
             held_par: 0,
@@ -302,7 +315,6 @@ fn seam_vectors() -> Value {
                     "brsBalance": s(i.brs_balance),
                     "heldPar": s(i.held_par),
                     "heldHaircut": s(i.held_haircut),
-                    "settlementFloor": s(i.settlement_floor),
                     "remainingCoverTotal": s(i.remaining_cover_total),
                     "coverageRatioBps": i.coverage_ratio_bps,
                     "provisions": s(i.provisions),
@@ -326,6 +338,7 @@ fn seam_vectors() -> Value {
         "afterCut": cut,
         "countedPar": counted,
         "settlementFloor": floor,
+        "settlementFloorHolds": holds,
         "coverage": coverage,
         "heldTotals": held_vectors(),
         "externalCounted": external_vectors(),

@@ -7,6 +7,7 @@ import {
   externalCounted,
   heldTotals,
   settlementFloor,
+  settlementFloorHolds,
   conversionNav,
   coverageRequired,
   MIN_COVERAGE_RATIO_BPS,
@@ -160,13 +161,18 @@ describe('the valuation seam and the external slot (ADR 0041, ADR 0043)', () => 
       expect(out.toString()).toBe(v.out);
     }
   });
+  test('the settlement floor on what a payment leaves, parity (ADR 0045)', () => {
+    for (const v of seam.settlementFloorHolds) {
+      const out = settlementFloorHolds(BigInt(v.brsAfter), BigInt(v.booked), v.minSettlementBps, BigInt(v.provisions), BigInt(v.maxClaimPerPeriod));
+      expect({ ...v, out }).toEqual(v);
+    }
+  });
   test.each(seam.coverage.map((v: any, i: number) => [i, v]))('coverage with slot totals, case %i', (_i, v: any) => {
     const i = v.input;
     const s = computeCoverage({
       brsBalance: BigInt(i.brsBalance),
       heldPar: BigInt(i.heldPar),
       heldHaircut: BigInt(i.heldHaircut),
-      settlementFloor: BigInt(i.settlementFloor),
       remainingCoverTotal: BigInt(i.remainingCoverTotal),
       coverageRatioBps: i.coverageRatioBps,
       provisions: BigInt(i.provisions),

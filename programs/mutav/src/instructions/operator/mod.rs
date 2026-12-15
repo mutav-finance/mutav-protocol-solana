@@ -68,7 +68,7 @@ pub(crate) fn guarantee_state(
 
 /// The spec §4 quantities for the current state: the settlement balance
 /// plus the asset slots' cached totals, which count `0` once stale
-/// (ADR 0041 d6, d8). No settlement floor: only `fulfil_redeems` applies it.
+/// (ADR 0041 d6, d8).
 pub(crate) fn coverage_snapshot(
     reserve_config: &ReserveConfig,
     protocol: &ProtocolConfig,
@@ -80,7 +80,6 @@ pub(crate) fn coverage_snapshot(
         brs_balance: state.brs_balance,
         held_par,
         held_haircut,
-        settlement_floor: 0,
         remaining_cover_total: state.remaining_cover_total,
         coverage_ratio_bps: reserve_config.c_eff(protocol),
         provisions: state.provisions,

@@ -9,7 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 - The valuation seam and the external holdings slot (ADR 0041, ADR 0043; built inert, every parameter 0): the `ExternalSlot` account, the instructions `add_external_slot`, `set_external_bounds`, `post_external_value`, `mark_down_external`, `move_to_custody` and `return_from_custody`, five events, nine errors, the `PendingParam` variants `ExternalGain`, `ExternalBounds` and `ExternalMarkdown`, and the `ReserveParam` variants `MaxHeldBps` and `MaxValueAgeSecs`.
 - `ReserveConfig.maxHeldBps` and `maxValueAgeSecs`, and `VaultState.heldValueTotal`, `heldParTotal` and `heldValuedAt`, carved from `_reserved` (sizes unchanged).
-- `afterCut`, `countedPar`, `settlementFloor`, `heldTotals` and `externalCounted` (the slot valued now); `Coverage.totalAssets`; the optional `heldPar`, `heldHaircut` and `settlementFloor` of `CoverageInputs`.
+- `afterCut`, `countedPar`, `settlementFloor`, `heldTotals` and `externalCounted` (the slot valued now); `Coverage.totalAssets`; the optional `heldPar` and `heldHaircut` of `CoverageInputs`.
+- `settlementFloorHolds` and `redeemLeavesFloor`: whether the balance left by a redemption fill holds the settlement floor, on the slot's booked value (ADR 0045, #PRNUM).
 
 - `externalDepositStop`, why the external slot stops deposit fills, with the type `ExternalDepositStop` and the constant `EXTERNAL_RAISE_PENDING`. `DepositStop` gains its four values: `ExternalRaisePending`, `ExternalValueStale`, `ExternalMarkedDown` and `ExternalCapExceeded`.
 - `HANDOVER_WINDOW_SECS`, `operatorReadyAt` (when a proposed operator may accept) and `programDataUpgradeAuthority` (the upgrade authority of a `ProgramData` account).
@@ -17,8 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
-- `coverageFromAccounts` adds the cached slot totals to the settlement balance: at par in `netAssets` and `totalAssets`, at their haircut in `stableAssets`. It takes `now` (the local clock by default) and `external`, the decoded `ExternalSlot`: then the slot is valued now, as a gate that takes it does, and `liquidBudget` keeps the settlement floor back while it holds value. With no slot every figure is unchanged.
-- `previewDepositFulfil` takes a fourth argument, `opts` (`now`, `external`), and stops where the slot stops the program. `previewRedeemFulfil`'s `opts` gains `now` and `external`.
+- `coverageFromAccounts` adds the cached slot totals to the settlement balance: at par in `netAssets` and `totalAssets`, at their haircut in `stableAssets`. It takes `now` (the local clock by default) and `external`, the decoded `ExternalSlot`: then the slot is valued now, as a gate that takes it does. `liquidBudget` is always the balance less the provisions; the settlement floor is checked per fill. With no slot every figure is unchanged.
+- `previewDepositFulfil` takes a fourth argument, `opts` (`now`, `external`), and stops where the slot stops the program. `previewRedeemFulfil`'s `opts` gains `now` and `external`: while the slot holds value, a fill that would leave less than the settlement floor stops the batch with `InsufficientLiquidBalance`, as in the program (ADR 0045, #PRNUM).
 - `refresh`, `fulfil_deposits` and `fulfil_redeems` take the reserve's external slot as their first remaining account once it has one. `propose_config_change`, `activate_config_change`, `cancel_config_change` (with an external-slot param) and the three destination instructions (kind 5) take it as their one remaining account.
 - **Breaking:** `SettableConfig` has `maxHeldBps` and `maxValueAgeSecs`; `MAX_CONFIG_PARAMS` is 26.
 
