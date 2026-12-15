@@ -170,9 +170,10 @@ describe("the /admin export is a vault transaction for the Squads app, never a m
 
   it("drafts a token return's ATA create as verify-proposal decodes it", async () => {
     const { createAtaIdempotent } = await import("../server/compose");
+    const { TOKEN_PROGRAM_ADDRESS } = await import("@mutav-finance/mutav-protocol-solana");
     const owner = address(PublicKey.unique().toBase58());
     const mint = address(PublicKey.unique().toBase58());
-    const ata = await createAtaIdempotent(address(vault), owner, mint);
+    const ata = await createAtaIdempotent(address(vault), owner, mint, TOKEN_PROGRAM_ADDRESS);
     const [ix] = proposalIntent(env, 4n, "x", [ata, setConfig]).transaction.instructions;
     expect(ix).toMatchObject({ program: "ata", name: "CreateIdempotent", args: {}, remainingAccounts: [] });
     expect(ix!.accounts).toMatchObject({ payer: "$vault", wallet: owner, mint });

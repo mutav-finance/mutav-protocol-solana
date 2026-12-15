@@ -217,8 +217,8 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
     incomeInbox: { address: inbox.address, exists: inbox.exists, amount: inbox.amount },
     // ADR 0024: money outside NAV until the protocol admin books or returns it.
     unsolicited: {
-      balance: tokenAmount(unsolicitedAcc!),
-      surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!), pendingDeposits: tokenAmount(pdAcc!), claims: tokenAmount(claimsAcc!) }),
+      balance: tokenAmount(unsolicitedAcc!) ?? 0n,
+      surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!) ?? 0n, pendingDeposits: tokenAmount(pdAcc!) ?? 0n, claims: tokenAmount(claimsAcc!) ?? 0n }),
     },
     payments: paymentsFacts(env, paymentsAcc!),
     pendingConfigs: ([["protocol", protoPending!], ["reserve", reservePending!]] as const).flatMap(([scope, a]) =>
@@ -227,9 +227,9 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   };
 }
 
-/** A token account's amount ([64..72)); 0 when missing. */
-function tokenAmount(a: MaybeEncodedAccount): bigint {
-  if (!a.exists || (a.data as Uint8Array).length < 72) return 0n;
+/** SPL token account `amount`: u64 LE at [64..72); null when the account does not exist. */
+export function tokenAmount(a: MaybeEncodedAccount): bigint | null {
+  if (!a.exists || (a.data as Uint8Array).length < 72) return null;
   const d = a.data as Uint8Array;
   return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(64, true);
 }

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { AccountRole, address, type Address } from "@solana/kit";
-import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, reservePda, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, reservePda, ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findOwnerTokenAddress, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { fromHex } from "../serde";
 import { serverEnv } from "../server/env";
-import { acceptAdminRefusal, associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
+import { acceptAdminRefusal, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
 import { assertRelayable, COMPUTE_BUDGET_PROGRAM, invokedPrograms, isFullySigned, RelayRefusedError } from "../server/relay";
 import type { ReserveView } from "../view";
 import type { TxRequest } from "../tx-kinds";
@@ -12,7 +12,8 @@ import { config, protocol, state } from "./fixtures";
 // No RPC in unit tests, except where a test sets `chain.shares`: then the
 // share-account reads (request_redeem's holder check) answer from that map.
 const chain = vi.hoisted(() => ({ shares: undefined as Map<string, bigint> | undefined, raw: new Map<string, Uint8Array>(), reads: [] as string[], txs: new Map<string, unknown>() }));
-vi.mock("../server/chain", () => ({
+vi.mock("../server/chain", async (orig) => ({
+  tokenAmount: (await orig<typeof import("../server/chain")>()).tokenAmount,
   READ: { commitment: "confirmed" },
   rpcFor: () => {
     if (!chain.shares) throw new Error("no rpc in unit tests");
@@ -321,7 +322,7 @@ describe("compose", () => {
     r.config = { ...r.config, investorAllowlistRoot: (await buildAllowlist([WALLET, TREASURY])).root };
     r.state = { ...r.state, nextRedeemSeq: 4n };
     const listed = [WALLET, TREASURY];
-    const ata = await associatedTokenAddress(PAYMENTS, address(r.addresses.shareMint));
+    const ata = await findOwnerTokenAddress({ owner: PAYMENTS, mint: address(r.addresses.shareMint), tokenProgram: TOKEN_PROGRAM_ADDRESS });
     const env = serverEnv({});
     try {
       // PAYMENTS (not listed) holds shares in its share ATA: an empty proof, and the instruction's owner_shares is that ATA.
@@ -850,9 +851,8 @@ describe("compose: ADR 0038 admin actions", () => {
     expect((await ret(shares!)).accounts![6]!.address).toBe(MUTAV_PROGRAM_ADDRESS);
     // The ATA may not exist yet: a token return creates it first, idempotently, the signer (the vault) paying;
     // SOL and a burn need none.
-    const { ASSOCIATED_TOKEN_PROGRAM } = await import("../server/compose");
     const [create, back] = await rets(brs!);
-    expect([create!.programAddress, [...create!.data!], create!.accounts!.map((m) => m.address).slice(0, 4)]).toEqual([ASSOCIATED_TOKEN_PROGRAM, [1], [WALLET, ata, C, MINT]]);
+    expect([create!.programAddress, [...create!.data!], create!.accounts!.map((m) => m.address).slice(0, 4)]).toEqual([ASSOCIATED_TOKEN_PROGRAM_ADDRESS, [1], [WALLET, ata, C, MINT]]);
     expect(identifyMutavInstruction(back!.data!)).toBe(MutavInstruction.ReturnUnsolicited);
     expect(decodeInstruction({ programId: create!.programAddress, accounts: create!.accounts!.map((m) => m.address), data: new Uint8Array(create!.data!) }, dctx).details.some((x) => x.warn)).toBe(false);
     expect((await rets(sol!)).length).toBe(1);
@@ -913,7 +913,6 @@ describe("compose: the admin parks a request (ADR 0030) and anyone advances the 
 
   it("park_deposit / park_redeem: signer = the vault, owner = the request's owner, its token account", async () => {
     const { findDepositRequestPda, findRedeemRequestPda } = await import("@mutav-finance/mutav-protocol-solana");
-    const { associatedTokenAddress } = await import("../server/compose");
     const r = await reserve();
     const config = address(r.addresses.config);
     const [dep] = await findDepositRequestPda({ config, seq: 3n }, { programAddress: MUTAV_PROGRAM_ADDRESS });
@@ -926,14 +925,14 @@ describe("compose: the admin parks a request (ADR 0030) and anyone advances the 
     expect(da.filter((a) => a.signer).map((a) => a.address)).toEqual([VAULT]);
     expect(da[1]!.address).toBe(OWNER);
     expect(da[5]!.address).toBe(dep);
-    expect(da[6]!.address).toBe(await associatedTokenAddress(OWNER, MINT));
+    expect(da[6]!.address).toBe(await findOwnerTokenAddress({ owner: OWNER, mint: MINT, tokenProgram: TOKEN_PROGRAM_ADDRESS }));
 
     const [x] = await composeInstructions({ kind: "park_redeem", seq: 1n }, VAULT, { reserve: r, ledger });
     expect(identifyMutavInstruction(x!.data!)).toBe(MutavInstruction.CancelRedeem);
     const xa = describeInstructions([x!])[0]!.accounts;
     expect(xa.filter((a) => a.signer).map((a) => a.address)).toEqual([VAULT]);
     expect(xa[1]!.address).toBe(OWNER);
-    expect(xa[6]!.address).toBe(await associatedTokenAddress(OWNER, address(r.addresses.shareMint)));
+    expect(xa[6]!.address).toBe(await findOwnerTokenAddress({ owner: OWNER, mint: address(r.addresses.shareMint), tokenProgram: TOKEN_PROGRAM_ADDRESS }));
 
     const parked = { ...ledger, deposits: [{ ...ledger.deposits[0]!, data: { owner: OWNER, status: 2, seq: 3n } as never }] };
     await expect(composeInstructions({ kind: "park_deposit", seq: 3n }, VAULT, { reserve: r, ledger: parked })).rejects.toThrow(/not pending/);

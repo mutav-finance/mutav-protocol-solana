@@ -20,6 +20,7 @@ import {
   type ProtocolConfig,
   type ReserveConfig,
   type VaultState,
+  TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
 import { REF, refHex, sha256 } from "../refs";
 import { bytesToHex, fromHex } from "../serde";
@@ -40,7 +41,6 @@ export class MockChainError extends Error {
 const BRL = 1_000_000n;
 const DAY = 86_400n;
 const ZERO = "11111111111111111111111111111111" as Address;
-const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" as Address;
 const PROGRAM = "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9" as Address;
 
 const addressOf = async (label: string) => getAddressDecoder().decode(await sha256(`mock:${label}`)) as Address;
@@ -238,7 +238,7 @@ async function build() {
   };
   const config = {
     discriminator: disc, version: 1, bump: 255, authorityBump: 254, statusFlags: 0, reserveIndex: 0, protocol: addresses.protocol,
-    operator: keys.operator, reserveAdmin: ZERO, reserveMint: keys.mint, reserveTokenProgram: TOKEN_PROGRAM, reserveDecimals: 6, shareMint: addresses.shareMint,
+    operator: keys.operator, reserveAdmin: ZERO, reserveMint: keys.mint, reserveTokenProgram: TOKEN_PROGRAM_ADDRESS, reserveDecimals: 6, shareMint: addresses.shareMint,
     coverageRatioBps: 2_500, paymentsAccount: keys.payments, treasuryAccount: keys.treasury, investorAllowlistRoot: await sha256("mock:allowlist-root"), caps,
     featureFlags: 0n, mutavCapitalWallet: keys.capital, adapterCount: 0, adapterBitmap: 0, pendingOperator: ZERO, pendingOperatorExpiresAt: 0n, disabledOps: 0,
     kycAttester: ZERO, attestationProgram: ZERO, requiredAttestationType: zeros(32), attesterEpoch: 0, maxCoverAdjustUntil: 0n, jurisdiction: zeros(2),
@@ -328,7 +328,7 @@ async function build() {
     coverage: coverageFromAccounts(config, state),
     now,
     slot: 400_020_500n,
-    token: { mint: keys.mint, mintOwner: TOKEN_PROGRAM, freezeAuthority: null, supply: 1_000_000n * BRL, reserveFrozen: false },
+    token: { mint: keys.mint, mintOwner: TOKEN_PROGRAM_ADDRESS, freezeAuthority: null, supply: 1_000_000n * BRL, reserveFrozen: false },
     incomeInbox: { address: await addressOf("income-inbox"), exists: true, amount: 300n * BRL },
   };
   const ledger: Ledger = {
