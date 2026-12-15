@@ -9,9 +9,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createNoopSigner, type Address, type Instruction } from "@solana/kit";
-import { getAcceptAdminInstruction, productPda, withOperatorKeyMarkers } from "@mutav-finance/mutav-protocol-solana";
+import { getAcceptAdminInstruction, productPda, programDataUpgradeAuthority, withOperatorKeyMarkers } from "@mutav-finance/mutav-protocol-solana";
 import { DEST_PAYMENTS, programDataAddress } from "../../../../scripts/devnet/lib/compose";
-import { programDataUpgradeAuthority } from "../../../../scripts/devnet/lib/checks";
 import { DEVNET_TIME_LOCK_FLOORS } from "../../../../scripts/devnet/lib/config";
 import { programDataHash } from "../../../../scripts/devnet/lib/hash";
 import { decodeSquadsMultisig } from "../../../../scripts/devnet/lib/squads";
