@@ -4,7 +4,7 @@ This page lists every instruction, event and error of the MUTAV reserve program 
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 70 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 81 events ([`events.rs`](../../programs/mutav/src/events.rs)), 106 errors, codes 6000 to 6105 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`. The signer of `revoke_operator` is that of [#PRNUM](https://github.com/mutav-finance/mutav-protocol-solana/pull/PRNUM).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 70 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 81 events ([`events.rs`](../../programs/mutav/src/events.rs)), 106 errors, codes 6000 to 6105 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`. The signer of `revoke_operator` is that of [#213](https://github.com/mutav-finance/mutav-protocol-solana/pull/213).
 
 Accounts, seeds and sizes are in [Accounts](../architecture/accounts.md). Constants, enum values and settable parameters are in [Configuration and reference](configuration-and-reference.md). Roles and who may veto what are explained in [Governance and keys](../security/governance-and-keys.md).
 
