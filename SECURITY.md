@@ -4,7 +4,7 @@ This policy says how to report a vulnerability in the MUTAV reserve program on S
 
 ## Status
 
-The MUTAV reserve program is **unaudited and pre-pilot**. This policy covers the program on the `main` branch of this repository (the current program) and the older test program deployed on devnet. [`docs/status.md`](docs/status.md) says which program runs where. Nothing is deployed on mainnet. Do not rely on any deployment that is not listed there.
+The MUTAV reserve program is **unaudited and pre-pilot**. This policy covers the program on the `main` branch of this repository (the current program) and any deployment of it. [`docs/status.md`](docs/status.md) says which program runs where. Nothing is deployed on mainnet. Do not rely on any deployment that is not listed there.
 
 ## Reporting a vulnerability
 

@@ -2,7 +2,7 @@
 
 When a tenant defaults, the agency asks MUTAV to pay. This page follows that request from the agency to the payment and its settlement record, and shows what the program checks at each step. It is the one page that describes the claim flow. It is for agencies, and for anyone who wants to know what can and cannot stop a claim payment.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 A **claim** is a payment request from the agency on the landlord's behalf. A **claim payment** is the money MUTAV pays from the reserve for it. Each claim is one event: for example one month's rent on the default leg, or one payment of end-of-occupation debts on the exit leg.
 
@@ -185,7 +185,7 @@ In every case in the left column, MUTAV's bank-first payment can keep the agency
 
 ## If the operator key is compromised
 
-Claim payments are the operator's only irreversible action. The claim caps bound them, and they can only reach MUTAV's own payments account.
+Claim payments are the only way the operator key moves money out of the reserve. The claim caps bound them, and they can only reach MUTAV's own payments account. Two registry actions are also final: a recorded liability end can only move earlier, and a close cannot be undone; the lease is registered again.
 
 - The pauser or the protocol admin revokes the operator key with `revoke_operator`.
 - The protocol admin withdraws any false filing with `withdraw_filing`.

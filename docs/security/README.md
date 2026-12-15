@@ -2,7 +2,9 @@
 
 This page does two things. It gives capital providers, rental agencies and partners a plain summary of how the MUTAV reserve program protects the reserve. Then it lists the pages of the security section. An auditor should start at the [audit package](audit-package/README.md).
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
+>
+> The first mainnet phase of the pilot is planned without this program: until the audited program is deployed, its rules are enforced by MUTAV's app and the multisig members, not on chain. See [Status: path to mainnet](../status.md#path-to-mainnet).
 
 The program is unaudited. It has had internal reviews and one outside review, and an external audit is planned before it holds real money. Nothing is deployed on mainnet. See [Status: path to mainnet](../status.md#path-to-mainnet).
 
@@ -27,7 +29,7 @@ The full map of roles, delays and vetoes is in [Governance and keys](governance-
 
 ### What the multisigs add
 
-The protocol admin and the program's upgrade authority are two Squads multisigs. Each has a threshold and a time lock, and both settings are readable on chain. The floors are 300 seconds and 3,600 seconds on test deployments, and 24 hours and 7 days for the real pilot ([ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md)). The upgrade authority can replace the whole program, so every rule above holds only as long as that multisig does.
+The protocol admin and the program's upgrade authority are two Squads multisigs. Each has a threshold and a time lock, and both settings are readable on chain. Their time-lock floors are in [Governance and keys](governance-and-keys.md#the-two-multisigs). The upgrade authority can replace the whole program, so every rule above holds only as long as that multisig does.
 
 ### What is practice, not program
 

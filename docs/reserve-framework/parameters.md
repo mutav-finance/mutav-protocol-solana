@@ -2,7 +2,7 @@
 
 This page lists the value each reserve parameter takes in the pilot plan, what the parameter limits, where the value comes from and who sets it. It is for agencies, capital providers and auditors who want to know how the pilot reserve is set up. It is the one place pilot values are kept; other pages link here.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: field names and what enforces them from the program code, values from the decisions named in each row.
 
@@ -71,7 +71,7 @@ How the two claim caps work ([ADR 0039](../decisions/0039-approved-claim-payment
 |---|---|---|---|---|
 | Smallest request | `caps.min_request` | The smallest deposit or redemption request. Below it, only a redemption that leaves less than the minimum behind and is worth at least a tenth of the minimum. | R$1,000 (1,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
 | Largest request | `caps.max_request` | The largest deposit or redemption request. | R$100,000 (100,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
-| NAV-move bound | `caps.max_nav_move_bps` | How far NAV per share may move, net of booked inflows, before fills halt. | 10,000 bps on devnet, which never halts. The value for the real pilot is not decided ([open questions](../meta/open-questions.md#open-questions)). | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| NAV-move bound | `caps.max_nav_move_bps` | How far NAV per share may move, net of booked inflows, before fills halt. | 10,000 bps on devnet. At 10,000 bps (100%) no fall in NAV can trip the guard; only a rise to more than double the baseline, net of booked inflows, does. The value for the real pilot is not decided ([open questions](../meta/open-questions.md#open-questions)). | [ADR 0028](../decisions/0028-pilot-parameters.md) |
 | Deposit stop | `disabled_ops` bit 0 | Stops new deposit requests and deposit fills on one reserve. | 0 (deposits open) | [Spec section 8](../spec.md#8-caps) |
 | Exit fallback wait | `caps.max_queue_wait_secs` | Reserved for a rule that is not built. Read by no instruction. | 0 | [Spec section 8](../spec.md#8-caps) |
 
@@ -110,7 +110,7 @@ Record reclaim closes the accounts of closed guarantees and their claim filings 
 
 The `short-delays` test build, for localnet and devnet only, sets these three to 60 seconds ([Status](../status.md#what-runs-where)).
 
-The two Squads multisigs have their own time locks, outside the program. [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) sets 300 seconds (protocol admin) and 3,600 seconds (upgrades) as the devnet floors, and 24 hours and 7 days for the real pilot.
+The two Squads multisigs have their own time locks, outside the program. Their floors, set by [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md), are in [Governance and keys](../security/governance-and-keys.md#the-two-multisigs).
 
 ## Product 1, the rental guarantee
 

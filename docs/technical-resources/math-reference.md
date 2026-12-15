@@ -2,7 +2,7 @@
 
 This page gives every formula the MUTAV reserve program computes, with its rounding direction. It is for integrators and auditors who need to reproduce a number. The rule behind each formula is in [specification section 4](../spec.md#4-invariants-and-formulas). The [client SDK](client-sdk.md) mirrors these formulas exactly in `bigint`.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: [`math.rs`](../../programs/mutav/src/math.rs), [`coverage.rs`](../../programs/mutav/src/coverage.rs), [`pricing.rs`](../../programs/mutav/src/pricing.rs), [`state/state.rs`](../../programs/mutav/src/state/state.rs) and the handlers named in each section.
 
@@ -174,7 +174,7 @@ halt if       |guard_nav − baseline| × 10_000 > max_nav_move_bps × baseline
 - The halt is sticky. Only the protocol admin's `clear_fulfil_halt` clears it.
 - The baseline (`VaultState.nav_guard_baseline`) is set to a NAV of 1.0 at `init_reserve`. It is re-anchored, with `inflow_nav` reset to 0, only by a fill of the protocol admin inside its `nav_bounds` and by `clear_fulfil_halt`. `refresh` reads the baseline and never moves it, so a series of small moves adds up against the same baseline ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 4).
 - A burn of surplus shares by `return_unsolicited` also credits `inflow_nav`, with the rise in NAV per share it causes.
-- At `max_nav_move_bps = 10_000` (100%) the guard never halts. The pilot value is in [Parameters](../reserve-framework/parameters.md).
+- At 10,000 bps (100%) no fall in NAV can trip the guard; only a rise to more than double the baseline, net of booked inflows, does. The pilot value is in [Parameters](../reserve-framework/parameters.md).
 
 ### Fill bounds
 
@@ -233,7 +233,6 @@ A payment above `max_claim_per_call` needs the protocol admin's `approve_claim` 
 | `min_request`, `max_request` | `request_deposit`, `request_redeem` | `min ≤ value ≤ max`. A redemption below `min_request` is accepted only as an exit of the balance from the owner's canonical share account, leaving a remainder worth less than `min_request`, and worth at least `max(1, min_request / 10)` ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)). A value of 0 is always refused. |
 | `stress_buffer` | `register_guarantee`, `fulfil_redeems`, through `coverage_required` | `≤ max_tvl`; see above |
 | `max_nav_move_bps` | `refresh`, `fulfil_deposits`, `fulfil_redeems` | See the NAV-move guard |
-
 | `max_new_cover_per_period` | `register_guarantee`, `finalize_cover_adjustment` | New cover of the last 31 UTC days, this addition included, `≤ cap`. 0 is off. |
 | `max_open_provisions` | `file_claim` | `provisions + amount ≤ cap`. 0 is off. Never read by `pay_claim`. |
 | `AgencyBook.exposure_limit` | `register_guarantee`, `finalize_cover_adjustment` | The agency's `remaining_cover_sum + added ≤ limit`. 0 is off. |

@@ -2,7 +2,7 @@
 
 This page defines the terms used across the MUTAV docs, grouped by topic. It is for every reader. Code names are in `monospace`. Amounts are in BRL (R$); on chain they are BRS base units at 6 decimals, with 1 BRS valued at R$1.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 ## Brazilian legal and market terms
 
@@ -49,7 +49,7 @@ This page defines the terms used across the MUTAV docs, grouped by topic. It is 
 
 | Term | Meaning |
 |---|---|
-| Asset slot | One of up to 8 places where a reserve can hold an asset other than its settlement asset. Three kinds are named: held (a token account the reserve owns), adapter (a position behind a pinned adapter program) and external (custody outside the program). Each slot has its own account and starts with its caps at 0. No slot exists in v1, and nothing in the program can enable one ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
+| Asset slot | One of up to 8 places where a reserve can hold an asset other than its settlement asset. Three kinds are named: held (a token account the reserve owns), adapter (a position behind a pinned adapter program) and external (custody outside the program). In the design each slot gets its own account and starts with its caps at 0. No slot exists in the current program, and no instruction can enable one ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
 | Backstop | MUTAV's own BRS added to the reserve without minting shares, so it raises NAV for every holder. Used to recapitalise the reserve. MUTAV sends it to the `unsolicited` account and the protocol admin books it with `book_unsolicited`, receipt kind `BACKSTOP`. No fee take applies, and it is accepted even when only the locked minimum shares exist. |
 | BRS | A BRL stablecoin on Solana issued by Nora. The pilot reserve's settlement asset and its only asset. Classic SPL token, 6 decimals. |
 | Coverage ratio (`c`) | The share of all remaining cover the reserve must hold. Program floor 0.10, program maximum 1.0. Pilot value 0.25 ([ADR 0028](../decisions/0028-pilot-parameters.md)). |
@@ -68,7 +68,7 @@ This page defines the terms used across the MUTAV docs, grouped by topic. It is 
 | Reserve | The BRS held by the `mutav` program to back the guarantees. Operational infrastructure, not a yield product. The program can hold several reserves, each with its own `ReserveConfig`. |
 | `ReserveUnderwater` | The refusal of deposit and redemption fills while the reserve is underwater, so new money never pays for old losses. Recovery is a MUTAV backstop. |
 | Settlement asset | The one asset a reserve pays and receives in: claim payments, redemptions, guarantee fees and MUTAV's fee take. It is the reserve's `reserve_mint`, fixed when the reserve is created. BRS on the pilot. |
-| Settlement floor | The least settlement asset a reserve keeps while any asset slot holds value: a minimum share of stable assets or, if larger, provisions plus the 31-day claim budget (that second term is still open). It protects liquidity for claims and is never enforced on `pay_claim`. 100% in v1, where no slot exists and no floor is stored. |
+| Settlement floor | The least settlement asset a reserve keeps while any asset slot holds value: a minimum share of stable assets or, if larger, provisions plus the 31-day claim budget (that second term is still open). It protects liquidity for claims and is never enforced on `pay_claim`. 100% in the current program, where no slot exists and no floor is stored. |
 | Stable assets | Tracked BRS in the reserve. Excludes pending deposits and money owed to redeemers. A frozen reserve counts as 0. |
 | Stress buffer | An R$ amount the protocol admin sets for the claims that could be filed next, held on top of provisions. Sized from the book, for example the three largest rents plus one exit payment. Bounded by `max_tvl`; 0 turns it off. Lowering it is a loosening. Pilot value R$19k ([ADR 0028](../decisions/0028-pilot-parameters.md)). |
 | Treasury account | MUTAV's BRS token account that receives the fee take. Not part of the reserve. |

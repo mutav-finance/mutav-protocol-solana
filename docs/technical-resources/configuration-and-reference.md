@@ -2,7 +2,7 @@
 
 This page lists the constants compiled into the MUTAV reserve program, the values its status fields can take, and every parameter the protocol admin can set, with its bounds and the direction that counts as a loosening. It is for integrators and auditors. It is the one place these facts are kept; other pages link here.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: [`constants.rs`](../../programs/mutav/src/constants.rs), [`instructions/admin/set_config.rs`](../../programs/mutav/src/instructions/admin/set_config.rs), [`instructions/admin/mod.rs`](../../programs/mutav/src/instructions/admin/mod.rs) (the bounds) and [`state/pending_config.rs`](../../programs/mutav/src/state/pending_config.rs).
 
@@ -20,7 +20,7 @@ This page lists no address and no deployed value. The record of a deployment is 
 
 The program ID declared in [`lib.rs`](../../programs/mutav/src/lib.rs) is `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`. It is kept for the verified release build and is not deployed. Every PDA depends on the program ID, so derive addresses under the ID of the deployment you target.
 
-The two Squads multisigs (upgrade authority and protocol admin) have their own time locks, which are outside the program. [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) sets 300 s for the protocol admin and 3,600 s for upgrades as the devnet floors, and 24 hours and 7 days for the real pilot. What a given deployment runs is on the [Status](../status.md#what-runs-where) page.
+The two Squads multisigs (upgrade authority and protocol admin) have their own time locks, which are outside the program. Their floors, set by [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md), are in [Governance and keys](../security/governance-and-keys.md#the-two-multisigs). What a given deployment runs is on the [Status](../status.md#what-runs-where) page.
 
 ## Program constants
 
@@ -52,7 +52,7 @@ A constant changes only with a program upgrade.
 
 ## Delays and windows
 
-The `short-delays` build is a test build for localnet and devnet only. It changes the four constants marked below and nothing else ([Status](../status.md#what-runs-where)).
+The `short-delays` build is a test build for localnet and devnet only. It changes the four constants marked below and no other rule; it also embeds a build-flavour marker in the binary ([Status](../status.md#what-runs-where)).
 
 | Constant | Default build | `short-delays` build | Meaning |
 |---|---:|---:|---|

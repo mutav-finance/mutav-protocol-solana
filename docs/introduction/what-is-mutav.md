@@ -1,10 +1,12 @@
 # What is MUTAV
 
-MUTAV is a rental guarantor for Brazil whose reserve can't be drained below what its rules say it must back, and whose claim payments are never blocked by the coverage gate or a pause.
+MUTAV is a rental guarantor for Brazil whose reserve capital can't be withdrawn below what its rules say it must back, and whose claim payments are never blocked by the coverage gate or a pause.
 
 This page explains the problem MUTAV addresses, why the reserve lives on chain, and what the program does and does not do. It is for agencies, partners, capital providers and anyone new to MUTAV.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
+>
+> The first mainnet phase of the pilot is planned without this program: until the audited program is deployed, its rules are enforced by MUTAV's app and the multisig members, not on chain. See [Status: path to mainnet](../status.md#path-to-mainnet).
 
 ## Rental guarantees in Brazil
 

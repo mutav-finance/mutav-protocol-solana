@@ -2,7 +2,7 @@
 
 This page gives the steps to deploy the `mutav` program to a test cluster, verify the deployment, upgrade it, and run a reserve day to day. It is for the people who run a deployment and for an auditor reading the operational controls.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 The deploy flow below is the flow for the current program. It can be rehearsed on a local validator (`dry-run.ts`) and has not been run on devnet yet: the devnet redeploy is pending ([Status](../status.md#what-runs-where)). Incident runbooks are in [Incident response](../security/incident-response.md); this page links to them.
 
@@ -50,11 +50,11 @@ Copy [`scripts/devnet/devnet.example.json`](../../scripts/devnet/devnet.example.
 | Section | Contents |
 |---|---|
 | Cluster and program | `cluster: "devnet"`, `programId`, `reserveMint`, `reserveTokenProgram` |
-| `squads` | Protocol admin multisig: address, vault index, exact members, threshold 2, time-lock floor 300 s |
-| `upgradeSquads` | Upgrade multisig: same members, threshold 2, time-lock floor 3,600 s |
+| `squads` | Protocol admin multisig: address, vault index, exact members, threshold 2, time-lock floor ([Governance and keys](../security/governance-and-keys.md#the-two-multisigs)) |
+| `upgradeSquads` | Upgrade multisig: same members, threshold 2, time-lock floor (same page) |
 | Roles and accounts | `admin` and `upgradeAuthority` (the two vaults), `operator`, `pauser`, `mutavCapitalWallet`, `treasuryAccount`, `paymentsAccount`, `rentCollector`, `complianceAccount`, and the optional `guardians` (up to 3), which `roles.ts` applies with `set_guardians`. |
 | Protocol settings | `reserveIndex`, `jurisdiction`, `minCoverageRatioBps`, `maxCoverAdjustBpsCeiling`, `configDelaySecs` (60 on the `short-delays` build), `settleGraceSecs` |
-| Parameters | `coverageRatioBps` 2,500, `feeTakeBps` 2,000, `caps` per [ADR 0028](../decisions/0028-pilot-parameters.md): `maxTvl` R$1M, `maxCoverPerGuarantee` R$120k, `maxClaimPerCall` R$15k, `maxClaimPerPeriod` R$20k, `minRequest` R$1k, `maxRequest` R$100k, `maxNavMoveBps` 10,000, `stressBuffer` R$19k; `maxNewCoverPerPeriod` R$1.35M per 31 days (ADR 0038 d2, founder decision 2026-12-08), required: `init_reserve` has no field for it, so `init.ts --step reserve` adds a `set_reserve_config` of it to the same proposal (a tightening from 0, applied at once). `maxQueueWaitSecs` and `maxReinstateAge` are optional and default to 0; no feature uses them. There is no price section and no dust threshold: the R$10 dust threshold is a runbook value. |
+| Parameters | `coverageRatioBps`, `feeTakeBps`, `caps` (`maxTvl`, `maxCoverPerGuarantee`, `maxClaimPerCall`, `maxClaimPerPeriod`, `minRequest`, `maxRequest`, `maxNavMoveBps`, `stressBuffer`) and `maxNewCoverPerPeriod`. Values: [Parameters](../reserve-framework/parameters.md); `verify.ts` checks them on chain. `maxNewCoverPerPeriod` is required: `init_reserve` has no field for it, so `init.ts --step reserve` adds a `set_reserve_config` of it to the same proposal (a tightening from 0, applied at once). `maxQueueWaitSecs` and `maxReinstateAge` are optional and default to 0; no feature uses them. There is no price section and no dust threshold: the dust threshold is a runbook value. |
 | `allowlist` | The capital wallet and any devnet capital-provider wallets |
 
 Values without `<FILL>` are the locked devnet values. `verify.ts` checks them on-chain. What each value means is in [Parameters](../reserve-framework/parameters.md).

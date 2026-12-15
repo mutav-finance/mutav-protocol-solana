@@ -2,7 +2,7 @@
 
 This page is the repo map: what lives where, and why. It is for contributors and auditors finding their way around the code. It lists no instructions, accounts or client functions: those are in the [program reference](../technical-resources/program-reference.md), [Accounts](accounts.md) and the [client README](../../clients/js/README.md).
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`.
 
@@ -40,7 +40,7 @@ The split follows two rules. The program and the client are the audited surface:
 | [`allowlist.rs`](../../programs/mutav/src/allowlist.rs) | Domain-separated Merkle proofs for allowlisted entry |
 | [`token_guard.rs`](../../programs/mutav/src/token_guard.rs) | The mint guard. Every check fails closed |
 | [`constants.rs`](../../programs/mutav/src/constants.rs) | PDA seeds, program constants, pinned account sizes and the `ConfigUpdated` field ids |
-| [`events.rs`](../../programs/mutav/src/events.rs) | Events, emitted as self-CPIs. A reserve event carries `reserve`, `event_seq` and `ts`; a protocol event carries `protocol` and `config_seq` |
+| [`events.rs`](../../programs/mutav/src/events.rs) | Events, emitted as self-CPIs. A reserve event carries `reserve` and `event_seq`; all but five also carry `ts` (see the [program reference](../technical-resources/program-reference.md)); a protocol event carries `protocol` and `config_seq` |
 | [`errors.rs`](../../programs/mutav/src/errors.rs) | Custom errors, numbered from 6000 in enum order |
 
 Why it is shaped this way:

@@ -2,7 +2,7 @@
 
 This page is the authority map of the MUTAV reserve program on Solana. It says which role may sign which instruction, which changes wait a delay, and who can veto each pending change. It is for auditors, multisig members and anyone who checks the roles on chain.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: the 64 instructions in [`lib.rs`](../../programs/mutav/src/lib.rs) and the signer check in each handler.
 
@@ -33,6 +33,8 @@ All role keys are distinct. The program refuses a key that would hold two roles 
 | **Proposed key** | The pending key of a handover. | `accept_admin`, `accept_role` (pauser only), `accept_operator`. |
 | **Capital provider** | Its own wallet. | `request_deposit`, `cancel_deposit`, `claim_shares`, `request_redeem`, `cancel_redeem`, `claim_assets`, for its own requests only. |
 | **Anyone** | No role. | `refresh`, `advance_queue_head`, `skim`, `activate_config_change`, `activate_pending_destination`, `finalize_cover_adjustment`, `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent`. Also `cancel_config_change` once the pending change has expired. |
+
+This table groups the [signer matrix](../technical-resources/program-reference.md#signer-matrix), which is the list of record for the signer of each instruction.
 
 Notes on the table:
 

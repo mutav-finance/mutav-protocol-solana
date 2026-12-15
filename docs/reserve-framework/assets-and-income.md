@@ -2,7 +2,7 @@
 
 This page says which assets a reserve holds and how income reaches it. It is for capital providers, partners and auditors. It is the one home of the settlement asset, asset slots and the income paths.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 In short: every reserve has one **settlement asset**, the token that fees arrive in and claims are paid in. On the pilot it is BRS, a BRL token on Solana issued by Nora. The design leaves room for up to 8 more assets per reserve, called **asset slots**. No slot can be enabled in the current program, so the pilot reserve holds BRS only. Money enters through four booking paths: guarantee fees, issuer income, capital deposits and bookings of unsolicited or backstop money by the protocol admin.
 
@@ -137,7 +137,7 @@ Checked against `main` at `c02bc72`.
 
 **The locked minimum.** `init_reserve` mints 10 BRS of shares into an account that can never redeem them ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 1). Fees, issuer income and `UNSOLICITED` bookings are refused until someone holds or can claim shares beyond that minimum. A `BACKSTOP` booking is the exception: it is accepted even when only the locked minimum is left.
 
-`inflow_nav` is the counter the NAV-move guard subtracts, so a verified inflow is not mistaken for a price shock ([Coverage model](coverage-model.md#inflows-and-the-share-value)). Every event of a reserve carries `reserve`, `event_seq` and `ts`; fields are in the [program reference](../technical-resources/program-reference.md).
+`inflow_nav` is the counter the NAV-move guard subtracts, so a verified inflow is not mistaken for a price shock ([Coverage model](coverage-model.md#inflows-and-the-share-value)). A reserve event carries `reserve` and `event_seq`; all but five also carry `ts`. Fields are in the [program reference](../technical-resources/program-reference.md).
 
 ## Sources
 

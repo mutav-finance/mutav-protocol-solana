@@ -2,7 +2,7 @@
 
 This page says who can change the program and its settings, what the account layout reset of 2026-12 means, when the layout freezes, and how to tell a test build from a release build. It is for auditors and integrators.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 It does not restate the layout rules or the release steps. The rules are in [spec section 14.2](../spec.md#142-padding-and-version). The steps are in [Deployment and operations](../technical-resources/deployment-and-operations.md) and [spec section 14.5](../spec.md#145-upgrade-runbook).
 
@@ -62,7 +62,7 @@ Sizes and reserved bytes per account are in [Accounts](accounts.md). The planned
 
 ## The `short-delays` test build
 
-The program has a cargo feature, `short-delays`, for localnet and devnet tests only. It shortens three delays to 60 s and changes nothing else ([`constants.rs`](../../programs/mutav/src/constants.rs)):
+The program has a cargo feature, `short-delays`, for localnet and devnet tests only. It shortens three delays to 60 s and changes no other rule ([`constants.rs`](../../programs/mutav/src/constants.rs)):
 
 | Delay | Default build | `short-delays` build |
 |---|---|---|
@@ -74,9 +74,9 @@ How to tell the builds apart:
 
 - **By the executable hash.** The two builds are different binaries, so they hash differently. A verifier reproduces the build from the tagged commit and compares its hash with the deployed program's ([Verify a proposal](../security/verify-proposal.md)).
 - **By one field.** `ProtocolConfig.config_delay_secs` reads 60 on a `short-delays` deploy. The default build refuses any value below 86,400.
-- **Not by anything else on chain.** The destination delay and the protocol-admin handover delay are compile-time constants with no field. Only the executable hash shows which build set them. The IDL carries no marker.
+- **By the build-flavour marker.** Only a `short-delays` build embeds the string `MUTAV_BUILD_FLAVOUR=short-delays` (a static no instruction reads). The deploy, upgrade, verify, release and watch tooling scan the binary or the deployed ProgramData for it and refuse it outside localnet and devnet (#207). The marker catches the wrong build, not a forged one: the hash comparison stays the gate. The destination and handover delays have no field on chain.
 
-The release workflow refuses the feature on any cluster other than devnet. Build commands are in [Deployment and operations](../technical-resources/deployment-and-operations.md).
+Build commands and what each tool checks are in [Deployment and operations](../technical-resources/deployment-and-operations.md).
 
 ## Sources
 
