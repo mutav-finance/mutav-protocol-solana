@@ -878,7 +878,7 @@ mod tests {
     fn short_delays_embeds_the_build_flavour_marker() {
         assert_eq!(
             crate::MUTAV_BUILD_FLAVOUR,
-            "MUTAV_BUILD_FLAVOUR=short-delays"
+            "MUTAV_BUILD_FLAVOUR=short-delays\0"
         );
     }
 

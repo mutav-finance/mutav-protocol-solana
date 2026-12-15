@@ -73,6 +73,9 @@ describe('postDeployChecks', () => {
     expect(flavour('mainnet', programData(VAULT))).toEqual([]);
     expect(flavour('devnet')).toEqual([]);
     expect(flavour('localnet')).toEqual([]);
+    // No cluster given: refused, not skipped.
+    expect(postDeployChecks(upgraded, c, e).filter((m) => m.includes(SHORT_DELAYS_MARKER))).toEqual([expect.stringContaining('not allowed on an unnamed cluster')]);
+    expect(postDeployChecks(programData(VAULT), c, e)).toEqual([]);
   });
 
   test('off localnet two vetoers besides the admin are set (audit #5 NEW-P2-1)', () => {
@@ -200,7 +203,7 @@ describe('checkBuildFlavour (#188)', () => {
   test('the program embeds exactly this marker, only behind the short-delays feature', () => {
     const lib = readFileSync(join(import.meta.dir, '..', '..', 'programs', 'mutav', 'src', 'lib.rs'), 'utf8');
     expect(lib).toContain(
-      `#[cfg(all(feature = "short-delays", not(feature = "no-entrypoint")))]\n#[no_mangle]\npub static MUTAV_BUILD_FLAVOUR: &str = "${SHORT_DELAYS_MARKER}";\n`,
+      `#[cfg(all(feature = "short-delays", not(feature = "no-entrypoint")))]\n#[used]\n#[no_mangle]\npub static MUTAV_BUILD_FLAVOUR: &str = "${SHORT_DELAYS_MARKER}\\0";\n`,
     );
     expect(lib.split('MUTAV_BUILD_FLAVOUR=')).toHaveLength(2);
   });

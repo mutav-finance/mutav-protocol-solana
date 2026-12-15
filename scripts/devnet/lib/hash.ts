@@ -29,9 +29,9 @@ export function executableHash(bytes: Uint8Array): string {
 }
 
 /**
- * What a `short-delays` build embeds (`MUTAV_BUILD_FLAVOUR` in
- * programs/mutav/src/lib.rs); a default build holds no such bytes. The same
- * string is grepped in .github/workflows (release.yml, ci.yml).
+ * What a `short-delays` build embeds, followed by a NUL (`MUTAV_BUILD_FLAVOUR`
+ * in programs/mutav/src/lib.rs); a default build holds no such bytes. The
+ * key is grepped in .github/workflows (release.yml reads its value, ci.yml).
  */
 export const SHORT_DELAYS_MARKER = 'MUTAV_BUILD_FLAVOUR=short-delays';
 /** The only clusters that may run a `short-delays` build. An allowlist: a cluster added later is refused until it is named here. */

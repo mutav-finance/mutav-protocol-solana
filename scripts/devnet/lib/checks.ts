@@ -96,7 +96,10 @@ export type Expected = {
   guardians?: Address[];
   /** Whether the reserve should still be in its sandbox (before `promote_reserve`). Unchecked when absent. */
   sandboxed?: boolean;
-  /** The config's cluster: any but localnet needs two vetoers besides the admin (audit #5 NEW-P2-1). Unchecked when absent. */
+  /**
+   * The config's cluster: any but localnet needs two vetoers besides the admin (audit #5 NEW-P2-1). Absent: that
+   * check and the config-delay floor are skipped, but a `short-delays` program is refused (#188), so name it.
+   */
   cluster?: string;
 };
 
@@ -168,7 +171,8 @@ export function postDeployChecks(
     out.push(`config_delay_secs is ${p.configDelaySecs}, below ${MAINNET_MIN_CONFIG_DELAY_SECS} on ${e.cluster}: a short-delays build or a lowered delay`);
   }
   // #188: an upgrade to a short-delays build leaves config_delay_secs as it was; only the deployed bytes show it.
-  if (e.cluster) out.push(...checkBuildFlavour(programData, e.cluster, 'the deployed program'));
+  // Fails closed: with no cluster given, a short-delays program is refused.
+  out.push(...checkBuildFlavour(programData, e.cluster ?? 'an unnamed cluster', 'the deployed program'));
   if (p.paused) out.push('protocol is paused');
   if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);
   if (e.sandboxed !== undefined) {
