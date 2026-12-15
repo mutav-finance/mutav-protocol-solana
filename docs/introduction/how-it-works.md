@@ -11,7 +11,7 @@ The tenant, the landlord and the agency never sign a Solana transaction. They wo
 - **Upgrade authority.** A Squads multisig (a wallet that needs several approvals). It can replace the program's code.
 - **Protocol admin.** A second Squads multisig. It creates reserves and products, sets limits, appoints roles, approves large claim payments and fills the capital queues. It does not judge contracts or claims.
 - **Operator.** One key per reserve, held by MUTAV. It registers guarantees, books fees and income, and files and pays claims, inside the limits the protocol admin sets.
-- **Pauser and guardians.** One pauser and up to three guardians. They can pause, and they can veto pending changes. They cannot move money or unpause.
+- **Pauser and guardians.** One pauser and up to three guardians. They can pause, revoke the operator and veto pending changes. They cannot move money or unpause.
 - **Anyone.** Any wallet can run the steps that need no judgment, such as `refresh`, which recomputes the reserve's figures.
 
 The operator and the protocol admin are separate keys with separate powers. That split is the core security rule. The full list of what each role may sign, with the delays and vetoes, is in [Governance and keys](../security/governance-and-keys.md).
@@ -49,7 +49,7 @@ flowchart LR
   CP -- "deposit request" --> RES
   RES -- "redemption, from surplus only" --> CP
   ADM -. "limits, approvals, queue fills" .-> RES
-  PZ -. "pause and veto" .-> RES
+  PZ -. "pause, revoke the operator, veto" .-> RES
 ```
 
 A **reserve** is the pool of BRS (a BRL stablecoin issued by Nora) that backs the guarantees. The program can hold several reserves, each with its own configuration, operator and caps. A new reserve starts in a **sandbox**: it takes no new cover until the protocol admin promotes it with `promote_reserve`.
@@ -184,7 +184,7 @@ During the pilot the only capital provider is MUTAV. The reserve is not open to 
 | The reserve is underwater: the value of a share falls below the smallest published unit | Deposit and redemption fills are refused, so new money never pays for old losses. Holders can still cancel their requests. MUTAV recapitalises with a backstop: it sends its own BRS to the `unsolicited` account and the protocol admin books it with `book_unsolicited`, kind `BACKSTOP`. It mints no shares. |
 | The share value moves sharply without a booked inflow | Capital fills are refused, and the next `refresh` records a halt that only the protocol admin clears. |
 | Someone sends money straight to a reserve account | It does not change the share value. Anyone can move it aside with `skim`. The protocol admin then returns it through MUTAV's compliance account or books it into the reserve. |
-| The operator key is compromised | The pauser or the protocol admin revokes the operator with `revoke_operator`. The protocol admin proposes a new operator, which can accept only after the config delay and within 72 hours of that; the protocol admin or a guardian can cancel the proposal meanwhile ([ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)). The most a misused operator key can pay out is bounded by the claim caps, and only to MUTAV's payments account. |
+| The operator key is compromised | The pauser, a guardian or the protocol admin revokes the operator with `revoke_operator`. The protocol admin proposes a new operator, which can accept only after the config delay and within 72 hours of that; the protocol admin or a guardian can cancel the proposal meanwhile ([ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)). The most a misused operator key can pay out is bounded by the claim caps, and only to MUTAV's payments account. |
 | An emergency | The pauser, a guardian or the protocol admin pauses. The pause is one flag for the whole protocol, so it applies to every reserve at once. It stops new capital requests, queue fills, new guarantees and cover increases. It never stops claim payments, cancels or collection of filled requests. Only the protocol admin unpauses. |
 | The protocol admin proposes a risky change | A change that loosens a limit waits the **config delay** before it applies, and the pauser or a guardian can veto it during the wait. A tightening applies at once. |
 

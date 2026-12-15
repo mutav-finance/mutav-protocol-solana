@@ -34,7 +34,7 @@ settlement_floor = max( ceil((10_000 − max_held_bps) × total_assets / 10_000)
 - **Stored as its complement.** `ReserveConfig.max_held_bps` is the share of total assets, at par, that may sit outside the settlement asset. 0, the starting value, means a floor of 100%. Raising it is a loosening and waits the config delay. No value is decided.
 - **Where it applies.** `fulfil_redeems` keeps it back while the external slot's booked value is above 0, and `move_to_custody` refuses to go below it (`SettlementFloorBreached`). It is never enforced on `pay_claim`.
 - **Without a slot** nothing can leave BRS, so the floor has nothing to limit.
-- **Still open:** the confirmation of the second term, `provisions + max_claim_per_period` ([ADR 0041, open questions](../decisions/0041-multi-asset-reserves-by-default.md#open-questions)). The program is built on it. The full rule is in [spec section 8](../spec.md#8-caps).
+- **The second term**, `provisions + max_claim_per_period`, is confirmed as built (founder decision, 2026-12-15). The full rule is in [spec section 8](../spec.md#8-caps).
 
 ## Asset slots
 

@@ -162,7 +162,7 @@ function Authority({ r }: { r: ReserveView }) {
           </span>
           <span className="font-body text-(--color-text-2) text-xs leading-snug">
             Can pause the program: new guarantees and capital moves stop; claim payments do not.
-            {guardians.length === 0 ? " No guardian keys are set." : ` ${guardians.length === 1 ? "The guardian key" : "Guardian keys"} may pause and veto a pending change; ${guardians.length === 1 ? "it" : "they"} cannot move money.`} Only the Reserve Admin unpauses.
+            {guardians.length === 0 ? " No guardian keys are set." : ` ${guardians.length === 1 ? "The guardian key" : "Guardian keys"} may pause, revoke the operator and veto a pending change; ${guardians.length === 1 ? "it" : "they"} cannot move money.`} Only the Reserve Admin unpauses.
           </span>
         </div>
       </div>

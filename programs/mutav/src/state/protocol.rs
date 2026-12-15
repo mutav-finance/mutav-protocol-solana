@@ -30,7 +30,7 @@ pub struct ProtocolConfig {
     /// Protocol admin: the Squads vault.
     pub admin: Pubkey,
     pub pauser: Pubkey,
-    /// Pause-only guardian keys. `Pubkey::default()` = empty slot.
+    /// Guardian keys (ADR 0020, ADR 0044). `Pubkey::default()` = empty slot.
     pub guardians: [Pubkey; 3],
     /// Proposed admin. Default = none pending.
     pub pending_admin: Pubkey,
@@ -94,7 +94,8 @@ impl ProtocolConfig {
         *key != Pubkey::default() && self.guardians.contains(key)
     }
 
-    /// Who may `pause`: the pauser, the admin or a guardian (ADR 0020).
+    /// Who may `pause` and `revoke_operator`: the pauser, the admin or a
+    /// guardian (ADR 0020, ADR 0044).
     pub fn can_pause(&self, key: &Pubkey) -> bool {
         self.is_pauser_or_admin(key) || self.is_guardian(key)
     }

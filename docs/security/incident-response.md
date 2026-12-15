@@ -52,8 +52,8 @@ Only the operator knows the contracts, so registry actions are operator actions.
 
 | Step | Who | Action |
 |---|---|---|
-| 1. Freeze | Pauser (or protocol admin) | `revoke_operator` at once. Operator instructions fail from the next slot, and the pending operator key is cleared (the pending pauser key is not). `pause` as well if capital flows or new guarantees must stop. If the pauser key is suspect, remove it first ([Pauser compromise](#pauser-compromise)): a rogue pauser can revoke every new operator. |
-| 2. Appoint | Protocol admin, then the new key | `propose_operator(key)`; the new key signs `accept_operator` after the config delay and within the 72 hours that follow (ADR 0040). Only the protocol admin or a guardian can cancel it during the delay. If the pauser key is also suspect, propose the operator only after the pauser's removal has taken effect. |
+| 1. Freeze | Pauser or a guardian (or the protocol admin, through its time lock) | `revoke_operator` at once ([ADR 0044](../decisions/0044-guardians-may-revoke-the-operator.md)). Operator instructions fail from the next slot, and the pending operator key is cleared (the pending pauser key is not). `pause` as well if capital flows or new guarantees must stop. If the pauser key is suspect, remove it first ([Pauser compromise](#pauser-compromise)): a rogue pauser can revoke every new operator. The same holds for a [guardian key](#rogue-guardian-revoking-operators). |
+| 2. Appoint | Protocol admin, then the new key | `propose_operator(key)`; the new key signs `accept_operator` after the config delay and within the 72 hours that follow (ADR 0040). Only the protocol admin or a guardian can cancel it during the delay. If the pauser key or a guardian key is also suspect, propose the operator only after that key's removal has taken effect. |
 | 3. Reconcile | New operator | Compare the MUTAV platform's contract registry and audit trail (kept where the operator key cannot write) with on-chain events and `refs_root` values since the compromise. |
 | 4. Correct | New operator and protocol admin | Fake registrations: the operator closes each with `close_guarantee` (reason `VOID`), which needs nothing paid on it. Fake or wrong filings: the protocol admin withdraws each with `withdraw_filing`, which releases its provision, and the operator files again under a new notice reference where the claim is real. A wrongful close is final; the reconciliation records it. |
 | 5. Accept the bounded loss | MUTAV | Claim payments made with the compromised key are irreversible. Without an approval they are bounded by the claim caps, and they landed in MUTAV's own payments account. |
@@ -89,6 +89,14 @@ A pauser that calls `revoke_operator` on every new operator stops on-chain claim
 1. Rotate the pauser through the protocol admin: the steps above, in that order. Do not propose an operator while the pauser is set; it would be revoked again.
 2. Pay bank-first meanwhile: MUTAV pays each landlord's claim by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
 3. Expect at least 2 × the config delay (96 h at the 48 h default) plus the Squads time locks. If a guardian cancels the `RevokePauser` proposal as well, treat it as a pauser-plus-guardian compromise: only a program upgrade ends it ([Known limitations](known-limitations.md)).
+
+### Rogue guardian revoking operators
+
+A guardian key can do the same: `revoke_operator` on every new operator (accepted by the founder on 2026-12-15, [ADR 0044](../decisions/0044-guardians-may-revoke-the-operator.md)). `OperatorRevoked.by` names the key that signed.
+
+1. If the revocation was a mistake and the guardian key is not in doubt, propose the operator again: `propose_operator`, then `accept_operator` after the config delay.
+2. If the key is in doubt, remove it first: `propose_config_change` with a lone `Guardian` param for its slot, applied after the config delay. That guardian cannot veto it. Keep two vetoers besides the protocol admin ([Rotating a vetoer](#rotating-a-vetoer)). Then propose the operator, which waits one more config delay.
+3. Pay bank-first meanwhile, as above. If another vetoer cancels the removal, treat both keys as compromised: only a program upgrade ends it ([Known limitations](known-limitations.md)).
 
 ### Rotating a vetoer
 

@@ -86,7 +86,7 @@ export function Accounts({ r }: { r: ReserveView }) {
     },
     { name: "Operator", address: r.config.operator, a: ACCOUNT_ROLES.operator, does: "Registers guarantees and pays claims, within the caps." },
     { name: "MUTAV capital wallet", address: r.config.mutavCapitalWallet, a: ACCOUNT_ROLES.capital, does: "Requests deposits and redemptions through the queue, like any approved wallet." },
-    ...guardians.map((g, i): Signer => ({ name: `Guardian ${i + 1}`, address: g, a: NO_ROLE, does: "May pause and veto a pending change. Cannot move money." })),
+    ...guardians.map((g, i): Signer => ({ name: `Guardian ${i + 1}`, address: g, a: NO_ROLE, does: "May pause, revoke the operator and veto a pending change. Cannot move money." })),
   ];
 
   // The root every account below derives from, and who can upgrade it (read from ProgramData): always visible.

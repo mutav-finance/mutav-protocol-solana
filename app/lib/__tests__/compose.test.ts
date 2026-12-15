@@ -910,7 +910,7 @@ describe("compose: ADR 0038 admin actions", () => {
     const { roleOf } = await import("../roles");
     expect(["cancel_config_change", "withdraw_filing", "set_agency_exposure_limit"].map((k) => expectedSigner(k as never))).toEqual(["admin", "admin", "admin"]);
     expect(expectedSigner("activate_config_change")).toBe("anyone");
-    expect(expectedSigner("veto_config_change")).toBe("admin, pauser or guardian");
+    for (const k of ["veto_config_change", "pause", "revoke_operator"] as const) expect(expectedSigner(k)).toBe("admin, pauser or guardian");
     expect(roleOf("veto_config_change")).toBe("admin");
   });
 });

@@ -94,7 +94,7 @@ For multisig members. A sticky in-page nav (General controls Â· Money in & out Â
 
 Actions the protocol admin does not sign are signed by the connected wallet on every cluster (founder decision, 2026-12-10; `components/admin/WalletSign.tsx`):
 
-- role keys: `pause`, `revoke_operator`, and the vetoes `cancel_cover_adjustment`, `cancel_destination`, `veto_config_change` and `veto_admin`, enabled only for a wallet holding the key; `accept_admin` by the proposed key;
+- role keys: `pause`, `revoke_operator`, and the vetoes `cancel_cover_adjustment`, `cancel_destination`, `veto_config_change` and `veto_admin`, enabled only for a wallet holding the key (`pause` and `revoke_operator`: the pauser, a guardian or the protocol admin, ADR 0044); `accept_admin` by the proposed key;
 - permissionless calls: `refresh`, `advance_queue_head`, `skim`, `activate_config_change`, `activate_destination`.
 
 The app has no control for `veto_approval`.
