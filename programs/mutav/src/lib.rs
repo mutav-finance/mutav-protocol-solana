@@ -657,4 +657,21 @@ pub mod mutav {
     pub fn set_external_bounds(ctx: Context<ManageExternal>, bounds: ExternalBounds) -> Result<()> {
         instructions::admin::external::handle_set_external_bounds(ctx, bounds)
     }
+
+    /// Send `amount` of the settlement asset from `reserve` to the external
+    /// slot's pinned custody account, booked as external value at once
+    /// (ADR 0043 d5). Refused when paused, when the slot's value is stale or
+    /// marked down, over the cap, under the settlement floor, or when the
+    /// coverage gate would fail. Protocol admin.
+    pub fn move_to_custody(ctx: Context<MoveToCustody>, amount: u64) -> Result<()> {
+        instructions::admin::custody::handle_move_to_custody(ctx, amount)
+    }
+
+    /// Return `amount` of the settlement asset from the pinned custody
+    /// account to `reserve`: the amount measured on arrival is booked and
+    /// the external value falls by it, floored at 0 (ADR 0043 d5). Never
+    /// paused. Signed by the custody account's token authority.
+    pub fn return_from_custody(ctx: Context<ReturnFromCustody>, amount: u64) -> Result<()> {
+        instructions::admin::custody::handle_return_from_custody(ctx, amount)
+    }
 }

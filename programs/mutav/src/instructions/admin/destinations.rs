@@ -3,7 +3,9 @@
 //! account (`DEST_TREASURY`), on `ReserveConfig`, and the protocol's
 //! `rent_collector` (`DEST_RENT_COLLECTOR`) and compliance account
 //! (`DEST_COMPLIANCE`, audit #5 R5T-2: where `return_unsolicited` pays), on
-//! `ProtocolConfig`.
+//! `ProtocolConfig`; and the custody account of the reserve's external slot
+//! (`DEST_CUSTODY`, ADR 0043 d5), on its `ExternalSlot`, which is passed as
+//! the first remaining account.
 //!
 //! - `propose_destination(kind)`: the admin proposes `new_account`; it takes
 //!   effect no earlier than `DESTINATION_DELAY_SECS` (48 h) later.
@@ -16,20 +18,21 @@
 //!
 //! Until activation every flow keeps the current account. Events and
 //! `ConfigUpdated` go on the log of the account that changes: the reserve's
-//! (`event_seq`) for kinds 1 and 2, the protocol's (`config_seq`) for kinds
-//! 3 and 4. The three instructions take one account list for every kind; for
-//! kinds 3 and 4 any reserve is passed.
+//! (`event_seq`) for kinds 1, 2 and 5, the protocol's (`config_seq`) for
+//! kinds 3 and 4. The three instructions take one account list for every
+//! kind; for kinds 3 and 4 any reserve is passed.
 
 use anchor_lang::prelude::*;
 
 use crate::instructions::admin::{
-    load_money_account, refuse_advance_nonce, refuse_operator_keys, validate_money_accounts,
-    vault_authority_key, Installing, Money,
+    check_custody, load_money_account, refuse_advance_nonce, refuse_operator_keys,
+    validate_money_accounts, vault_authority_key, Installing, Money,
 };
 use crate::{
     constants::{
-        field, DESTINATION_DELAY_SECS, DEST_COMPLIANCE, DEST_PAYMENTS, DEST_RENT_COLLECTOR,
-        DEST_TREASURY, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, SEGMENT_SEED, STATE_SEED,
+        field, DESTINATION_DELAY_SECS, DEST_COMPLIANCE, DEST_CUSTODY, DEST_PAYMENTS,
+        DEST_RENT_COLLECTOR, DEST_TREASURY, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, SEGMENT_SEED,
+        STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -37,7 +40,7 @@ use crate::{
         DestinationProposed, ProtocolDestinationActivated, ProtocolDestinationCancelled,
         ProtocolDestinationProposed,
     },
-    state::{ProtocolConfig, ReserveConfig, VaultState},
+    state::{ExternalSlot, ProtocolConfig, ReserveConfig, VaultState},
 };
 
 /// One destination: the installed key, the pending key, when it may be
@@ -51,8 +54,24 @@ struct Slot<'a> {
     pending_id: u16,
 }
 
-fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Result<Slot<'a>> {
+fn slot<'a>(
+    p: &'a mut ProtocolConfig,
+    r: &'a mut ReserveConfig,
+    x: Option<&'a mut ExternalSlot>,
+    kind: u8,
+) -> Result<Slot<'a>> {
     Ok(match kind {
+        DEST_CUSTODY => {
+            let x = x.ok_or(MutavError::AssetSlotMismatch)?;
+            Slot {
+                current: &mut x.custody_account,
+                pending: &mut x.pending_custody_account,
+                at: &mut x.pending_custody_at,
+                expires_at: &mut x.pending_custody_expires_at,
+                id: field::CUSTODY_ACCOUNT,
+                pending_id: field::PENDING_CUSTODY,
+            }
+        }
         DEST_PAYMENTS => Slot {
             current: &mut r.payments_account,
             pending: &mut r.pending_payments_account,
@@ -89,6 +108,28 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
     })
 }
 
+/// The reserve's external slot for `DEST_CUSTODY`, read from the first
+/// remaining account; `None` for every other kind.
+fn custody_slot(
+    kind: u8,
+    r: &Account<ReserveConfig>,
+    remaining: &[AccountInfo],
+) -> Result<Option<Box<ExternalSlot>>> {
+    if kind != DEST_CUSTODY {
+        return Ok(None);
+    }
+    let info = remaining.first().ok_or(MutavError::AssetSlotMismatch)?;
+    ExternalSlot::load(info, &r.key()).map(Some)
+}
+
+/// Writes the slot of `custody_slot` back over its account.
+fn store_custody_slot(x: &Option<Box<ExternalSlot>>, remaining: &[AccountInfo]) -> Result<()> {
+    match (x, remaining.first()) {
+        (Some(x), Some(info)) => x.store(info),
+        _ => Ok(()),
+    }
+}
+
 /// The checks of `kind` on `new`, against the state as it is now; run at
 /// proposal and again at activation.
 ///
@@ -104,6 +145,7 @@ fn slot<'a>(p: &'a mut ProtocolConfig, r: &'a mut ReserveConfig, kind: u8) -> Re
 ///   never a token account or another program's account; and never an
 ///   operator key: `other` is its `["operator_key", key]` marker, which must
 ///   not exist (`refuse_operator_keys`; audit #5 delta re-review).
+/// - Custody account: `check_custody` (ADR 0043 d5); `other` is not read.
 fn check_destination(
     r: &Account<ReserveConfig>,
     kind: u8,
@@ -111,6 +153,7 @@ fn check_destination(
     other: &AccountInfo,
 ) -> Result<()> {
     let (side, err, other_key, other_err) = match kind {
+        DEST_CUSTODY => return check_custody(r, new),
         DEST_RENT_COLLECTOR | DEST_COMPLIANCE => {
             require_keys_neq!(new.key(), Pubkey::default(), MutavError::InvalidParameter);
             require_keys_neq!(*new.owner, crate::ID, MutavError::InvalidParameter);
@@ -227,7 +270,7 @@ pub struct ProposeDestination<'info> {
 
     /// CHECK: kind 1: the current treasury account; kind 2: the current
     /// payments account (address-checked and read leniently in the
-    /// handler); kind 3: not read; kind 4: the new key's
+    /// handler); kinds 3 and 5: not read; kind 4: the new key's
     /// `["operator_key", key]` marker (address-checked; must not exist).
     pub other_account: UncheckedAccount<'info>,
 
@@ -240,6 +283,7 @@ pub struct ProposeDestination<'info> {
 pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let a = &mut *ctx.accounts;
+    let mut ext = custody_slot(kind, &a.reserve_config, ctx.remaining_accounts)?;
     check_destination(&a.reserve_config, kind, &a.new_account, &a.other_account)?;
     let ts = Clock::get()?.unix_timestamp;
     let effective_at = ts
@@ -252,7 +296,12 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
     let keys = (a.protocol.key(), a.reserve_config.key());
     let mut ch = ConfigChanges::default();
     {
-        let s = slot(&mut a.protocol, &mut a.reserve_config, kind)?;
+        let s = slot(
+            &mut a.protocol,
+            &mut a.reserve_config,
+            ext.as_deref_mut(),
+            kind,
+        )?;
         require!(
             *s.at == 0 || ts > *s.expires_at,
             MutavError::DestinationPending
@@ -261,6 +310,7 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
         *s.at = effective_at;
         *s.expires_at = expires_at;
     }
+    store_custody_slot(&ext, ctx.remaining_accounts)?;
     emit_changes(
         &a.event_authority,
         &mut a.protocol,
@@ -345,8 +395,14 @@ pub fn handle_activate_pending_destination(
     let ts = Clock::get()?.unix_timestamp;
     let new = a.new_account.key();
     let keys = (a.protocol.key(), a.reserve_config.key());
+    let mut ext = custody_slot(kind, &a.reserve_config, ctx.remaining_accounts)?;
     {
-        let s = slot(&mut a.protocol, &mut a.reserve_config, kind)?;
+        let s = slot(
+            &mut a.protocol,
+            &mut a.reserve_config,
+            ext.as_deref_mut(),
+            kind,
+        )?;
         require!(*s.at != 0, MutavError::NoPendingDestination);
         require_keys_eq!(new, *s.pending, MutavError::InvalidParameter);
         require!(ts >= *s.at, MutavError::DestinationNotReady);
@@ -355,7 +411,12 @@ pub fn handle_activate_pending_destination(
     check_destination(&a.reserve_config, kind, &a.new_account, &a.other_account)?;
     let mut ch = ConfigChanges::default();
     let old = {
-        let s = slot(&mut a.protocol, &mut a.reserve_config, kind)?;
+        let s = slot(
+            &mut a.protocol,
+            &mut a.reserve_config,
+            ext.as_deref_mut(),
+            kind,
+        )?;
         let old = *s.current;
         ch.set(s.id, s.current, new);
         ch.set(s.pending_id, s.pending, Pubkey::default());
@@ -363,6 +424,7 @@ pub fn handle_activate_pending_destination(
         *s.expires_at = 0;
         old
     };
+    store_custody_slot(&ext, ctx.remaining_accounts)?;
     emit_changes(
         &a.event_authority,
         &mut a.protocol,
@@ -454,8 +516,14 @@ pub fn handle_cancel_pending_destination(
     let ts = Clock::get()?.unix_timestamp;
     let keys = (a.protocol.key(), a.reserve_config.key());
     let mut ch = ConfigChanges::default();
+    let mut ext = custody_slot(kind, &a.reserve_config, ctx.remaining_accounts)?;
     let key = {
-        let s = slot(&mut a.protocol, &mut a.reserve_config, kind)?;
+        let s = slot(
+            &mut a.protocol,
+            &mut a.reserve_config,
+            ext.as_deref_mut(),
+            kind,
+        )?;
         require!(*s.at != 0, MutavError::NoPendingDestination);
         let key = *s.pending;
         ch.set(s.pending_id, s.pending, Pubkey::default());
@@ -463,6 +531,7 @@ pub fn handle_cancel_pending_destination(
         *s.expires_at = 0;
         key
     };
+    store_custody_slot(&ext, ctx.remaining_accounts)?;
     emit_changes(
         &a.event_authority,
         &mut a.protocol,

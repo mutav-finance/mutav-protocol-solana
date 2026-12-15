@@ -5,6 +5,7 @@
 pub mod approve_claim;
 pub mod clear_fulfil_halt;
 pub mod config_change;
+pub mod custody;
 pub mod destinations;
 pub mod external;
 pub mod init;
@@ -21,6 +22,7 @@ pub mod withdraw_filing;
 pub use approve_claim::*;
 pub use clear_fulfil_halt::*;
 pub use config_change::*;
+pub use custody::*;
 pub use destinations::*;
 pub use external::*;
 pub use init::*;
