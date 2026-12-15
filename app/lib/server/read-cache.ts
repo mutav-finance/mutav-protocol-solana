@@ -155,8 +155,12 @@ export const noteTransaction = (now = Date.now()) => {
  */
 export const isFresh = (req: Request, now = Date.now()) => new URL(req.url).searchParams.has("fresh") && now - lastTxAt < FRESH_WINDOW_MS;
 
+/** When a read that never answers stale last failed, by key: its caller waits before asking again (the program facts). Cleared with the cache. */
+export const failedAt = new Map<string, number>();
+
 export const clearReadCache = () => {
   lastTxAt = -Infinity;
+  failedAt.clear();
   fixed.clear();
   investors.clear();
   pages.clear();

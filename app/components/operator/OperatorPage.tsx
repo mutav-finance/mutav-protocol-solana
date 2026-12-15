@@ -19,6 +19,7 @@ import { RoleLine, RoleTag } from "@/components/RoleTag";
 import { MetricCard } from "@/components/MetricCard";
 import { Money, MoneyProvider } from "@/components/MoneyProvider";
 import { ReserveStats } from "@/components/ReserveStats";
+import { StateBanner } from "@/components/reserve/StateBanner";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWallet } from "@/components/WalletProvider";
@@ -90,7 +91,7 @@ const kv = (k: string, v: ReactNode) => (
   </div>
 );
 
-function PayBound() {
+export function PayBound() {
   const { reserve, ledger } = useLive();
   const cap = claimCap(reserve.config, reserve.state, reserve.now);
   const filed = claimsTimeline(ledger).filter((c) => isUnpaid(c.stage));
@@ -100,8 +101,11 @@ function PayBound() {
       {kv("Left in the last 31 days", `${fmtBrs(cap.remaining)} of ${fmtBrs(cap.perPeriod)}`)}
       {kv("Reserve balance (liquid BRS)", fmtBrs(reserve.state.brsBalance))}
       {filed.map((c) => {
-        const refusal = claimCapRefusal(cap, c.provision, c.approvedAmount, approvalReadyAt(c.approvedAt, reserve.protocol.configDelaySecs), reserve.now);
-        return kv(`Preview · ${c.guaranteeId.slice(0, 8)}… ${fmtBrs(c.provision)}`, <span style={{ color: refusal ? "var(--color-error)" : "var(--color-success)" }}>{refusal ? `refused: ${refusal}` : "within the caps"}</span>);
+        const readyAt = approvalReadyAt(c.approvedAt, reserve.protocol.configDelaySecs);
+        const refusal = claimCapRefusal(cap, c.provision, c.approvedAmount, readyAt, reserve.now);
+        // No ready time: the approval predates ADR 0039 and waiting does not help.
+        const again = refusal === "ApprovalNotReady" && readyAt === null ? " (the approval carries no approval time: the Reserve Admin must approve it again)" : "";
+        return kv(`Preview · ${c.guaranteeId.slice(0, 8)}… ${fmtBrs(c.provision)}`, <span style={{ color: refusal ? "var(--color-error)" : "var(--color-success)" }}>{refusal ? `refused: ${refusal}${again}` : "within the caps"}</span>);
       })}
       <span>Never gated by required coverage: under-coverage does not stop a claim payment. The destination is fixed to the payments account.</span>
     </Bound>
@@ -350,6 +354,7 @@ export function OperatorPage() {
       {!d && !poll.error && <p className="font-mono" style={{ fontSize: 12, color: "var(--color-text-3)" }}>Reading the chain…</p>}
       {d && (
         <LiveProvider value={{ reserve: d.reserve, ledger: d.ledger, refresh: async () => { await Promise.all([poll.refresh(), history.refresh()]); } }}>
+          <StateBanner r={d.reserve} read={poll.behind ?? history.behind} composes />
           <ReserveStats r={d.reserve} badges={<Who r={d.reserve} />} />
           <Section id="console" title="Console" kicker={locked ? "Read-only" : "Operator wallet connected"} action={<RoleLine items={[{ role: "operator", prefix: "every action signed by" }]}>The program checks the signer; the wallet signs; the app holds no key.</RoleLine>}>
             {d && address && address === d.reserve.config.pendingOperator && (

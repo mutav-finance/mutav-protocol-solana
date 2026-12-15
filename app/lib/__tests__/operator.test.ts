@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getBase58Decoder } from "@solana/kit";
-import { claimCap, claimCapRefusal, claimWork, DUTIES, instructionName } from "../operator";
+import { approvalReadyAt, claimCap, claimCapRefusal, claimWork, DUTIES, instructionName } from "../operator";
 import { instructionsBy } from "../roles";
 import type { ClaimRow } from "../view";
 import { BRL, config } from "./fixtures";
@@ -54,6 +54,23 @@ describe("claim-payment cap window (31 daily buckets, ADR 0019)", () => {
     expect(claimCapRefusal(cap, 12_000n * BRL, 12_000n * BRL, 500n, 499n)).toBe("ApprovalNotReady");
     expect(claimCapRefusal(cap, 12_000n * BRL, 12_000n * BRL, 500n, 500n)).toBeNull();
     expect(claimCapRefusal(cap, 5_000n * BRL, 5_000n * BRL, 500n, 0n)).toBeNull();
+  });
+
+  it("mirrors pay_claim for each approval state, with the ready time from the approval (ADR 0039)", () => {
+    // R$ 15,000 paid of R$ 20,000: R$ 5,000 left in the window. Config delay 600 s.
+    const cap = claimCap(c, { claimDayBuckets: ring([[d0, 15_000n * BRL]]), claimDayAnchor: d0 }, d0 * DAY);
+    const refusal = (amount: bigint, approved: bigint, approvedAt: bigint, now: bigint) => claimCapRefusal(cap, amount, approved, approvalReadyAt(approvedAt, 600n), now);
+    // Unapproved, over the per-call cap.
+    expect(refusal(12_000n * BRL, 0n, 0n, 2_000n)).toBe("ClaimCallCapExceeded");
+    // Approved, within the period cap: pays at once, whatever its approval time.
+    expect(refusal(5_000n * BRL, 5_000n * BRL, 1_000n, 1_001n)).toBeNull();
+    expect(refusal(5_000n * BRL, 5_000n * BRL, 0n, 1_001n)).toBeNull();
+    // Approved, over the period cap: not ready, then ready.
+    expect(refusal(12_000n * BRL, 12_000n * BRL, 1_000n, 1_599n)).toBe("ApprovalNotReady");
+    expect(refusal(12_000n * BRL, 12_000n * BRL, 1_000n, 1_600n)).toBeNull();
+    // Approved with no approval time (before ADR 0039), over the period cap: never ready until approved again.
+    expect(approvalReadyAt(0n, 600n)).toBeNull();
+    expect(refusal(12_000n * BRL, 12_000n * BRL, 0n, 10n ** 12n)).toBe("ApprovalNotReady");
   });
 });
 
