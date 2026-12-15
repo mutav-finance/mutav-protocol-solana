@@ -250,7 +250,7 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <tr><td>Program ID</td><td><code class="addr">GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV</code></td><td><a href="https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet">view</a></td><td>The live devnet deploy (<code>Anchor.toml</code> <code>[programs.devnet]</code>). Declared ID in <code>lib.rs</code>: <code>8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9</code>, for the verified release.</td></tr>
 <tr><td>Loader</td><td><code class="addr">BPFLoaderUpgradeab1e11111111111111111111111</code></td><td></td><td>BPF Loader Upgradeable. ProgramData is derived by the loader from the program ID.</td></tr>
 <tr><td>Upgrade authority</td><td><code class="addr">AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n</code></td><td><a href="https://explorer.solana.com/address/AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n?cluster=devnet">view</a></td><td>The vault of the upgrade multisig (Squads v4, long time lock).</td></tr>
-<tr><td>IDL</td><td>Set at deploy</td><td></td><td>Program Metadata account, written by the upgrade authority in the same Squads proposal as each upgrade.</td></tr>
+<tr><td>IDL</td><td>Set at deploy</td><td></td><td>Program Metadata account, written by the upgrade authority in a follow-up proposal of the upgrade multisig after each upgrade executes (spec §14.5 step 6).</td></tr>
 <tr><td>Event authority</td><td><code class="addr">HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky</code></td><td><a href="https://explorer.solana.com/address/HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky?cluster=devnet">view</a></td><td>PDA <code>["__event_authority"]</code>, used by Anchor <code>emit_cpi!</code>.</td></tr>
 </tbody></table></div>
 

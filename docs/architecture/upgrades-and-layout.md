@@ -103,7 +103,7 @@ The first devnet deploy freezes layout v1.
 | Changing an existing event's fields | No. Add a new event |
 | Reordering, retyping or removing fields or errors; changing an account's size | No |
 
-- The IDL lives in a Program Metadata account written by the upgrade authority, inside the same proposal as the upgrade.
+- The IDL lives in a Program Metadata account written by the upgrade authority, in a follow-up proposal of the upgrade multisig after the upgrade executes (spec §14.5 step 6).
 - The `idl-compat` CI job diffs the IDL against the last release and fails on any "No" row, including a removed or reordered `ConfigParam` variant.
 - Errors are numbered from 6000 in enum order and are append-only. `ConfigUpdated` field ids are append-only; retired ids, such as the payout SLA's, are never reused. Retired seeds (`agency`, `payout`, `holder`) are never reused.
 - Indexers decode accounts by discriminator and skip unknown events. `mutav-app` deploys decoders that tolerate the new fields and events before the program changes.
