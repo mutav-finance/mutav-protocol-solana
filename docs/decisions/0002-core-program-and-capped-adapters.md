@@ -3,6 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-10-01
 - **Amended 2026-12-15 (audit, founder):** the `mutav-adapter-interface` crate was removed before the external audit; it held only instruction names and predated ADR 0027's adapter design. The shared interface is defined with the first real adapter.
+- **Amendment proposed by [ADR 0041](0041-multi-asset-reserves-by-default.md) (Proposed, 2026-12-15):** an asset can also be held directly, with no adapter program and no CPI, or sit in external custody. "Each yield venue gets its own adapter program" stays true for venues, and the core program still never passes the vault authority or the share-mint authority into a CPI.
 
 ## Context
 
