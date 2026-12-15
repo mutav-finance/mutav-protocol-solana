@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `publishedNav` throws with no shares outstanding, as the program refuses (`NoSharesOutstanding`); it returned `0n`.
+
 ### Removed
 
 - **Breaking:** the deprecated solvency aliases `SolvencyInputs`, `Solvency`, `computeSolvency`, `solvencyFromAccounts` and `ReserveSnapshot.solvency`. Use `CoverageInputs`, `Coverage`, `computeCoverage`, `coverageFromAccounts` and `ReserveSnapshot.coverage`.

@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { AccountRole, address, type Address } from "@solana/kit";
-import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, reservePda, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, LOCKED_MIN_SHARES, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, reservePda, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { fromHex } from "../serde";
 import { serverEnv } from "../server/env";
-import { acceptAdminRefusal, associatedTokenAddress, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
+import { acceptAdminRefusal, associatedTokenAddress, ComposeError, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
 import { assertRelayable, COMPUTE_BUDGET_PROGRAM, invokedPrograms, isFullySigned, RelayRefusedError } from "../server/relay";
 import type { ReserveView } from "../view";
 import type { TxRequest } from "../tx-kinds";
@@ -154,8 +154,8 @@ describe("compose", () => {
   it("clear_fulfil_halt defaults to bounds around the published NAV, fills around the conversion NAV", async () => {
     const base = await reserve();
     const halt = async (v: ReserveView) => getClearFulfilHaltInstructionDataDecoder().decode((await composeInstructions({ kind: "clear_fulfil_halt" }, WALLET, { reserve: v }))[0]!.data!).navBounds;
-    // No shares: the published NAV is 0, so the default bounds are [0, 0].
-    expect(await halt(base)).toEqual({ min: 0n, max: 0n });
+    // No shares: the program publishes no NAV, so there are no default bounds.
+    await expect(halt(base)).rejects.toThrow(ComposeError);
     const v: ReserveView = { ...base, state: { ...base.state, brsBalance: 2_000n * 1_000_000n, sharesOutstanding: 1_000n * 1_000_000n } };
     const sol = coverageFromAccounts(v.config, v.state);
     expect(await halt(v)).toEqual(navBoundsAround(publishedNav(sol.netAssets, v.state.sharesOutstanding), DEFAULT_NAV_TOLERANCE_BPS));
@@ -745,7 +745,8 @@ describe("compose: ADR 0038 admin actions", () => {
     const { filingPda, guaranteePda, productPda, findDepositRequestPda, findRedeemRequestPda } = await import("@mutav-finance/mutav-protocol-solana");
     const r = await reserve();
     const cfg = address(r.addresses.config);
-    r.state = { ...r.state, redeemHead: 0n, nextRedeemSeq: 1n };
+    // A live reserve always holds its locked shares (ADR 0038 d1), so it publishes a NAV.
+    r.state = { ...r.state, redeemHead: 0n, nextRedeemSeq: 1n, sharesOutstanding: LOCKED_MIN_SHARES };
     r.products = [
       {
         address: await productPda(1, 1, { programAddress: MUTAV_PROGRAM_ADDRESS }),

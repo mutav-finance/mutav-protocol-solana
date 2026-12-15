@@ -303,6 +303,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       return draft;
     }
     const sol = coverageFromAccounts(r.config, r.state);
+    if (published && r.state.sharesOutstanding === 0n) throw new ComposeError("no shares outstanding: the program refuses to publish a NAV");
     const nav = published ? publishedNav(sol.netAssets, r.state.sharesOutstanding) : conversionNav(r.state.sharesOutstanding, sol.netAssets);
     return navBoundsAround(nav, DEFAULT_NAV_TOLERANCE_BPS);
   };

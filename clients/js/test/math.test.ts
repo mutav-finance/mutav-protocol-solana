@@ -163,8 +163,9 @@ describe('issuer income (ADR 0017)', () => {
 
 describe('publishedNav', () => {
   test('mirrors pricing::published_nav', () => {
-    expect(publishedNav(1_000n, 0n)).toBe(0n);
-    expect(publishedNav(0n, 0n)).toBe(0n);
+    // The program refuses zero shares (`NoSharesOutstanding`).
+    expect(() => publishedNav(1_000n, 0n)).toThrow('no shares outstanding');
+    expect(() => publishedNav(0n, 0n)).toThrow('no shares outstanding');
     expect(publishedNav(0n, 1_000n)).toBe(1n);
     expect(publishedNav(1_000n, 1_000n)).toBe(1_000_000_000n);
   });
