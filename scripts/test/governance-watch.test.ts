@@ -44,6 +44,7 @@ import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
   checkBeneficiaryChanges,
+  checkBeneficiaryChangesOnChain,
   checkLimits,
   checkUnsolicited,
   checkUnsolicitedMoves,
@@ -378,7 +379,7 @@ describe('runChecks', () => {
     };
     const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
     expect(exitCode(r)).toBe(2);
-    expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings']));
+    expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
   });
 
   test('findings without errors exit 1', async () => {
@@ -897,6 +898,40 @@ describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
     expect(checkBeneficiaryChanges(events, now, cfg)).toEqual([]);
     // A missing block time counts inside the window.
     expect(checkBeneficiaryChanges([...events, ev(1, 9, 3, null)], now, cfg)).toHaveLength(1);
+  });
+});
+
+describe('checkBeneficiaryChangesOnChain (ADR 0036 decision 15c)', () => {
+  const agency = new Uint8Array(16).fill(7);
+  const amended = (reason: number) => (i: number) => [{ name: 'RefsAmended', event: { agencyKey: agency, agencySeq: i, reason } }];
+  const sigs = (n: number) => Array.from({ length: n }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - 86_400 * (i + 1), err: null }));
+
+  test('runChecks reports more than 3 beneficiary changes for one agency in 7 d as CRITICAL', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // One a day: older than the 7 h outflow window, inside the 7 d rule.
+    f.sigs = sigs(4);
+    f.events = Object.fromEntries(f.sigs.map((x, i) => [x.signature, amended(3)(i)]));
+    const r = await runChecks(source(f), e, { nowSecs: NOW, intentExists: noIntents });
+    expect(r.ran).toContain('beneficiary changes');
+    const hits = r.findings.filter((x) => x.check === 'beneficiary changes');
+    expect(hits.map((x) => x.severity)).toEqual(['CRITICAL']);
+  });
+
+  test('other reasons stay quiet', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = sigs(4);
+    f.events = Object.fromEntries(f.sigs.map((x, i) => [x.signature, amended(1)(i)]));
+    expect(await checkBeneficiaryChangesOnChain(source(f), e, NOW)).toEqual([]);
+  });
+
+  test('a scan stopped at its bound is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out.map((x) => [x.severity, x.message.includes('stopped at the bound')])).toEqual([['HIGH', true]]);
   });
 });
 

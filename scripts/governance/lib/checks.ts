@@ -903,11 +903,6 @@ export type RefsAmendedSeen = { agencyKey: Uint8Array; agencySeq: number; reason
  * account), so there is no delay or veto (D14); the rate is the signal of a
  * compromised operator or platform redirecting off-chain payouts. A missing
  * block time counts as inside the window.
- *
- * TODO(indexer): the watch reads no event history yet (its source sees
- * balances, not inner instructions). Feed this from the platform event
- * indexer (`decodeMutavEvents` over the program's transactions), checked
- * against `VaultState.event_seq`, and add it to `watch.ts` then.
  */
 export function checkBeneficiaryChanges(
   events: readonly RefsAmendedSeen[],
@@ -930,4 +925,31 @@ export function checkBeneficiaryChanges(
       check: 'beneficiary changes',
       message: `agency ${k}: ${seen.size} beneficiary changes (amend_refs reason 3) in the last ${days} d, above ${cfg.alertCount}: check each new mandate with the agency before any payout; if unexplained, treat as an operator compromise (revoke_operator)`,
     }));
+}
+
+/**
+ * `checkBeneficiaryChanges` over the chain: the `RefsAmended` events on the
+ * reserve state (`amend_refs` writes it) in the last
+ * `DEFAULT_BENEFICIARY_CHANGES.windowSecs`, the rule's own 7 d window (a 7 h
+ * scan would miss one change a day). Same bounded scan as
+ * `checkUnsolicitedMoves`; a scan stopped at the bound is HIGH.
+ * shortcut: a busy reserve (over pageSize × maxPages transactions a week) hits the bound every run; feed it from the platform event indexer then.
+ */
+export async function checkBeneficiaryChangesOnChain(
+  src: WatchSource,
+  e: ExpectedState,
+  nowSecs: number,
+  o: { pageSize?: number; maxPages?: number } = {},
+): Promise<Finding[]> {
+  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  const seen: RefsAmendedSeen[] = [];
+  // blockTime null: scanEvents already stops at `since`, so every event it hands over is inside the window.
+  const done = await scanEvents(src, e.program.id, at.state, nowSecs - DEFAULT_BENEFICIARY_CHANGES.windowSecs, o, (ev, signature) => {
+    if (ev.name !== 'RefsAmended') return;
+    const x = ev.event;
+    seen.push({ agencyKey: x.agencyKey as Uint8Array, agencySeq: Number(x.agencySeq), reason: Number(x.reason), blockTime: null, signature });
+  });
+  const out = checkBeneficiaryChanges(seen, nowSecs);
+  if (!done) out.push(boundHit('beneficiary changes', `reserve ${e.reserveConfig.reserveIndex}`, o, 'amend_refs'));
+  return out;
 }
