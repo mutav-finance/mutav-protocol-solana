@@ -39,7 +39,7 @@ export type RunConfig = {
   createdAt: string;
 };
 
-export type Step = { done?: boolean; pass?: boolean; sig?: string; lastValidBlockHeight?: string };
+export type Step = { done?: boolean; pass?: boolean; sig?: string; ix?: string; lastValidBlockHeight?: string };
 export type Timer = { due: number; what: string };
 export type RunState = {
   /** `<phase>/<step id>` → what happened. */
