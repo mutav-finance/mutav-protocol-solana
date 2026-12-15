@@ -88,6 +88,16 @@ jobs:
           solana --version
           anchor --version
 
+      # The program crate's own unit tests, in both build flavours: the
+      # cfg-gated delay constants (the default build's 24 h / 48 h, the
+      # short-delays test build's 60 s) and the seed-collision test. The
+      # LiteSVM suite below loads the default .so and never compiles them.
+      - name: cargo test (program unit tests, default build)
+        run: cargo test -p mutav --lib
+
+      - name: cargo test (program unit tests, short-delays build)
+        run: cargo test -p mutav --lib --features short-delays
+
       # CI has no program keypairs (they never enter git); skip the
       # keypair/declare_id check and build against the committed IDs.
       - name: anchor build
