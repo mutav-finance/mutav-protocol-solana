@@ -4,7 +4,7 @@ This page is the authority map of the MUTAV reserve program on Solana. It says w
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: the 64 instructions in [`lib.rs`](../../programs/mutav/src/lib.rs) and the signer check in each handler.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: the 70 instructions in [`lib.rs`](../../programs/mutav/src/lib.rs) and the signer check in each handler.
 
 Related pages:
 
@@ -28,17 +28,18 @@ All role keys are distinct. The program refuses a key that would hold two roles 
 | **Upgrade authority** | The program's upgrade authority. A Squads v4 multisig vault. | Program upgrades, and `initialize_protocol` (once). It holds no role inside a reserve. |
 | **Protocol admin** | `ProtocolConfig.admin`. A second Squads v4 multisig vault. One for every reserve. | See [What the protocol admin signs](#what-the-protocol-admin-signs). |
 | **Operator** | `ReserveConfig.operator`. One per reserve. | `open_agency_book`, `register_guarantee`, `adjust_cover`, `cancel_cover_adjustment`, `record_liability_end`, `amend_refs`, `close_guarantee`, `file_claim`, `pay_claim`, `settle_payout`, `record_late_settlement`, `contribute_fees`, `sweep_income`. |
-| **Pauser** | `ProtocolConfig.pauser`. One key. | `pause` and `revoke_operator`, at once. The vetoes: `cancel_config_change`, `cancel_pending_destination`, `cancel_pending` of a protocol-admin handover, `veto_approval`, `cancel_cover_adjustment`, `retire_product`. |
-| **Guardians** | `ProtocolConfig.guardians`. Up to 3 keys. | `pause`. The same vetoes as the pauser, plus `cancel_pending_operator`. A guardian cannot sign `revoke_operator`. |
+| **Pauser** | `ProtocolConfig.pauser`. One key. | `pause` and `revoke_operator`, at once. The vetoes: `cancel_config_change`, `cancel_pending_destination`, `cancel_pending` of a protocol-admin handover, `veto_approval`, `cancel_cover_adjustment`, `retire_product`. Also `mark_down_external`, which only lowers what an external slot counts. |
+| **Guardians** | `ProtocolConfig.guardians`. Up to 3 keys. | `pause`. The same vetoes as the pauser, plus `cancel_pending_operator`, and `mark_down_external`. A guardian cannot sign `revoke_operator`. |
 | **Proposed key** | The pending key of a handover. | `accept_admin`, `accept_role` (pauser only), `accept_operator`. |
 | **Capital provider** | Its own wallet. | `request_deposit`, `cancel_deposit`, `claim_shares`, `request_redeem`, `cancel_redeem`, `claim_assets`, for its own requests only. |
+| **Custody authority** | The token authority of the external slot's pinned custody account. Not a protocol role. | `return_from_custody`, which sends the settlement asset back to the reserve. |
 | **Anyone** | No role. | `refresh`, `advance_queue_head`, `skim`, `activate_config_change`, `activate_pending_destination`, `finalize_cover_adjustment`, `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent`. Also `cancel_config_change` once the pending change has expired. |
 
 This table groups the [signer matrix](../technical-resources/program-reference.md#signer-matrix), which is the list of record for the signer of each instruction.
 
 Notes on the table:
 
-- Neither the pauser nor a guardian can unpause, appoint a key, or change a limit.
+- Neither the pauser nor a guardian can unpause, appoint a key, or change a limit. The one value either can change is the external slot's markdown, and only upwards.
 - The operator moves money in two ways only: a claim payment to the reserve's payments account, and the fee take to the treasury account inside `contribute_fees`.
 - The instructions that anyone may call move no tracked reserve money. `skim` moves untracked surplus into the reserve's own `unsolicited` account. The three record-reclaim instructions send rent only to the protocol's rent collector.
 - `ReserveConfig.reserve_admin` is written as zero and read by no instruction. There is one protocol admin.
@@ -54,6 +55,7 @@ Notes on the table:
 | Claims | `approve_claim`, `withdraw_filing` |
 | Capital queues | `fulfil_deposits`, `fulfil_redeems`, `clear_fulfil_halt`; `cancel_deposit` and `cancel_redeem` on any owner's pending request, which only parks it for the owner to collect ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) |
 | Unsolicited money | `classify_unsolicited`, `book_unsolicited` (kinds `UNSOLICITED` and `BACKSTOP`), `return_unsolicited` |
+| External holdings slot (inert until its parameters are set) | `add_external_slot`, `set_external_bounds`, `post_external_value`, `mark_down_external`, `move_to_custody` |
 
 The protocol admin cannot register or close a guarantee, file or pay a claim, or send reserve money anywhere outside the program's fixed destinations.
 
@@ -99,8 +101,8 @@ Beyond the Squads time locks, the program itself delays every change that loosen
 
 | Pending change | Starts with | Program delay | Takes effect by | Expires | Who can cancel, with which instruction |
 |---|---|---|---|---|---|
-| Loosening of a protocol or reserve setting, a higher agency exposure limit, removing or replacing a guardian, removing the pauser | `propose_config_change` (protocol admin) | Config delay | `activate_config_change` (anyone) | 72 hours after it is ready | `cancel_config_change`: the protocol admin or a vetoer. A key the change removes cannot cancel it (`CannotVetoOwnRemoval`). Anyone clears an expired one. |
-| New payments, treasury, rent-collector or compliance account | `propose_destination` (protocol admin) | 48 hours (`DESTINATION_DELAY_SECS`) | `activate_pending_destination` (anyone) | 72 hours after it is ready | `cancel_pending_destination`: the protocol admin or a vetoer. |
+| Loosening of a protocol or reserve setting, a higher agency exposure limit, removing or replacing a guardian, removing the pauser, a raise of the external slot's value, looser external bounds, a lower external markdown | `propose_config_change` (protocol admin) | Config delay | `activate_config_change` (anyone) | 72 hours after it is ready | `cancel_config_change`: the protocol admin or a vetoer. A key the change removes cannot cancel it (`CannotVetoOwnRemoval`). Anyone clears an expired one. |
+| New payments, treasury, rent-collector or compliance account, or a new custody account of an external slot | `propose_destination` (protocol admin) | 48 hours (`DESTINATION_DELAY_SECS`) | `activate_pending_destination` (anyone) | 72 hours after it is ready | `cancel_pending_destination`: the protocol admin or a vetoer. |
 | Protocol-admin handover | `propose_admin` (protocol admin) | 24 hours (`ADMIN_HANDOVER_DELAY_SECS`) | `accept_admin` (the new key) | 72 hours after it is ready | `cancel_pending(ROLE_ADMIN)`: the protocol admin or a vetoer. |
 | Operator handover | `propose_operator` (protocol admin) | Config delay | `accept_operator` (the new key) | 72 hours after it is ready | `cancel_pending_operator`: the protocol admin or a guardian, never the pauser. `revoke_operator` (pauser or protocol admin) also clears it. |
 | Claim approval whose payment would not fit the 31-day claim window | `approve_claim` (protocol admin) | Config delay, counted from `approved_at` | `pay_claim` (operator) | None | `veto_approval`: a vetoer. The filing stays filed; a new approval restarts the delay. |

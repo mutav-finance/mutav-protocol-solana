@@ -63,14 +63,15 @@ The buffer gates new cover and redemptions. It never gates a claim payment.
 ## Coverage quantities
 
 ```text
-stable_assets  = brs_balance                                        // computed at every gate; 0 for a frozen reserve
+total_assets   = brs_balance + asset slots at par                   // for NAV
+stable_assets  = brs_balance + asset slots at their haircut         // for this gate; a frozen reserve counts 0 BRS
 surplus        = max(0, stable_assets − coverage_required)
 free_capital   = surplus
 liquid_budget  = max(0, brs_balance − provisions)
-net_assets     = max(0, stable_assets − provisions)
+net_assets     = max(0, total_assets − provisions)
 ```
 
-- `stable_assets` excludes pending deposits and BRS owed to holders on filled redemptions. Only the settlement asset counts: no asset slot exists ([Assets and income](assets-and-income.md)).
+- `stable_assets` excludes pending deposits and BRS owed to holders on filled redemptions. The pilot reserve has no asset slot, so only the settlement asset counts and the two totals are equal ([Assets and income](assets-and-income.md#asset-slots)).
 - A provision lowers `net_assets` (and so NAV) but never `stable_assets`. The claim is already inside the remaining cover, so nothing is counted twice.
 - Rounding always favours the reserve: `coverage_required` rounds up.
 
@@ -80,8 +81,9 @@ net_assets     = max(0, stable_assets − provisions)
 |---|---|
 | `register_guarantee` | Not paused. The reserve is out of its sandbox (`ReserveSandboxed`). Mode normal. `reserve` not frozen (`ReserveFrozen`). `coverage_required` after the new cover ≤ `stable_assets` (`InsufficientFreeCapital`). Then three limits on new cover: `max_cover_per_guarantee`, the agency's `exposure_limit` when set (`AgencyExposureLimitExceeded`), and `max_new_cover_per_period` over a sliding 31 days when set (`NewCoverBudgetExceeded`) |
 | `adjust_cover`, `finalize_cover_adjustment` | The same gate as a registration, on the increase. The proposal is checked when it is made and again when it is applied. The exposure limit and the new-cover budget are charged at finalize |
-| `fulfil_redeems` | Not paused. Mode normal. Not underwater (`ReserveUnderwater`, below). Each fill within `min(free_capital, liquid_budget)`. Once an asset slot holds value, a fill must also leave the settlement floor in place ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md); not built, no slot exists) |
-| `fulfil_deposits` | Not coverage-gated. Allowed in under-coverage, because new capital restores the backing. Refused when the reserve is underwater (below) |
+| `fulfil_redeems` | Not paused. Mode normal. Not underwater (`ReserveUnderwater`, below). Each fill within `min(free_capital, liquid_budget)`. While an external slot holds value, `liquid_budget` keeps the [settlement floor](assets-and-income.md#settlement-floor) back instead of the provisions alone |
+| `fulfil_deposits` | Not coverage-gated. Allowed in under-coverage, because new capital restores the backing. Refused when the reserve is underwater (below), and while part of an external slot's booked value does not count or a change that can raise it is pending |
+| `move_to_custody` (external slot) | Checked after the move: the reserve still holds `coverage_required`, with the external portion at its haircut |
 | `file_claim`, `approve_claim`, `veto_approval`, `pay_claim`, `withdraw_filing`, `settle_payout` | Never gated |
 | `contribute_fees`, `sweep_income`, `record_liability_end`, `close_guarantee`, cancels (the owner's, and the protocol admin's park), `claim_shares`, `claim_assets`, `refresh`, `advance_queue_head` | Never gated. `contribute_fees` and `sweep_income` wait until someone holds shares beyond the locked minimum (`NoSharesOutstanding`, below); that is not a coverage check |
 

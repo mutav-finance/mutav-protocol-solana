@@ -125,7 +125,7 @@ The program prices nothing, assesses no tenant and decides no claim. Those dutie
 
 ## Overview: accounts and instructions
 
-Checked against `main` at `c02bc72`: 13 account types ([`constants.rs`](../../programs/mutav/src/constants.rs)) and 64 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 14 account types ([`constants.rs`](../../programs/mutav/src/constants.rs)) and 70 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)).
 
 ### Account types
 
@@ -145,6 +145,7 @@ Seeds, sizes and reserved bytes are in [Accounts](accounts.md).
 | `DepositRequest`, `RedeemRequest` | Queue position | A capital provider's request |
 | `IncomeReceipt` | Booked inflow | One fee invoice, issuer statement, unsolicited booking or backstop |
 | `OperatorKey` | Key | A permanent marker that a key was an operator, so it can never take a protocol role |
+| `ExternalSlot` | Reserve, at most | The external holdings slot: its booked value, bounds and custody account. Inert until its parameters are set; the pilot reserve has none |
 
 ### Instructions by signer
 
@@ -153,8 +154,8 @@ Arguments, accounts, rules, events and errors of each instruction are in the [pr
 | Signer | Count | Instructions |
 |---|---|---|
 | Upgrade authority | 1 | `initialize_protocol` |
-| Protocol admin | 24 | `init_reserve`, `promote_reserve`, `create_product`, `activate_product`, `set_protocol_config`, `set_reserve_config`, `set_agency_exposure_limit`, `propose_config_change`, `propose_destination`, `propose_operator`, `propose_role`, `propose_admin`, `set_guardians`, `revoke_pauser`, `set_allowlist_root`, `clear_fulfil_halt`, `unpause`, `approve_claim`, `withdraw_filing`, `fulfil_deposits`, `fulfil_redeems`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited` |
-| Protocol admin, pauser or a guardian | 4 | `pause`, `retire_product`, `cancel_pending_destination`, `cancel_config_change` (anyone once it has expired) |
+| Protocol admin | 28 | `init_reserve`, `promote_reserve`, `create_product`, `activate_product`, `set_protocol_config`, `set_reserve_config`, `set_agency_exposure_limit`, `propose_config_change`, `propose_destination`, `propose_operator`, `propose_role`, `propose_admin`, `set_guardians`, `revoke_pauser`, `set_allowlist_root`, `clear_fulfil_halt`, `unpause`, `approve_claim`, `withdraw_filing`, `fulfil_deposits`, `fulfil_redeems`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, `add_external_slot`, `set_external_bounds`, `post_external_value`, `move_to_custody` |
+| Protocol admin, pauser or a guardian | 5 | `pause`, `retire_product`, `mark_down_external`, `cancel_pending_destination`, `cancel_config_change` (anyone once it has expired) |
 | Protocol admin or pauser | 1 | `revoke_operator` |
 | Protocol admin; the pauser or a guardian for a protocol-admin handover | 1 | `cancel_pending` |
 | Protocol admin or a guardian | 1 | `cancel_pending_operator` |
@@ -164,6 +165,7 @@ Arguments, accounts, rules, events and errors of each instruction are in the [pr
 | The proposed key | 3 | `accept_operator`, `accept_role`, `accept_admin` |
 | Capital provider (the request's owner) | 4 | `request_deposit`, `claim_shares`, `request_redeem`, `claim_assets` |
 | The request's owner, or the protocol admin to park it | 2 | `cancel_deposit`, `cancel_redeem` |
+| The custody account's token authority | 1 | `return_from_custody` |
 | Anyone | 9 | `refresh`, `advance_queue_head`, `skim`, `activate_config_change`, `activate_pending_destination`, `finalize_cover_adjustment`, `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent` |
 
 ## Related sections

@@ -8,7 +8,7 @@ No wallet, account or permission is needed to read any of it.
 
 ## What anyone can verify on chain
 
-The program keeps its state in public accounts. Checked against `main` at `c02bc72`. Seeds, sizes and every field are in [Accounts](../architecture/accounts.md).
+The program keeps its state in public accounts. Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`. Seeds, sizes and every field are in [Accounts](../architecture/accounts.md).
 
 | Account | How many | What it tells you |
 |---|---|---|
@@ -23,6 +23,7 @@ The program keeps its state in public accounts. Checked against `main` at `c02bc
 | `PendingConfigChange` | One per config under change | A loosening the protocol admin has proposed, when it can take effect and when it expires. It exists only until the change is applied or cancelled. |
 | `DepositRequest`, `RedeemRequest` | One per capital request | The owner, the amount, the queue position, the status, and the NAV of the fill. |
 | `IncomeReceipt` | One per booked inflow | The kind (guarantee fee, issuer statement, unsolicited money or backstop), the gross amount, MUTAV's take and the net amount into the reserve. A receipt makes each bill or statement count once. |
+| `ExternalSlot` | At most one per reserve; the pilot reserve has none | The booked value of assets in custody outside the program, when it was last posted, the hash of the attestation document, the bounds on what it counts, the markdown, the custody account with any pending change, and the lifetime amounts sent and returned. The program cannot see those assets: the value is posted by the protocol admin ([ADR 0043](../decisions/0043-external-holdings-slot.md)). |
 
 Beside these accounts you can read:
 
@@ -63,7 +64,7 @@ The book also holds the agency's **exposure limit**, if the protocol admin has s
 
 ## Recompute it yourself
 
-Anyone can call the permissionless `refresh` instruction. It recomputes stable assets, coverage required, surplus, free capital and NAV from tracked balances, updates the mode, and emits a `StateRefreshed` event. A frozen reserve token account counts as 0 in that computation.
+Anyone can call the permissionless `refresh` instruction. It recomputes stable assets, coverage required, surplus, free capital and NAV from tracked balances, plus the value of an external slot if the reserve has one, updates the mode, and emits a `StateRefreshed` event. A frozen reserve token account counts as 0 in that computation.
 
 The published TypeScript client (`@mutav-finance/mutav-protocol-solana`) has read helpers and a mirror of the program's math. You can use it to read every account and check the numbers off chain.
 

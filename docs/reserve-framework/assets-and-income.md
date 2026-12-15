@@ -137,7 +137,7 @@ Allowlisted capital providers, including MUTAV's own capital wallet, deposit BRS
 
 ## Booking paths compared
 
-Checked against `main` at `c02bc72`.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`.
 
 | Inflow | Instruction | Signer | Mints shares | Record | Counts in `inflow_nav` |
 |---|---|---|---|---|---|

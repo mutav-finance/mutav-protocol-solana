@@ -4,7 +4,7 @@ This page lists every account the MUTAV reserve program owns or uses: its seeds,
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: 13 account types, sizes from [`constants.rs`](../../programs/mutav/src/constants.rs), fields from [`state/`](../../programs/mutav/src/state/), creators and closers from the instruction handlers.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 14 account types, sizes from [`constants.rs`](../../programs/mutav/src/constants.rs), fields from [`state/`](../../programs/mutav/src/state/), creators and closers from the instruction handlers.
 
 A *PDA* (program-derived address) is an address computed from fixed seeds, so anyone can derive it. Sizes include the 8-byte Anchor discriminator. The rules that keep layouts stable across upgrades (version byte, reserved bytes, append-only values) are in [specification section 14.2](../spec.md#142-padding-and-version) and are not repeated here.
 
@@ -13,8 +13,8 @@ A *PDA* (program-derived address) is an address computed from fixed seeds, so an
 | Account | Seeds | Size (bytes) | Reserved bytes | Created by | Closed by |
 |---|---|---:|---:|---|---|
 | `ProtocolConfig` | `["protocol"]` | 624 | 177 | `initialize_protocol` | Never |
-| `ReserveConfig` | `["segment", reserve_index]` (`u32` little-endian) | 1,256 | 496, plus 14 in `caps` | `init_reserve` | Never |
-| `VaultState` | `["state", reserve_config]` | 1,184 | 396, plus 24 at the tail | `init_reserve` | Never |
+| `ReserveConfig` | `["segment", reserve_index]` (`u32` little-endian) | 1,256 | 490, plus 14 in `caps` | `init_reserve` | Never |
+| `VaultState` | `["state", reserve_config]` | 1,184 | 372, plus 24 at the tail | `init_reserve` | Never |
 | `Product` | `["product", product_id, product_version]` (each `u16` little-endian) | 353 | 127, plus 11 per leg | `create_product` | Never |
 | `AgencyBook` | `["book", reserve_config, agency_key]` | 256 | 186 | `open_agency_book` | Never |
 | `Guarantee` | `["guarantee", reserve_config, agency_key, agency_seq]` (`u32` little-endian) | 192 | 17 | `register_guarantee` | `close_guarantee_account`; rent to the rent collector |
@@ -25,6 +25,7 @@ A *PDA* (program-derived address) is an address computed from fixed seeds, so an
 | `IncomeReceipt` | `[prefix, reserve_config, ref_hash]`, prefix `"fee"`, `"income"` or `"unasked"` | 143 | 32 | `contribute_fees`, `sweep_income`, `book_unsolicited` | Never |
 | `PendingConfigChange` | `["pending_config", target]` | 622 | None | `propose_config_change` | `activate_config_change` or `cancel_config_change`; rent to its payer |
 | `OperatorKey` | `["operator_key", key]` | 70 | 16 | `init_reserve` and `propose_operator`, if absent | Never |
+| `ExternalSlot` | `["asset_state", reserve_config, "external"]` | 384 | 157 | `add_external_slot` | Never |
 
 Notes:
 
@@ -34,7 +35,7 @@ Notes:
 - `IncomeReceipt` has three seed prefixes so a fee invoice, an issuer statement and a booking of unsolicited money can never share an address. Each reference books once.
 - `PendingConfigChange.params` is a `Vec`, the only variable-length field in any account. Its account is allocated for the largest case (8 params of 66 bytes).
 - `PendingAdjustment` and `PendingConfigChange` are short-lived, so they carry no reserved bytes.
-- The generated client has a decoder for 12 of the 13 accounts. `OperatorKey` has none, because the program creates the marker by hand and no instruction declares it as a typed account. Its layout is below.
+- The generated client has a decoder for 13 of the 14 accounts. `OperatorKey` has none, because the program creates the marker by hand and no instruction declares it as a typed account. Its layout is below.
 
 ## Token accounts and other addresses of a reserve
 
@@ -53,7 +54,7 @@ Notes:
 
 `init_reserve` creates the share mint and every token account in the table. The vault authority and the event authority are addresses with no account data; the event authority is one address for the whole program. Shares are minted in two places: `init_reserve` mints the locked minimum, and `claim_shares` mints a fulfilled deposit's shares. `fulfil_redeems` burns shares, and `return_unsolicited` can burn surplus shares.
 
-The money destinations outside the program (the payments account, the treasury account, the rent collector and the compliance account) are stored as addresses in the config accounts. See [Governance and keys](../security/governance-and-keys.md).
+The money destinations outside the program (the payments account, the treasury account, the rent collector and the compliance account) are stored as addresses in the config accounts. The custody account of an external slot is stored on `ExternalSlot`. See [Governance and keys](../security/governance-and-keys.md).
 
 ## Reserved and retired seed prefixes
 
@@ -61,7 +62,7 @@ No account may use these prefixes. A test checks that no seed, live, reserved or
 
 | Prefixes | Status |
 |---|---|
-| `exit_buffer`, `exit_limit`, `instant_exit`, `adapter_state`, `notice`, `extension`, `registry_tree`, `hot`, `asset_state`, `asset_vault`, `asset_escrow` | 11 reserved for accounts that are designed and not built. |
+| `exit_buffer`, `exit_limit`, `instant_exit`, `adapter_state`, `notice`, `extension`, `registry_tree`, `hot`, `asset_vault`, `asset_escrow` | 10 reserved for accounts that are designed and not built. |
 | `agency`, `payout`, `holder`, `config` | 4 retired. Never reused, so a stale client cannot address a new account by mistake. |
 
 ## Fields
@@ -81,8 +82,8 @@ Every account starts with `version: u8` and `bump: u8`. Field names are those of
 
 - Identity: `reserve_index`, `protocol`, `jurisdiction`, `authority_bump`, `status_flags` (bit 0 is the sandbox).
 - Operator: `operator` (the default key means revoked), `pending_operator`, `pending_operator_expires_at`.
-- Assets: `reserve_mint`, `reserve_token_program`, `reserve_decimals` (all fixed at `init_reserve`), `share_mint`, `adapter_count` and `adapter_bitmap` (the asset-slot count and bitmap, both 0).
-- Coverage and caps: `coverage_ratio_bps`, `caps` (below), `max_cover_adjust_until`.
+- Assets: `reserve_mint`, `reserve_token_program`, `reserve_decimals` (all fixed at `init_reserve`), `share_mint`, `adapter_count` and `adapter_bitmap` (the asset-slot count and bitmap: 0, or 1 and bit 0 once `add_external_slot` has run).
+- Coverage and caps: `coverage_ratio_bps`, `caps` (below), `max_cover_adjust_until`, `max_held_bps` (the complement of the settlement floor) and `max_value_age_secs` (how long the cached slot totals count).
 - Eligibility: `product_mask`, `risk_band_min`, `risk_band_max`, `investor_allowlist_root`.
 - Destinations: `payments_account`, `treasury_account`, each with a pending key, a ready time and an expiry; `mutav_capital_wallet`.
 - Record reclaim: `close_delay_secs`, `settle_grace_secs`, `disabled_ops`.
@@ -94,6 +95,7 @@ Every account starts with `version: u8` and `bump: u8`. Field names are those of
 
 - Link and mode: `reserve_config`, `mode`, `fulfil_halted`.
 - Coverage totals: `brs_balance`, `remaining_cover_total`, `coverage_required`, `provisions`, `active_guarantees`.
+- Asset slots, as last valued: `held_value_total` (at the haircut, for the coverage gate), `held_par_total` (at par, for NAV and the floor), `held_valued_at`. All 0 with no slot.
 - Shares and NAV: `shares_outstanding`, `unclaimed_shares`, `nav_per_share`, `nav_guard_baseline`, `inflow_nav`, `last_refresh_ts`, `last_refresh_slot`.
 - Queues: `pending_deposits_total`, `pending_redeem_shares`, `claimable_assets_total`, `next_deposit_seq`, `deposit_head`, `next_redeem_seq`, `redeem_head`.
 - Lifetime totals: `fees_in_total`, `fee_take_total`, `income_total`, `claims_paid_total`, `deposited_assets_total`, `minted_shares_total`, `redeemed_shares_total`, `redeemed_assets_total`, `unsolicited_total`, `backstop_total`, `burned_surplus_shares_total`.
@@ -154,6 +156,17 @@ The filing stores no payment time and no settlement time. They are in the `Claim
 `key`, `first_reserve_index`, `created_at`. It marks a key that is or was the operator, or a proposed operator, of some reserve. A key with a marker can never take a protocol role.
 
 Byte layout, for a reader without a generated decoder: discriminator (8), `version` (1), `bump` (1), `key` (32), `first_reserve_index` (`u32`, 4), `created_at` (`i64`, 8), reserved (16).
+
+### `ExternalSlot`
+
+- Identity: `kind` (`ASSET_KIND_EXTERNAL`), `slot` (1), `flags` (bit 0: a change that can raise the counted value is pending), `reserve_config`.
+- Value: `value` (the booked value), `posted_at`, `attestation_hash` (of the document the last post is based on), `markdown_bps`.
+- Bounds: `cap_bps`, `haircut_bps`, `max_age_secs`, `raise_period_secs`, `max_raise_per_period`.
+- Raise window: `raise_window_start`, `raised_in_window`.
+- Custody: `custody_account` (the default key is none), with a pending key, a ready time and an expiry.
+- Lifetime totals: `sent_total`, `returned_total`.
+
+Every bound starts at 0, so a new slot is inert ([ADR 0043](../decisions/0043-external-holdings-slot.md)).
 
 ## Sources
 

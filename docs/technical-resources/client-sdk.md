@@ -4,7 +4,7 @@ This page is the integrator's guide to `@mutav-finance/mutav-protocol-solana`, t
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: function names and signatures from [`clients/js/src/`](../../clients/js/src/).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: function names and signatures from [`clients/js/src/`](../../clients/js/src/).
 
 Client 0.4.0 matches the program on `main`. It cannot read a program other than the one on `main`; see [client versions](../status.md#client-versions).
 
@@ -61,7 +61,7 @@ const inbox = await findIncomeInboxAddress({
 });
 ```
 
-The record PDAs have short helpers in `pdas.ts`: `bookPda`, `guaranteePda`, `filingPda`, `adjustmentPda`, `pendingConfigPda`, `operatorKeyPda` and `unsolicitedReceiptPda`. An `IncomeReceipt` has three seed prefixes: `"fee"` for a guarantee fee (generated `findFeeReceiptPda`), `"income"` for an issuer statement (generated `findIncomeReceiptPda`) and `"unasked"` for a booking of unsolicited money or a backstop (`unsolicitedReceiptPda`). Seeds and sizes are in [Accounts](../architecture/accounts.md).
+The record PDAs have short helpers in `pdas.ts`: `bookPda`, `guaranteePda`, `filingPda`, `adjustmentPda`, `pendingConfigPda`, `operatorKeyPda`, `unsolicitedReceiptPda` and `externalSlotPda`. An `IncomeReceipt` has three seed prefixes: `"fee"` for a guarantee fee (generated `findFeeReceiptPda`), `"income"` for an issuer statement (generated `findIncomeReceiptPda`) and `"unasked"` for a booking of unsolicited money or a backstop (`unsolicitedReceiptPda`). Seeds and sizes are in [Accounts](../architecture/accounts.md).
 
 **`{ programAddress }` is required** by every hand-written PDA, read, event-decode and `initialize_protocol` helper (since 0.4.0, #151): a call without it throws `programAddress is required` instead of deriving under the declared id, which no cluster has to run. The generated builders, `find*Pda` functions and `isMutavError` still default to `MUTAV_PROGRAM_ADDRESS`: pass `{ programAddress }` to the builders and PDA functions, and use `isProgramError(error, message, programAddress, code)` from `@solana/kit` for errors of another deployment.
 
@@ -86,6 +86,7 @@ Notes:
 - **No helper scans every account of a type.** `fetchGuaranteesForReserve` and `fetchIncomeReceiptsForReserve` were removed. Guarantees are listed per agency through the book, by address, with `getMultipleAccounts`. Lists across a whole reserve come from an indexer that reads events (see [Reading events](#reading-events)).
 - **One scan is left.** `fetchClaimFilingsForGuarantee` uses `getProgramAccounts` with a filter on the type and the guarantee, so it needs an RPC that serves it.
 - **Per-agency figures** come from the agency's `AgencyBook` account, which holds its totals and its optional exposure limit.
+- **Asset slots.** `coverage` reads the cached slot totals on `VaultState`, under the reserve's `maxValueAgeSecs`. `fetchReserve` does not read the external slot. On a reserve that has one (`config.adapterCount` above 0), fetch it at `externalSlotPda` and pass it to the previews.
 - **Coverage ratio.** `coverage` is computed from the reserve's own `coverageRatioBps`. The program uses the higher of that and the protocol's `minCoverageRatioBps`. The two differ only if the protocol floor was raised above a reserve's ratio.
 
 ```ts
@@ -112,7 +113,8 @@ Same formulas, same rounding, same failure points as the program. Functions thro
 | `navPerShare`, `publishedNav` | `publishedNav` is the NAV `refresh` publishes, floored at 1. In the source on `main` it throws with no shares outstanding, as the program fails; in release 0.4.0 it returned `0n` (an unreleased breaking change, see the [changelog](../../clients/js/CHANGELOG.md)). |
 | `isUnderwater(netAssets, sharesOutstanding)` | NAV per share below the smallest published unit with shares outstanding: both fills refuse with `ReserveUnderwater`. |
 | `redeemSizeError(value, remainder, canonical, minRequest, maxRequest)` | The `request_redeem` size rule, with `SUB_MINIMUM_EXIT_FLOOR_DIVISOR`: `null`, `'RequestTooSmall'` or `'RequestTooLarge'`. |
-| `computeCoverage` | Every spec §4 quantity from one snapshot, including stable assets, free capital, mode and deficit. |
+| `computeCoverage` | Every spec §4 quantity from one snapshot, including total assets, stable assets, free capital, mode and deficit. |
+| `afterCut`, `countedPar`, `settlementFloor` | What an asset slot counts after its markdown, cap and haircut, and the settlement floor. |
 | `takeSplit(amount, takeBps)` | Guarantee-fee take split. |
 | `isValidIncomePeriod` | Income intake checks. |
 
@@ -124,9 +126,10 @@ Previews answer "would this go through, and at what price?" before anyone signs.
 
 | Function | What it checks |
 |---|---|
-| `previewDepositFulfil(config, state, requests)` | Returns `{ fills, stoppedBy }`. `requests` are BRS amounts or `{ assets, minSharesOut }`, head first. Checks the underwater refusal, zero-share fills and the owner's price limit, then prices each fill after the earlier ones. `stoppedBy` is `'ReserveUnderwater'`, `'RequestTooSmall'`, `'PriceLimitNotMet'` or `null`. Pause, halt, the NAV guard and the `max_tvl` cap are not replayed. |
-| `previewRedeemFulfil(config, state, requests, { count, maxAssets })` | Returns `{ fills, stoppedBy }`. Pause (when `config.paused` is passed), mode, halt, required coverage, the underwater refusal, then per head: a head worth 0 BRS stops the batch (`'RequestTooSmall'`), the budget (`min(max_assets − paid, free_capital, liquid_budget)`, whole fills only, naming the binding term) and the price limit. The NAV guard is not replayed. |
-| `coverageFromAccounts(config, state)` | The spec §4 snapshot from decoded accounts. |
+| `previewDepositFulfil(config, state, requests, { now, external })` | Returns `{ fills, stoppedBy }`. `requests` are BRS amounts or `{ assets, minSharesOut }`, head first. Checks the underwater refusal, zero-share fills and the owner's price limit, then prices each fill after the earlier ones. `stoppedBy` is `'ReserveUnderwater'`, `'RequestTooSmall'`, `'PriceLimitNotMet'`, one of the four external-slot stops (`externalDepositStop`) or `null`. Pause, halt, the NAV guard and the `max_tvl` cap are not replayed. |
+| `previewRedeemFulfil(config, state, requests, { count, maxAssets, now, external })` | Returns `{ fills, stoppedBy }`. Pause (when `config.paused` is passed), mode, halt, required coverage, the underwater refusal, then per head: a head worth 0 BRS stops the batch (`'RequestTooSmall'`), the budget (`min(max_assets − paid, free_capital, liquid_budget)`, whole fills only, naming the binding term; with an `external` slot that holds value the liquid budget keeps the settlement floor back) and the price limit. The NAV guard is not replayed. |
+| `coverageFromAccounts(config, state, { now, external })` | The spec §4 snapshot from decoded accounts. Without `external` it counts the cached slot totals; with it the slot is valued at `now`, as `refresh` and the fills do. |
+| `externalCounted(slot, brsBalance, now)` | What the external slot counts at `now`: at par, and after the haircut. |
 
 ## Composing instructions
 
@@ -168,8 +171,9 @@ Deposit and redeem request PDAs are seeded by the global queue `seq`. If two req
 
 The protocol admin is a Squads v4 multisig, so its instructions are wrapped in a vault-transaction proposal. The multisig members check a proposal before they approve it ([Verify a proposal](../security/verify-proposal.md)). The program refuses a protocol-admin instruction in a transaction that advances a durable nonce.
 
-- **Config changes.** `set_reserve_config` and `set_protocol_config` take only the params being changed: 1 to 24 `ReserveParam` values (`MAX_CONFIG_PARAMS`) or 1 to 4 `ProtocolParam` values, with no duplicates. `configParamsDiff` builds the reserve list. They apply a tightening at once and refuse a loosening. `reserveParamLoosens` and `protocolParamLoosens` tell which params must instead go through `propose_config_change` (at most 8 params, `MAX_PENDING_PARAMS`) and `activate_config_change`. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs a `refresh` in the same slot (`RefreshRequired`); `configParamsNeedRefresh` says when to put `refresh` first in the same transaction.
-- **Destinations.** The payments, treasury, rent-collector and compliance accounts change through `propose_destination` and `activate_pending_destination`, never through a config param.
+- **Config changes.** `set_reserve_config` and `set_protocol_config` take only the params being changed: 1 to 26 `ReserveParam` values (`MAX_CONFIG_PARAMS`) or 1 to 4 `ProtocolParam` values, with no duplicates. `configParamsDiff` builds the reserve list. They apply a tightening at once and refuse a loosening. `reserveParamLoosens` and `protocolParamLoosens` tell which params must instead go through `propose_config_change` (at most 8 params, `MAX_PENDING_PARAMS`) and `activate_config_change`. A change of `coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer` or `max_value_age_secs` needs a `refresh` in the same slot (`RefreshRequired`); `configParamsNeedRefresh` says when to put `refresh` first in the same transaction.
+- **The external slot.** On a reserve that has one, `withExternalSlot(ix, reserve, { programAddress })` adds the slot to `refresh`, `fulfil_deposits` and `fulfil_redeems`. Call it before you append the queue requests. `withPendingExternalSlot(ix, reserveConfig, params, { programAddress })` adds it to the three config-change instructions when `params` holds an external-slot param.
+- **Destinations.** The payments, treasury, rent-collector, compliance and custody accounts change through `propose_destination` and `activate_pending_destination`, never through a config param.
 - **Roles.** A new operator: `propose_operator`, then `accept_operator`. A new protocol admin: `propose_admin`, then `accept_admin`. A pauser when none is set: `propose_role`, then `accept_role`. Guardians: `set_guardians` for empty slots. Removing a pauser or a guardian is a `propose_config_change`. `withOperatorKeyMarkers(ix, keys, { programAddress })` appends the marker accounts that `propose_role`, `accept_role`, `propose_admin`, `accept_admin`, `set_guardians` and a guardian change need.
 - **Fills.** `fulfil_deposits`, `fulfil_redeems` and `clear_fulfil_halt` take `nav_bounds`. Compose it from the NAV shown when the proposal is created: `navBoundsAround(nav, toleranceBps)`.
 - **Claim approval.** `approve_claim(agency_key, agency_seq, notice_ref_hash, amount, expected_revision)`: `amount` is the filing's provision and `expected_revision` its `revision`, both read when the proposal is created. No cap change is bundled: a payment that would not fit the 31-day window pays from `ClaimFiling.approved_at` plus the config delay, unless the pauser or a guardian sends `veto_approval`.

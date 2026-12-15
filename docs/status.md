@@ -2,7 +2,7 @@
 
 This page says which MUTAV program runs where. It is for anyone who needs to know whether a statement in these docs is true of what is deployed. It is the only page that says what devnet runs: every other page describes the program on `main` and links here.
 
-Checked against `main` at `c02bc72` on 2026-12-15.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb` on 2026-12-15.
 
 ## Names
 
@@ -18,7 +18,7 @@ Two programs exist. The docs use one name for each.
 | Where | What runs | State |
 |---|---|---|
 | Devnet | The v1 devnet program, ID [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet), deployed 2026-10-12. It has 34 instructions and one `VaultConfig` account for the whole reserve. It was built with `anchor build` under a throwaway program ID and is not a verified build. | Live. A disposable test deploy that holds test tokens. |
-| `main` | The current program: 64 instructions, 76 events, 97 errors and 13 account types. Its declared ID in [`lib.rs`](../programs/mutav/src/lib.rs) is `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`, kept for the verified release build. | Not deployed on any cluster. |
+| `main` | The current program: 70 instructions, 81 events, 106 errors and 14 account types. Its declared ID in [`lib.rs`](../programs/mutav/src/lib.rs) is `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`, kept for the verified release build. | Not deployed on any cluster. |
 | Devnet, redeploy | The current program, on the `short-delays` test build, under a new throwaway program ID. The [specification](spec.md#9-events) names `v2.0.0-devnet` as the tag that freezes its events, errors and account layout. | Pending. |
 | Mainnet | Nothing. | See [Path to mainnet](#path-to-mainnet). |
 | Pilot app, [reserve.mutav.finance](https://reserve.mutav.finance) | A build of the app on `main`, which uses the 0.4.0 client, pointed at the v1 devnet program. The client cannot read that program ([Client versions](#client-versions)), so the reserve data does not load. Checked 2026-12-15. | Live, without reserve data until the redeploy. |
@@ -46,10 +46,11 @@ The current program differs from the v1 devnet program through these pull reques
 - **#187, the layout pass** (ADRs 0033 to 0036 and 0038): segmented reserves, products, agency books, a lean closable guarantee record, a config delay with vetoes, and locked minimum shares.
 - **#202** (ADR 0039, ADR 0040): approved claim payments and `veto_approval`; an operator handover waits the config delay.
 - **#203**: fixes from a whole-repo audit of the program, the client, the app and the governance tooling.
-- **#205** (ADR 0041): every reserve has a settlement asset plus asset slots. Only the settlement asset is live.
+- **#205** (ADR 0041): every reserve has a settlement asset plus asset slots. Only the settlement asset is live on the pilot reserve.
 - **#206**: the `short-delays` test build also shortens the destination and protocol-admin handover delays.
 - **#207**: a `short-delays` build embeds the marker `MUTAV_BUILD_FLAVOUR=short-delays`, and the deploy, upgrade, release and watch tooling refuse a build that holds it outside localnet and devnet.
-- ADR 0042 and ADR 0043 are accepted and not built.
+- **#211** (ADR 0041, ADR 0043): other assets can count in NAV, at par, and in the coverage gate, at a haircut. One external holdings slot per reserve is built for assets in custody outside the program. It is inert until its parameters are set, and it needs an external audit before its cap leaves 0. The settlement floor is stored.
+- ADR 0042 is accepted and not built.
 
 Deferred and not-built features are listed in [Known limitations](security/known-limitations.md#deferred-features).
 

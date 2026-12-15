@@ -45,7 +45,8 @@ sequenceDiagram
    - the protocol is paused, deposits are stopped on this reserve, or fills are halted (`FulfilHalted`). The NAV-move guard also runs inside the fill, once at the start of the batch, with the same rule as `refresh`. An inline trip refuses the fill but does not latch the halt; the next `refresh`, which anyone can send, records it;
    - the live NAV falls outside the `nav_bounds` the protocol admin's proposal fixed (`NavOutOfBounds`);
    - a reserve token account is frozen (`ReserveFrozen`);
-   - the fill would take stable assets above `max_tvl` (`TvlCapExceeded`);
+   - the fill would take total assets above `max_tvl` (`TvlCapExceeded`);
+   - the reserve has an external slot and a change that can raise its value is pending, or part of its booked value does not count ([Known limitations](../security/known-limitations.md#limits-of-the-build)); the pilot reserve has no slot;
    - the reserve is underwater: NAV per share is below the smallest published unit (`ReserveUnderwater`).
 
    A request that would mint 0 shares, or would miss its `min_shares_out`, stops the batch there and stays pending; a batch that fills nothing fails (`RequestTooSmall` or `PriceLimitNotMet`). A batch that fills at least one request re-anchors the NAV-move guard: its baseline becomes the NAV after the fill (see [Share value](share-value.md#the-nav-move-guard)).
@@ -73,7 +74,7 @@ stateDiagram-v2
    ```
 
    - `free_capital` is the stable assets above what the guarantees require (`coverage_required`). Redemptions are paid only from this surplus.
-   - `liquid_budget` is liquid BRS above the open claim provisions, so an exit never spends BRS a filed claim needs.
+   - `liquid_budget` is liquid BRS above the open claim provisions, so an exit never spends BRS a filed claim needs. While an external slot holds value it is liquid BRS above the [settlement floor](../reserve-framework/assets-and-income.md#settlement-floor).
    - `max_assets` lets the protocol admin fill less than the budget. It can never change the order.
 
    Each fill burns the escrowed shares and moves `assets_for(shares)` BRS into the `claims` escrow account. A fill is refused when the protocol is paused, or the reserve is below its coverage target (`UnderCovered`), underwater (`ReserveUnderwater`), halted by the NAV-move guard (evaluated inside the fill, without latching, as for deposits), outside `nav_bounds`, or frozen. A head that would miss its `min_assets_out` stops the batch. A call that fills nothing fails, so an empty batch is never recorded as a success. A successful batch re-anchors the NAV-move guard, as for deposits. Shares outstanding never reach 0: the reserve's locked minimum shares can never redeem (see [Share value](share-value.md#locked-minimum-shares)).

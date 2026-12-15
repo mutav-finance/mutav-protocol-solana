@@ -4,7 +4,7 @@ This page lists every lifecycle the program enforces, as states and transitions.
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: status constants in [`constants.rs`](../../programs/mutav/src/constants.rs), transitions in the handlers under [`instructions/`](../../programs/mutav/src/instructions/).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: status constants in [`constants.rs`](../../programs/mutav/src/constants.rs), transitions in the handlers under [`instructions/`](../../programs/mutav/src/instructions/).
 
 How to read it:
 
@@ -181,10 +181,11 @@ stateDiagram-v2
 - `activate_config_change` runs every check again. Activation is refused from 72 h after `ready_at`.
 - `cancel_config_change` is signed by the protocol admin, the pauser or a guardian. A change that removes a vetoer cannot be cancelled by that vetoer.
 - A change holds at most 8 parameters. Removing or replacing a set guardian, and removing the pauser, also go through this queue.
+- On a reserve with an external slot, a pending change that can raise the slot's counted value stops deposit fills (`ExternalRaisePending`) until it is applied or dropped. An expired one keeps them stopped until someone drops it ([ADR 0043](../decisions/0043-external-holdings-slot.md)).
 
 ## Destination change
 
-The payments and treasury accounts of a reserve, and the protocol's rent collector and compliance account, change with a delay ([ADR 0034](../decisions/0034-role-split-hardening.md) decision 7). The pending key is stored in the config account itself.
+The payments and treasury accounts of a reserve, the protocol's rent collector and compliance account, and the custody account of an external slot, change with a delay ([ADR 0034](../decisions/0034-role-split-hardening.md) decision 7). The pending key is stored in the config account itself, or on the `ExternalSlot` for a custody account.
 
 ```mermaid
 stateDiagram-v2
@@ -236,7 +237,7 @@ Four more flags gate what a reserve accepts.
 |---|---|---|---|---|
 | `mode = UNDER_COVERED` | `VaultState`, per reserve | `refresh` (anyone), when stable assets are below `coverage_required` | `refresh`, once they are not | New cover and redemption fills. Never a claim payment |
 | `fulfil_halted` | `VaultState`, per reserve | `refresh`, when NAV per share moved more than `max_nav_move_bps` from the guard's baseline, net of verified inflows | `clear_fulfil_halt` (protocol admin), inside its `nav_bounds` | Deposit and redemption fills |
-| `paused` | `ProtocolConfig`, every reserve | `pause` (pauser, a guardian or the protocol admin) | `unpause` (protocol admin) | Capital requests and fills, new guarantees and raised cover. Never a claim payment |
+| `paused` | `ProtocolConfig`, every reserve | `pause` (pauser, a guardian or the protocol admin) | `unpause` (protocol admin) | Capital requests and fills, new guarantees, raised cover and moves to custody. Never a claim payment |
 | `disabled_ops` | `ReserveConfig`, per reserve | `set_reserve_config` (a tightening) | `propose_config_change` (a loosening) | Bit 0: deposit requests and fills. Bit 2: record closing |
 
 Both fill instructions also run the NAV-move guard themselves and refuse with `FulfilHalted`. That refusal writes nothing. The next `refresh` records the halt. The coverage formula and the gate are in [Coverage model](../reserve-framework/coverage-model.md).
@@ -278,11 +279,12 @@ stateDiagram-v2
 | Transition | Signer | Effect |
 |---|---|---|
 | `request_redeem` | Owner, never a delegate | Shares are escrowed in `pending_redemptions`. Refused while paused |
-| `fulfil_redeems` | Protocol admin | Strict order from the queue head, whole requests only, up to 8 per call. Needs normal mode. Each fill fits free capital and liquid BRS. Shares are burned and BRS moves to `claims` |
+| `fulfil_redeems` | Protocol admin | Strict order from the queue head, whole requests only, up to 8 per call. Needs normal mode. Each fill fits free capital and liquid BRS, less the settlement floor while an external slot holds value. Shares are burned and BRS moves to `claims` |
 | `claim_assets` | Owner | BRS moves from `claims` to the owner. The request closes. Never paused |
 | `cancel_redeem` by the owner | Owner | The escrowed shares return to the owner. Works on a `PENDING` or `CANCELLED` request. Never paused |
 | `cancel_redeem` by the protocol admin | Protocol admin | Parks a `PENDING` request as `CANCELLED`. Nothing moves |
 
+- Deposit fills are refused while part of an external slot's booked value does not count, or while a change that can raise it is pending.
 - Both fills are refused while the reserve is underwater (`ReserveUnderwater`). See [Coverage model](../reserve-framework/coverage-model.md#underwater).
 - `advance_queue_head` (anyone) moves a queue head past parked and closed requests. It moves no money.
 - A head that does not fit the budget stops the batch. Partial fills ([ADR 0010](../decisions/0010-partial-fills-at-queue-head.md)) and the exit fallback ([ADR 0025](../decisions/0025-exit-fallback-cooldown-exit.md)) are not built: see [Known limitations](../security/known-limitations.md).

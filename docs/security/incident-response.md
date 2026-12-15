@@ -10,7 +10,7 @@ Which veto applies to which pending change, with its delay and expiry, is one ta
 
 `pause` is the emergency stop. It is one flag on `ProtocolConfig` and applies to every reserve. The pauser or any guardian can call it with no time lock; the protocol admin can also call it, through its multisig's time lock. Only the protocol admin unpauses, through that time lock.
 
-Checked against `main` at `c02bc72` (the six `Paused` checks in the handlers).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb` (the seven `Paused` checks in the handlers; `adjust_cover` and `finalize_cover_adjustment` share one).
 
 | Stopped by pause | Always open |
 |---|---|
@@ -18,6 +18,7 @@ Checked against `main` at `c02bc72` (the six `Paused` checks in the handlers).
 | `fulfil_deposits`, `fulfil_redeems` | `record_liability_end`, `amend_refs`, `close_guarantee`, `cancel_cover_adjustment`, `open_agency_book` |
 | `register_guarantee` | `contribute_fees`, `sweep_income` |
 | `adjust_cover`, `finalize_cover_adjustment` (raised cover) | `cancel_deposit` and `cancel_redeem` (the owner collects; the protocol admin parks, [ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)), `claim_shares`, `claim_assets` |
+| `move_to_custody` (external slot) | `return_from_custody`, `post_external_value`, `mark_down_external`, `set_external_bounds`, `add_external_slot` |
 | | `skim`, `classify_unsolicited`, `book_unsolicited` (both kinds, backstop included), `return_unsolicited` (every source) |
 | | `refresh`, `advance_queue_head`, `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent` |
 | | Configuration (`set_protocol_config`, `set_reserve_config`, the three config-change instructions, `set_allowlist_root`, `set_agency_exposure_limit`), the destination and product instructions, every role instruction (handovers, `set_guardians`, `revoke_operator`, `revoke_pauser`), `clear_fulfil_halt`, `init_reserve`, `promote_reserve` |
@@ -111,6 +112,7 @@ The BRS issuer can freeze any BRS account, the reserve's included.
 | `clear_fulfil_halt` | Refuses with `ReserveFrozen`. |
 | `skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited` | Refuse with `ReserveFrozen` when the source or the destination account of the reserve is frozen. |
 | `adjust_cover`, `finalize_cover_adjustment` | Refuse with `ReserveFrozen`. |
+| `move_to_custody` | Refuses with `ReserveFrozen`. |
 | `pay_claim` | Refuses with `ReserveFrozen`. MUTAV pays the agency by Pix from its own bank and the reserve reimburses the payments account after the freeze lifts. |
 
 The reserve's money is split across separate token accounts, so one freeze does not trap every balance. Owners can still cancel requests and claim from accounts that are not frozen.
@@ -170,7 +172,13 @@ A backstop is MUTAV's own money booked into the reserve with no shares issued. T
 ## Adapter emergency
 
 Not built. The emergency actions for an adapter are a design of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed), and none of its instructions exists in the program.
-A reserve holds its settlement asset only: no asset slot can be enabled ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)).
+No adapter slot can be created ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)).
+
+## External slot: changing the custody account
+
+This applies only to a reserve with an external slot ([ADR 0043](../decisions/0043-external-holdings-slot.md)). The slot is inert until its parameters are set, and the pilot reserve has none.
+
+**Before proposing a new custody account** (`propose_destination`, kind 5), empty the old one. Its token authority sends the settlement asset back with `return_from_custody`, or moves it to the new account. Anyone can activate the change once its 48 h delay has passed. From then on the old account cannot return money: what it sends to the reserve is unsolicited, and it is still counted in the booked value until the loss is posted ([runbook step 1](#unsolicited-money-and-backstops)).
 
 ## Veto an unrecognised claim approval
 

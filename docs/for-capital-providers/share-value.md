@@ -20,13 +20,13 @@ Three things follow, and the rest of this page relies on them:
 
 ## The formula
 
-Formulas, instruction names and refusals on this page were checked against `main` at `c02bc72`.
+Formulas, instruction names and refusals on this page were checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`.
 
 All amounts are BRS base units (6 decimals, 1 BRS = R$1). BRS is valued at par.
 
 ```text
-stable_assets = brs_balance                       // tracked BRS in the reserve; 0 if the reserve is frozen
-net_assets    = max(0, stable_assets − provisions)
+total_assets  = brs_balance + asset slots at par  // tracked BRS, 0 if the reserve is frozen; the pilot reserve has no slot
+net_assets    = max(0, total_assets − provisions)
 published_nav = max(1, floor(net_assets × 10^9 / shares_outstanding))
 ```
 
@@ -46,7 +46,7 @@ What NAV does not include:
 | BRS in the `unsolicited` account | Untracked until the protocol admin books it. |
 | Any token sent straight to a reserve account | The program counts only what it moved. |
 | MUTAV's backstop commitment | It counts only once MUTAV sends BRS and the protocol admin books it. |
-| Assets other than the settlement asset | They would count only through a live asset slot. No slot is live, and no instruction can enable one ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
+| Assets other than the settlement asset | They count only through an asset slot, and the pilot reserve has none. The external slot is built and inert until its parameters are set ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [ADR 0043](../decisions/0043-external-holdings-slot.md)). |
 
 ## Converting between BRS and shares
 

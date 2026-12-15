@@ -4,7 +4,7 @@ This page gives every formula the MUTAV reserve program computes, with its round
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`: [`math.rs`](../../programs/mutav/src/math.rs), [`coverage.rs`](../../programs/mutav/src/coverage.rs), [`pricing.rs`](../../programs/mutav/src/pricing.rs), [`state/state.rs`](../../programs/mutav/src/state/state.rs) and the handlers named in each section.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: [`math.rs`](../../programs/mutav/src/math.rs), [`coverage.rs`](../../programs/mutav/src/coverage.rs), [`pricing.rs`](../../programs/mutav/src/pricing.rs), [`state/state.rs`](../../programs/mutav/src/state/state.rs) and the handlers named in each section.
 
 ## Conventions
 
@@ -14,7 +14,7 @@ Checked against `main` at `c02bc72`: [`math.rs`](../../programs/mutav/src/math.r
 | Integers | Amounts are `u64`. Products are computed in `u128` and narrowed back to `u64`, failing with `MathOverflow` instead of truncating. |
 | Scale | `NAV_SCALE = 10^9`. `BPS_DENOMINATOR = 10_000`. |
 | Rounding | Always in the reserve's favour. **Down** for what the reserve pays or mints. **Up** for what it requires or is owed. |
-| Inputs | Tracked balances only, never raw token balances. A token transfer straight into a reserve account never moves NAV. |
+| Inputs | Tracked balances, never raw token balances, plus the posted value of an external slot if the reserve has one. A token transfer straight into a reserve account never moves NAV. |
 
 The core primitive is `mul_div(a, b, d, rounding)`: `a × b / d` in `u128`, rounded down (floor) or up (ceiling). It fails on `d = 0` and on overflow.
 
@@ -29,6 +29,8 @@ The core primitive is `mul_div(a, b, d, rounding)`: `a × b / d` in `u128`, roun
 | `published_nav` | `N × 10^9 / S` | Down, floored at 1, capped at the largest `u64` | Display and guard baseline. |
 | Fee take | `amount × fee_take_bps / 10_000` | Down | The reserve keeps the remainder. |
 | `inflow_nav` increment | `net × 10^9 / S` | Up | The guard nets out at least the real inflow. |
+| Counted value of a slot | `value × (10_000 − markdown) / 10_000`, within the cap, then the haircut | Down | The reserve counts it. |
+| Share term of the settlement floor | `min_settlement_bps × total_assets / 10_000` | Up | The reserve keeps it. |
 | Claim window | Exact sum of 31 daily buckets | None | No estimate: the sum is exact. |
 
 `S` is `shares_outstanding`, `N` is `net_assets`, `V = VIRTUAL_OFFSET = 1`.
@@ -36,11 +38,12 @@ The core primitive is `mul_div(a, b, d, rounding)`: `a × b / d` in `u128`, roun
 ## Coverage quantities
 
 ```text
-stable_assets         = brs_balance
-                        // tracked balances only; a frozen `reserve` account counts as 0
+total_assets          = brs_balance + held_par        // NAV, the settlement floor, max_tvl
+stable_assets         = brs_balance + held_haircut    // the coverage gate
+                        // held_par and held_haircut are 0 on a reserve with no asset slot
+                        // brs_balance is the tracked balance; a frozen `reserve` account counts as 0
                         // excludes pending_deposits_total and claimable_assets_total
-                        // only the settlement asset counts: every asset slot is empty
-                        // computed at every gate, never cached
+                        // both sums are computed at every gate; only the slot totals are cached
 
 remaining_cover(g)    = Σ over the guarantee's legs (up to 4) of (cover − paid)
 remaining_cover_total = Σ remaining_cover(g) over guarantees not CLOSED
@@ -53,7 +56,9 @@ coverage_required     = max( ceil(c_eff × remaining_cover_total / 10_000),
 surplus               = max(0, stable_assets − coverage_required)
 free_capital          = surplus
 liquid_budget         = max(0, brs_balance − provisions)
-net_assets            = max(0, stable_assets − provisions)
+                        // fulfil_redeems: max(0, brs_balance − settlement_floor) while the
+                        // external slot's booked value is above 0
+net_assets            = max(0, total_assets − provisions)
 mode                  = UNDER_COVERED if stable_assets < coverage_required, else NORMAL
 underwater            = net_assets × 10^9 < shares_outstanding
                         // NAV per share below the smallest published unit
@@ -69,6 +74,25 @@ Notes:
 - The gates use `c_eff`, the reserve's own ratio and never below the protocol floor ([spec section 4](../spec.md#4-invariants-and-formulas), [ADR 0033](../decisions/0033-segmented-reserves.md)). Both lie in [1,000, 10,000] bps.
 - The program has no buffer earmark, so `free_capital = surplus`. The earmark belongs to the instant exit, which is designed and not built ([spec section 13](../spec.md#13-phase-2--instant-exit-designed-disabled-in-the-pilot)).
 
+### Asset slots
+
+What the external slot counts ([ADR 0043](../decisions/0043-external-holdings-slot.md), [spec section 4](../spec.md#4-invariants-and-formulas)):
+
+```text
+marked        = floor(value × (10_000 − markdown_bps) / 10_000)
+counted_par   = 0                                                        if the post is stale
+              = min(marked, floor(brs_balance × cap_bps / (10_000 − cap_bps)))
+              = marked                                                   if cap_bps = 10_000
+held_par      = counted_par
+held_haircut  = floor(counted_par × (10_000 − haircut_bps) / 10_000)
+
+stale         = max_age_secs = 0  or  now − posted_at > max_age_secs
+```
+
+- The cap is a share of total assets that include the counted value, so the limit is the largest `x` with `x ≤ cap × (brs_balance + x)`.
+- `refresh`, both fills and every instruction that changes the slot's value, bounds or markdown compute these totals and cache them on `VaultState`. The other gates read the cache. A cached total older than `max_value_age_secs` counts 0, and so does any total while that setting is 0.
+- The pilot reserve has no slot, so both totals are 0 and every formula on this page is the settlement-only one.
+
 ### Stress buffer
 
 Claims arrive per event: one month's rent per default claim, one exit payment at the end of the occupation. The stress buffer is the R$ amount of the claims that could be filed next, not the full cover of every lease. The protocol admin sizes it from the portfolio (for example the three largest rents plus one exit payment). Raising it applies at once with `set_reserve_config`; lowering it is a loosening and goes through `propose_config_change`. The pilot value is in [Parameters](../reserve-framework/parameters.md).
@@ -83,7 +107,7 @@ These are made-up inputs, not data from any deployment. With `c_eff = 0.25` and 
 |---|---|
 | `remaining_cover_total` | R$200,000 |
 | `provisions` | R$5,000 |
-| `brs_balance` = `stable_assets` | R$100,000 |
+| `brs_balance` = `stable_assets` = `total_assets` (no asset slot) | R$100,000 |
 
 | Output | Computation | Value |
 |---|---|---|
@@ -102,10 +126,11 @@ A new guarantee of R$39,600 cover (12× + 6× a R$2,200 rent) would raise the ra
 |---|---|
 | `register_guarantee` | Mode normal, `stable_assets ≥ coverage_required` before, and `coverage_required` computed with the new cover `≤ stable_assets`. A frozen `reserve` account is refused. |
 | `adjust_cover`, `finalize_cover_adjustment` | The same gate as `register_guarantee`, with the increase in cover. Checked when the adjustment is proposed and again when it is finalized. |
-| `fulfil_redeems` | Mode normal, `stable_assets ≥ coverage_required` at batch start, not underwater, and each fill `≤ min(max_assets − paid, free_capital, liquid_budget)`, recomputed before every fill. |
+| `fulfil_redeems` | Mode normal, `stable_assets ≥ coverage_required` at batch start, not underwater, and each fill `≤ min(max_assets − paid, free_capital, liquid_budget)`, recomputed before every fill. While the external slot has a booked value, `liquid_budget` keeps the settlement floor back. |
+| `move_to_custody` | After the move: `stable_assets ≥ coverage_required`, the whole booked value counts at par, and `brs_balance ≥ settlement_floor`. |
 | Every other instruction | Not gated. In particular `file_claim`, `approve_claim`, `pay_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `record_liability_end`, `close_guarantee`, cancels and claims, and the permissionless instructions. |
 
-`fulfil_deposits` is not gated by coverage, because it brings capital in. It is refused while the reserve is underwater (`ReserveUnderwater`), so new money never buys the holders' losses at a near-zero price, and by `stable_assets + Σ assets ≤ max_tvl`.
+`fulfil_deposits` is not gated by coverage, because it brings capital in. It is refused while the reserve is underwater (`ReserveUnderwater`), so new money never buys the holders' losses at a near-zero price, and by `total_assets + Σ assets ≤ max_tvl`. On a reserve with an external slot it is also refused while a change that can raise the counted value is pending, or while part of the booked value does not count.
 
 ## NAV and share pricing
 
@@ -226,7 +251,7 @@ A payment above `max_claim_per_call` needs the protocol admin's `approve_claim` 
 
 | Cap | Enforced in | Rule |
 |---|---|---|
-| `max_tvl` | `fulfil_deposits` | `stable_assets + Σ assets ≤ max_tvl` |
+| `max_tvl` | `fulfil_deposits` | `total_assets + Σ assets ≤ max_tvl` |
 | `max_cover_per_guarantee` | `register_guarantee`, `adjust_cover`, `finalize_cover_adjustment` | `Σ cover over the legs ≤ cap` |
 | `max_claim_per_call` | `pay_claim` | `> 0`. Exceeded only with an exact `approved_amount`, written by `approve_claim` |
 | `max_claim_per_period` | `pay_claim` | Sliding 31-day window. Checked for a payment with no approval only; every payment counts in it. `≥ max_claim_per_call`. |
@@ -249,13 +274,24 @@ Each of these is stated in the specification; this page adds no formula.
 
 ## Settlement floor
 
-The settlement floor is the least settlement asset a reserve keeps while any asset slot holds value ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). The program does not store or enforce it: every slot is empty, so the floor is 100% by construction. Its formula is in [spec section 8](../spec.md#8-caps); the base of its first term and its second term are open. See [Assets and income](../reserve-framework/assets-and-income.md).
+The settlement floor is the least settlement asset a reserve keeps while the external slot holds value ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [spec section 8](../spec.md#8-caps)).
+
+```text
+min_settlement_bps = 10_000 − max_held_bps
+settlement_floor   = max( ceil(min_settlement_bps × total_assets / 10_000),
+                          provisions + max_claim_per_period )            // the sum saturates
+```
+
+- `fulfil_redeems` applies it while the slot's booked value is above 0, even when the value counts 0. It is measured before each fill.
+- `move_to_custody` applies it after the move.
+- `pay_claim` never reads it.
+- `max_held_bps` starts at 0, a floor of 100%. No value is decided. The confirmation of the second term is open ([Assets and income](../reserve-framework/assets-and-income.md#settlement-floor)).
 
 ## Accounting invariants
 
 Asserted in tests after every instruction.
 
-- `stable_assets` uses only tracked balances, never raw token balances.
+- `stable_assets` and `total_assets` use tracked balances and the valued slot totals, never raw token balances.
 - Token balances are at least the tracked totals: `reserve ≥ brs_balance`, `pending_deposits ≥ pending_deposits_total`, `claims ≥ claimable_assets_total`, `pending_redemptions ≥ pending_redeem_shares`.
 - With no outside transfers, `reserve.amount == brs_balance` after any instruction sequence.
 - `remaining_cover_total` = Σ remaining cover of non-closed guarantees. `provisions` = Σ provision of `FILED` filings.

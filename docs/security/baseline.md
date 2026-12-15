@@ -31,11 +31,11 @@ Looks after the reserve's financial health and security through ceilings. It nev
 | Set the limits: reserve cap, per-guarantee cap, claim caps per call and per window, request minimum and maximum, coverage ratio, stress buffer, NAV-move guard, fee take. A tightening applies at once; a loosening waits the config delay and can be vetoed. (The queue wait and the reinstatement age are fields with value 0; no feature uses them) | Loosen a limit at once |
 | Propose a new operator, pauser or protocol admin and cancel a pending handover. The new key accepts within 72 hours; a new operator and a new protocol admin wait a delay first | Act without its time lock. Every protocol-admin action waits it out, its own pause included |
 | Fill an empty guardian slot, or appoint a pauser into an empty seat, in one step; remove or replace a guardian or the pauser only after the config delay, vetoable by the other vetoers but not by the key being removed (audit #5 NEW-P2-1) | Move reserve money to any destination outside the program's fixed list |
-| Propose a new payments, treasury, rent-collector or compliance account, which takes effect after a 48-hour delay and can be vetoed; set the capital-provider allowlist | Change program code. That is the upgrade authority |
+| Propose a new payments, treasury, rent-collector, compliance or external custody account, which takes effect after a 48-hour delay and can be vetoed; set the capital-provider allowlist | Change program code. That is the upgrade authority |
 | Fill the deposit and redemption queues within NAV bounds it sets; park a pending request for its owner to collect; clear a NAV halt | Be held by a single key at L1 or above |
 | Pause and unpause; revoke the operator | Sign anything it has not decoded, or pre-sign a transaction that stays valid for later use (the Drift lesson, [litepaper §6](../litepaper.md#6-governance-and-separation-of-powers)) |
 | Approve the exact amount of a claim above the per-call cap; withdraw a claim filing | |
-| Book and return unsolicited money and book MUTAV's backstop. Not built: moving assets between the reserve and an adapter ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), Proposed) | |
+| Book and return unsolicited money and book MUTAV's backstop. Built, and inert until its limits are set: post the value of one capped portion held outside the program, and move reserve money to its one fixed custody account ([ADR 0043](../decisions/0043-external-holdings-slot.md)). Not built: moving assets between the reserve and an adapter ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), Proposed) | |
 
 ### Upgrade authority
 
@@ -74,7 +74,7 @@ A separate key for emergencies. It acts at once.
 | Pause (capital flows, new guarantees and raised cover; claims stay open) | Unpause, appoint any key, or change any limit |
 | Revoke the operator | Be the same key as the protocol admin, the operator or a guardian |
 | Veto a pending change: a loosening config change, a new destination account, a protocol-admin handover, a claim approval that waits its delay, a cover adjustment. Retire a product | Veto its own removal |
-| Not built: the risk-reducing adapter actions listed for guardians | Be held by the same custodian as the operator key at L1 or above **(proposed)** |
+| Mark the external portion down at once. It can never raise it ([ADR 0043](../decisions/0043-external-holdings-slot.md)). Not built: the risk-reducing adapter actions listed for guardians | Be held by the same custodian as the operator key at L1 or above **(proposed)** |
 
 The vetoes are built ([Governance and keys](governance-and-keys.md#delayed-changes-and-who-can-veto-them)). [ADR 0034](../decisions/0034-role-split-hardening.md) (accepted 2026-12-10) also decided a tighten-only set (lower some caps, zero the cover-adjustment cap, stop new deposits) and a pause that expires. Neither is built.
 
@@ -86,7 +86,7 @@ Up to three keys. The protocol admin fills an empty slot in one step. Removing o
 |---|---|
 | Pause | Revoke, unpause, change limits, or appoint |
 | Veto the same pending changes as the pauser, and a pending operator handover. Retire a product | Veto its own removal |
-| Not built: the adapter actions of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed): disable an adapter, raise its haircut, and pull an impaired adapter's value back into the reserve | Move value anywhere except back into the reserve; lower a haircut or raise a limit |
+| Mark the external portion down at once. It can never raise it ([ADR 0043](../decisions/0043-external-holdings-slot.md)). Not built: the adapter actions of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed): disable an adapter, raise its haircut, and pull an impaired adapter's value back into the reserve | Move value anywhere except back into the reserve; lower a haircut or raise a limit |
 
 The vetoes are built. The tighten-only set and the expiring pause that [ADR 0034](../decisions/0034-role-split-hardening.md) decided for guardians too are not built.
 

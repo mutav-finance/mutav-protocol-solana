@@ -4,13 +4,13 @@ This page lists every path by which money enters and leaves a reserve, who signs
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against `main` at `c02bc72`. "Protocol admin" is the key in `ProtocolConfig.admin`; "operator" is the key in `ReserveConfig.operator`. BRS is the pilot reserve's settlement asset ([Assets and income](../reserve-framework/assets-and-income.md)).
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`. "Protocol admin" is the key in `ProtocolConfig.admin`; "operator" is the key in `ReserveConfig.operator`. BRS is the pilot reserve's settlement asset ([Assets and income](../reserve-framework/assets-and-income.md)).
 
 ## Principles
 
 - **Internal accounting.** The program tracks the amounts it moved, not raw token balances. Money that arrives outside a booking path changes nothing until an authorised instruction books it. A direct transfer cannot move NAV.
 - **Separate flows never mix.** Guarantee fees, MUTAV's take, MUTAV's own capital and issuer income each have their own instruction, account and counter.
-- **Fixed exits.** BRS leaves the reserve's accounts only to: the reserve's payments account, the `claims` escrow and on to its owner, or the owner of a cancelled pending deposit. `return_unsolicited` sends money from `unsolicited` to MUTAV's compliance account only; refunds to the sender happen off chain. The guarantee-fee take goes from the operator's account straight to the treasury account and never enters the reserve.
+- **Fixed exits.** BRS leaves the reserve's accounts only to: the reserve's payments account, the `claims` escrow and on to its owner, or the owner of a cancelled pending deposit. On a reserve with an external slot it may also leave to that slot's one pinned custody account (built, inert until its parameters are set; the pilot reserve has no slot). `return_unsolicited` sends money from `unsolicited` to MUTAV's compliance account only; refunds to the sender happen off chain. The guarantee-fee take goes from the operator's account straight to the treasury account and never enters the reserve.
 - **A locked minimum of shares.** `init_reserve` mints 10 BRS of shares that can never be redeemed, paid at par by the instruction's payer. `contribute_fees`, `sweep_income` and a `book_unsolicited` of kind `UNSOLICITED` are refused with `NoSharesOutstanding` until someone holds or can claim shares beyond that minimum. Fees wait with the operator and income waits in the inbox until the first deposit is filled. A `BACKSTOP` booking is the one inflow accepted when only the locked minimum is left ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 1).
 
 ## Overview
@@ -50,6 +50,9 @@ flowchart LR
   SND -.->|"direct transfer"| R
   R -->|"skim (anyone), untracked surplus"| UN
   MB -->|"sent in"| UN
+  CU["Pinned custody account<br/>(external slot only, inert)"]
+  R -->|"move_to_custody (protocol admin)"| CU
+  CU -->|"return_from_custody (custody authority)"| R
   UN -->|"book_unsolicited, UNSOLICITED or BACKSTOP (protocol admin)"| R
   CA["MUTAV compliance account"]
   UN -->|"return_unsolicited (protocol admin)"| CA
@@ -68,6 +71,7 @@ Shares move separately: `claim_shares` mints shares to the owner, `request_redee
 | Issuer income | `sweep_income` | Operator | Income inbox | The whole amount to `reserve`; no take | Never |
 | Unsolicited money | `skim` or `classify_unsolicited`, then `book_unsolicited` with kind `UNSOLICITED` | Anyone or protocol admin, then protocol admin | `reserve`, `pending_deposits`, `claims` or the inbox | `unsolicited`, then `reserve` | Never |
 | Backstop | MUTAV sends BRS to `unsolicited`, then `book_unsolicited` with kind `BACKSTOP` | Protocol admin | MUTAV's BRS | `unsolicited`, then `reserve`; no take | Never |
+| Return from custody (external slot) | `return_from_custody` | The custody account's token authority | The slot's pinned custody account | `reserve`; the slot's booked value falls by the amount | Never |
 
 ## Outflows
 
@@ -80,6 +84,7 @@ Shares move separately: `claim_shares` mints shares to the owner, `request_redee
 | Redemption cancel (shares) | `cancel_redeem` | Owner (the protocol admin's cancel parks the request and moves nothing) | `pending_redemptions` | The owner's share account | The escrowed shares |
 | Unsolicited return | `return_unsolicited(source, amount, ref_hash)` | Protocol admin | `unsolicited` (BRS), surplus in `pending_redemptions` (shares), a foreign token account, or lamports above rent-exempt | `ProtocolConfig.compliance_account`. The instruction has no destination argument | Never from the income inbox or `reserve`. Foreign tokens: classic SPL Token mints only, never the settlement mint, the share mint or the mint of an asset slot |
 | Surplus shares burned | `return_unsolicited` with source `PendingRedemptionsSurplus` and no destination account | Protocol admin | Surplus in `pending_redemptions` | Burned | Only shares above escrowed requests. Never below the locked minimum |
+| Move to custody (external slot) | `move_to_custody` | Protocol admin | `reserve` | The slot's one pinned custody account, which changes only after 48 h with a veto | Not paused. After the move: the slot's cap, the settlement floor and required coverage all hold. Takes nothing until the slot's parameters are set ([ADR 0043](../decisions/0043-external-holdings-slot.md)) |
 
 ## Capital: deposits and redemptions
 
@@ -105,7 +110,7 @@ sequenceDiagram
 - **Entry is allowlisted, exit is open.** A wallet that holds shares can redeem without a proof: the allowlist is checked only when the debited share account is empty ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)).
 - **Strict order, whole fills.** The protocol admin fills up to 8 requests per call from the queue head. A head that does not fit the budget stops the batch. Partial fills ([ADR 0010](../decisions/0010-partial-fills-at-queue-head.md)) are not built.
 - **Pricing.** Each fill is priced at the NAV of that fill and rounds in the reserve's favour. Every deposit fill must mint more than 0 shares.
-- **Gates.** Redemption fills need normal mode and fit within free capital and liquid BRS. Deposit fills are allowed in under-coverage (they restore the backing) and stop at `max_tvl`. Both fills are refused with `ReserveUnderwater` while NAV per share is below the smallest published unit (`net_assets × NAV_SCALE < shares_outstanding`). New money never pays for old losses.
+- **Gates.** Redemption fills need normal mode and fit within free capital and liquid BRS, which keeps the settlement floor back while an external slot holds value. Deposit fills are allowed in under-coverage (they restore the backing) and stop at `max_tvl`. They are refused while part of an external slot's booked value does not count, or while a change that can raise it is pending. Both fills are refused with `ReserveUnderwater` while NAV per share is below the smallest published unit (`net_assets × NAV_SCALE < shares_outstanding`). New money never pays for old losses.
 - **Fills carry `nav_bounds`**, a NAV range set when the proposal is built. A fill outside it is refused with `NavOutOfBounds`. The NAV-move guard also runs at the start of both fills and refuses with `FulfilHalted`. That refusal writes nothing; the next `refresh` (anyone) records the halt.
 - **The guard's baseline.** It is set to NAV 1.0 at `init_reserve`. A fill by the protocol admin inside its `nav_bounds`, and `clear_fulfil_halt`, set it to the NAV of that moment. `refresh` never moves it.
 - **Small exits.** A redemption worth from `min_request` to `max_request` at the current NAV is normal; 0 or above `max_request` is refused. Below `min_request` only an exit of the balance is accepted: it debits the owner's canonical share associated token account, leaves a remainder worth less than `min_request`, and is worth at least `max(1, min_request / 10)`.
@@ -197,7 +202,7 @@ Accounts cost SOL rent. It is not reserve money and never counts in NAV.
 | `Guarantee`, `ClaimFiling` | The `payer` of `register_guarantee` or `file_claim`. In `register_guarantee` it must not be the operator key | The **rent collector**, `ProtocolConfig.rent_collector`, through `close_guarantee_account` and `close_claim_filing` (anyone) |
 | `PendingAdjustment`, `PendingConfigChange` | The payer of the proposal | Back to that payer when the proposal is applied or dropped |
 | `DepositRequest`, `RedeemRequest` | The owner | Back to the owner on claim or cancel |
-| Config, state, product, agency book and receipt accounts | The payer of the instruction that creates them | Never closed. Lamports above the rent-exempt minimum can be swept to the rent collector with `withdraw_excess_rent` (anyone) |
+| Config, state, product, agency book, receipt and external slot accounts | The payer of the instruction that creates them | Never closed. Lamports above the rent-exempt minimum can be swept to the rent collector with `withdraw_excess_rent` (anyone), except from an external slot, which that instruction does not take |
 
 When records can be closed is in [State machines](state-machines.md#closing-the-record).
 
@@ -215,6 +220,9 @@ When records can be closed is in [State machines](state-machines.md#closing-the-
 | `withdraw_filing` | | Fall | Rises back | |
 | `pay_claim` | Falls by the payment | Fall by the same amount | Unchanged | |
 | Burn of surplus shares | | | Rises | Fall |
+| `move_to_custody` | Falls by the amount | | Unchanged (booked as external value at once) | |
+| `return_from_custody` | Rises by the amount | | Unchanged while the booked value counts in full; a return above it raises NAV | |
+| External post, markdown or expiry | | | Moves with the counted value | |
 | Direct transfer, `skim` | | | Unchanged | |
 
 Every fee, income and booking inflow is also counted in `inflow_nav`, so the NAV-move guard does not mistake a verified inflow for a price shock.
