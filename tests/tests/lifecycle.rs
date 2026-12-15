@@ -295,27 +295,19 @@ fn record_liability_end_refuses_closed_and_exhausted_guarantees() {
 }
 
 #[test]
-fn a_product_without_a_claims_tail_cannot_end_a_liability() {
-    // With no tail an ended guarantee could never be released (plan R6).
+fn create_product_refuses_a_product_whose_liabilities_cannot_end() {
+    // No tail, or no defined end reason: record_liability_end would refuse
+    // every guarantee and its cover would stay required forever (finding 2).
     let (mut f, _, _) = setup();
-    let mut v2 = product_v1();
-    v2.version = 2;
-    v2.claims_tail_secs = 0;
-    f.create_product(v2).unwrap();
-    f.activate_product(1, 2).unwrap();
-    let k = unique_agency_key();
-    f.ready_to_register(k);
-    let mut args = layout_args(k, 0, [BRL, 0, 0, 0]);
-    args.product_version = 2;
-    f.register_layout(args).unwrap();
-    let before = snap(&f, &k, 0);
-    assert_mutav_err(
-        f.record_liability_end(k, 0, NOTICE, 0),
-        MutavError::ClaimsTailNotSet,
-    );
-    assert_eq!(snap(&f, &k, 0), before);
-    // VOID still releases it.
-    f.close_guarantee(k, 0, CLOSE_VOID).unwrap();
+    let mut no_tail = product_v1();
+    no_tail.version = 2;
+    no_tail.claims_tail_secs = 0;
+    assert_mutav_err(f.create_product(no_tail), MutavError::InvalidParameter);
+    let mut no_reason = product_v1();
+    no_reason.version = 2;
+    no_reason.end_reason_rules = [0; 8];
+    no_reason.guarantor_notice_secs = 0;
+    assert_mutav_err(f.create_product(no_reason), MutavError::InvalidParameter);
 }
 
 #[test]

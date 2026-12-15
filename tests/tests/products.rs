@@ -278,6 +278,8 @@ fn rule7_timing_ceilings() {
     refused(&[
         |a| a.claims_tail_secs = MAX_CLAIMS_TAIL_SECS + 1,
         |a| a.claims_tail_secs = -1,
+        // No tail: an ended guarantee could never be released (finding 2).
+        |a| a.claims_tail_secs = 0,
         |a| a.payment_term_secs = MAX_PAYMENT_TERM_SECS + 1,
         |a| a.payment_term_secs = -1,
         |a| a.guarantor_notice_secs = MAX_GUARANTOR_NOTICE_SECS + 1,
@@ -288,8 +290,7 @@ fn rule7_timing_ceilings() {
         a.payment_term_secs = MAX_PAYMENT_TERM_SECS;
         a.guarantor_notice_secs = MAX_GUARANTOR_NOTICE_SECS;
     });
-    // A zero tail is accepted here; closing then waits on R6 (plan D10).
-    accepted(|a| a.claims_tail_secs = 0);
+    accepted(|a| a.claims_tail_secs = 1);
 }
 
 // --- rule 8: end reasons ----------------------------------------------------
@@ -307,10 +308,15 @@ fn rule8_end_reasons() {
         |a| a.guarantor_notice_secs = 0,
         // Both ways at once.
         |a| a.end_reason_rules[4] = END_DEFINED | END_RETURNS_ASSET | END_BY_GUARANTOR_NOTICE,
+        // No defined reason: no liability could ever end (finding 2).
+        |a| {
+            a.end_reason_rules = [0; 8];
+            a.guarantor_notice_secs = 0;
+        },
     ]);
     accepted(|a| a.end_reason_rules[7] = END_DEFINED);
     accepted(|a| {
-        a.end_reason_rules = [0; 8];
+        a.end_reason_rules = [0, END_DEFINED, 0, 0, 0, 0, 0, 0];
         a.guarantor_notice_secs = 0;
     });
 }
