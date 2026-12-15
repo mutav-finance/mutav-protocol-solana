@@ -166,7 +166,8 @@ export function postDeployChecks(
       out.push(`${left.length} vetoer${left.length === 1 ? '' : 's'} besides the admin (pauser and guardians): a ${e.cluster} deploy needs at least ${MIN_INDEPENDENT_VETOERS} (set_guardians), so a removal always leaves an independent vetoer`);
     }
   }
-  // Audit #5 D-P2-1, S-R4-6: only localnet and devnet may run the short-delays build.
+  // Audit #5 D-P2-1: off localnet and devnet the delay setting itself must be at least 24 h. It is a setting the
+  // protocol admin can change, so it does not tell the build flavour: the deployed bytes do, just below (S-R4-6, #188).
   if (e.cluster && e.cluster !== 'localnet' && e.cluster !== 'devnet' && p.configDelaySecs < MAINNET_MIN_CONFIG_DELAY_SECS) {
     out.push(`config_delay_secs is ${p.configDelaySecs}, below ${MAINNET_MIN_CONFIG_DELAY_SECS} on ${e.cluster}: a short-delays build or a lowered delay`);
   }
