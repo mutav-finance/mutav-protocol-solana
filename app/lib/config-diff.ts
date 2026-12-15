@@ -75,6 +75,8 @@ export const RESERVE_FIELD: Record<ReserveParam["__kind"], string> = {
   DisabledOps: "disabled_ops",
   MaxNewCoverPerPeriod: "caps.max_new_cover_per_period",
   MaxOpenProvisions: "caps.max_open_provisions",
+  MaxHeldBps: "max_held_bps",
+  MaxValueAgeSecs: "max_value_age_secs",
 };
 
 /**
@@ -130,7 +132,7 @@ export function setConfigChanges(data: Uint8Array, s: ConfigSnapshot): ConfigCha
  * more of each guarantee fee out of the reserve to the treasury
  * (`contribute_fees`). `caps.max_request`: larger single requests.
  */
-const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "max_cover_adjust_bps_ceiling", "risk_band_max", "close_delay_secs", "settle_grace_secs", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until"]);
+const LOOSER_WHEN_HIGHER = new Set(["fee_take_bps", "max_cover_adjust_bps_ceiling", "risk_band_max", "close_delay_secs", "settle_grace_secs", "caps.max_tvl", "caps.max_cover_per_guarantee", "caps.max_claim_per_call", "caps.max_claim_per_period", "caps.max_request", "caps.max_nav_move_bps", "caps.max_cover_adjust_bps", "max_cover_adjust_until", "max_held_bps", "max_value_age_secs"]);
 /** Risk settings a cut loosens (A-R3-3). `caps.min_request`: smaller requests, more of them in the queue. */
 const LOOSER_WHEN_LOWER = new Set(["coverage_ratio_bps", "min_coverage_ratio_bps", "caps.stress_buffer", "caps.min_request", "config_delay_secs"]);
 /** Caps whose `0` means off (ADR 0038 d2, d5): turning one off or raising it loosens. */

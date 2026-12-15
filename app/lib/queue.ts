@@ -13,7 +13,8 @@ import { assetsFor, isUnderwater, sharesFor, type ReserveConfig, type VaultState
 import { fmtBrs, fmtShares } from "./format";
 import { capitalQueue, type Ledger } from "./view";
 
-type Solv = { netAssets: bigint; stableAssets: bigint; freeCapital: bigint; liquidBudget: bigint; underCovered: boolean };
+/** `totalAssets` is every asset at par (ADR 0041): the base of `max_tvl`. Omitted = `stableAssets` (no asset slot). */
+type Solv = { netAssets: bigint; stableAssets: bigint; totalAssets?: bigint; freeCapital: bigint; liquidBudget: bigint; underCovered: boolean };
 
 export type HeadStatus = {
   side: "deposit" | "redeem";
@@ -48,7 +49,8 @@ export function depositHead(
   if (isUnderwater(sol.netAssets, state.sharesOutstanding)) stuck.push("the reserve is underwater: the share price is below its smallest unit, so the program refuses every fill");
   if (shares === 0n) stuck.push("it would mint 0 shares at NAV now");
   else if (req.minSharesOut > 0n && shares < req.minSharesOut) stuck.push(`its price limit is not met: ${fmtShares(shares)} shares at NAV now, the owner asks for at least ${lim("deposit", req.minSharesOut)}. The owner cancels it, the admin parks it, or the price recovers`);
-  if (sol.stableAssets + req.assets > config.caps.maxTvl) stuck.push(`the reserve would pass max TVL: ${fmtBrs(sol.stableAssets)} + ${fmtBrs(req.assets)} > ${fmtBrs(config.caps.maxTvl, 0)}`);
+  const total = sol.totalAssets ?? sol.stableAssets;
+  if (total + req.assets > config.caps.maxTvl) stuck.push(`the reserve would pass max TVL: ${fmtBrs(total)} + ${fmtBrs(req.assets)} > ${fmtBrs(config.caps.maxTvl, 0)}`);
   if (allowlist && !allowlist.includes(req.owner)) stuck.push("its owner is not on the current allowlist: the admin parks it instead of filling it");
   return { side: "deposit", seq: req.seq, owner: req.owner, value: req.assets, shares, limit: req.minSharesOut, stuck };
 }

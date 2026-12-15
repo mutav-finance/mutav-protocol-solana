@@ -119,6 +119,15 @@ export const INSTRUCTION_ROLE = {
   classify_unsolicited: "admin",
   book_unsolicited: "admin",
   return_unsolicited: "admin",
+  // ADR 0043: the external holdings slot, built inert. The protocol admin
+  // adds it, tightens its bounds, posts a lower value and sends the
+  // settlement asset to custody; the admin, the pauser or a guardian marks
+  // it down (no time lock).
+  add_external_slot: "admin",
+  set_external_bounds: "admin",
+  post_external_value: "admin",
+  move_to_custody: "admin",
+  mark_down_external: "admin",
   unpause: "admin",
   fulfil_deposits: "admin",
   fulfil_redeems: "admin",
@@ -159,6 +168,9 @@ export const INSTRUCTION_ROLE = {
   close_claim_filing: "anyone",
   close_guarantee_account: "anyone",
   withdraw_excess_rent: "anyone",
+  // ADR 0043: signed by the pinned custody account's own token authority,
+  // which is none of the protocol's roles.
+  return_from_custody: "anyone",
 } as const satisfies Record<string, Role | readonly Role[]>;
 
 export type Instruction = keyof typeof INSTRUCTION_ROLE;

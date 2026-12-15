@@ -50,6 +50,12 @@ const SOURCE: Record<string, { file: string; struct: string }> = {
   classify_unsolicited: { file: "unsolicited", struct: "ClassifyUnsolicited" },
   book_unsolicited: { file: "unsolicited", struct: "BookUnsolicited" },
   return_unsolicited: { file: "unsolicited", struct: "ReturnUnsolicited" },
+  add_external_slot: { file: "external", struct: "AddExternalSlot" },
+  set_external_bounds: { file: "external", struct: "ManageExternal" },
+  post_external_value: { file: "external", struct: "ManageExternal" },
+  mark_down_external: { file: "external_value", struct: "MarkDownExternal" },
+  move_to_custody: { file: "custody", struct: "MoveToCustody" },
+  return_from_custody: { file: "custody", struct: "ReturnFromCustody" },
 };
 
 /**
@@ -120,7 +126,7 @@ describe("role map", () => {
   it("lists each role's instructions", () => {
     expect(instructionsBy("operator")).toEqual(["open_agency_book", "register_guarantee", "adjust_cover", "cancel_cover_adjustment", "record_liability_end", "amend_refs", "close_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "record_late_settlement"]);
     expect(instructionsBy("investor")).toEqual(["request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets"]);
-    expect(instructionsBy("anyone")).toEqual(["activate_pending_destination", "activate_config_change", "refresh", "advance_queue_head", "skim", "finalize_cover_adjustment", "close_claim_filing", "close_guarantee_account", "withdraw_excess_rent"]);
+    expect(instructionsBy("anyone")).toEqual(["activate_pending_destination", "activate_config_change", "refresh", "advance_queue_head", "skim", "finalize_cover_adjustment", "close_claim_filing", "close_guarantee_account", "withdraw_excess_rent", "return_from_custody"]);
   });
 
   it("maps a wallet to its configured roles; the pauser counts as the admin side", () => {

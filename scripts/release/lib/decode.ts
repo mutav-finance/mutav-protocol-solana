@@ -143,7 +143,7 @@ const MUTAV_RISK: Record<string, Risk> = {
   cancel_pending: { level: 'caution', note: 'clears a pending pauser or admin handover' },
   propose_operator: { level: 'high', note: "appoints a new operator of the reserve once it accepts, after the config delay (ADR 0040)" },
   cancel_pending_operator: { level: 'caution', note: 'clears a pending operator handover' },
-  propose_destination: { level: 'high', note: 'starts a change of where claim payments, the treasury share or reclaimed rent go (active after 48 h unless vetoed)' },
+  propose_destination: { level: 'high', note: 'starts a change of where claim payments, the treasury share, reclaimed rent, returned unsolicited money or custody moves go (active after 48 h unless vetoed)' },
   activate_pending_destination: { level: 'high', note: 'installs a pending destination (anyone may send it once ready)' },
   cancel_pending_destination: { level: 'caution', note: 'vetoes a pending destination' },
   set_protocol_config: { level: 'high', note: 'changes protocol-wide parameters (fee take, coverage floor, cover-adjust ceiling)' },
@@ -176,7 +176,27 @@ const MUTAV_RISK: Record<string, Risk> = {
   classify_unsolicited: { level: 'high', note: 'moves BRS from the income inbox to unsolicited: only after every issuer statement of the period was swept (ADR 0024)' },
   book_unsolicited: { level: 'high', note: 'books BRS from unsolicited into the reserve: raises NAV for every holder, no shares, no fee take (ADR 0024)' },
   return_unsolicited: { level: 'high', note: "sends unsolicited money out of the program, only to MUTAV's compliance account (the program checks it; audit #5 R5T-2): ref_hash must name the original transfer (ADR 0024)" },
+  add_external_slot: { level: 'high', note: "creates the reserve's external holdings slot, inert (every bound 0, no custody account): from then on refresh and both fills take the slot account (ADR 0043)" },
+  set_external_bounds: { level: 'caution', note: "tightens the external slot's bounds at once; a loosening is refused here and must be proposed (ADR 0043)" },
+  post_external_value: { level: 'high', note: "lowers the external slot's posted value by `loss` at once (0 only confirms it and restarts its age): check attestation_hash against the published attestation (ADR 0043)" },
+  mark_down_external: { level: 'caution', note: 'marks the external slot down at once, in NAV and in the coverage gate; lowering it again must be proposed (ADR 0041)' },
+  move_to_custody: { level: 'critical', note: "sends the settlement asset out of the reserve to the external slot's pinned custody account, booked as external value at once; the program refuses it over the cap, under the settlement floor, on a stale or marked-down value, or if coverage would fail (ADR 0043)" },
+  return_from_custody: { level: 'caution', note: "returns the settlement asset from the pinned custody account to the reserve; signed by that account's token authority, which the admin vault is not" },
 };
+
+/** Arg-dependent notes for the external holdings slot (ADR 0043). */
+function externalRisk(name: string, args: Record<string, unknown>): Risk[] {
+  if (name.endsWith('_destination') && Number(args.kind) === 5) {
+    return [{ level: 'critical', note: "kind 5: the custody account of the reserve's external slot, where move_to_custody sends the settlement asset; the slot is the remaining account" }];
+  }
+  if (name !== 'propose_config_change') return [];
+  return (args.params as { __kind: string; amount?: bigint; from?: number; to?: number }[]).flatMap((p): Risk[] => {
+    if (p.__kind === 'ExternalGain') return [{ level: 'critical', note: `raises the external slot's posted value by ${String(p.amount)} base units: check attestation_hash against the published attestation; deposit fills wait while it is pending` }];
+    if (p.__kind === 'ExternalBounds') return [{ level: 'critical', note: "writes the external slot's bounds whole (cap, haircut, maximum age, raise limit and its period): compare every field with the current ones" }];
+    if (p.__kind === 'ExternalMarkdown') return [{ level: 'high', note: `lowers the external slot's markdown from ${p.from} to ${p.to} bps: undoes an emergency markdown` }];
+    return [];
+  });
+}
 
 /** A return's `to`; `undefined` for a burn (the optional account absent, encoded as the program id). */
 function returnTo(accounts: DecodedAccount[], programId: string): string | undefined {
@@ -262,7 +282,7 @@ function decodeMutav(ix: ResolvedInstruction & { programId: Address }, accounts:
     name,
     args: toJson(args) as Record<string, Json>,
     ...n,
-    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args, returnTo(n.accounts, ix.programId))],
+    risks: [MUTAV_RISK[name] ?? { level: 'high', note: 'not an admin instruction: the admin vault does not normally sign it' }, ...vetoerRisk(name, args), ...unsolicitedRisk(name, args, returnTo(n.accounts, ix.programId)), ...externalRisk(name, args)],
     // The program checks it by address too; a wrong one here is a malformed proposal, never pinnable.
     ...(mixed ? { fatal: MIXED_VETOER_FATAL } : {}),
     ...(sysvar && sysvar.address !== INSTRUCTIONS_SYSVAR ? { fatal: `${MALFORMED_FATAL}: instructionsSysvar is ${sysvar.address}, not ${INSTRUCTIONS_SYSVAR}` } : {}),

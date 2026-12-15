@@ -42,6 +42,10 @@ export const CONFIG_FIELDS: FieldCheck[] = [
   { field: 'caps.max_open_provisions', onChain: R((c) => v(c.caps.maxOpenProvisions)), expected: () => 0n },
   { field: 'caps.max_cover_adjust_bps', onChain: R((c) => v(c.caps.maxCoverAdjustBps)), expected: () => 0n },
   { field: 'max_cover_adjust_until', onChain: R((c) => v(c.maxCoverAdjustUntil)), expected: () => 0n },
+  // Inert at deploy (ADR 0041, ADR 0043): no asset slot, a 100% settlement floor, no cached slot value counts.
+  { field: 'adapter_count', onChain: R((c) => v(c.adapterCount)), expected: () => 0n },
+  { field: 'max_held_bps', onChain: R((c) => v(c.maxHeldBps)), expected: () => 0n },
+  { field: 'max_value_age_secs', onChain: R((c) => v(c.maxValueAgeSecs)), expected: () => 0n },
   { field: 'reserve_index', onChain: R((c) => v(c.reserveIndex)), expected: (f) => v(f.reserveIndex) },
   { field: 'jurisdiction', onChain: R((c) => new TextDecoder().decode(c.jurisdiction as Uint8Array)), expected: (f) => f.jurisdiction },
   { field: 'coverage_ratio_bps', onChain: R((c) => v(c.coverageRatioBps)), expected: (f) => v(f.coverageRatioBps) },

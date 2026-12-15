@@ -52,6 +52,9 @@ export function config(over: Partial<ReserveConfig> = {}): ReserveConfig {
     pendingTreasuryExpiresAt: 0n,
     featureFlags: 0n,
     maxCoverAdjustUntil: 0n,
+    // No asset slot (ADR 0041): a 100% settlement floor and no cached slot value.
+    maxHeldBps: 0,
+    maxValueAgeSecs: 0,
     caps: {
       maxTvl: 100_000n * BRL,
       maxCoverPerGuarantee: 30_000n * BRL,

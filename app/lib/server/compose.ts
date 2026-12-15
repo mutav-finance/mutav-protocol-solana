@@ -1239,6 +1239,8 @@ function settable(c: ReserveConfig) {
     closeDelaySecs: c.closeDelaySecs,
     settleGraceSecs: c.settleGraceSecs,
     disabledOps: c.disabledOps,
+    maxHeldBps: c.maxHeldBps,
+    maxValueAgeSecs: c.maxValueAgeSecs,
     caps: {
       ...capsInputFromConfig(c.caps),
       maxCoverAdjustBps: c.caps.maxCoverAdjustBps,

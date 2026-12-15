@@ -246,6 +246,7 @@ async function build() {
     kycAttester: ZERO, attestationProgram: ZERO, requiredAttestationType: zeros(32), attesterEpoch: 0, maxCoverAdjustUntil: 0n, jurisdiction: zeros(2),
     productMask: 1n, riskBandMin: 0, riskBandMax: 255, agencyRoot: zeros(32), closeDelaySecs: 0n, settleGraceSecs: 0n,
     pendingPaymentsAccount: ZERO, pendingPaymentsAt: 0n, pendingTreasuryAccount: ZERO, pendingTreasuryAt: 0n, pendingPaymentsExpiresAt: 0n, pendingTreasuryExpiresAt: 0n,
+    maxHeldBps: 0, maxValueAgeSecs: 0,
     reserved: zeros(64),
   } as unknown as ReserveConfig;
   const protocol = {

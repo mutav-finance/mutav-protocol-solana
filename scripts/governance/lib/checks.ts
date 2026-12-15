@@ -277,8 +277,6 @@ export const WATCH_IGNORED: Record<string, string> = {
   'reserve.authority_bump': 'PDA bump, derived',
   'reserve.protocol': 'the ProtocolConfig PDA, fixed at init and derived',
   'reserve.reserve_decimals': 'fixed at init from the mint (verify.ts checks 6)',
-  'reserve.adapter_count': 'no asset-slot instruction in the binary (ADR 0041, later)',
-  'reserve.adapter_bitmap': 'no asset-slot instruction in the binary (ADR 0041, later)',
   'reserve.agency_root': 'unused until the agency registry (ADR 0036, later)',
   'reserve.reserved': 'zeroed padding',
   'reserve.caps.reserved': 'zeroed padding',
@@ -349,6 +347,12 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
   eq('close_delay_secs', r.closeDelaySecs, re.closeDelaySecs, high);
   eq('settle_grace_secs', r.settleGraceSecs, re.settleGraceSecs, high);
   eq('disabled_ops', r.disabledOps, re.disabledOps, high);
+  // The external holdings slot (ADR 0041, ADR 0043) is built inert and the expected state names no slot
+  // yet: a slot, a settlement floor below 100% or a maximum age of cached slot totals is a finding.
+  eq('adapter_count', r.adapterCount, 0, high);
+  eq('adapter_bitmap', r.adapterBitmap, 0, high);
+  eq('max_held_bps', r.maxHeldBps, 0, high);
+  eq('max_value_age_secs', r.maxValueAgeSecs, 0, high);
   // Every decoded cap, so one missing from the expected state is a finding, not a skipped field.
   for (const k of Object.keys(r.caps) as (keyof typeof r.caps)[]) if (k !== 'reserved') eq(`caps.${k}`, r.caps[k], re.caps[k as keyof typeof re.caps], high);
   out.push(...(await pendingConfigChange(src, e, re.address, `reserve ${re.reserveIndex}`, nowSecs)));

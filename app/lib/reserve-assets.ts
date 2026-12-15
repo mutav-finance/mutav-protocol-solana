@@ -81,11 +81,19 @@ const nothingAllocated = (adapters: AdapterRow[]) => adapters.every((a) => a.all
 
 export function reserveComposition(r: Pick<ReserveView, "state" | "config" | "coverage" | "incomeInbox">): Composition {
   const brs = r.state.brsBalance;
-  // BRS only (ADR 0018, ADR 0019): no adapter value and a 100% floor.
-  const adapterValue = 0n;
+  // What the coverage gate counts beside the settlement asset: the cached
+  // total of the asset slots at their haircut (ADR 0041). 0 in the pilot,
+  // where no slot holds value (ADR 0018, ADR 0019).
   const stableAssets = r.coverage.stableAssets;
-  const floorBps = BPS_MAX;
-  const floorValue = (BigInt(floorBps) * stableAssets + 9_999n) / 10_000n;
+  const adapterValue = stableAssets > brs ? stableAssets - brs : 0n;
+  // The settlement floor (ADR 0041 decision 5), on total assets at par:
+  // 100% while `max_held_bps` is 0. Its claim term only applies while a slot
+  // holds value.
+  const floorBps = BPS_MAX - Math.min(r.config.maxHeldBps ?? 0, BPS_MAX);
+  const total = r.coverage.totalAssets ?? stableAssets;
+  const byShare = (BigInt(floorBps) * total + 9_999n) / 10_000n;
+  const claims = adapterValue > 0n ? r.state.provisions + r.config.caps.maxClaimPerPeriod : 0n;
+  const floorValue = claims > byShare ? claims : byShare;
   const adapters = adapterRows();
   const enabled = adapters.filter((a) => a.enabled);
   let brsOnlyReason: string | null = null;
