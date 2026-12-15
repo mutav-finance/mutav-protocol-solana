@@ -293,7 +293,8 @@ async function build() {
     depositHead: 2n,
     nextRedeemSeq: 2n,
     redeemHead: 0n,
-    feesInTotal: fees.reduce((s, f) => s + f.data.gross, 0n),
+    // Net of the MUTAV fee, as contribute_fees books it.
+    feesInTotal: feesNet,
     feeTakeTotal: fees.reduce((s, f) => s + f.data.take, 0n),
     claimsPaidTotal: claimsPaid,
     fulfilHalted: false,
@@ -332,6 +333,7 @@ async function build() {
     slot: 400_020_500n,
     token: { mint: keys.mint, mintOwner: TOKEN_PROGRAM_ADDRESS, freezeAuthority: null, supply: 1_000_000n * BRL, reserveFrozen: false },
     incomeInbox: { address: await addressOf("income-inbox"), exists: true, amount: 300n * BRL },
+    program: { programData: await addressOf("program-data"), upgradeAuthority: keys.admin },
   };
   const ledger: Ledger = {
     capitalEvents: [

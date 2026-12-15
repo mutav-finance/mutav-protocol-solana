@@ -19,6 +19,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 import { Money } from "@/components/MoneyProvider";
 import { CLAIM_WINDOW_DAYS } from "@mutav-finance/mutav-protocol-solana";
 import { type ReserveView } from "@/lib/view";
+import { UNSET_ADDRESS } from "@/lib/reserve-assets";
 
 import { Section } from "@/components/Section";
 import { BlockHead, Lead, Table } from "@/components/reserve/sections/shared";
@@ -127,8 +128,6 @@ const Key = ({ address, rpc, who }: { address: string; rpc: string; who: string 
   </span>
 );
 
-/** The program's empty key slot (`Pubkey::default()`): an unset guardian. */
-const EMPTY_KEY = "11111111111111111111111111111111";
 
 /**
  * Block 4 · authority: the fixed account every claim payment goes to, and
@@ -137,7 +136,7 @@ const EMPTY_KEY = "11111111111111111111111111111111";
 function Authority({ r }: { r: ReserveView }) {
   const c = r.config;
   const rpc = r.explorerRpc;
-  const guardians = r.protocol.guardians.filter((g) => g !== EMPTY_KEY);
+  const guardians = r.protocol.guardians.filter((g) => g !== UNSET_ADDRESS);
   return (
     <section aria-labelledby="risk-authority-h" className="flex flex-col gap-4">
       <BlockHead
@@ -163,7 +162,7 @@ function Authority({ r }: { r: ReserveView }) {
           </span>
           <span className="font-body text-(--color-text-2) text-xs leading-snug">
             Can pause the program: new guarantees and capital moves stop; claim payments do not.
-            {guardians.length === 0 ? " No guardian keys are set." : ` ${guardians.length === 1 ? "The guardian key" : "Guardian keys"} may pause, nothing else.`} Only the Reserve Admin unpauses.
+            {guardians.length === 0 ? " No guardian keys are set." : ` ${guardians.length === 1 ? "The guardian key" : "Guardian keys"} may pause and veto a pending change; ${guardians.length === 1 ? "it" : "they"} cannot move money.`} Only the Reserve Admin unpauses.
           </span>
         </div>
       </div>

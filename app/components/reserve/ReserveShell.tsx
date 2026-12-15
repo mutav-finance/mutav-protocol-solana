@@ -17,8 +17,9 @@ import { PageHeader } from "@/components/PageHeader";
 import { ReadError, ReadPending } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { IntroDialog, introSeen } from "@/components/reserve/IntroDialog";
+import { StateBanner } from "@/components/reserve/StateBanner";
 import { usePoll, type Poll } from "@/lib/client/use-poll";
-import { composeLedger, needs, panelStatus, readStatus, type Panel, type ReadPart, type ReadStatus } from "@/lib/client/reserve-reads";
+import { behindReads, composeLedger, needs, panelStatus, readStatus, type Panel, type ReadPart, type ReadStatus } from "@/lib/client/reserve-reads";
 import type { LedgerAccounts, LedgerHistory, ReserveView } from "@/lib/view";
 import { fmtTime, liveLine } from "@/lib/format";
 import { mouseFocusProps } from "@/lib/client/mouse-focus";
@@ -63,9 +64,16 @@ export function Needs({ panel, children }: { panel: Panel; children: ReactNode }
   const history = needs(panel).includes("history") ? (polls.history.data as LedgerHistory | null) : null;
   const partial = history?.fillsMissing ?? 0;
   const undecoded = history?.eventsUndecoded ?? 0;
-  if ((status === "ready" || !waitingOn) && (partial > 0 || undecoded > 0))
+  const behind = behindReads(panel, polls);
+  if ((status === "ready" || !waitingOn) && (partial > 0 || undecoded > 0 || behind.length > 0))
     return (
       <div className="flex flex-col gap-3">
+        {behind.map((part) => (
+          <p key={part} role="status" className="font-mono text-(--color-text-3) m-0 text-xs">
+            Showing the last good read of the {part}
+            {polls[part].updatedAt ? ` (${fmtTime(BigInt(Math.floor(polls[part].updatedAt / 1000)))})` : ""}: the newest read failed, retrying.
+          </p>
+        ))}
         {partial > 0 && (
           <p role="status" className="font-mono text-(--color-text-3) m-0 text-xs">
             History loading: {partial} recent {partial === 1 ? "transaction" : "transactions"} not read yet.
@@ -127,7 +135,9 @@ export function ReserveShell({ children }: { children: ReactNode }) {
   const introOpen = d !== null && (intro ?? !introSeen());
 
   const published = d?.reserve.state.lastRefreshTs;
-  const live = d ? liveLine(d.reserve.now, published ?? 0n) : null;
+  // The server's last good value (stale) or a failed read: the page shows a snapshot, not the chain now.
+  const readState = poll.busy ? "busy" : poll.error ? "failed" : undefined;
+  const live = d ? liveLine(d.reserve.now, published ?? 0n, readState) : null;
   const liveTitle = [
     "This page reads the chain every 10 seconds.",
     poll.updatedAt ? `Last read ${new Date(poll.updatedAt).toISOString().slice(11, 19)} UTC.` : "",
@@ -160,10 +170,9 @@ export function ReserveShell({ children }: { children: ReactNode }) {
             <div className="font-mono text-(--color-text-3) flex items-center gap-3 text-xs">
               {live && (
                 <span title={liveTitle} className="inline-flex cursor-default items-center gap-2 whitespace-nowrap">
-                  {/* The pulse only while the on-chain figures are fresh: a stale refresh is not "live". */}
-                  {live.fresh && !poll.error && <span className="live-dot" aria-hidden="true" />}
+                  {/* The pulse only while the read is current and the on-chain figures are fresh: a snapshot or a stale refresh is not "live". */}
+                  {live.fresh && <span className="live-dot" aria-hidden="true" />}
                   {live.text}
-                  {poll.busy ? " · chain busy, retrying" : poll.error ? " · last read failed, retrying" : ""}
                 </span>
               )}
               <Button
@@ -203,6 +212,7 @@ export function ReserveShell({ children }: { children: ReactNode }) {
           {d && (
             <ReserveCtx.Provider value={{ d, refresh, reads, polls: { reserve: poll, accounts, history } as Record<ReadPart, Poll<unknown>> }}>
               <div className="flex flex-col gap-4">
+                <StateBanner r={d.reserve} read={readState} />
                 <UsdSource />
                 {/* Keyed by route so each view fades up on entry (globals.css: .mutav-view). */}
                 <div key={pathname} className="mutav-view flex flex-col gap-14">

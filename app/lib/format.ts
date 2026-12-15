@@ -223,9 +223,12 @@ export const LIVE_FRESH_SECS = 600n;
 /**
  * The header's read line. Fresh (refreshed on-chain under ~10 minutes ago):
  * "Live · read every 10 s", with the pulse. Older: says the page still reads
- * every 10 s but the on-chain refresh is old, with no pulse.
+ * every 10 s but the on-chain refresh is old, with no pulse. `read` set (the
+ * newest read failed, or the server answered with its last good value): never
+ * "Live", no pulse, and the chain time of the snapshot on screen.
  */
-export function liveLine(now: bigint, published: bigint): { fresh: boolean; text: string } {
+export function liveLine(now: bigint, published: bigint, read?: "busy" | "failed"): { fresh: boolean; text: string } {
+  if (read) return { fresh: false, text: `${read === "busy" ? "Chain busy" : "Last read failed"} · snapshot of ${fmtTime(now)} · retrying` };
   if (published === 0n) return { fresh: false, text: "Read every 10 s · not yet refreshed on-chain" };
   const age = now - published;
   if (age < LIVE_FRESH_SECS) return { fresh: true, text: "Live · read every 10 s" };

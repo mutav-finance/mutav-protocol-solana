@@ -6,7 +6,8 @@
  *   1. Hero: the reserve balance, one status line against what it must hold,
  *      one capacity line (the coverage ceiling, its use and headroom), four figures that open their tab, and what the program has open.
  *   2. Where the capital sits: the reserve balance split by what it backs.
- *   3. What the program enforces: the two spec promises.
+ *   3. Income by source: guarantee fees and issuer income, never summed.
+ *   4. What the program enforces: the two spec promises.
  * Side column: the latest movements of the ledger, then the reserve balance
  * over time rebuilt from those movements.
  * Renders on-chain values from /api/reserve, with counts from /api/accounts
@@ -20,12 +21,13 @@ import { InfoTooltip } from "@/components/InfoTooltip";
 import { Needs, useReserve } from "@/components/reserve/ReserveShell";
 import { HistoryChart } from "@/components/reserve/HistoryChart";
 import { FlowDiagram } from "@/components/reserve/FlowDiagram";
+import { IncomeBySource } from "@/components/reserve/IncomeBySource";
 import { CapacityLine, HeroAmount, Lead, abs, fmtAgo, plural } from "@/components/reserve/sections/shared";
 import { capitalSplit, coverageCeilingOf, type CapitalSplit } from "@/lib/charts";
 import { fmtBrs, fmtPctOf, fmtRatio, fmtSharePrice, fmtTime } from "@/lib/format";
 import { Money } from "@/components/MoneyProvider";
 import { SimulationNote } from "@/components/SimulationNote";
-import { FLOW_KIND_LABEL, capitalQueue, claimsTimeline, coverageRows, isUnpaid, moneyFlows, type FlowRow, type ReserveView, type Ledger } from "@/lib/view";
+import { FLOW_KIND_LABEL, capitalQueue, claimsTimeline, coverageRows, isUnpaid, moneyFlows, reserveStatus, type FlowRow, type ReserveView, type Ledger } from "@/lib/view";
 
 /** The two promises the spec makes, each linked to the view that shows them. */
 const PROMISES: [string, string, string, string][] = [
@@ -76,6 +78,7 @@ export function Overview() {
         <div className="flex min-w-0 flex-col gap-14">
           <Hero r={r} l={l} />
           <WhereCapitalSits r={r} l={l} />
+          <IncomeBySource r={r} />
           <section aria-labelledby="flow-h" className="flex flex-col gap-4">
             <h3 id="flow-h" className="font-display text-(--color-text) m-0 text-base font-bold">
               How money moves
@@ -96,32 +99,6 @@ export function Overview() {
 }
 
 // ── 1 · Hero ────────────────────────────────────────────────────────────────
-
-const ALL_OPS = ["guarantees", "deposits", "redemptions"] as const;
-
-/** What the program has open, in one plain line; when something is stopped, it says what and why. */
-function programLine(r: ReserveView): { text: string; fine: boolean } {
-  const stopped = new Set<string>();
-  const why: string[] = [];
-  if (r.protocol.paused !== 0) {
-    ALL_OPS.forEach((x) => stopped.add(x));
-    why.push("paused");
-  }
-  if (r.state.mode !== 0) {
-    stopped.add("guarantees");
-    stopped.add("redemptions");
-    why.push("under-covered");
-  }
-  if (r.state.fulfilHalted) {
-    stopped.add("deposits");
-    stopped.add("redemptions");
-    why.push("queue fills halted");
-  }
-  if (stopped.size === 0) return { text: "Nothing paused: guarantees and queue fills run normally.", fine: true };
-  const open = ALL_OPS.filter((x) => !stopped.has(x));
-  const list = ALL_OPS.filter((x) => stopped.has(x)).join(", ");
-  return { text: `Stopped: new ${list} (${why.join("; ")}).${open.length ? ` Open: ${open.join(", ")}.` : ""} Claim payments are never stopped.`, fine: false };
-}
 
 function Hero({ r, l }: { r: ReserveView; l: Ledger | null }) {
   const s = r.state;
@@ -173,7 +150,7 @@ function Hero({ r, l }: { r: ReserveView; l: Ledger | null }) {
     { label: "Set aside for claims", value: <Money brs={s.provisions} block />, def: awaiting === null ? "For claims filed, not yet paid." : `For ${plural(awaiting, "claim")} filed, not yet paid.`, href: "/reserve/claims" },
   ];
 
-  const program = programLine(r);
+  const program = reserveStatus(r);
 
   return (
     <section aria-label="Reserve health" className="flex flex-col gap-6">

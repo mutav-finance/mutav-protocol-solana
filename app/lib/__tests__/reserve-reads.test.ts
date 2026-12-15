@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { composeLedger, EMPTY_ACCOUNTS, needs, PANEL_NEEDS, panelStatus, readStatus, type Panel, type ReadPart, type ReadStatus } from "../client/reserve-reads";
+import { behindReads, composeLedger, EMPTY_ACCOUNTS, needs, PANEL_NEEDS, panelStatus, readStatus, type Panel, type ReadPart, type ReadStatus } from "../client/reserve-reads";
 
 const reads = (o: Partial<Record<ReadPart, ReadStatus>> = {}): Record<ReadPart, ReadStatus> => ({ reserve: "ready", accounts: "ready", history: "ready", ...o });
 const busy = Object.assign(new Error("Chain busy"), { busy: true });
@@ -63,5 +63,17 @@ describe("usePoll: the first read never waits for a visible tab", async () => {
     expect(shouldRead(false, "hidden")).toBe(false);
     expect(shouldRead(false, "visible")).toBe(true);
     expect(shouldRead(false, undefined)).toBe(true);
+  });
+});
+
+describe("behindReads", () => {
+  const ok = { data: {}, error: null, stale: false };
+  it("names the reads of a panel that show their last good value", () => {
+    expect(behindReads("flows", { reserve: ok, accounts: ok, history: ok })).toEqual([]);
+    expect(behindReads("flows", { reserve: ok, accounts: { ...ok, error: new Error("503") }, history: { ...ok, stale: true } })).toEqual(["accounts", "history"]);
+  });
+  it("leaves out a read with no data yet, a read the panel does not need, and the reserve read", () => {
+    expect(behindReads("flows", { reserve: { ...ok, stale: true }, accounts: ok, history: { data: null, error: new Error("503") } })).toEqual([]);
+    expect(behindReads("coverage", { reserve: ok, accounts: ok, history: { ...ok, stale: true } })).toEqual([]);
   });
 });
