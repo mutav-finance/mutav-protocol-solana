@@ -9,6 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  address,
   appendTransactionMessageInstructions,
   createSolanaRpc,
   createTransactionMessage,
@@ -26,6 +27,9 @@ import {
   type TransactionSigner,
 } from '@solana/kit';
 import { isLocalUrl } from './cluster';
+import { programDataAddress } from './compose';
+import { isShortDelaysBuild, SHORT_DELAYS_MARKER } from './hash';
+import { accountData } from './rpc';
 
 /** Re-exported for the fork test and app/scripts, which load this module. */
 export { run } from './exec';
@@ -99,6 +103,42 @@ export class LocalCluster {
       p.kill('SIGKILL');
       await p.exited;
     }
+  }
+}
+
+/** `config_delay_secs`, `DESTINATION_DELAY_SECS` and `ADMIN_HANDOVER_DELAY_SECS` of the `short-delays` build. */
+export const SHORT_DELAY_SECS = 60n;
+
+/**
+ * The local runs need the `short-delays` build: its 60 s delays fit a run,
+ * the default build's 24 h and 48 h do not. The flavour is read from the
+ * deployed bytes (the marker of #188), not from `config_delay_secs`, which
+ * is a setting the protocol admin can change and says nothing of the
+ * destination and handover delays (program constants).
+ */
+export async function requireShortDelaysBuild(rpc: LocalRpc, programId: Address, what: string) {
+  const data = await accountData(rpc, await programDataAddress(programId), { commitment: 'confirmed' });
+  if (!data) throw new Error(`program ${programId} has no ProgramData account: deploy it (upgradeable) before ${what}`);
+  if (!isShortDelaysBuild(data)) {
+    throw new Error(
+      `the deployed program ${programId} holds no ${SHORT_DELAYS_MARKER} marker: ${what} needs the short-delays build (\`anchor build --ignore-keys -p mutav -- --features short-delays\`); the default build's 24 h and 48 h delays cannot pass here`,
+    );
+  }
+}
+
+/** The Clock sysvar's `unix_timestamp` (offset 32): what the program compares to a ready time. */
+export async function chainNow(rpc: LocalRpc): Promise<bigint> {
+  const clock = await accountData(rpc, address('SysvarC1ock11111111111111111111111111111111'), { commitment: 'confirmed' });
+  if (!clock) throw new Error('the Clock sysvar is missing');
+  return Buffer.from(clock).readBigInt64LE(32);
+}
+
+/** Waits until the validator's clock is past `readyAt`. */
+export async function waitUntil(rpc: LocalRpc, readyAt: bigint, timeoutMs = 180_000) {
+  const deadline = Date.now() + timeoutMs;
+  while ((await chainNow(rpc)) <= readyAt) {
+    if (Date.now() >= deadline) throw new Error(`the validator clock did not reach ${readyAt} in ${timeoutMs / 1000} s`);
+    await Bun.sleep(2_000);
   }
 }
 

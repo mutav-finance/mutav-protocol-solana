@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { address, type Address } from '@solana/kit';
 import { programData } from './fixtures';
 import { checkDestinationKey, checkProgramHash, postDeployChecks, programDataUpgradeAuthority } from '../devnet/lib/checks';
-import { checkBuildFlavour, executableHash, programDataHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
+import { checkBuildFlavour, executableHash, isShortDelaysBuild, programDataHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
+import { chainNow, requireShortDelaysBuild, waitUntil, type LocalRpc } from '../devnet/lib/local';
 import { blankConfig } from '../../clients/js/test/fakes';
 import { blankProtocol } from './fixtures';
 import type { ProtocolConfig, ReserveConfig } from '../../clients/js/src';
@@ -189,6 +190,35 @@ describe('checkBuildFlavour (#188)', () => {
 
   test('a default build passes on every cluster', () => {
     for (const cluster of ['local', 'localnet', 'devnet', 'mainnet', 'testnet']) expect(checkBuildFlavour(defaultBuild, cluster, 'mutav.so')).toEqual([]);
+  });
+
+  /** An RPC that serves one account's bytes for every address (`getAccountInfo`, base64). */
+  const serving = (data: Uint8Array | null) =>
+    ({
+      getAccountInfo: () => ({
+        send: async () => ({
+          value: data && { data: [Buffer.from(data).toString('base64'), 'base64'], executable: false, lamports: 1n, owner: '11111111111111111111111111111111', space: BigInt(data.length) },
+        }),
+      }),
+    }) as unknown as LocalRpc;
+
+  test('the local harness reads the flavour from the deployed bytes, never from config_delay_secs', async () => {
+    expect(isShortDelaysBuild(shortDelays)).toBe(true);
+    expect(isShortDelaysBuild(defaultBuild)).toBe(false);
+    await requireShortDelaysBuild(serving(shortDelays), VAULT, 'the dry run');
+    await expect(requireShortDelaysBuild(serving(defaultBuild), VAULT, 'the dry run')).rejects.toThrow(
+      `holds no ${SHORT_DELAYS_MARKER} marker: the dry run needs the short-delays build`,
+    );
+    await expect(requireShortDelaysBuild(serving(null), VAULT, 'the dry run')).rejects.toThrow('has no ProgramData account');
+  });
+
+  test('the local harness waits on the Clock sysvar (unix_timestamp at offset 32)', async () => {
+    const clock = new Uint8Array(40);
+    new DataView(clock.buffer).setBigInt64(32, 1_700_000_060n, true);
+    expect(await chainNow(serving(clock))).toBe(1_700_000_060n);
+    await waitUntil(serving(clock), 1_700_000_059n);
+    await expect(waitUntil(serving(clock), 1_700_000_060n, 0)).rejects.toThrow('the validator clock did not reach 1700000060 in 0 s');
+    await expect(chainNow(serving(null))).rejects.toThrow('the Clock sysvar is missing');
   });
 
   test('the marker is found anywhere, in a view too, and a cut marker is not one', () => {

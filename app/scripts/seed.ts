@@ -31,7 +31,6 @@ import {
   agencyKey,
   buildAllowlist,
   fetchPendingConfigChange,
-  fetchProtocolConfig,
   fetchReserveConfig,
   filingPda,
   pendingConfigPda,
@@ -87,6 +86,19 @@ async function act(url: string, config: string, allowlist: string[], signer: Key
   return sig;
 }
 
+/**
+ * The protocol harness's build-flavour check and clock wait
+ * (scripts/devnet/lib/local.ts), loaded the way `protocolLib` loads the rest
+ * and typed loosely: they live outside app/.
+ */
+async function localHarness(dir: string) {
+  const local = await import(join(dir, "scripts/devnet/lib/local.ts"));
+  return {
+    requireShortDelaysBuild: local.requireShortDelaysBuild as (rpc: unknown, programId: Address, what: string) => Promise<void>,
+    waitUntil: local.waitUntil as (rpc: unknown, readyAt: bigint) => Promise<void>,
+  };
+}
+
 export async function seed(opts: { url: string; keysDir?: string; adminKeypair?: string; operator?: string }): Promise<SeedResult> {
   const url = assertLocal(opts.url);
   const p = await protocolLib();
@@ -94,6 +106,8 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   const k = await localKeys(keysDir, p.run, opts.adminKeypair ? { admin: opts.adminKeypair } : {});
   const rpc = createSolanaRpc(url);
   const s = (r: Role) => k[r].signer;
+  // Before anything is sent: the flavour comes from the deployed bytes (#188), not from config_delay_secs, a setting the protocol admin can change.
+  await (await localHarness(p.dir)).requireShortDelaysBuild(rpc, MUTAV_PROGRAM_ADDRESS, "the localnet seed");
 
   console.log("\n== seed: wallets and the test BRS mint");
   for (const r of ["admin", "operator", "pauser", "capital"] as Role[]) await p.airdrop(rpc, s(r).address, 10);
@@ -140,7 +154,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     minCoverageRatioBps: 1_000,
     maxCoverAdjustBpsCeiling: 5_000,
     rentCollector: s("treasuryOwner").address,
-    // The short-delays build (checked below): initialize_protocol writes 60 s.
+    // The short-delays build (checked above, by its marker): initialize_protocol writes 60 s.
     configDelaySecs: 60,
     reserveIndex: 0,
     jurisdiction: "BR",
@@ -169,9 +183,6 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   const reserveAddrs = await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS });
   const config = reserveAddrs.config;
   log(`ProtocolConfig ${reserveAddrs.protocol}, reserve 0 ReserveConfig ${config}, product 1 v1 created`);
-  const delay = (await fetchProtocolConfig(rpc, reserveAddrs.protocol)).data.configDelaySecs;
-  if (delay > SHORT_DELAY_SECS)
-    throw new Error(`config_delay_secs is ${delay} s: build the program with \`anchor build --ignore-keys -p mutav -- --features short-delays\` for localnet (ADR 0038 loosenings would wait ${delay} s)`);
 
   console.log("\n== seed: MUTAV capital in (request → fulfil → claim shares)");
   // The local deployer pays the operator's rent (plan D28: never the operator key).
@@ -256,9 +267,6 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   return { url, programId: MUTAV_PROGRAM_ADDRESS, config, reserveMint: mint, allowlist, keysDir, keys, operator, operatorRefs: { agencyIds: Object.fromEntries(agencyIds), refsSalts: Object.fromEntries(refsSalts) } };
 }
 
-/** Localnet builds use `--features short-delays`: config loosenings wait 60 s. */
-const SHORT_DELAY_SECS = 60n;
-
 /** Wait until `target`'s pending config change is ready on the validator's clock, then `refresh` + `activate_config_change` it (permissionless: `signer` pays the fee; the rent goes back to the proposer). */
 export async function activatePending(url: string, target: Address, payer: KeyPairSigner) {
   const p = await protocolLib();
@@ -267,15 +275,7 @@ export async function activatePending(url: string, target: Address, payer: KeyPa
   const pending = await fetchPendingConfigChange(rpc, await pendingConfigPda(target, { programAddress: MUTAV_PROGRAM_ADDRESS }));
   const readyAt = BigInt(pending.data.readyAt);
   log(`waiting for the pending config change to be ready at ${new Date(Number(readyAt) * 1000).toISOString()}`);
-  const deadline = Date.now() + 180_000;
-  for (;;) {
-    // The Clock sysvar's unix_timestamp (offset 32): what the program compares to ready_at.
-    const clock = (await rpc.getAccountInfo(address("SysvarC1ock11111111111111111111111111111111"), { encoding: "base64", commitment: "confirmed" }).send()).value;
-    const now = clock ? Buffer.from(clock.data[0], "base64").readBigInt64LE(32) : 0n;
-    if (now > readyAt) break;
-    if (Date.now() > deadline) throw new Error(`validator clock did not reach ready_at ${readyAt} in 180 s`);
-    await Bun.sleep(2_000);
-  }
+  await (await localHarness(p.dir)).waitUntil(rpc, readyAt);
   await p.send(rpc, payer, await p.composeActivateConfigChange({ programId: MUTAV_PROGRAM_ADDRESS, reserveIndex: 0 }, { reserve }, target, pending.data.payer));
   log("activate_config_change (permissionless; after refresh)");
 }
