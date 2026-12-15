@@ -24,7 +24,7 @@ on:
         type: choice
         options: [devnet]
       features:
-        description: "Cargo features of the build: default (pilot and mainnet) or short-delays (devnet only; a 60 s config delay). The executable hash is the gate: verify-proposal compares the buffer with the intent's expectedHash"
+        description: "Cargo features of the build: default (pilot and mainnet) or short-delays (devnet only; 60 s config, destination and admin handover delays). The executable hash is the gate: verify-proposal compares the buffer with the intent's expectedHash"
         required: true
         type: choice
         options: [default, short-delays]
