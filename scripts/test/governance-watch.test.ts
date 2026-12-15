@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { address, getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
@@ -65,7 +65,7 @@ import {
   squadsTransactionAddress,
 } from '../governance/lib/checks';
 import { intentPath, parseExpectedState, type ExpectedState } from '../governance/lib/expected';
-import type { SignatureInfo, TxBalances, WatchSource } from '../governance/lib/source';
+import { kitSource, type SignatureInfo, type TxBalances, type WatchSource } from '../governance/lib/source';
 import { exitCode, formatReport, runChecks } from '../governance/watch';
 import { A, B, blankProtocol, C, multisigBytes } from './fixtures';
 import { proposalBytes } from './squads-tx-fixtures';
@@ -366,6 +366,19 @@ describe('runChecks', () => {
     );
     expect(report).toContain('COULD NOT COMPLETE');
     expect(report).not.toContain('TOKEN123');
+  });
+
+  test('a transaction the RPC listed but does not serve fails the event scans (exit 2)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [{ signature: 'gone', blockTime: NOW - 60, err: null }];
+    const src = source(f);
+    src.mutavEvents = async (s) => {
+      throw new Error(`transaction ${s} not found`);
+    };
+    const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
+    expect(exitCode(r)).toBe(2);
+    expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings']));
   });
 
   test('findings without errors exit 1', async () => {
@@ -884,6 +897,21 @@ describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
     expect(checkBeneficiaryChanges(events, now, cfg)).toEqual([]);
     // A missing block time counts inside the window.
     expect(checkBeneficiaryChanges([...events, ev(1, 9, 3, null)], now, cfg)).toHaveLength(1);
+  });
+});
+
+describe('kitSource.mutavEvents', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('a transaction the RPC listed but does not serve is an error, not "no events"', async () => {
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      const { id } = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: null }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    await expect(kitSource('http://127.0.0.1:1').mutavEvents('sig', expected().program.id)).rejects.toThrow('not found');
   });
 });
 

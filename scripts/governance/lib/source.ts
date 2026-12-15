@@ -150,7 +150,9 @@ export function kitSource(url: string): WatchSource {
       const tx = (await rpc
         .getTransaction(signature as never, { encoding: 'json', maxSupportedTransactionVersion: 0 } as never)
         .send()) as unknown as JsonTransactionResult | null;
-      return tx ? decodeMutavEvents(tx, { programAddress: programId }) : [];
+      // The scan only asks for listed, successful signatures: a null is a lagging or pruned RPC, never "no events".
+      if (!tx) throw new Error(`transaction ${signature} not found (the RPC listed it but does not serve it)`);
+      return decodeMutavEvents(tx, { programAddress: programId });
     },
     pendingAdjustments: (programId) => byDiscriminator(programId, getPendingAdjustmentSize(), PENDING_ADJUSTMENT_DISCRIMINATOR, getPendingAdjustmentDecoder()),
     agencyBooks: (programId) => byDiscriminator(programId, getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, getAgencyBookDecoder()),
