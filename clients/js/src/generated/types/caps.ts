@@ -33,7 +33,8 @@ export type Caps = {
   maxClaimPerCall: bigint;
   /**
    * The most `pay_claim` may pay in any `CLAIM_WINDOW_DAYS` (31) UTC days
-   * (ADR 0019).
+   * without the protocol admin's approval (ADR 0019); an approved payment
+   * may exceed it after the config delay (ADR 0039).
    */
   maxClaimPerPeriod: bigint;
   minRequest: bigint;
@@ -82,7 +83,8 @@ export type CapsArgs = {
   maxClaimPerCall: number | bigint;
   /**
    * The most `pay_claim` may pay in any `CLAIM_WINDOW_DAYS` (31) UTC days
-   * (ADR 0019).
+   * without the protocol admin's approval (ADR 0019); an approved payment
+   * may exceed it after the config delay (ADR 0039).
    */
   maxClaimPerPeriod: number | bigint;
   minRequest: number | bigint;
