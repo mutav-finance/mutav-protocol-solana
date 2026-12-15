@@ -54,6 +54,14 @@ export function panelStatus(panel: Panel, reads: Record<ReadPart, ReadStatus>): 
   return { status: "ready", waitingOn: null };
 }
 
+/**
+ * The reads of a panel that show their last good value: data is in, and the
+ * newest read failed or came back stale. `reserve` is left out: the page
+ * header and the state strip say it for every tab.
+ */
+export const behindReads = (panel: Panel, polls: Record<ReadPart, { data: unknown; error: unknown; stale?: boolean }>): ReadPart[] =>
+  needs(panel).filter((p) => p !== "reserve" && polls[p].data != null && (polls[p].error != null || polls[p].stale === true));
+
 export const EMPTY_ACCOUNTS: LedgerAccounts = { books: [], guarantees: [], filings: [], deposits: [], redeems: [], listing: { complete: true, problems: [] } };
 export const EMPTY_HISTORY: LedgerHistory = { fees: [], income: [], capitalEvents: [], claimPayments: [], registrations: [] };
 

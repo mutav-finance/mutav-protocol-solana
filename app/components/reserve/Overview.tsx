@@ -27,7 +27,7 @@ import { capitalSplit, coverageCeilingOf, type CapitalSplit } from "@/lib/charts
 import { fmtBrs, fmtPctOf, fmtRatio, fmtSharePrice, fmtTime } from "@/lib/format";
 import { Money } from "@/components/MoneyProvider";
 import { SimulationNote } from "@/components/SimulationNote";
-import { FLOW_KIND_LABEL, capitalQueue, claimsTimeline, coverageRows, isUnpaid, moneyFlows, type FlowRow, type ReserveView, type Ledger } from "@/lib/view";
+import { FLOW_KIND_LABEL, capitalQueue, claimsTimeline, coverageRows, isUnpaid, moneyFlows, reserveStatus, type FlowRow, type ReserveView, type Ledger } from "@/lib/view";
 
 /** The two promises the spec makes, each linked to the view that shows them. */
 const PROMISES: [string, string, string, string][] = [
@@ -100,32 +100,6 @@ export function Overview() {
 
 // ── 1 · Hero ────────────────────────────────────────────────────────────────
 
-const ALL_OPS = ["guarantees", "deposits", "redemptions"] as const;
-
-/** What the program has open, in one plain line; when something is stopped, it says what and why. */
-function programLine(r: ReserveView): { text: string; fine: boolean } {
-  const stopped = new Set<string>();
-  const why: string[] = [];
-  if (r.protocol.paused !== 0) {
-    ALL_OPS.forEach((x) => stopped.add(x));
-    why.push("paused");
-  }
-  if (r.state.mode !== 0) {
-    stopped.add("guarantees");
-    stopped.add("redemptions");
-    why.push("under-covered");
-  }
-  if (r.state.fulfilHalted) {
-    stopped.add("deposits");
-    stopped.add("redemptions");
-    why.push("queue fills halted");
-  }
-  if (stopped.size === 0) return { text: "Nothing paused: guarantees and queue fills run normally.", fine: true };
-  const open = ALL_OPS.filter((x) => !stopped.has(x));
-  const list = ALL_OPS.filter((x) => stopped.has(x)).join(", ");
-  return { text: `Stopped: new ${list} (${why.join("; ")}).${open.length ? ` Open: ${open.join(", ")}.` : ""} Claim payments are never stopped.`, fine: false };
-}
-
 function Hero({ r, l }: { r: ReserveView; l: Ledger | null }) {
   const s = r.state;
   const sol = r.coverage;
@@ -176,7 +150,7 @@ function Hero({ r, l }: { r: ReserveView; l: Ledger | null }) {
     { label: "Set aside for claims", value: <Money brs={s.provisions} block />, def: awaiting === null ? "For claims filed, not yet paid." : `For ${plural(awaiting, "claim")} filed, not yet paid.`, href: "/reserve/claims" },
   ];
 
-  const program = programLine(r);
+  const program = reserveStatus(r);
 
   return (
     <section aria-label="Reserve health" className="flex flex-col gap-6">

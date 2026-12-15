@@ -243,6 +243,42 @@ export const DEPOSIT_FULFILLED = 1;
 /** The reserve's config with the protocol's pause flag (the pause is protocol-wide, ADR 0033), for the checks that read both. */
 export const withPause = (r: Pick<ReserveView, "config" | "protocol">) => ({ ...r.config, paused: r.protocol.paused !== 0 });
 
+const ALL_OPS = ["guarantees", "deposits", "redemptions"] as const;
+
+/**
+ * What the program has open, in one plain line; when something is stopped, it
+ * says what and why. A frozen reserve token account stops every movement,
+ * claim payments included; nothing else stops a claim payment.
+ */
+export function reserveStatus(r: Pick<ReserveView, "protocol" | "state" | "token">): { text: string; fine: boolean } {
+  const stopped = new Set<string>();
+  const why: string[] = [];
+  const frozen = r.token.reserveFrozen;
+  if (frozen) {
+    ALL_OPS.forEach((x) => stopped.add(x));
+    why.push("reserve token account frozen by the BRS issuer");
+  }
+  if (r.protocol.paused !== 0) {
+    ALL_OPS.forEach((x) => stopped.add(x));
+    why.push("paused");
+  }
+  if (r.state.mode !== 0) {
+    stopped.add("guarantees");
+    stopped.add("redemptions");
+    why.push("under-covered");
+  }
+  if (r.state.fulfilHalted) {
+    stopped.add("deposits");
+    stopped.add("redemptions");
+    why.push("queue fills halted");
+  }
+  if (stopped.size === 0) return { text: "Nothing paused: guarantees and queue fills run normally.", fine: true };
+  const open = ALL_OPS.filter((x) => !stopped.has(x));
+  const list = ALL_OPS.filter((x) => stopped.has(x)).join(", ");
+  const claims = frozen ? "Nothing can leave the frozen account, claim payments included." : "Claim payments are never stopped.";
+  return { text: `Stopped: new ${list} (${why.join("; ")}).${open.length ? ` Open: ${open.join(", ")}.` : ""} ${claims}`, fine: false };
+}
+
 export const MODE_LABEL = (mode: number) => (mode === 0 ? "Normal" : "UnderCovered");
 
 /** A guarantee's short name: its agency key's first 4 bytes and its seq in that book. */
