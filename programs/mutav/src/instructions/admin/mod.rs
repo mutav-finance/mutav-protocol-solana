@@ -1,10 +1,12 @@
-//! Admin and role instructions (spec §5.1; ADR 0020, ADR 0026). Planned
-//! later: `whitelist_adapter`, `remove_adapter`.
+//! Admin and role instructions (spec §5.1; ADR 0020, ADR 0026), and the
+//! external holdings slot (ADR 0043). Planned later: `whitelist_adapter`,
+//! `remove_adapter`.
 
 pub mod approve_claim;
 pub mod clear_fulfil_halt;
 pub mod config_change;
 pub mod destinations;
+pub mod external;
 pub mod init;
 pub mod pause;
 pub mod products;
@@ -20,6 +22,7 @@ pub use approve_claim::*;
 pub use clear_fulfil_halt::*;
 pub use config_change::*;
 pub use destinations::*;
+pub use external::*;
 pub use init::*;
 pub use pause::*;
 pub use products::*;

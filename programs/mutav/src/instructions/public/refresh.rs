@@ -1,8 +1,8 @@
-//! `refresh()` (spec §5.8, §6, §7). Anyone. Detects frozen reserve token
-//! accounts, recomputes and publishes the spec §4 quantities, runs the
-//! NAV-move guard and sets `mode`. Its remaining accounts go through
-//! `split_adapter_accounts`: none are read in this binary, and a reserve with
-//! adapters fails closed with `FeatureNotSupported`.
+//! `refresh()` (spec §5.8, §6, §7). Anyone. Values the reserve's asset
+//! slots, detects frozen reserve token accounts, recomputes and publishes
+//! the spec §4 quantities, runs the NAV-move guard and sets `mode`. Its
+//! remaining accounts go through `split_adapter_accounts`: the reserve's
+//! external slot, if it has one (ADR 0043).
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::TokenAccount;
@@ -56,16 +56,23 @@ pub struct Refresh<'info> {
 }
 
 pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
-    let reserve_config = &ctx.accounts.reserve_config;
-    let config_key = reserve_config.key();
     let clock = Clock::get()?;
     let now = clock.unix_timestamp;
+    // The asset slots are valued first, into the cached totals
+    // (ADR 0041 d6, d8): a stale, marked-down or zero slot counts less or
+    // nothing, and never stops this instruction.
+    crate::instructions::capital::split_adapter_accounts(
+        &ctx.accounts.reserve_config,
+        &mut ctx.accounts.state,
+        ctx.remaining_accounts,
+        now,
+    )?;
+    let reserve_config = &ctx.accounts.reserve_config;
+    let config_key = reserve_config.key();
 
     // 1. Frozen reserve token accounts: reported, and a frozen `reserve`
     // does not count in `stable_assets` (fail closed). The tracked
     // `brs_balance` is unchanged.
-    // No adapter in this binary: a reserve with adapters fails closed.
-    crate::instructions::capital::split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     let a = &ctx.accounts;
     let frozen = [
         (&a.reserve, true),

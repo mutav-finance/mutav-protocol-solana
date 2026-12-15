@@ -13,7 +13,7 @@ use mutav::{
     constants::*,
     state::{AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, Leg, PendingAdjustment},
     state::{Caps, LegRules, Product, ProtocolConfig, ReserveConfig, VaultState},
-    state::{DepositRequest, OperatorKey, RedeemRequest},
+    state::{DepositRequest, ExternalSlot, OperatorKey, RedeemRequest},
 };
 
 use crate::{padding_of, ser, spans, zeroed, OffsetTable};
@@ -346,8 +346,37 @@ pub const OPERATOR_KEY: OffsetTable = &[
     ("_reserved", 54, 16),
 ];
 
+/// `ExternalSlot` (ADR 0043): the reserve's external holdings slot. A new
+/// account, so its offsets are fixed by this table.
+pub const EXTERNAL_SLOT: OffsetTable = &[
+    ("version", 8, 1),
+    ("bump", 9, 1),
+    ("kind", 10, 1),
+    ("slot", 11, 1),
+    ("flags", 12, 1),
+    ("reserve_config", 13, 32),
+    ("value", 45, 8),
+    ("posted_at", 53, 8),
+    ("attestation_hash", 61, 32),
+    ("cap_bps", 93, 2),
+    ("haircut_bps", 95, 2),
+    ("max_age_secs", 97, 4),
+    ("raise_period_secs", 101, 4),
+    ("max_raise_per_period", 105, 8),
+    ("markdown_bps", 113, 2),
+    ("raise_window_start", 115, 8),
+    ("raised_in_window", 123, 8),
+    ("custody_account", 131, 32),
+    ("pending_custody_account", 163, 32),
+    ("pending_custody_at", 195, 8),
+    ("pending_custody_expires_at", 203, 8),
+    ("sent_total", 211, 8),
+    ("returned_total", 219, 8),
+    ("_reserved", 227, 157),
+];
+
 /// Every account table with its pinned size.
-fn accounts() -> [(&'static str, OffsetTable, usize); 12] {
+fn accounts() -> [(&'static str, OffsetTable, usize); 13] {
     [
         ("ProtocolConfig", PROTOCOL_CONFIG, PROTOCOL_CONFIG_SIZE),
         ("ReserveConfig", RESERVE_CONFIG, RESERVE_CONFIG_SIZE),
@@ -365,6 +394,7 @@ fn accounts() -> [(&'static str, OffsetTable, usize); 12] {
         ("RedeemRequest", REDEEM_REQUEST, REDEEM_REQUEST_SIZE),
         ("IncomeReceipt", INCOME_RECEIPT, INCOME_RECEIPT_SIZE),
         ("OperatorKey", OPERATOR_KEY, OPERATOR_KEY_SIZE),
+        ("ExternalSlot", EXTERNAL_SLOT, EXTERNAL_SLOT_SIZE),
     ]
 }
 
@@ -394,6 +424,7 @@ fn sizes_are_pinned() {
     pin!(RedeemRequest, REDEEM_REQUEST_SIZE, 187);
     pin!(IncomeReceipt, INCOME_RECEIPT_SIZE, 143);
     pin!(OperatorKey, OPERATOR_KEY_SIZE, 70);
+    pin!(ExternalSlot, EXTERNAL_SLOT_SIZE, 384);
     assert_eq!(Caps::INIT_SPACE, 106);
     assert_eq!(LegRules::INIT_SPACE, 16);
     assert_eq!(Leg::INIT_SPACE, 24);
@@ -666,6 +697,27 @@ fn offsets_match_plan_section_2() {
         "created_at" => created_at, "_reserved" => _reserved,
     );
     assert_eq!(account(marker), OPERATOR_KEY.to_vec());
+
+    let external = spans!(ExternalSlot;
+        "version" => version, "bump" => bump, "kind" => kind, "slot" => slot,
+        "flags" => flags, "reserve_config" => reserve_config,
+        "value" => value, "posted_at" => posted_at,
+        "attestation_hash" => attestation_hash,
+        "cap_bps" => cap_bps, "haircut_bps" => haircut_bps,
+        "max_age_secs" => max_age_secs,
+        "raise_period_secs" => raise_period_secs,
+        "max_raise_per_period" => max_raise_per_period,
+        "markdown_bps" => markdown_bps,
+        "raise_window_start" => raise_window_start,
+        "raised_in_window" => raised_in_window,
+        "custody_account" => custody_account,
+        "pending_custody_account" => pending_custody_account,
+        "pending_custody_at" => pending_custody_at,
+        "pending_custody_expires_at" => pending_custody_expires_at,
+        "sent_total" => sent_total, "returned_total" => returned_total,
+        "_reserved" => _reserved,
+    );
+    assert_eq!(account(external), EXTERNAL_SLOT.to_vec());
 }
 
 #[test]
@@ -694,6 +746,10 @@ fn account_discriminators_are_frozen() {
     assert_eq!(
         OperatorKey::DISCRIMINATOR,
         &[7, 185, 90, 106, 174, 184, 107, 143]
+    );
+    assert_eq!(
+        ExternalSlot::DISCRIMINATOR,
+        &[241, 162, 133, 225, 32, 193, 33, 81]
     );
     // Names kept from the pilot keep their discriminators.
     assert_eq!(
@@ -802,6 +858,13 @@ fn padding_holds_every_planned_carve() {
     assert!(padding_of(REDEEM_REQUEST) >= 8 + 2 + 8);
     // DepositRequest: `asset_slot: u8` (0 = the settlement asset, ADR 0041).
     assert_eq!(padding_of(DEPOSIT_REQUEST) - 1, 55);
+
+    // ExternalSlot (ADR 0043): per reserve and never closed, so it keeps
+    // the singleton floor; its size is a multiple of 32.
+    assert_eq!(padding_of(EXTERNAL_SLOT), 157);
+    assert!(padding_of(EXTERNAL_SLOT) >= SINGLETON_FLOOR);
+    assert_eq!(EXTERNAL_SLOT_SIZE % 32, 0);
+    assert_eq!(zeroed::<ExternalSlot>()._reserved.len(), 157);
 
     // The structs carry the padding of the tables.
     assert_eq!(zeroed::<ProtocolConfig>()._reserved.len(), 177);

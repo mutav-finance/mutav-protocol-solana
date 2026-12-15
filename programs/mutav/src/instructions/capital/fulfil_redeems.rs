@@ -120,6 +120,15 @@ pub fn handle_fulfil_redeems(
     nav_bounds: NavBounds,
 ) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    // The asset slots are valued first, so the batch is priced on a current
+    // value (ADR 0041 d6); the accounts after them are the requests.
+    let now = Clock::get()?.unix_timestamp;
+    let (_slot, requests) = split_adapter_accounts(
+        &ctx.accounts.reserve_config,
+        &mut ctx.accounts.state,
+        ctx.remaining_accounts,
+        now,
+    )?;
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
@@ -134,7 +143,6 @@ pub fn handle_fulfil_redeems(
     require!(!state.fulfil_halted, MutavError::FulfilHalted);
 
     // The asset slots' totals hold for the whole batch (ADR 0041 d6).
-    let now = Clock::get()?.unix_timestamp;
     let (held_par, held_haircut) = state.held(now, reserve_config.max_value_age_secs);
     let snapshot = |brs_balance: u64| {
         Coverage::compute(&CoverageInputs {
@@ -166,7 +174,6 @@ pub fn handle_fulfil_redeems(
     let mut fills: Vec<Fill> = Vec::with_capacity(count as usize);
     let mut blocked: Option<MutavError> = None;
 
-    let requests = split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     for info in requests.iter() {
         if seq >= next_seq || fills.len() >= count as usize {
             break;

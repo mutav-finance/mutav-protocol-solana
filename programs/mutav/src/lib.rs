@@ -21,7 +21,7 @@ pub mod token_guard;
 use anchor_lang::prelude::*;
 
 pub use instructions::*;
-pub use state::PendingParam;
+pub use state::{ExternalBounds, PendingParam};
 
 declare_id!("8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9");
 
@@ -642,5 +642,19 @@ pub mod mutav {
         ref_hash: [u8; 32],
     ) -> Result<()> {
         instructions::admin::unsolicited::handle_return_unsolicited(ctx, source, amount, ref_hash)
+    }
+
+    /// Create the reserve's one external holdings slot (ADR 0043), inert:
+    /// every bound 0, value 0, no custody account. It moves nothing and
+    /// counts nothing. Protocol admin.
+    pub fn add_external_slot(ctx: Context<AddExternalSlot>) -> Result<()> {
+        instructions::admin::external::handle_add_external_slot(ctx)
+    }
+
+    /// Tighten the external slot's bounds at once (ADR 0043 d3). A
+    /// loosening is refused and goes through `propose_config_change`.
+    /// Protocol admin.
+    pub fn set_external_bounds(ctx: Context<ManageExternal>, bounds: ExternalBounds) -> Result<()> {
+        instructions::admin::external::handle_set_external_bounds(ctx, bounds)
     }
 }

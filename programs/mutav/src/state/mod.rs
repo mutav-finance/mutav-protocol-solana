@@ -4,6 +4,7 @@
 pub mod book;
 pub mod claim;
 pub mod config;
+pub mod external;
 pub mod guarantee;
 pub mod income;
 pub mod operator_key;
@@ -17,6 +18,7 @@ pub mod state;
 pub use book::*;
 pub use claim::*;
 pub use config::*;
+pub use external::*;
 pub use guarantee::*;
 pub use income::*;
 pub use operator_key::*;
@@ -69,5 +71,6 @@ mod tests {
         DepositRequest => DEPOSIT_REQUEST_SIZE,
         RedeemRequest => REDEEM_REQUEST_SIZE,
         OperatorKey => OPERATOR_KEY_SIZE,
+        ExternalSlot => EXTERNAL_SLOT_SIZE,
     );
 }

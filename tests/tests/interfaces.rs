@@ -477,18 +477,29 @@ fn claim_and_cancel_create_the_owners_token_accounts() {
 }
 
 // ===========================================================================
-// Remaining accounts: the adapter prefix (ADR 0018, ADR 0027)
+// Remaining accounts: the asset-slot prefix (ADR 0018, ADR 0027, ADR 0041)
 // ===========================================================================
 
 #[test]
-fn a_reserve_with_adapters_fails_closed_in_this_binary() {
+fn a_gate_needs_the_slot_account_and_knows_one_slot_only() {
     let (mut f, list, inv) = holders(1);
     let (r, d) = f.request_deposit(&inv[0], &list, 1_000 * BRL);
     r.unwrap();
-    // With no adapter (`adapter_count == 0`) every remaining account is a
-    // request: the tests above. With one, this binary refuses the gates.
+    // With no slot (`adapter_count == 0`) every remaining account is a
+    // request: the tests above. With one, the first remaining account must
+    // be the reserve's external slot (ADR 0043): a missing account, or a
+    // request in its place, is refused.
     let mut c = f.config();
     c.adapter_count = 1;
+    f.write_config(&c);
+    assert_mutav_err(f.refresh(), MutavError::AssetSlotMismatch);
+    assert_mutav_err(f.fulfil_deposits(1, &[d]), MutavError::AssetSlotMismatch);
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[]),
+        MutavError::AssetSlotMismatch,
+    );
+    // This binary knows no second slot: a higher count fails closed.
+    c.adapter_count = 2;
     f.write_config(&c);
     assert_mutav_err(f.refresh(), MutavError::FeatureNotSupported);
     assert_mutav_err(f.fulfil_deposits(1, &[d]), MutavError::FeatureNotSupported);
@@ -498,7 +509,7 @@ fn a_reserve_with_adapters_fails_closed_in_this_binary() {
     );
     c.adapter_count = 0;
     f.write_config(&c);
-    f.fulfil_deposits(1, &[d]).expect("no adapters");
+    f.fulfil_deposits(1, &[d]).expect("no slots");
 }
 
 // ===========================================================================

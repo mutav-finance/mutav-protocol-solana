@@ -16,7 +16,7 @@ use anchor_lang::{
 
 use crate::constants::MAX_LEGS;
 use crate::hashing::{FILING_RECORD_LEN, GUARANTEE_RECORD_LEN};
-use crate::state::{Caps, ProtocolConfig, VaultState};
+use crate::state::{Caps, ExternalBounds, ProtocolConfig, VaultState};
 
 // ---------------------------------------------------------------------------
 // `ConfigUpdated` value encoding
@@ -1344,6 +1344,78 @@ pub struct UnsolicitedReturned {
     pub burned_surplus_shares_total: u64,
 }
 
+// ---------------------------------------------------------------------------
+// The external holdings slot (ADR 0043)
+// ---------------------------------------------------------------------------
+
+/// `add_external_slot`: the reserve has its external slot, inert (every
+/// bound 0, value 0).
+#[event]
+pub struct ExternalSlotAdded {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    /// The slot account.
+    pub slot: Pubkey,
+    /// Its number, `1..=8`: bit `slot_index − 1` of the bitmap.
+    pub slot_index: u8,
+}
+
+/// The slot's bounds changed (ADR 0043 d3): tightened at once by
+/// `set_external_bounds`, or loosened by an activated config change.
+#[event]
+pub struct ExternalBoundsSet {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub old: ExternalBounds,
+    pub new: ExternalBounds,
+}
+
+/// The slot's emergency markdown changed (ADR 0041 d9): raised at once by
+/// `mark_down_external` (`by` the signer), or lowered by an activated
+/// config change (`by` the protocol admin, who proposed it).
+#[event]
+pub struct ExternalMarkdownSet {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub by: Pubkey,
+    pub old_bps: u16,
+    pub new_bps: u16,
+}
+
+/// The posted value changed on an attestation (ADR 0043 d2): lowered at
+/// once by `post_external_value` (equal when it only confirms the value),
+/// or raised by an activated config change. `attestation_hash` is the hash
+/// of the attestation document the post is based on.
+#[event]
+pub struct ExternalValuePosted {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub value_before: u64,
+    pub value_after: u64,
+    pub attestation_hash: [u8; 32],
+}
+
+/// The settlement asset moved to custody (`direction` `EXTERNAL_OUT`,
+/// `move_to_custody`) or back (`EXTERNAL_BACK`, `return_from_custody`),
+/// booked at the amount the program moved or measured (ADR 0043 d5).
+#[event]
+pub struct ExternalMoved {
+    pub reserve: Pubkey,
+    pub event_seq: u64,
+    pub ts: i64,
+    pub direction: u8,
+    pub custody_account: Pubkey,
+    pub amount: u64,
+    /// The slot's booked value before and after. A return floors it at 0.
+    pub value_before: u64,
+    pub value_after: u64,
+    pub brs_balance_after: u64,
+}
+
 sequenced!(
     VaultState,
     event_seq:
@@ -1405,6 +1477,11 @@ sequenced!(
     UnsolicitedClassified,
     UnsolicitedBooked,
     UnsolicitedReturned,
+    ExternalSlotAdded,
+    ExternalBoundsSet,
+    ExternalMarkdownSet,
+    ExternalValuePosted,
+    ExternalMoved,
 );
 sequenced!(
     ProtocolConfig,

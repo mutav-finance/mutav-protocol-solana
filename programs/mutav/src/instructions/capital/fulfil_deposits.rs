@@ -83,6 +83,15 @@ pub fn handle_fulfil_deposits(
     nav_bounds: NavBounds,
 ) -> Result<()> {
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
+    // The asset slots are valued first, so the batch is priced on a current
+    // value (ADR 0041 d6); the accounts after them are the requests.
+    let now = Clock::get()?.unix_timestamp;
+    let (_slot, requests) = split_adapter_accounts(
+        &ctx.accounts.reserve_config,
+        &mut ctx.accounts.state,
+        ctx.remaining_accounts,
+        now,
+    )?;
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
@@ -107,7 +116,6 @@ pub fn handle_fulfil_deposits(
     )?;
 
     let config_key = reserve_config.key();
-    let now = Clock::get()?.unix_timestamp;
     let next_seq = state.next_deposit_seq;
     let mut seq = state.deposit_head;
     let mut shares_outstanding = state.shares_outstanding;
@@ -115,7 +123,6 @@ pub fn handle_fulfil_deposits(
     let (mut fills, mut total_assets, mut total_shares) = (0u8, 0u64, 0u64);
     let (mut from_seq, mut to_seq, mut batch_nav) = (0u64, 0u64, 0u64);
 
-    let requests = split_adapter_accounts(reserve_config, ctx.remaining_accounts)?;
     let mut filled: Vec<DepositFilled> = Vec::with_capacity(count as usize);
     let mut blocked: Option<MutavError> = None;
     for info in requests.iter() {
