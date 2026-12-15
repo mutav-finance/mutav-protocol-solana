@@ -933,6 +933,27 @@ describe('checkBeneficiaryChangesOnChain (ADR 0036 decision 15c)', () => {
     const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
     expect(out.map((x) => [x.severity, x.message.includes('stopped at the bound')])).toEqual([['HIGH', true]]);
   });
+
+  test('many unrelated state writes newer than the changes do not hide them (re-audit: refresh blinding)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // 2 000 event-less state writes (a refresh crank) in the last hour, then 4 changes one a day.
+    const noise = Array.from({ length: 2000 }, (_, i) => ({ signature: `n${i}`, blockTime: NOW - 60, err: null }));
+    f.sigs = [...noise, ...sigs(4)];
+    f.events = Object.fromEntries(sigs(4).map((x, i) => [x.signature, amended(3)(i)]));
+    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['CRITICAL']);
+  });
+
+  test('the safety cap is a HIGH "scan incomplete", never silence', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain('scan incomplete: 2 signatures read, window not covered');
+  });
 });
 
 describe('kitSource.mutavEvents', () => {

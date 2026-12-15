@@ -717,7 +717,7 @@ async function scanEvents(
 const boundHit = (check: string, label: string, o: { pageSize?: number; maxPages?: number }, what: string): Finding => ({
   severity: 'HIGH',
   check,
-  message: `${label}: more than ${(o.pageSize ?? 100) * (o.maxPages ?? 5)} transactions in the window; the scan for ${what} stopped at the bound`,
+  message: `${label}: scan incomplete: ${(o.pageSize ?? 100) * (o.maxPages ?? 5)} signatures read, window not covered; the scan for ${what} stopped at the bound`,
 });
 
 /**
@@ -890,6 +890,14 @@ export async function checkOutflows(
 /** ADR 0036 decision 15c: beneficiary changes per agency, before an alert. */
 export const DEFAULT_BENEFICIARY_CHANGES = { alertCount: 3, windowSecs: 7 * 86_400 };
 
+/**
+ * The beneficiary scan's safety cap: 1 000 signatures a page (the RPC's
+ * maximum) and 10 pages. It pages to the window start, so a burst of cheap
+ * `refresh` writes cannot push a change out of view; only more than 10 000
+ * state transactions in 7 d stop it, and that is HIGH (re-audit).
+ */
+export const BENEFICIARY_SCAN = { pageSize: 1000, maxPages: 10 };
+
 /** `amend_refs` reason 3 (ADR 0036 decision 15c). */
 export const AMEND_BENEFICIARY_CHANGE = 3;
 
@@ -931,15 +939,18 @@ export function checkBeneficiaryChanges(
  * `checkBeneficiaryChanges` over the chain: the `RefsAmended` events on the
  * reserve state (`amend_refs` writes it) in the last
  * `DEFAULT_BENEFICIARY_CHANGES.windowSecs`, the rule's own 7 d window (a 7 h
- * scan would miss one change a day). Same bounded scan as
- * `checkUnsolicitedMoves`; a scan stopped at the bound is HIGH.
- * shortcut: a busy reserve (over pageSize × maxPages transactions a week) hits the bound every run; feed it from the platform event indexer then.
+ * scan would miss one change a day). It pages back to the window start, up to
+ * `BENEFICIARY_SCAN`; a scan stopped there is HIGH ("scan incomplete").
+ * The reserve state is the one fixed account every `amend_refs` writes: the
+ * guarantee and agency book are per guarantee and per agency (not known to
+ * the watch), and the operator key misses changes signed before a rotation.
+ * shortcut: over 10 000 state transactions a week hits the cap every run; feed it from the platform event indexer then.
  */
 export async function checkBeneficiaryChangesOnChain(
   src: WatchSource,
   e: ExpectedState,
   nowSecs: number,
-  o: { pageSize?: number; maxPages?: number } = {},
+  o: { pageSize?: number; maxPages?: number } = BENEFICIARY_SCAN,
 ): Promise<Finding[]> {
   const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
   const seen: RefsAmendedSeen[] = [];

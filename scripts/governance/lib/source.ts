@@ -68,10 +68,10 @@ export interface WatchSource {
   transaction(signature: string): Promise<TxBalances | null>;
   /**
    * The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies.
-   * TODO(indexer): the 7-day beneficiary-change scan reads these from the
-   * reserve state's last 500 transactions and goes blind past them. Feed
-   * `RefsAmended` from the platform event indexer before the reserve passes
-   * about 500 state transactions a week (~2k leases with monthly fees).
+   * TODO(indexer): the 7-day beneficiary-change scan reads these from every
+   * reserve state transaction back to the window start, up to 10 000 (then
+   * HIGH, scan incomplete). Feed `RefsAmended` from the platform event
+   * indexer before the reserve nears 10 000 state transactions a week.
    */
   mutavEvents(signature: string, programId: Address): Promise<{ name: string; event: Record<string, unknown> }[]>;
   /**
