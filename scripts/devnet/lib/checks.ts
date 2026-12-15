@@ -2,8 +2,8 @@
  * Post-deploy checks (plan Task 12): read-only, pure over decoded data, so
  * they run the same against a local validator, a fork or devnet.
  */
-import { address, getAddressDecoder, type Address } from '@solana/kit';
-import type { ProtocolConfig, ReserveConfig } from '../../../clients/js/src';
+import { address, type Address } from '@solana/kit';
+import { programDataUpgradeAuthority, type ProtocolConfig, type ReserveConfig } from '../../../clients/js/src';
 import { checkBuildFlavour, programDataHash } from './hash';
 import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 
@@ -17,19 +17,6 @@ const DEFAULT_ADDRESS = address('11111111111111111111111111111111');
 export function checkProgramHash(programData: Uint8Array, expected: string): string[] {
   const got = programDataHash(programData);
   return got === expected ? [] : [`program hash is ${got}, expected ${expected} (solana-verify get-program-hash)`];
-}
-
-/**
- * Upgrade authority from a BPF Loader Upgradeable `ProgramData` account:
- * `u32 tag (3) | u64 slot | Option<Pubkey>`. `null` means immutable.
- */
-export function programDataUpgradeAuthority(data: Uint8Array): Address | null {
-  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  if (data.length < 45 || dv.getUint32(0, true) !== 3) throw new Error('not a ProgramData account');
-  const tag = data[12];
-  if (tag === 0) return null;
-  if (tag !== 1) throw new Error('bad Option tag in ProgramData');
-  return getAddressDecoder().decode(data.subarray(13, 45));
 }
 
 const TOKEN_2022_PROGRAM = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';

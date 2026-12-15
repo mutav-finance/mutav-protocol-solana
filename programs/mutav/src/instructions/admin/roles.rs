@@ -15,7 +15,9 @@
 //! - `propose_operator(key)` / `accept_operator()` /
 //!   `cancel_pending_operator()`: the operator of one reserve, on its
 //!   `ReserveConfig`. The new operator may accept only after the config
-//!   delay; the pauser or a guardian may veto it meanwhile (ADR 0040).
+//!   delay; a guardian may veto it meanwhile (ADR 0040). The pauser may not:
+//!   its `revoke_operator` clears a pending operator too, but with the live
+//!   one.
 //! - `set_guardians(keys)`: the admin sets up to three guardian keys in
 //!   one step; a guardian can only `pause`, `revoke_operator` and veto.
 //!
@@ -26,8 +28,8 @@ use anchor_lang::prelude::*;
 use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{
-        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, MIN_CONFIG_DELAY_SECS,
-        PROTOCOL_SEED, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
+        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN,
+        ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -42,11 +44,21 @@ use crate::{
     state::{ProtocolConfig, ReserveConfig, VaultState},
 };
 
-/// A pending handover: the key, when it may accept (the admin only), its
-/// expiry and the key's field id.
+/// When a pending key may accept.
+enum Ready<'a> {
+    /// From the proposal (the pauser).
+    AtOnce,
+    /// From the stored time (the admin).
+    Stored(&'a mut i64),
+    /// From `expires_at - HANDOVER_WINDOW_SECS` (an operator, ADR 0040).
+    FromExpiry,
+}
+
+/// A pending handover: the key, when it may accept, its expiry and the key's
+/// field id.
 struct Pending<'a> {
     key: &'a mut Pubkey,
-    ready_at: Option<&'a mut i64>,
+    ready: Ready<'a>,
     expires_at: &'a mut i64,
     id: u16,
 }
@@ -55,13 +67,13 @@ fn pending_of(p: &mut ProtocolConfig, role: u8) -> Result<Pending<'_>> {
     match role {
         ROLE_PAUSER => Ok(Pending {
             key: &mut p.pending_pauser,
-            ready_at: None,
+            ready: Ready::AtOnce,
             expires_at: &mut p.pending_pauser_expires_at,
             id: field::PENDING_PAUSER,
         }),
         ROLE_ADMIN => Ok(Pending {
             key: &mut p.pending_admin,
-            ready_at: Some(&mut p.pending_admin_ready_at),
+            ready: Ready::Stored(&mut p.pending_admin_ready_at),
             expires_at: &mut p.pending_admin_expires_at,
             id: field::PENDING_ADMIN,
         }),
@@ -72,7 +84,7 @@ fn pending_of(p: &mut ProtocolConfig, role: u8) -> Result<Pending<'_>> {
 fn operator_pending(r: &mut ReserveConfig) -> Pending<'_> {
     Pending {
         key: &mut r.pending_operator,
-        ready_at: None,
+        ready: Ready::FromExpiry,
         expires_at: &mut r.pending_operator_expires_at,
         id: field::PENDING_OPERATOR,
     }
@@ -96,7 +108,7 @@ fn propose(
         MutavError::HandoverPending
     );
     ch.set(pending.id, pending.key, key);
-    if let Some(r) = pending.ready_at {
+    if let Ready::Stored(r) = pending.ready {
         *r = ready_at;
     }
     *pending.expires_at = expires_at;
@@ -109,9 +121,12 @@ fn pending_key(pending: &Pending, signer: &Pubkey, now: i64) -> Result<Pubkey> {
     let key = *pending.key;
     require_keys_neq!(key, Pubkey::default(), MutavError::NoPendingHandover);
     require_keys_eq!(*signer, key, MutavError::Unauthorized);
-    if let Some(r) = &pending.ready_at {
-        require!(now >= **r, MutavError::HandoverNotReady);
-    }
+    let ready = match &pending.ready {
+        Ready::AtOnce => true,
+        Ready::Stored(at) => now >= **at,
+        Ready::FromExpiry => now >= *pending.expires_at - HANDOVER_WINDOW_SECS,
+    };
+    require!(ready, MutavError::HandoverNotReady);
     require!(now <= *pending.expires_at, MutavError::HandoverExpired);
     Ok(key)
 }
@@ -120,7 +135,7 @@ fn pending_key(pending: &Pending, signer: &Pubkey, now: i64) -> Result<Pubkey> {
 fn clear(pending: Pending, ch: &mut ConfigChanges) -> Pubkey {
     let key = *pending.key;
     ch.set(pending.id, pending.key, Pubkey::default());
-    if let Some(r) = pending.ready_at {
+    if let Ready::Stored(r) = pending.ready {
         *r = 0;
     }
     *pending.expires_at = 0;
@@ -526,11 +541,7 @@ pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Re
     let ts = Clock::get()?.unix_timestamp;
     // The config delay, as for a loosening (ADR 0040). The ready time is not
     // stored: it is `expires_at - HANDOVER_WINDOW_SECS`.
-    let delay = ctx
-        .accounts
-        .protocol
-        .config_delay_secs
-        .max(MIN_CONFIG_DELAY_SECS);
+    let delay = ctx.accounts.protocol.config_delay();
     let r = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
     let (_, expires_at) = propose(operator_pending(r), key, ts, delay, &mut ch)?;
@@ -645,10 +656,6 @@ pub fn handle_accept_operator(ctx: Context<AcceptOperator>) -> Result<()> {
     let ts = Clock::get()?.unix_timestamp;
     let r = &mut ctx.accounts.reserve_config;
     let key = pending_key(&operator_pending(r), &signer, ts)?;
-    require!(
-        ts >= r.pending_operator_expires_at - HANDOVER_WINDOW_SECS,
-        MutavError::HandoverNotReady
-    );
     validate_role_key(&ctx.accounts.protocol, ROLE_OPERATOR, &key)?;
     let token_program = r.reserve_token_program;
     let treasury = load_money_account(

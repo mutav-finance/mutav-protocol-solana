@@ -64,7 +64,7 @@ export async function main(args: Args) {
   }
   writePayload(
     req(args, 'out'),
-    toPayload({ title: 'MUTAV: destinations to the config (48 h delay)', cluster: cfg.cluster, multisig: cfg.squads.multisig, vaultIndex: cfg.squads.vaultIndex, vault: cfg.admin }, instructions),
+    toPayload({ title: 'MUTAV: destinations to the config (after the destination delay)', cluster: cfg.cluster, multisig: cfg.squads.multisig, vaultIndex: cfg.squads.vaultIndex, vault: cfg.admin }, instructions),
   );
 }
 

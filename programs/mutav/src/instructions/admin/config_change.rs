@@ -301,7 +301,7 @@ pub fn handle_propose_config_change(
             x.store(&ctx.remaining_accounts[0])?;
         }
     }
-    let delay = a.protocol.config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+    let delay = a.protocol.config_delay();
     let ready_at = now.checked_add(delay).ok_or(MutavError::MathOverflow)?;
     let expires_at = ready_at
         .checked_add(HANDOVER_WINDOW_SECS)

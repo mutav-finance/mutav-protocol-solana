@@ -4,7 +4,7 @@
 
 use anchor_lang::prelude::*;
 
-use crate::constants::{PROGRAM_LAYOUT_VERSION, PROTOCOL_CONFIG_SIZE};
+use crate::constants::{MIN_CONFIG_DELAY_SECS, PROGRAM_LAYOUT_VERSION, PROTOCOL_CONFIG_SIZE};
 
 /// Seeds: `["protocol"]`. Created by `initialize_protocol`; never closed.
 #[account]
@@ -81,6 +81,12 @@ impl ProtocolConfig {
 
     pub fn is_paused(&self) -> bool {
         self.paused != 0
+    }
+
+    /// How long a loosening waits (ADR 0038 d7): `config_delay_secs`, never
+    /// below the program floor.
+    pub fn config_delay(&self) -> i64 {
+        self.config_delay_secs.max(MIN_CONFIG_DELAY_SECS)
     }
 
     /// `true` for the pauser or the admin.

@@ -1170,16 +1170,14 @@ impl Fixture {
     /// When an approved payment of `c` over the period cap may pay:
     /// `approved_at` plus the config delay (ADR 0039).
     pub fn approval_ready_at(&self, c: &Claim) -> i64 {
-        let delay = self.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+        let delay = self.protocol().config_delay();
         i64::from(self.claim_filing(c).approved_at) + delay
     }
 
     /// Moves the clock to `approval_ready_at` when it is still ahead.
     pub fn wait_approval(&mut self, c: &Claim) {
         let at = self.approval_ready_at(c);
-        if super::clock(&self.svm).unix_timestamp < at {
-            super::set_time(&mut self.svm, at);
-        }
+        warp_to(self, at);
     }
 
     /// `file_claim` signed by the operator.
@@ -1440,7 +1438,8 @@ fn adjust(f: &mut Fixture, lc: &mut Lifecycle) -> (Instruction, Keypair) {
     (f.adjust_cover_ix(&o.pubkey(), &f.payer.pubkey(), args), o)
 }
 
-fn warp_to(f: &mut Fixture, t: i64) {
+/// Moves the clock to `t` when it is still ahead.
+pub(super) fn warp_to(f: &mut Fixture, t: i64) {
     if super::clock(&f.svm).unix_timestamp < t {
         super::set_time(&mut f.svm, t);
     }

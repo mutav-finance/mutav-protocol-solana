@@ -333,11 +333,7 @@ fn a_veto_stays_usable_from_a_durable_nonce_transaction() {
     let nonce = nonce_account(&mut f);
     let admin = f.admin.insecure_clone();
     let a = admin.pubkey();
-    let guardian = Keypair::new();
-    f.svm.airdrop(&guardian.pubkey(), 1_000_000_000).unwrap();
-    let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&a, [guardian.pubkey(), d, d]);
-    f.send(ix, &admin).unwrap();
+    let guardian = f.with_guardian();
     let pauser = f.pauser.insecure_clone();
     for by in [&pauser, &guardian] {
         let ix = f.propose_admin_ix(&a, Pubkey::new_unique());

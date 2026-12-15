@@ -195,14 +195,7 @@ fn an_approval_survives_a_lower_per_call_cap() {
 #[test]
 fn approve_claim_needs_the_admin() {
     let (mut f, _, c) = filed(OVER);
-    let guardian = Keypair::new();
-    f.svm.airdrop(&guardian.pubkey(), 1_000_000_000).unwrap();
-    let admin = f.admin.insecure_clone();
-    let ix = f.set_guardians_ix(
-        &admin.pubkey(),
-        [guardian.pubkey(), Pubkey::default(), Pubkey::default()],
-    );
-    f.send(ix, &admin).unwrap();
+    let guardian = f.with_guardian();
 
     // The operator files and pays; it never approves its own claim
     // (ADR 0020). Neither may the pauser, a guardian or a stranger.
@@ -413,14 +406,8 @@ fn approve_claim_works_with_the_operator_revoked() {
     let ix = f.pay_claim_ix(&old.pubkey(), c, &payments);
     assert_mutav_err(f.send(ix, &old), MutavError::Unauthorized);
 
-    let new = Keypair::new();
-    f.svm.airdrop(&new.pubkey(), 1_000_000_000).unwrap();
-    let admin = f.admin.insecure_clone();
-    let ix = f.propose_role_ix(&admin.pubkey(), ROLE_OPERATOR, new.pubkey());
-    f.send(ix, &admin).unwrap();
-    f.wait_operator_handover(); // the config delay (ADR 0040)
-    let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
-    f.send(ix, &new).unwrap();
+    let new = f.funded();
+    f.handover(ROLE_OPERATOR, &new).unwrap();
     let ix = f.pay_claim_ix(&new.pubkey(), c, &payments);
     f.send(ix, &new)
         .expect("the new operator pays the approved claim");
@@ -641,25 +628,9 @@ proptest! {
 // guardian may veto it (ADR 0039 amendment)
 // ---------------------------------------------------------------------------
 
-fn funded(f: &mut Fixture) -> Keypair {
-    let k = Keypair::new();
-    f.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
-    k
-}
-
 fn veto_as(f: &mut Fixture, k: &Keypair, c: Claim) -> TransactionResult {
     let ix = f.veto_approval_ix(&k.pubkey(), c);
     f.send(ix, k)
-}
-
-/// A guardian in slot 0.
-fn with_guardian(f: &mut Fixture) -> Keypair {
-    let admin = f.admin.insecure_clone();
-    let g = funded(f);
-    let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
-    f.send(ix, &admin).unwrap();
-    g
 }
 
 #[test]
@@ -722,7 +693,7 @@ fn an_approval_within_the_cap_pays_at_once() {
 #[test]
 fn a_veto_clears_the_approval_and_the_claim_is_not_paid() {
     let (mut f, _, c) = filed(25_000 * BRL);
-    let guardian = with_guardian(&mut f);
+    let guardian = f.with_guardian();
     let pauser = f.pauser.insecure_clone();
     for vetoer in [&pauser, &guardian] {
         f.approve_claim(c).unwrap();
@@ -779,13 +750,13 @@ fn re_approving_after_a_veto_restarts_the_clock() {
 #[test]
 fn only_the_pauser_or_a_current_guardian_vetoes_an_approval() {
     let (mut f, _, c) = filed(25_000 * BRL);
-    let guardian = with_guardian(&mut f);
+    let guardian = f.with_guardian();
     f.approve_claim(c).unwrap();
     // Not the protocol admin, the operator or a stranger.
     let (admin, op, stranger) = (
         f.admin.insecure_clone(),
         f.operator.insecure_clone(),
-        funded(&mut f),
+        f.funded(),
     );
     for k in [&admin, &op, &stranger] {
         assert_mutav_err(veto_as(&mut f, k, c), MutavError::Unauthorized);

@@ -111,19 +111,21 @@ pub mod mutav {
         instructions::admin::roles::handle_cancel_pending_operator(ctx)
     }
 
-    /// Propose the next operator (`ROLE_OPERATOR`) or pauser
-    /// (`ROLE_PAUSER`); the key accepts within 72 hours (ADR 0020). Admin.
+    /// Propose a pauser (`ROLE_PAUSER`, the only role taken) into the empty
+    /// seat; the key accepts within 72 hours (ADR 0020). A set pauser is
+    /// first revoked through `propose_config_change`. Protocol admin.
     pub fn propose_role(ctx: Context<AdminRoleUpdate>, role: u8, key: Pubkey) -> Result<()> {
         instructions::admin::roles::handle_propose_role(ctx, role, key)
     }
 
-    /// Take a proposed operator or pauser role. The proposed key.
+    /// Take the proposed pauser role (`ROLE_PAUSER` only). The proposed key.
     pub fn accept_role(ctx: Context<AcceptRole>, role: u8) -> Result<()> {
         instructions::admin::roles::handle_accept_role(ctx, role)
     }
 
-    /// Propose the next admin; it accepts from 24 hours later, within 72
-    /// hours (ADR 0020, ADR 0034 decision 7). Admin.
+    /// Propose the next protocol admin; it accepts once
+    /// `ADMIN_HANDOVER_DELAY_SECS` has passed, within 72 hours from then
+    /// (ADR 0020, ADR 0034 decision 7). Protocol admin.
     pub fn propose_admin(ctx: Context<AdminRoleUpdate>, key: Pubkey) -> Result<()> {
         instructions::admin::roles::handle_propose_admin(ctx, key)
     }
@@ -145,15 +147,17 @@ pub mod mutav {
         instructions::admin::roles::handle_set_guardians(ctx, guardians)
     }
 
-    /// Remove the pauser at once and clear its pending handover (ADR 0020).
-    /// Admin.
+    /// Clear a pending pauser at once (ADR 0020). Refused while a pauser is
+    /// set: removing it waits the config delay, through
+    /// `propose_config_change` (`PendingParam::RevokePauser`). Protocol admin.
     pub fn revoke_pauser(ctx: Context<RevokePauser>) -> Result<()> {
         instructions::admin::revoke_operator::handle_revoke_pauser(ctx)
     }
 
-    /// Propose a new money destination (`DEST_PAYMENTS`, `DEST_TREASURY`
-    /// `DEST_RENT_COLLECTOR` or `DEST_COMPLIANCE`); it may be activated 48 hours later
-    /// (ADR 0034 decision 7). Admin.
+    /// Propose a new money destination (`DEST_PAYMENTS`, `DEST_TREASURY`,
+    /// `DEST_RENT_COLLECTOR`, `DEST_COMPLIANCE` or `DEST_CUSTODY`); it may be
+    /// activated `DESTINATION_DELAY_SECS` later (ADR 0034 decision 7).
+    /// Protocol admin.
     pub fn propose_destination(ctx: Context<ProposeDestination>, kind: u8) -> Result<()> {
         instructions::admin::destinations::handle_propose_destination(ctx, kind)
     }

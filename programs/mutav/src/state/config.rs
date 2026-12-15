@@ -9,7 +9,8 @@ pub struct Caps {
     pub max_cover_per_guarantee: u64,
     pub max_claim_per_call: u64,
     /// The most `pay_claim` may pay in any `CLAIM_WINDOW_DAYS` (31) UTC days
-    /// (ADR 0019).
+    /// without the protocol admin's approval (ADR 0019); an approved payment
+    /// may exceed it after the config delay (ADR 0039).
     pub max_claim_per_period: u64,
     pub min_request: u64,
     pub max_request: u64,

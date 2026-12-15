@@ -10,6 +10,7 @@
  */
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { operatorReadyAt } from "@mutav-finance/mutav-protocol-solana";
 import { Page, ReadError, Section } from "@/components/Section";
 import { ClaimCapChart, ClaimSpeedChart, CoverageChart } from "@/components/charts/Charts";
 import { Explorer } from "@/components/Explorer";
@@ -29,7 +30,7 @@ import { usePoll } from "@/lib/client/use-poll";
 import { fmtBrs, fmtPct, fmtTime } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
 import { CLUSTER } from "@/lib/client/env";
-import { approvalReadyAt, claimCap, claimCapRefusal, claimWork, DUTIES, operatorReadyAt } from "@/lib/operator";
+import { approvalReadyAt, claimCap, claimCapRefusal, claimWork, DUTIES } from "@/lib/operator";
 import type { OperatorHistory } from "@/lib/server/operator";
 import { claimsTimeline, isUnpaid, type Ledger, type ReserveView } from "@/lib/view";
 

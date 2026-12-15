@@ -1061,6 +1061,23 @@ impl Fixture {
         )
     }
 
+    /// A new key with 1 SOL.
+    pub fn funded(&mut self) -> Keypair {
+        let k = Keypair::new();
+        self.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
+        k
+    }
+
+    /// A funded guardian in slot 0, the other two empty.
+    pub fn with_guardian(&mut self) -> Keypair {
+        let admin = self.admin.insecure_clone();
+        let g = self.funded();
+        let d = Pubkey::default();
+        let ix = self.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
+        self.send(ix, &admin).expect("set_guardians");
+        g
+    }
+
     /// The admin proposes `key` for `role` and `key` accepts. A set pauser
     /// is first revoked through the config delay (audit #5 NEW-P2-1).
     pub fn handover(&mut self, role: u8, key: &Keypair) -> TransactionResult {
@@ -1079,20 +1096,10 @@ impl Fixture {
         // An operator accepts after the config delay (ADR 0040). The clock
         // stays there: time never runs backwards in a test.
         if role == ROLE_OPERATOR {
-            self.wait_operator_handover();
+            self.pilot_ready("accept_operator");
         }
         let ix = self.accept_role_ix(&key.pubkey(), role);
         self.send(ix, key)
-    }
-
-    /// Moves the clock to when the pending operator may accept, after the
-    /// config delay (ADR 0040); no-op when it already may.
-    pub fn wait_operator_handover(&mut self) {
-        let c = self.config();
-        let ready = c.pending_operator_expires_at - HANDOVER_WINDOW_SECS;
-        if c.pending_operator != Pubkey::default() && clock(&self.svm).unix_timestamp < ready {
-            set_time(&mut self.svm, ready);
-        }
     }
 
     pub fn revoke_pauser_ix(&self, signer: &Pubkey) -> Instruction {
@@ -1248,10 +1255,11 @@ impl Fixture {
         self.pilot_ready("accept_admin");
     }
 
-    /// Moves the clock to the time a delayed pilot instruction may run:
-    /// `activate_pending_destination` and `accept_admin` (ADR 0034 decision
-    /// 7). Every other name is left alone. Callers of `pilot_instructions`
-    /// call it before sending each entry.
+    /// Moves the clock to the time a delayed instruction may run:
+    /// `activate_pending_destination`, `accept_admin` (ADR 0034 decision 7),
+    /// `accept_operator` (ADR 0040) and `activate_config_change`. Every other
+    /// name is left alone. Callers of `pilot_instructions` call it before
+    /// sending each entry.
     pub fn pilot_ready(&mut self, name: &str) {
         let at = match name {
             "activate_pending_destination" => [DEST_PAYMENTS, DEST_TREASURY, DEST_RENT_COLLECTOR]
@@ -1275,9 +1283,7 @@ impl Fixture {
             }
             _ => return,
         };
-        if clock(&self.svm).unix_timestamp < at {
-            set_time(&mut self.svm, at);
-        }
+        warp_to(self, at);
     }
 
     pub fn set_allowlist_root_ix(&self, signer: &Pubkey, root: [u8; 32]) -> Instruction {
@@ -1493,7 +1499,7 @@ impl Fixture {
         let ix = self.propose_config_change_ix(&admin.pubkey(), target, params);
         self.send(ix, &admin)?;
         let now = clock(&self.svm).unix_timestamp;
-        let delay = self.protocol().config_delay_secs.max(MIN_CONFIG_DELAY_SECS);
+        let delay = self.protocol().config_delay();
         set_time(&mut self.svm, now + delay);
         let payer = self.payer.insecure_clone();
         // Only a reserve change needs the same-slot refresh.
