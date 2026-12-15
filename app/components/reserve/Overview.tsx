@@ -331,7 +331,7 @@ function WhereCapitalSits({ r, l }: { r: ReserveView; l: Ledger | null }) {
           </div>
         ))}
         <div className={`${grid} bg-(--color-surface-2) [border-color:#3A3D44]`}>
-          <span className="font-body text-(--color-text) text-[13px] font-medium">Reserve balance</span>
+          <span className="font-body text-(--color-text) text-[13px] font-medium">Stable assets</span>
           <Mono style={{ ...NUM, fontSize: 14, fontWeight: 700, textAlign: "right", color: "var(--color-text)" }}>{fmtBrs(c.stableAssets)}</Mono>
           <Mono style={{ ...NUM, fontSize: 12, textAlign: "right", color: "var(--color-text-2)" }}>100%</Mono>
         </div>

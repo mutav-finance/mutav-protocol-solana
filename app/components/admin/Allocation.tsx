@@ -46,7 +46,7 @@ function CompositionNow({ c }: { c: Composition }) {
     <div className="grid-2">
       <CompositionChart c={c} />
       <div className="grid-metrics" style={{ alignContent: "start" }}>
-        <MetricCard dense label="BRS in reserve" value={fmtBrs(c.brs)} unit={c.brsOnly ? "brs_balance · 100% BRS (pilot)" : `brs_balance · ${share(c.brsShareBps)} of the reserve balance`} />
+        <MetricCard dense label="BRS in reserve" value={fmtBrs(c.brs)} unit={c.brsOnly ? "brs_balance · 100% BRS (pilot)" : `brs_balance · ${share(c.brsShareBps)} of stable assets`} />
         <MetricCard dense label="Min in BRS (settlement token)" value={fmtPct(c.floorBps)} unit={c.floorBps === BPS_MAX ? "the pilot floor: nothing may be allocated" : `${fmtBrs(c.floorValue)} now · ${fmtBrs(c.roomAboveFloor)} above it`} />
         <MetricCard dense label="Income inbox" value={fmtBrs(c.inbox)} unit="not yet counted: swept by the Operator" />
         <MetricCard dense label="Adapters" value={`${used} of ${ADAPTER_SLOTS}`} unit={used === 0 ? "none whitelisted: no other asset can be held" : "whitelisted in VaultConfig.adapters"} />
@@ -146,8 +146,8 @@ function PlannedInstructions() {
 function FloorControl({ mode, c }: { mode: Mode; c: Composition }) {
   // Starts blank, and an unchanged value proposes nothing: no no-op proposals.
   const [floor, setFloor] = useState("");
-  // TODO(PR 5): the program has no settlement-floor field since ADR 0019 (BRS
-  // only, no adapters); the floor returns with the first adapter. Nothing to propose.
+  // The program stores the floor's complement, `max_held_bps` (ADR 0041). This
+  // panel proposes nothing: the floor only matters once an asset slot holds value.
   const v = parseBps(floor);
   const req = null;
   const preview = v === null ? null : (BigInt(v) * c.stableAssets + 9_999n) / 10_000n;
@@ -156,7 +156,7 @@ function FloorControl({ mode, c }: { mode: Mode; c: Composition }) {
       <Facts
         now={m(`${fmtPct(c.floorBps)} in BRS (min_settlement_bps)`)}
         bound={m(`0 – ${BPS_MAX} bps · pilot ${BPS_MAX} (100%)`)}
-        does="The minimum share of the reserve balance held in BRS, the token guarantee fees come in and claim payments go out in. 100% in the pilot: the program holds BRS only and has no floor field yet (ADR 0018, ADR 0019); it returns with the first adapter."
+        does="The minimum share of total assets held in BRS, the token guarantee fees come in and claim payments go out in. 100% in the pilot, which holds BRS only. The program stores it as max_held_bps, the share that may sit outside BRS (ADR 0041). It cannot be changed from this page yet."
       />
       <Grid>
         <TextField id="adm-settlement-floor" label="New floor (bps)" value={floor} onChange={setFloor} numeric hint={v === null ? `now ${fmtPct(c.floorBps)} · 0 – ${BPS_MAX} bps` : v === c.floorBps ? "unchanged: nothing to propose" : `${fmtPct(v)} · preview: at least ${fmtBrs(preview!)} in BRS at today's stable assets`} />
