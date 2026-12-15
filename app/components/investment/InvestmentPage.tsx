@@ -56,7 +56,7 @@ function Stats({ r }: { r: ReserveView }) {
         tip={`Reserve value per share, after claims set aside. Published at the last on-chain refresh, ${fmtTime(r.state.lastRefreshTs)}.`}
         value={fmtSharePrice(r.state.navPerShare)}
       />
-      <Stat label="Reserve balance" tip="BRS the reserve holds now." value={<Money brs={r.coverage.stableAssets} block />} />
+      <Stat label="Reserve balance" tip="BRS the reserve holds now." value={<Money brs={r.state.brsBalance} block />} />
       <Stat label="Free capital" tip="What the reserve can use for redemptions and new guarantees." value={<Money brs={r.coverage.freeCapital} block />} />
     </div>
   );

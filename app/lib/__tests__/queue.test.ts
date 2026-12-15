@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allowlistedFillCount, deadSeqsAtHead, depositHead, limitWithSlippage, redeemHead } from "../queue";
+import { allowlistedFillCount, deadSeqsAtHead, depositHead, externalStopOf, limitWithSlippage, redeemHead } from "../queue";
 import { BRL, config as reserveConfig, state } from "./fixtures";
 
 /** The reserve config with the protocol's pause flag, as `withPause` gives it. */
@@ -16,6 +16,15 @@ describe("queue heads (Q-2 / F10 explanation)", () => {
     expect(depositHead(config(), st, sol, L([dep(0n, "A", 1_000n * BRL)]), ["A"])!.stuck).toEqual([]);
     expect(redeemHead(config(), st, sol, L([], [red(0n, "A", 1_000n * BRL)]))!.stuck).toEqual([]);
     expect(depositHead(config(), st, sol, L([]), null)).toBeNull();
+  });
+  it("explains a deposit the external slot stops, and why only when it does (ADR 0043)", () => {
+    const slot = { value: 10n, postedAt: 100n, maxAgeSecs: 60, markdownBps: 0, capBps: 10_000, haircutBps: 0, flags: 0 };
+    const stop = (over: object, now = 100n) => externalStopOf({ config: config({ maxValueAgeSecs: 60 }), state: { brsBalance: 90n }, external: { ...slot, ...over }, now } as never);
+    const stuck = (s: ReturnType<typeof stop>) => depositHead(config(), st, sol, L([dep(0n, "A", 1_000n * BRL)]), null, s)!.stuck;
+    expect(stuck(stop({}))).toEqual([]);
+    expect(stuck(stop({}, 161n)).join()).toMatch(/too old to count/);
+    expect(stuck(stop({ flags: 1 })).join()).toMatch(/pending/);
+    expect(externalStopOf({ external: null } as never)).toBeNull();
   });
   it("explains a redemption that needs more than free capital", () => {
     const h = redeemHead(config(), st, sol, L([], [red(0n, "A", 6_000n * BRL)]))!;

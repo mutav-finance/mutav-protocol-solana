@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AccountRole, address, type Address } from "@solana/kit";
-import { conversionNav, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, LOCKED_MIN_SHARES, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findOwnerTokenAddress, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { conversionNav, externalSlotPda, findIncomeInboxAddress, findIncomeReceiptPda, findReserveAddresses, getClearFulfilHaltInstructionDataDecoder, getFulfilDepositsInstructionDataDecoder, getSetReserveConfigInstructionDataDecoder as getSetConfigInstructionDataDecoder, getSetProtocolConfigInstructionDataDecoder, navBoundsAround, LOCKED_MIN_SHARES, publishedNav, coverageFromAccounts, identifyMutavInstruction, MutavInstruction, MUTAV_PROGRAM_ADDRESS, operatorKeyPda, ASSOCIATED_TOKEN_PROGRAM_ADDRESS, findOwnerTokenAddress, TOKEN_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { fromHex } from "../serde";
 import { serverEnv } from "../server/env";
 import { acceptAdminRefusal, ComposeError, composeInstructions, COMPUTE_UNIT_LIMITS, DEFAULT_NAV_TOLERANCE_BPS, describeInstructions, MAX_COMPUTE_UNIT_LIMIT, queueSeqs, refuseOverlappingSetConfig, setComputeUnitLimitInstruction, SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT, unsignedTransaction, withComputeUnitLimit } from "../server/compose";
@@ -91,11 +91,49 @@ describe("compose", () => {
     expect(queueSeqs(5n, 5n, 3)).toEqual([]);
   });
 
-  it("refresh takes no remaining accounts (no settlement deadline, ADR 0019)", async () => {
+  it("refresh takes no remaining account on a reserve with no slot", async () => {
     const r = await reserve();
     const [ix] = await composeInstructions({ kind: "refresh" }, WALLET, { reserve: r });
     // protocol, reserve config, state, the four token accounts, event authority, program.
     expect(ix!.accounts!.length).toBe(9);
+  });
+
+  it("refresh and the fills take the external slot first, read-only; a config change for it takes it writable (ADR 0043)", async () => {
+    const base = await reserve();
+    const slot = await externalSlotPda(address(base.addresses.config), { programAddress: MUTAV_PROGRAM_ADDRESS });
+    // 2,000 in BRS and 1,000 in custody, for 1,000 shares.
+    const external = { value: 1_000_000_000n, postedAt: 90n, maxAgeSecs: 60, markdownBps: 0, capBps: 10_000, haircutBps: 0, flags: 0 };
+    const r = {
+      ...base,
+      now: 100n,
+      external,
+      config: { ...base.config, adapterCount: 1, maxValueAgeSecs: 60 },
+      state: { ...base.state, brsBalance: 2_000_000_000n, sharesOutstanding: 1_000_000_000n, redeemHead: 1n, nextRedeemSeq: 2n },
+    } as unknown as ReserveView;
+    const accounts = async (req: TxRequest) => describeInstructions(await composeInstructions(req, WALLET, { reserve: r }))[0]!.accounts;
+    expect((await accounts({ kind: "refresh" })).slice(9)).toMatchObject([{ address: slot, writable: false }]);
+    // The slot, then the three pending requests.
+    expect((await accounts({ kind: "fulfil_deposits", count: 8 })).slice(-4)[0]).toMatchObject({ address: slot, writable: false });
+    expect((await accounts({ kind: "fulfil_redeems", count: 1, maxAssets: 1n })).slice(-2)[0]).toMatchObject({ address: slot, writable: false });
+    // The bounds are around the NAV that counts the slot.
+    const fill = (await composeInstructions({ kind: "fulfil_deposits", count: 1 }, WALLET, { reserve: r }))[0]!;
+    expect(getFulfilDepositsInstructionDataDecoder().decode(fill.data!).navBounds).toEqual(navBoundsAround(conversionNav(1_000_000_000n, 3_000_000_000n), DEFAULT_NAV_TOLERANCE_BPS));
+
+    // The veto and the activation of a pending raise.
+    const { getPendingConfigChangeEncoder, pendingConfigPda } = await import("@mutav-finance/mutav-protocol-solana");
+    const at = await pendingConfigPda(address(r.addresses.config), { programAddress: MUTAV_PROGRAM_ADDRESS });
+    const params = [{ __kind: "ExternalMarkdown" as const, from: 5, to: 0 }];
+    chain.shares = new Map();
+    chain.raw.set(at, new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: address(r.addresses.config), readyAt: 100n, expiresAt: 200n, payer: TREASURY, params })));
+    try {
+      for (const kind of ["veto_config_change", "activate_config_change"] as const) {
+        const ixs = await composeInstructions({ kind, target: "reserve" }, WALLET, { reserve: r, env: serverEnv({}) });
+        expect(describeInstructions(ixs).at(-1)!.accounts.at(-1)).toMatchObject({ address: slot, writable: true });
+      }
+    } finally {
+      chain.shares = undefined;
+      chain.raw.clear();
+    }
   });
 
   it("fulfil_deposits appends the request PDAs from the head, writable", async () => {

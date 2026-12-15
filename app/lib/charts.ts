@@ -165,12 +165,12 @@ export function capacityLeft(k: Pick<CoverageCeiling, "ceiling" | "headroom" | "
   return fmtPctOf(k.headroom, k.ceiling);
 }
 
-/** What NAV is computed on: stable assets split into net assets and open claim provisions. */
-export type NavBasis = { stableAssets: bigint; netAssets: bigint; provisions: bigint };
+/** What NAV is computed on: total assets at par (ADR 0041) split into net assets and open claim provisions. */
+export type NavBasis = { totalAssets: bigint; netAssets: bigint; provisions: bigint };
 
-export function navBasis(s: Pick<Coverage, "stableAssets" | "netAssets">): NavBasis {
-  const provisions = s.stableAssets > s.netAssets ? s.stableAssets - s.netAssets : 0n;
-  return { stableAssets: s.stableAssets, netAssets: s.netAssets, provisions };
+export function navBasis(s: Pick<Coverage, "totalAssets" | "netAssets">): NavBasis {
+  const provisions = s.totalAssets > s.netAssets ? s.totalAssets - s.netAssets : 0n;
+  return { totalAssets: s.totalAssets, netAssets: s.netAssets, provisions };
 }
 
 // ── Where the capital sits ──────────────────────────────────────────────────

@@ -53,6 +53,13 @@ describe("reserve composition", () => {
     expect(c.adapterShareBps).toBeNull();
   });
 
+  it("keeps the floor's claim term while the external slot holds value, even when none of it counts (ADR 0043)", () => {
+    const v = { ...view({ brs: 50_000n * BRL }), config: config({ maxHeldBps: 10_000 }) as never };
+    const at = (value: bigint) => reserveComposition({ ...v, external: { value } as never }).floorValue;
+    expect(at(0n)).toBe(0n);
+    expect(at(1n)).toBe(20_000n * BRL);
+  });
+
   it("lists no adapters: the program keeps no inline adapter list (ADR 0019)", () => {
     expect(adapterRows()).toEqual([]);
   });

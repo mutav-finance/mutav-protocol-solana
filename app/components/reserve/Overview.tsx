@@ -90,7 +90,7 @@ export function Overview() {
         <aside className="flex min-w-0 flex-col gap-10">
           <Needs panel="overview.activity">
             <RecentActivity r={r} rows={flows} />
-            <HistoryChart rows={flows} stableAssets={r.coverage.stableAssets} now={r.now} windowStart={d.ledger.windowStart ?? null} />
+            <HistoryChart rows={flows} stableAssets={r.state.brsBalance} now={r.now} windowStart={d.ledger.windowStart ?? null} />
           </Needs>
         </aside>
       </div>
@@ -159,8 +159,8 @@ function Hero({ r, l }: { r: ReserveView; l: Ledger | null }) {
         <HeroAmount
           phrase="Reserve balance"
           tip="BRS in the reserve token account. Deposits waiting in line and BRS owed to filled redemptions are not counted."
-          value={fmtBrs(sol.stableAssets)}
-          usd={sol.stableAssets}
+          value={fmtBrs(s.brsBalance)}
+          usd={s.brsBalance}
           color="var(--color-accent)"
           size="clamp(44px, 6.5vw, 72px)"
         >

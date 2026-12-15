@@ -27,8 +27,8 @@ describe("chart shaping", () => {
     expect(coverageMeter({ stableAssets: 1n, coverageRequired: 0n, freeCapital: 1n }).coveredBps).toBeNull();
   });
 
-  it("splits stable assets into net assets and provisions", () => {
-    expect(navBasis({ stableAssets: 100n, netAssets: 70n })).toEqual({ stableAssets: 100n, netAssets: 70n, provisions: 30n });
+  it("splits total assets at par into net assets and provisions", () => {
+    expect(navBasis({ totalAssets: 100n, netAssets: 70n })).toEqual({ totalAssets: 100n, netAssets: 70n, provisions: 30n });
   });
 
   it("charts active guarantees only, largest first, capped", () => {

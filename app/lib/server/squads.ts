@@ -145,13 +145,13 @@ async function decodeProposals<P extends Omit<ProposalView, "decoded" | "foreign
   env: ServerEnv,
   c: Connection,
   shown: P[],
-  reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses">,
+  reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses" | "external" | "now">,
   msNow?: MultisigNow,
 ): Promise<ProposalView[]> {
   const flat = shown.flatMap((p) => (p.account?.kind === "vault" ? p.account.raw : []));
   const ctx: DecodeContext = { programId: env.programId, configAddress: env.configAddress };
   if (reserve) {
-    const sol = coverageFromAccounts(reserve.config, reserve.state);
+    const sol = coverageFromAccounts(reserve.config, reserve.state, { now: reserve.now, external: reserve.external });
     ctx.config = { protocol: reserve.protocol, config: reserve.config };
     ctx.configAddress = reserve.addresses.config;
     ctx.protocolAddress = reserve.addresses.protocol;
@@ -284,7 +284,7 @@ export function scanIndices(txIndex: bigint, max = MAX_PROPOSAL_SCAN): bigint[] 
  * set_config waiting on the time lock is never missed), plus the last few
  * finished ones for context.
  */
-export async function readMultisig(env: ServerEnv, now: bigint, reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses">): Promise<MultisigView> {
+export async function readMultisig(env: ServerEnv, now: bigint, reserve?: Pick<ReserveView, "config" | "protocol" | "state" | "addresses" | "external" | "now">): Promise<MultisigView> {
   if (!env.squadsMultisig) throw new Error("SQUADS_MULTISIG is not set");
   const c = conn(env);
   const msPda = pk(env.squadsMultisig);

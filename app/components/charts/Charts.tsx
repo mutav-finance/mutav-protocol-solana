@@ -156,8 +156,8 @@ export function CoverageChart({ s, ratioBps, compact = false }: { s: Pick<Covera
   );
 }
 
-/** Stable assets split into net assets (the NAV basis) and open claim provisions. */
-export function NavBasisChart({ s, navNow }: { s: Pick<Coverage, "stableAssets" | "netAssets">; navNow: string }) {
+/** Total assets at par split into net assets (the NAV basis) and open claim provisions. */
+export function NavBasisChart({ s, navNow }: { s: Pick<Coverage, "totalAssets" | "netAssets">; navNow: string }) {
   const b = navBasis(s);
   return (
     <ChartFrame
@@ -170,8 +170,8 @@ export function NavBasisChart({ s, navNow }: { s: Pick<Coverage, "stableAssets" 
       }
       caption={<>NAV per share = net assets ÷ shares outstanding ({navNow} now). A filed claim books a provision that lowers net assets before any BRS leaves the reserve.</>}
     >
-      <Row label={<RowLabel>Stable assets</RowLabel>} value={fmtBrs(b.stableAssets, 0)} summary={`Stable assets ${fmtBrs(b.stableAssets)}: net assets ${fmtBrs(b.netAssets)}, open provisions ${fmtBrs(b.provisions)}.`}>
-        <Track segs={[{ f: frac(b.netAssets, b.stableAssets), color: C.ink }, { f: frac(b.provisions, b.stableAssets), color: C.provision }]} />
+      <Row label={<RowLabel>Total assets</RowLabel>} value={fmtBrs(b.totalAssets, 0)} summary={`Total assets ${fmtBrs(b.totalAssets)}: net assets ${fmtBrs(b.netAssets)}, open provisions ${fmtBrs(b.provisions)}.`}>
+        <Track segs={[{ f: frac(b.netAssets, b.totalAssets), color: C.ink }, { f: frac(b.provisions, b.totalAssets), color: C.provision }]} />
       </Row>
     </ChartFrame>
   );

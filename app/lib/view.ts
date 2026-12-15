@@ -13,6 +13,7 @@ import type {
   Leg,
   PendingConfigChange,
   Product,
+  ExternalSlot,
   ProtocolConfig,
   RedeemRequest,
   ReserveConfig,
@@ -162,6 +163,8 @@ export type ReserveView = {
   state: VaultState;
   /** The products this reserve accepts (`product_mask`), every version found. */
   products: Row<Product>[];
+  /** The reserve's external holdings slot (ADR 0043); null when it has none. Absent in older fixtures. */
+  external?: ExternalSlot | null;
   /** The §4 quantities recomputed from these accounts with the client's math mirror. */
   coverage: Coverage;
   /** Cluster time (unix seconds) and slot of the read. */
