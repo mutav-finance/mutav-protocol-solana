@@ -23,7 +23,7 @@ import {
   TOKEN_PROGRAM_ADDRESS,
   LOCKED_MIN_SHARES,
 } from "@mutav-finance/mutav-protocol-solana";
-import { REF, refHex, sha256 } from "../refs";
+import { demoRefsRoot, REF, refHex, sha256 } from "../refs";
 import { bytesToHex, fromHex } from "../serde";
 import { reconcileListing, type GuaranteeRow, type Ledger, type ReserveView, type Row } from "../view";
 import type { OperatorHistory } from "./operator";
@@ -71,7 +71,7 @@ async function build() {
   // Opaque agency ids → 16-byte agency keys (ADR 0036 decision 2); no rent on-chain.
   const agencyA = await deriveAgencyKey(await bytes(refHex("mock:agency:A")));
   const agencyB = await deriveAgencyKey(await bytes(refHex("mock:agency:B")));
-  const SALT = "6d6f636b";
+  const SALT = "6d6f636b".repeat(8);
   const leg = (cover: bigint, paid = 0n, provision = 0n) => ({ cover, paid, provision });
   type Over = Partial<Guarantee> & { paid?: bigint; provision?: bigint };
   const seqs = new Map<string, number>();
@@ -96,7 +96,7 @@ async function build() {
       extensions: 0,
       agencySeq,
       legs: [leg(3n * rent * BRL, paid, provision), leg(2n * rent * BRL), leg(0n), leg(0n)],
-      refsRoot: await bytes(REF.refsHash(id, SALT)),
+      refsRoot: await bytes(demoRefsRoot(id, SALT)),
       liabilityEndTs: 0,
       closedAt: 0,
       coverAnniversaryAt: 0,

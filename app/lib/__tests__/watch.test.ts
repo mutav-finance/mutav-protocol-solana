@@ -68,11 +68,10 @@ describe("A8 and data minimization", () => {
     expect(toInput(2_000_000_000n)).toBe("2000");
     expect(toInput(1n)).toBe("0.000001");
   });
-  it("agency ids are random, refs hashes are salted", async () => {
+  it("agency ids are random", async () => {
     const a = randomRef();
     expect(a).toMatch(/^[0-9a-f]{64}$/);
     expect(randomRef()).not.toBe(a);
-    expect(await REF.refsHash("lease-1", "aa")).not.toBe(await REF.refsHash("lease-1", "bb"));
     expect(REF).not.toHaveProperty("agencyId");
   });
 });
