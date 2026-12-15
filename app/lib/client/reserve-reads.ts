@@ -39,9 +39,9 @@ export type Panel = keyof typeof PANEL_NEEDS;
 export const needs = (panel: Panel): readonly ReadPart[] => PANEL_NEEDS[panel];
 
 /** A read's status from its poll: data in (even the last good value while busy) is ready. */
-export function readStatus(p: { data: unknown; error: (Error & { busy?: boolean }) | null; busy?: boolean }): ReadStatus {
+export function readStatus(p: { data: unknown; error: (Error & { busy?: boolean }) | null }): ReadStatus {
   if (p.data !== null && p.data !== undefined) return "ready";
-  if (p.error) return p.busy || p.error.busy ? "busy" : "error";
+  if (p.error) return p.error.busy ? "busy" : "error";
   return "loading";
 }
 
@@ -55,12 +55,10 @@ export function panelStatus(panel: Panel, reads: Record<ReadPart, ReadStatus>): 
 }
 
 /**
- * The reads of a panel that show their last good value: data is in, and the
- * newest read failed or came back stale. `reserve` is left out: the page
- * header and the state strip say it for every tab.
+ * The reads of a panel that show their last good value (the poll's `behind`).
+ * `reserve` is left out: the page header and the state strip say it for every tab.
  */
-export const behindReads = (panel: Panel, polls: Record<ReadPart, { data: unknown; error: unknown; stale?: boolean }>): ReadPart[] =>
-  needs(panel).filter((p) => p !== "reserve" && polls[p].data != null && (polls[p].error != null || polls[p].stale === true));
+export const behindReads = (panel: Panel, polls: Record<ReadPart, { behind: unknown }>): ReadPart[] => needs(panel).filter((p) => p !== "reserve" && polls[p].behind != null);
 
 export const EMPTY_ACCOUNTS: LedgerAccounts = { books: [], guarantees: [], filings: [], deposits: [], redeems: [], listing: { complete: true, problems: [] } };
 export const EMPTY_HISTORY: LedgerHistory = { fees: [], income: [], capitalEvents: [], claimPayments: [], registrations: [] };

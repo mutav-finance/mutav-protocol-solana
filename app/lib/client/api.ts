@@ -37,12 +37,21 @@ async function parse<T>(res: Response): Promise<T> {
 
 export const getJson = async <T>(url: string): Promise<T> => parse<T>(await fetch(url, { cache: "no-store" }));
 
+/** Longest wait for a read route. Past it the read fails: a read that never settled held the poll (one read at a time) with nothing on screen saying so. */
+export const READ_TIMEOUT_MS = 20_000;
+
 /** A read route's answer, and whether it is the last good value served while the RPC is busy. */
-export async function getRead<T>(url: string): Promise<{ data: T; stale: boolean; readAt: number | null }> {
-  const res = await fetch(url, { cache: "no-store" });
-  const data = await parse<T>(res);
-  const at = Number(res.headers.get("x-chain-read-at"));
-  return { data, stale: res.headers.get("x-chain-stale") === "true", readAt: Number.isFinite(at) && at > 0 ? at : null };
+export async function getRead<T>(url: string, timeoutMs = READ_TIMEOUT_MS): Promise<{ data: T; stale: boolean; readAt: number | null }> {
+  try {
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
+    const data = await parse<T>(res);
+    const at = Number(res.headers.get("x-chain-read-at"));
+    return { data, stale: res.headers.get("x-chain-stale") === "true", readAt: Number.isFinite(at) && at > 0 ? at : null };
+  } catch (e) {
+    // The timeout aborts the request or its body: a failed read, in words a reader understands.
+    if (e instanceof DOMException && e.name === "TimeoutError") throw new ApiError(`No answer from the server in ${timeoutMs / 1000} s`, 0);
+    throw e;
+  }
 }
 
 export const postJson = async <T>(url: string, body: unknown): Promise<T> =>

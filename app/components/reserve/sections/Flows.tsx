@@ -196,33 +196,35 @@ function LedgerRow({ f }: { f: FlowRow }) {
 // ── The tab ─────────────────────────────────────────────────────────────────
 
 export function Flows({ r, l }: { r: ReserveView; l: Ledger }) {
-  const { totals, rows: all } = moneyFlows(r.state, l);
+  const all = moneyFlows(l);
+  // The state account's lifetime counters; deposits include the 10 BRS of locked minimum shares seeded at init (ADR 0038 d1).
+  const s = r.state;
   const [period, setPeriod] = useState<Period>("All");
   const [showAll, setShowAll] = useState(false);
   const rows = all.filter((f) => inPeriod(f.at, r.now, period));
   const shown = showAll ? rows : rows.slice(0, LEDGER_ROWS);
   // Earnings and capital are kept apart: a deposit is not income.
-  const earned = totals.feesNetToReserve + totals.incomeNetToReserve - totals.claimsPaid;
-  const capital = totals.depositsIn - totals.redemptionsOut;
+  const earned = s.feesInTotal + s.incomeTotal - s.claimsPaidTotal;
+  const capital = s.depositedAssetsTotal - s.redeemedAssetsTotal;
   const pick = (p: Period) => {
     setPeriod(p);
     setShowAll(false);
   };
 
   const earnings: Bar[] = [
-    { label: "Guarantee fees", sub: `after ${fmtBrs(totals.feeTakeToTreasury)} MUTAV fee (${fmtPct(r.protocol.feeTakeBps)})`, amount: totals.feesNetToReserve, dir: "in" },
+    { label: "Guarantee fees", sub: `after ${fmtBrs(s.feeTakeTotal)} MUTAV fee (${fmtPct(r.protocol.feeTakeBps)})`, amount: s.feesInTotal, dir: "in" },
     {
       label: "Issuer income",
       // No take on issuer income (ADR 0019).
       sub: "from the BRS issuer, monthly",
-      amount: totals.incomeNetToReserve,
+      amount: s.incomeTotal,
       dir: "in",
     },
-    { label: "Claim payments", sub: "paid to agencies", amount: totals.claimsPaid, dir: "out" },
+    { label: "Claim payments", sub: "paid to agencies", amount: s.claimsPaidTotal, dir: "out" },
   ];
   const capitalBars: Bar[] = [
-    { label: "Capital in", sub: "deposits filled", amount: totals.depositsIn, dir: "in" },
-    { label: "Capital out", sub: "redemptions filled", amount: totals.redemptionsOut, dir: "out" },
+    { label: "Capital in", sub: "deposits filled", amount: s.depositedAssetsTotal, dir: "in" },
+    { label: "Capital out", sub: "redemptions filled", amount: s.redeemedAssetsTotal, dir: "out" },
   ];
 
   return (

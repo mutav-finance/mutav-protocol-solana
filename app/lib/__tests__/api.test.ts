@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, getRead } from "../client/api";
+import { ApiError, getRead, READ_TIMEOUT_MS } from "../client/api";
+import { behindOf } from "../client/use-poll";
 import { encode } from "../serde";
 
 const answer = (res: Response) => vi.stubGlobal("fetch", vi.fn(async () => res));
-const failure = async () => {
-  const e = await getRead("/api/x").catch((x: unknown) => x);
+const failure = async (timeoutMs?: number) => {
+  const e = await getRead("/api/x", timeoutMs).catch((x: unknown) => x);
   expect(e).toBeInstanceOf(ApiError);
   return e as ApiError;
 };
@@ -39,5 +40,15 @@ describe("read errors", () => {
   it("a 200 decodes as before", async () => {
     answer(new Response(encode({ n: 5n }), { status: 200 }));
     expect((await getRead<{ n: bigint }>("/api/x")).data).toEqual({ n: 5n });
+  });
+
+  it("a read that never answers is a failed read after the timeout, so the poll goes on and the page says it is behind", async () => {
+    // A fetch that only ever settles when its signal aborts.
+    const hung = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(init.signal!.reason))));
+    vi.stubGlobal("fetch", hung);
+    const e = await failure(20);
+    expect([e.message, e.busy]).toEqual(["No answer from the server in 0.02 s", false]);
+    expect(behindOf({ data: {}, error: e, stale: false })).toBe("failed");
+    expect(READ_TIMEOUT_MS).toBe(20_000);
   });
 });

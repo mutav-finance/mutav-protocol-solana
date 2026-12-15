@@ -227,7 +227,7 @@ export const LIVE_FRESH_SECS = 600n;
  * newest read failed, or the server answered with its last good value): never
  * "Live", no pulse, and the chain time of the snapshot on screen.
  */
-export function liveLine(now: bigint, published: bigint, read?: "busy" | "failed"): { fresh: boolean; text: string } {
+export function liveLine(now: bigint, published: bigint, read?: "busy" | "failed" | null): { fresh: boolean; text: string } {
   if (read) return { fresh: false, text: `${read === "busy" ? "Chain busy" : "Last read failed"} · snapshot of ${fmtTime(now)} · retrying` };
   if (published === 0n) return { fresh: false, text: "Read every 10 s · not yet refreshed on-chain" };
   const age = now - published;

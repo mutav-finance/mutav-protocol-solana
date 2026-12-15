@@ -202,19 +202,6 @@ export function rolesOfWallet(address: string | null, c: Pick<ProtocolConfig, "a
   return out;
 }
 
-/**
- * Who moves money in each kind of flow on /reserve: the role that signs the
- * instruction that moved it, and the role that started it, when different.
- */
-export const FLOW_ROLES = {
-  fee: { by: "operator" },
-  /** Issuer income: Nora pays the income inbox; the operator sweeps each statement (ADR 0017). */
-  income: { by: "operator" },
-  claim: { by: "operator" },
-  deposit: { by: "admin", requestedBy: "investor" },
-  redemption: { by: "admin", requestedBy: "investor" },
-} as const satisfies Record<string, { by: Role; requestedBy?: Role }>;
-
 /** The role behind each address listed on /reserve and /admin; null for program-owned accounts. */
 export type AccountRole = { role: Role | null; note: string };
 

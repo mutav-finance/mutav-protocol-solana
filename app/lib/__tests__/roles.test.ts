@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ACCOUNT_ROLES, FLOW_ROLES, INSTRUCTION_ROLE, instructionsBy, roleOf, rolesOf, rolesOfWallet } from "../roles";
+import { ACCOUNT_ROLES, INSTRUCTION_ROLE, instructionsBy, roleOf, rolesOf, rolesOfWallet } from "../roles";
 import { ADMIN_KINDS, SIGNER_GROUP, expectedSigner, type SignerGroup, type TxKind } from "../tx-kinds";
 
 const PROGRAM = join(__dirname, "../../../programs/mutav/src");
@@ -133,11 +133,8 @@ describe("role map", () => {
     expect(rolesOfWallet(null, c)).toEqual([]);
   });
 
-  it("attributes money flows and accounts", () => {
-    expect(FLOW_ROLES.fee.by).toBe("operator");
-    expect(FLOW_ROLES.income.by).toBe("operator");
+  it("attributes accounts", () => {
     expect(ACCOUNT_ROLES.incomeInbox.role).toBeNull();
-    expect(FLOW_ROLES.deposit).toEqual({ by: "admin", requestedBy: "investor" });
     expect(ACCOUNT_ROLES.config.role).toBe("admin");
     expect(ACCOUNT_ROLES.capital.role).toBe("investor");
     expect(ACCOUNT_ROLES.program.role).toBeNull();
