@@ -13,6 +13,7 @@ import { DisclosuresSection } from "@/components/reserve/sections/Disclosures";
 import { FlowsSection } from "@/components/reserve/sections/Flows";
 import { Glossary } from "@/components/reserve/sections/Glossary";
 import { QueueSection } from "@/components/reserve/sections/Queue";
+import { ReviewsSection } from "@/components/reserve/sections/Reviews";
 
 export function CoverageTab() {
   const { d } = useReserve();
@@ -51,12 +52,13 @@ export function CapitalTab() {
 export function RisksTab() {
   return <DisclosuresSection d={useReserve().d} />;
 }
-/** Verify: who signs, every account, and how to read the figures. */
+/** Verify: who signs, every account, the published reviews, and how to read the figures. */
 export function VerifyTab() {
   const { d } = useReserve();
   return (
     <div className="flex flex-col gap-4">
       <AccountsSection d={d} />
+      <ReviewsSection />
       <Glossary coverageRatioBps={d.reserve.config.coverageRatioBps} />
     </div>
   );

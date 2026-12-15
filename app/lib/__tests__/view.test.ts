@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AgencyBook, ClaimFiling, DepositRequest, IncomeReceipt, Guarantee, RedeemRequest } from "@mutav-finance/mutav-protocol-solana";
 import { assetsFor } from "@mutav-finance/mutav-protocol-solana";
-import { activeRemainingCover, agencyRows, capitalQueue, claimStage, claimsTimeline, closeRefusal, coverageRows, investorRequests, isUnpaid, moneyFlows, bookProblems, reconcileListing, redeemSizeCheck, type GuaranteeRow, type Row } from "../view";
-import { BRL } from "./fixtures";
+import { activeRemainingCover, agencyRows, capitalQueue, claimStage, claimsTimeline, closeRefusal, coverageRows, investorRequests, isUnpaid, moneyFlows, bookProblems, reconcileListing, redeemSizeCheck, upgradeAuthorityNote, type GuaranteeRow, type Row } from "../view";
+import { BRL, protocol } from "./fixtures";
 
 const b32 = (n: number) => new Uint8Array(32).fill(n);
 const KEY = "09".repeat(16);
@@ -232,5 +232,15 @@ describe("investor requests", () => {
 
   it("is empty without a wallet", () => {
     expect(investorRequests(null, { depositHead: 0n, redeemHead: 0n } as never, { deposits: [], redeems: [] })).toEqual([]);
+  });
+});
+
+describe("upgrade authority", () => {
+  const p = protocol({ admin: "Admin1111111111111111111111111111111111111" as never });
+  it("is compared with the Reserve Admin key, never assumed: a separate key is the design (ADR 0020)", () => {
+    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: p.admin } })).toBe("the same key as the Reserve Admin; the design calls for a separate key");
+    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: "Other" } })).toBe("a separate key from the Reserve Admin, as designed");
+    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: null } })).toBe("the program cannot be upgraded");
+    expect(upgradeAuthorityNote({ protocol: p })).toMatch(/^not read/);
   });
 });

@@ -119,6 +119,8 @@ export type ReserveAddressesView = {
   claims: string;
   /** Money sent unasked, until the protocol admin books or returns it (ADR 0024). */
   unsolicited: string;
+  /** Holds the minimum shares minted and locked at launch (ADR 0038 d1). */
+  lockedShares: string;
   eventAuthority: string;
   /** The `ProtocolConfig` every reserve belongs to. */
   protocol: string;
@@ -132,6 +134,20 @@ export type TokenFacts = {
   supply: bigint | null;
   reserveFrozen: boolean;
 };
+
+/** The program's upgrade authority as its `ProgramData` account stores it; null: none, the program cannot be upgraded. */
+export type ProgramFacts = { programData: string; upgradeAuthority: string | null };
+
+/**
+ * Who can upgrade the program, in words, from the `ProgramData` read. The
+ * design is an upgrade multisig apart from the protocol admin (ADR 0020), so
+ * a separate key is the expected state and the same key is a deviation.
+ */
+export function upgradeAuthorityNote(r: Pick<ReserveView, "program" | "protocol">): string {
+  if (!r.program) return "not read: the program's ProgramData account was not found or could not be read";
+  if (r.program.upgradeAuthority === null) return "the program cannot be upgraded";
+  return r.program.upgradeAuthority === r.protocol.admin ? "the same key as the Reserve Admin; the design calls for a separate key" : "a separate key from the Reserve Admin, as designed";
+}
 
 /** What /api/reserve returns. */
 export type ReserveView = {
@@ -162,6 +178,8 @@ export type ReserveView = {
   unsolicited?: { balance: bigint; surplus: { reserve: bigint; pendingDeposits: bigint; claims: bigint } };
   /** The payments token account's SPL facts, for the watcher alert (absent in older reads and tests). */
   payments?: PaymentsFacts;
+  /** Read from the program's `ProgramData` account. Absent when that account was not found (a program loaded without the upgradeable loader), when its read failed, and in older fixtures. */
+  program?: ProgramFacts;
   /**
    * Live pending config changes (ADR 0038 d7) of the protocol and of this
    * reserve: at most one per target (absent in older reads and tests).
@@ -228,6 +246,49 @@ export const DEPOSIT_FULFILLED = 1;
 
 /** The reserve's config with the protocol's pause flag (the pause is protocol-wide, ADR 0033), for the checks that read both. */
 export const withPause = (r: Pick<ReserveView, "config" | "protocol">) => ({ ...r.config, paused: r.protocol.paused !== 0 });
+
+const ALL_OPS = ["guarantees", "deposits", "redemptions"] as const;
+
+/**
+ * What the program has open, in one plain line; when something is stopped, it
+ * says what and why. Two freezes stop a claim payment: of the reserve token
+ * account (nothing leaves it) and of the payments account (`pay_claim` cannot
+ * pay into it). A pause, under-coverage and a halt do not.
+ */
+export function reserveStatus(r: Pick<ReserveView, "protocol" | "state" | "token" | "payments">): { text: string; fine: boolean } {
+  const stopped = new Set<string>();
+  const why: string[] = [];
+  const frozen = r.token.reserveFrozen;
+  const paymentsFrozen = r.payments?.frozen === true;
+  if (frozen) {
+    ALL_OPS.forEach((x) => stopped.add(x));
+    why.push("reserve token account frozen by the BRS issuer");
+  }
+  if (r.protocol.paused !== 0) {
+    ALL_OPS.forEach((x) => stopped.add(x));
+    why.push("paused");
+  }
+  if (r.state.mode !== 0) {
+    stopped.add("guarantees");
+    stopped.add("redemptions");
+    why.push("under-covered");
+  }
+  if (r.state.fulfilHalted) {
+    stopped.add("deposits");
+    stopped.add("redemptions");
+    why.push("queue fills halted");
+  }
+  if (stopped.size === 0 && !paymentsFrozen) return { text: "Nothing paused: guarantees and queue fills run normally.", fine: true };
+  const open = ALL_OPS.filter((x) => !stopped.has(x));
+  const list = ALL_OPS.filter((x) => stopped.has(x)).join(", ");
+  const ops = stopped.size ? `Stopped: new ${list} (${why.join("; ")}).${open.length ? ` Open: ${open.join(", ")}.` : ""} ` : "";
+  const claims = frozen
+    ? "Nothing can leave the frozen reserve token account, claim payments included."
+    : paymentsFrozen
+      ? "Claim payments are stopped: the payments account is frozen and cannot receive them."
+      : "Claim payments are not stopped.";
+  return { text: `${ops}${claims}`, fine: false };
+}
 
 export const MODE_LABEL = (mode: number) => (mode === 0 ? "Normal" : "UnderCovered");
 
