@@ -1,6 +1,7 @@
 # 0020 — Operator/admin separation and operator-compromise recovery
 
 - **Status:** Accepted (2026-10-10), decided by the founders. Amends ADR 0003 (what the operator may do and what a compromised operator can cost), ADR 0008 and ADR 0009 (pause scope for the new instructions), ADR 0012 (close reasons, settlement attestation) and ADR 0015 (`clear_fulfil_halt` reads the reserve). Closes spec §12 Q15 with option (b). The layout carves are in ADR 0019. Decision 6 (the operator handover) amended by [ADR 0040](0040-accept-operator-waits-the-config-delay.md): `accept_operator` waits the config delay, and the pauser or a guardian may veto the pending operator. `reinstate_guarantee` is deferred to a later upgrade (none planned soon).
+- **Amended 2026-12-15 (founder):** the `short-delays` test build (localnet and devnet only; it must never be deployed anywhere else) shortens the delay before `accept_admin` (decision 6; the 24 h of [ADR 0034](0034-role-split-hardening.md) decision 7) to 60 s. The default build is unchanged: 24 h.
 
 ## Context
 

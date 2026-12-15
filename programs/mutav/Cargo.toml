@@ -21,7 +21,8 @@ anchor-debug = []
 custom-heap = []
 custom-panic = []
 # Localnet/devnet test builds only: the ADR 0038 config-delay floor and
-# default drop from 24 h / 48 h to 60 s. Never enabled for mainnet.
+# default (24 h / 48 h), the destination delay (48 h) and the admin handover
+# delay (24 h) drop to 60 s. Never enabled for mainnet.
 short-delays = []
 
 [dependencies]

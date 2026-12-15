@@ -391,9 +391,18 @@ pub const MAX_PENDING_PARAMS: usize = 8;
 pub const DISABLED_OP_REDEEMS: u8 = 1 << 1;
 
 /// Destination delay with veto (ADR 0034 decision 7).
+#[cfg(not(feature = "short-delays"))]
 pub const DESTINATION_DELAY_SECS: i64 = 48 * 3_600;
 /// Delay before a proposed admin may accept (ADR 0034 decision 7).
+#[cfg(not(feature = "short-delays"))]
 pub const ADMIN_HANDOVER_DELAY_SECS: i64 = 24 * 3_600;
+/// Localnet/devnet test builds (`--features short-delays`): both wait 60 s,
+/// so a devnet round and a local rehearsal can install the compliance
+/// account and promote in minutes (founder, 2026-12-15). Never mainnet.
+#[cfg(feature = "short-delays")]
+pub const DESTINATION_DELAY_SECS: i64 = 60;
+#[cfg(feature = "short-delays")]
+pub const ADMIN_HANDOVER_DELAY_SECS: i64 = 60;
 
 /// `propose_destination` kinds (ADR 0034 decision 7).
 pub const DEST_PAYMENTS: u8 = 1;
@@ -837,6 +846,20 @@ mod tests {
     fn short_delays_drops_the_config_delay_floor_to_60s() {
         assert_eq!(MIN_CONFIG_DELAY_SECS, 60);
         assert_eq!(DEFAULT_CONFIG_DELAY_SECS, 60);
+    }
+
+    #[cfg(not(feature = "short-delays"))]
+    #[test]
+    fn destination_and_admin_handover_delays_are_48h_and_24h_by_default() {
+        assert_eq!(DESTINATION_DELAY_SECS, 48 * 3_600);
+        assert_eq!(ADMIN_HANDOVER_DELAY_SECS, 24 * 3_600);
+    }
+
+    #[cfg(feature = "short-delays")]
+    #[test]
+    fn short_delays_drops_the_destination_and_admin_handover_delays_to_60s() {
+        assert_eq!(DESTINATION_DELAY_SECS, 60);
+        assert_eq!(ADMIN_HANDOVER_DELAY_SECS, 60);
     }
 
     #[test]
