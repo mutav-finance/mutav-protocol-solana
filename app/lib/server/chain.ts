@@ -53,7 +53,7 @@ import { bookProblems, reconcileListing, type CapitalEvent, type ClaimPayment, t
 import { bytesToHex, fromHex } from "../serde";
 import { assertGenesis } from "../cluster";
 import { serverEnv, type ServerEnv } from "./env";
-import { cachedPageRead, cachedRead, HEAVY_TTL_MS } from "./read-cache";
+import { cachedPageRead, cachedRead, failedAt, HEAVY_TTL_MS } from "./read-cache";
 import { isUpstreamError, retryingTransport, schedulerFor } from "./rpc-retry";
 
 export class NotConfiguredError extends Error {
@@ -187,7 +187,6 @@ const PROGRAM_TTL_MS = 60_000;
 
 /** After a failed read, answer "not read" this long before asking the RPC again: it is likely rate limiting. */
 const PROGRAM_RETRY_MS = 5_000;
-const programFailedAt = new Map<string, number>();
 
 /**
  * The program facts, read at most once a minute. Never a last-good value
@@ -197,11 +196,11 @@ const programFailedAt = new Map<string, number>();
  * PROGRAM_RETRY_MS (still undefined), so a busy RPC is not asked on every read.
  */
 export const cachedProgramFacts = (key: string, read: () => Promise<ProgramFacts | undefined>, now: () => number = Date.now): Promise<ProgramFacts | undefined> => {
-  if (now() - (programFailedAt.get(key) ?? -Infinity) < PROGRAM_RETRY_MS) return Promise.resolve(undefined);
+  if (now() - (failedAt.get(`program:${key}`) ?? -Infinity) < PROGRAM_RETRY_MS) return Promise.resolve(undefined);
   return cachedRead(`program:${key}`, read, { ttlMs: PROGRAM_TTL_MS, allowStale: false, now }).then(
     (c) => c.value,
     () => {
-      programFailedAt.set(key, now());
+      failedAt.set(`program:${key}`, now());
       return undefined;
     },
   );

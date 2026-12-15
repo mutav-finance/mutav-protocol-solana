@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getAddressEncoder, type Address } from "@solana/kit";
 import { cachedProgramFacts, fetchBatched, programFacts } from "../server/chain";
+import { clearReadCache } from "../server/read-cache";
 
 const KEY = "SysvarC1ock11111111111111111111111111111111" as Address;
 
@@ -65,6 +66,14 @@ describe("cachedProgramFacts", () => {
     expect(reads).toBe(1);
     expect(await cachedProgramFacts("c", up, () => 5_000)).toEqual(good);
     expect(reads).toBe(2);
+  });
+  it("clearReadCache forgets a failed read too", async () => {
+    const down = async () => {
+      throw new Error("HTTP 429");
+    };
+    expect(await cachedProgramFacts("d", down, () => 0)).toBeUndefined();
+    clearReadCache();
+    expect(await cachedProgramFacts("d", async () => good, () => 1_000)).toEqual(good);
   });
 });
 
