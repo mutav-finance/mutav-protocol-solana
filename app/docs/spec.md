@@ -44,7 +44,7 @@ Money: BRS primary; US$ hint from PTAX/BCB, display only. Every amount shows in 
 - **Health:** `stable_assets`, `coverage_required`, surplus, `free_capital`, NAV per share, shares outstanding, `mode` (Normal / UnderCovered), `fulfil_halted`, paused, last refresh.
 - **Coverage:** remaining cover by guarantee (default and exit legs), active guarantee count, per-agency exposure.
 - **Claims timeline:** each claim with on-chain timestamps for filed → paid → settled, and the PIX settlement hash. This is the "proven speed" view (the payout SLA is the operator platform's, ADR 0019).
-- **Money flows:** guarantee fees in (net to reserve, take to treasury), issuer income in (Nora's revenue share, swept per statement by `sweep_income`, ADR 0017) and the untracked income-inbox balance, claim payments out, deposits and redemptions.
+- **Money flows:** guarantee fees in (net to reserve, take to treasury), issuer income in (Nora's revenue share, swept per statement by `sweep_income`, ADR 0017) and the untracked income-inbox balance, claim payments out, deposits and redemptions. The Overview shows guarantee fees and issuer income as two lifetime totals (`fees_in_total`, `income_total`) with their shares, never as one summed figure.
 - **Capital queue:** pending deposits and redemptions in FIFO order.
 - **Disclosures:** BRS is issued by Nora; its freeze authority is a single Nora wallet; a freeze stops outflows until thawed. Pilot capital is MUTAV's own. Built-later features (partial fills, claim notices, adapters).
 - A "Refresh" button that sends the permissionless `refresh` instruction from any connected wallet.

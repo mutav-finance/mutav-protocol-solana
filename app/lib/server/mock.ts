@@ -293,7 +293,8 @@ async function build() {
     depositHead: 2n,
     nextRedeemSeq: 2n,
     redeemHead: 0n,
-    feesInTotal: fees.reduce((s, f) => s + f.data.gross, 0n),
+    // Net of the MUTAV fee, as contribute_fees books it.
+    feesInTotal: feesNet,
     feeTakeTotal: fees.reduce((s, f) => s + f.data.take, 0n),
     claimsPaidTotal: claimsPaid,
     fulfilHalted: false,
