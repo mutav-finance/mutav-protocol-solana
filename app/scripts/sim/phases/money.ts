@@ -161,7 +161,8 @@ export async function PF(sim: Sim) {
   await sim.ok("42.claim", "admin", () => r.approve(g, "frozen"));
   if (!sim.isDone("48.queued")) await topUp(sim, "investorA", at(1_000), mint);
   await sim.ok("48.queued", "investorA", () => r.requestDeposit("investorA", at(1_000)));
-  await sim.ok("52.queued", "capital", () => r.requestRedeem("capital", at(1_000)));
+  // Twice the minimum: the filed claim already lowered what a share is worth.
+  await sim.ok("52.queued", "capital", () => r.requestRedeem("capital", at(2_000)));
   if (!sim.isDone("40.inbox-frozen")) for (const to of [r.inbox, r.a.unsolicited]) if ((await balance(sim, to)) === 0n) await sendTo(r, to, at(100), "an untracked account");
   // A 10% guard: the filed claim stays inside it, the frozen reserve's NAV of 0 trips it.
   await sim.ok("8.nav-guard", "admin", () => r.set([{ __kind: "MaxNavMoveBps", fields: [1_000] }]));

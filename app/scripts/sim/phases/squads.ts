@@ -60,7 +60,8 @@ export async function P10(sim: Sim) {
   for (const notice of [...small, "vetoed"]) await sim.ok(`41.${notice}`, "operator", () => r.fileClaim(main, { amount: at(500), notice }));
   if (!sim.isDone("48.queued")) await topUp(sim, "investorB", at(1_000), r.mint);
   await sim.ok("48.queued", "investorB", () => r.requestDeposit("investorB", at(1_000)));
-  await sim.ok("52.queued", "investorA", () => r.requestRedeem("investorA", at(1_000)));
+  // Twice the minimum: the filed claims already lowered what a share is worth.
+  await sim.ok("52.queued", "investorA", () => r.requestRedeem("investorA", at(2_000)));
 
   /** One proposal: exported and waited for on devnet, sent by the throwaway key on localnet. */
   const propose = async (s: Step) => {

@@ -171,6 +171,17 @@ export async function P9(sim: Sim) {
   await sim.ok("52.exactly-the-floor", "capital", async () => r.requestRedeem("capital", await mostShares()));
   await sim.ok("54.exactly-the-floor", "admin", () => r.fulfilRedeems(1));
   await sim.ok("55.exactly-the-floor", "capital", () => r.claimAssets("capital", 2n));
+  // The fill kept the floor of the total before it, so the balance is above the floor of what is left: raise the floor up to the balance.
+  await sim.ok("8.floor-up-to-the-balance", "admin", async () => {
+    const { state, slot: x } = await r.view();
+    const total = state.brsBalance + x!.value;
+    return r.set([{ __kind: "MaxHeldBps", fields: [Number((x!.value * 10_000n + total - 1n) / total)] }]);
+  });
+  await sim.check("8.at-the-floor", "the balance is at the settlement floor, within a basis point", async () => {
+    const v = await r.view();
+    const room = floorRoom(v);
+    return (room >= 0n && room * 10_000n <= v.state.brsBalance + v.slot!.value) || `${room} above it`;
+  });
   await sim.ok("41.below-the-floor", "operator", () => r.fileClaim(main, { amount: at(2_000), notice: "below-the-floor" }));
   await sim.ok("42.below-the-floor", "admin", () => r.approve(main, "below-the-floor"));
   await sim.ok("44.below-the-floor", "operator", () => r.pay(main, "below-the-floor"));
