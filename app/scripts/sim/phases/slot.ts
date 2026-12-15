@@ -4,7 +4,7 @@
  * so it lives on its own reserve. The bounds are test values, not proposals.
  */
 import type { Address } from "@solana/kit";
-import { assetsFor, countedPar, EXTERNAL_RAISE_PENDING, settlementFloor, UnsolicitedSource, type ExternalBounds, type PendingParam } from "@mutav-finance/mutav-protocol-solana";
+import { assetsFor, countedPar, EXTERNAL_RAISE_PENDING, redeemLeavesFloor, settlementFloor, UnsolicitedSource, type ExternalBounds, type PendingParam } from "@mutav-finance/mutav-protocol-solana";
 import { composeAddExternalSlot, composeMarkDownExternal, composeMoveToCustody, composePostExternalValue, composeReturnFromCustody, composeSetExternalBounds, DEST_CUSTODY } from "../../../../scripts/devnet/lib/compose";
 import { cancelDestination, installDestination, pause, proposeDestination, unpause } from "../actions";
 import { topUp } from "../bank";
@@ -96,7 +96,8 @@ export async function P9(sim: Sim) {
   await sim.ok("26.before-a-move", "admin", () => unpause(sim));
   await refusedMove("one-below-the-floor", async () => floorRoom(await r.view()) + 1n, "SettlementFloorBreached");
   await refusedMove("exactly-the-floor", async () => floorRoom(await r.view()), "ok");
-  await sim.ok("66.tighten-the-cap", "admin", () => setBounds({ ...open, capBps: 2_000 }));
+  // Both together: `max_held_bps` stays at or below the slot's cap, or a redemption could push the slot over it (ADR 0045).
+  await sim.ok("66.tighten-the-cap", "admin", async () => [await setBounds({ ...open, capBps: 2_000 }), ...(await r.set([{ __kind: "MaxHeldBps", fields: [2_000] }]))]);
   await refusedMove("one-over-the-cap", async () => capRoom(await r.view()) + 1n, "ExternalCapExceeded");
   await refusedMove("exactly-the-cap", async () => capRoom(await r.view()), "ok");
   const edge: G = { agency: "edge" };
@@ -158,11 +159,14 @@ export async function P9(sim: Sim) {
   await sim.ok("50.waiting", "admin", () => r.fulfilDeposits(1));
   await sim.ok("51.waiting", "investorB", () => r.claimShares("investorB", 1n));
 
-  // 54 a redemption one unit of shares over the settlement floor, then the most that fits. A claim payment goes below it.
+  // 54 a redemption that would leave one unit of shares less than the settlement floor, then the most that fits (ADR 0045). A claim payment goes below it.
   const mostShares = async () => {
     const v = await r.view();
-    const { liquidBudget, netAssets: n } = r.coverage(v);
-    return largest((x) => assetsFor(x, v.state.sharesOutstanding, n) <= liquidBudget, v.state.sharesOutstanding);
+    const { netAssets: n } = r.coverage(v);
+    return largest((x) => {
+      const pays = assetsFor(x, v.state.sharesOutstanding, n);
+      return pays <= v.state.brsBalance && redeemLeavesFloor(v.config, v.state, v.slot, v.state.brsBalance - pays);
+    }, v.state.sharesOutstanding);
   };
   await confirm("before-the-floor");
   await sim.ok("52.over-the-floor", "capital", async () => r.requestRedeem("capital", (await mostShares()) + 1n));
@@ -171,13 +175,7 @@ export async function P9(sim: Sim) {
   await sim.ok("52.exactly-the-floor", "capital", async () => r.requestRedeem("capital", await mostShares()));
   await sim.ok("54.exactly-the-floor", "admin", () => r.fulfilRedeems(1));
   await sim.ok("55.exactly-the-floor", "capital", () => r.claimAssets("capital", 2n));
-  // The fill kept the floor of the total before it, so the balance is above the floor of what is left: raise the floor up to the balance.
-  await sim.ok("8.floor-up-to-the-balance", "admin", async () => {
-    const { state, slot: x } = await r.view();
-    const total = state.brsBalance + x!.value;
-    return r.set([{ __kind: "MaxHeldBps", fields: [Number((x!.value * 10_000n + total - 1n) / total)] }]);
-  });
-  await sim.check("8.at-the-floor", "the balance is at the settlement floor, within a basis point", async () => {
+  await sim.check("54.at-the-floor", "the balance is at the settlement floor, within a basis point", async () => {
     const v = await r.view();
     const room = floorRoom(v);
     return (room >= 0n && room * 10_000n <= v.state.brsBalance + v.slot!.value) || `${room} above it`;

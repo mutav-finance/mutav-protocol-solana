@@ -36,7 +36,17 @@ export async function P12(sim: Sim) {
   // 60 withdraw_excess_rent.
   const excess = async (target = r.a.state) => composeWithdrawExcessRent(r.target, (await protocolConfig(sim)).rentCollector, target);
   await sim.refused("60.nothing-above-rent", "outsider", () => excess(), "InvalidParameter");
-  await sim.refused("60.type-not-on-the-list", "outsider", async () => excess(await operatorKeyPda(k.operator.address, PROGRAM)), "InvalidParameter");
+  // A request's rent is its owner's, so nothing is taken from it.
+  await sim.ok("52.holds-its-rent", "capital", () => r.requestRedeem("capital", at(2_000)));
+  const request = await r.redemption(0n);
+  if (!sim.isDone("60.type-not-on-the-list")) await sim.act("lamports sent to a request", "deployer", transferSol(k.deployer, request, 100_000n));
+  await sim.refused("60.type-not-on-the-list", "outsider", () => excess(request), "InvalidParameter");
+  await sim.ok("53.holds-its-rent", "capital", () => r.cancelRedeem("capital", "capital", 0n));
+  // An operator-key marker gives back what was sent to it and stays.
+  const marker = await operatorKeyPda(k.operator.address, PROGRAM);
+  if (!sim.isDone("60.operator-key")) await sim.act("lamports sent to an operator-key marker", "deployer", transferSol(k.deployer, marker, 100_000n));
+  await sim.ok("60.operator-key", "outsider", () => excess(marker));
+  await sim.check("60.marker-stays", "the marker is still there", async () => (await sim.account(marker)) !== null);
   if (!sim.isDone("60.excess")) await sim.act("lamports sent to the reserve's state", "deployer", transferSol(k.deployer, r.a.state, 100_000n));
   await sim.ok("60.excess", "outsider", () => excess());
 
