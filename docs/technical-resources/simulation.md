@@ -48,6 +48,7 @@ The default is `~/.local/share/mutav-sim/<name>`. Set `MUTAV_SIM_DIR` to use ano
 | `config.json` | Cluster, RPC, program ID, scale and return wallets |
 | `state.json` | Steps done, timers and reserve numbers. Do not edit it. |
 | `log.jsonl` | One line per check |
+| `report.html` | The report, once made. The only file here meant to be shared |
 | `keys/` | Throwaway keys |
 | `src/` | Devnet only: the clone the run's commands use |
 | `p10/` | The proposals, intents and expected state written for the multisig members |
@@ -83,6 +84,7 @@ bun run sim run d1 --all --confirm-cluster devnet     # on until something stops
 bun run sim run d1 P6 --confirm-cluster devnet        # this phase
 bun run sim run d1 P6 --fresh --confirm-cluster devnet   # this phase from the start, on a new reserve
 bun run sim status d1                                 # phases, findings, timers, balances still needed
+bun run sim report d1                                 # the run as one HTML file
 bun run sim sweep d1 --confirm-cluster devnet         # everything back to the return wallets
 ```
 
@@ -122,6 +124,12 @@ jq -r 'select(.row == 44) | [.step, .expect, .got] | @tsv' log.jsonl   # every c
 ```
 
 Steps named `signer-…` and `durable-nonce` are tried once per instruction, with every role the instruction does not accept. Lines that start with `57.exit-` are the checks after a phase: balances, agency books, coverage, NAV and the event log.
+
+## The report
+
+`bun run sim report <name>` writes `report.html` in the run's folder and prints its path: the verdict, every phase and instruction, the findings and a searchable list of checks. It is one file that loads nothing from elsewhere, so it can be sent as it is. It holds no key and no RPC URL. It can be made at any point of a run, and `rehearse` makes it at the end.
+
+Each check counts with its last result. A failure that passed when the phase was run again is only mentioned in the total; `log.jsonl` keeps every attempt.
 
 ## What it does not show
 

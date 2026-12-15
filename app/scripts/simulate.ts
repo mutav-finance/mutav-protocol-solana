@@ -8,6 +8,7 @@
  *   bun run sim deploy <name> --confirm-cluster devnet
  *   bun run sim run <name> [phase] [--all] [--fresh] [--confirm-cluster devnet]
  *   bun run sim status <name>
+ *   bun run sim report <name>                   the run as one HTML file, report.html in its folder
  *   bun run sim sweep <name> [--confirm-cluster devnet]
  *
  * Every setting comes from the run's own folder, outside the repo. The one
@@ -35,6 +36,7 @@ import { NEEDS_THE_SOAK, NO_SUCCESSFUL_STEP } from "./sim/matrix";
 import { PHASES } from "./sim/phases";
 import { TimersRunning } from "./sim/phases/soak";
 import { WaitingForSigners } from "./sim/phases/squads";
+import { writeReport } from "./sim/report";
 import { KEY_NAMES, Run, runsDir } from "./sim/run";
 
 const SOL = 1_000_000_000n;
@@ -294,14 +296,14 @@ async function rehearse(name: string, args: Args) {
     await validator.stop();
     assertNoProcess(`solana-test-validator.*--rpc-port ${p}`);
   }
-  console.log(`\n${verdict}\nlog: ${run.logPath}\nvalidator log: ${join(run.dir, "validator.log")}`);
+  console.log(`\n${verdict}\nreport: ${writeReport(run, PHASES)}\nlog: ${run.logPath}\nvalidator log: ${join(run.dir, "validator.log")}`);
   process.exit(verdict === "PASS" ? 0 : 1);
 }
 const openLocal = (run: Run) => open(run, {});
 
 // ---------------------------------------------------------------- command line
 
-const USAGE = "usage: bun run sim new|build|deploy|run|status|sweep|rehearse <name> …  (docs/technical-resources/simulation.md)";
+const USAGE = "usage: bun run sim new|build|deploy|run|status|report|sweep|rehearse <name> …  (docs/technical-resources/simulation.md)";
 
 export async function main(argv: string[]) {
   const flagAt = argv.findIndex((a) => a.startsWith("--"));
@@ -312,6 +314,7 @@ export async function main(argv: string[]) {
   if (cmd === "new") return newRun(name, args);
   const run = Run.load(name);
   if (cmd === "status") return status(run);
+  if (cmd === "report") return console.log(writeReport(run, PHASES));
   if (cmd === "build") {
     if (run.config.cluster !== "devnet") throw new Error("only a devnet run has a program of its own to build");
     buildThrowaway(run);

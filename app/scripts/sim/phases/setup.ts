@@ -13,7 +13,7 @@ import { ataOf, balance, settlementMint, topUp } from "../bank";
 import type { Sim } from "../engine";
 import { CAPITAL_PROVIDERS, hash32, NONE, protocolAccounts, PROGRAM, Reserve, reserveParam } from "../reserve";
 import type { KeyName } from "../run";
-import { createAccount, createAta, initializeMint, initializeNonce, initializePermanentDelegate, MINT_SPACE, mintTo, NONCE_SPACE, PERMANENT_DELEGATE_MINT_SPACE, TOKEN_2022 } from "../token-ix";
+import { createAccount, createAta, initializeMint, initializeNonce, initializePermanentDelegate, MINT_SPACE, mintTo, NONCE_SPACE, PERMANENT_DELEGATE_MINT_SPACE, TOKEN_2022, transferSol } from "../token-ix";
 
 const DAY = 86_400n;
 
@@ -83,6 +83,8 @@ export async function P1(sim: Sim) {
   if (!sim.isDone("2.init")) {
     await topUp(sim, "admin", LOCKED_MIN_SHARES, mint);
     await topUp(sim, "outsider", 0n, mint);
+    // Enough for the rent, so that only the locked shares are missing below.
+    await sim.act("outsider can pay the reserve's rent", "deployer", transferSol(k.deployer, k.outsider.address, 100_000_000n));
   }
   const small = { maxTvl: at(10_000), maxRequest: at(1_000), stressBuffer: at(10_000) };
   const init = { mint, caps: small, productMask: 0b1n };

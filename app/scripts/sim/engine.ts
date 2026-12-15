@@ -14,9 +14,9 @@
  */
 import {
   appendTransactionMessageInstructions, compileTransaction, createDefaultRpcTransport, createSolanaRpcFromTransport, createTransactionMessage,
-  getBase64EncodedWireTransaction, getSignatureFromTransaction, isSignerRole, isSolanaError, pipe, setTransactionMessageFeePayer, setTransactionMessageFeePayerSigner,
+  getBase64EncodedWireTransaction, getSignatureFromTransaction, isSignerRole, isSolanaError, isWritableRole, pipe, setTransactionMessageFeePayer, setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash, signTransactionMessageWithSigners, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
-  type Address, type Commitment, type Instruction, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi,
+  type AccountRole, type Address, type Commitment, type Instruction, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi,
 } from "@solana/kit";
 import * as client from "@mutav-finance/mutav-protocol-solana";
 import { identifyMutavInstruction, MUTAV_PROGRAM_ADDRESS, MutavInstruction } from "@mutav-finance/mutav-protocol-solana";
@@ -52,7 +52,7 @@ export const MUTAV_ERRORS: Record<number, string> = Object.fromEntries(
 const ANCHOR_ERRORS: Record<number, string> = { 2006: "ConstraintSeeds", 2012: "ConstraintAddress", 2014: "ConstraintTokenMint", 2015: "ConstraintTokenOwner", 3007: "AccountOwnedByWrongProgram", 3012: "AccountNotInitialized" };
 const TOKEN_ERRORS: Record<number, string> = { 1: "TokenInsufficientFunds", 4: "TokenOwnerMismatch", 17: "TokenAccountFrozen" };
 
-/** The name of a transaction error: a MUTAV or Anchor error, `AlreadyInUse` (System, custom 0), or a token program one. */
+/** The name of a transaction error: a MUTAV or Anchor error, `AlreadyInUse` and `NotEnoughSol` (System, custom 0 and 1), or a token program one. */
 export function errorName(err: unknown, logs: readonly string[] = []): string {
   if (err === null || err === undefined) return "ok";
   const custom = (err as { InstructionError?: [unknown, { Custom?: number | bigint }] }).InstructionError?.[1]?.Custom;
@@ -63,6 +63,7 @@ export function errorName(err: unknown, logs: readonly string[] = []): string {
   // The innermost program fails first: its line comes before its callers'.
   const program = logs.map((l) => /^Program (\w+) failed/.exec(l)?.[1]).find(Boolean) ?? "";
   if (program === "11111111111111111111111111111111" && code === 0) return "AlreadyInUse";
+  if (program === "11111111111111111111111111111111" && code === 1) return "NotEnoughSol";
   if (program.startsWith("Token") && TOKEN_ERRORS[code]) return TOKEN_ERRORS[code];
   return `Custom(${code})${program ? ` from ${program}` : ""}`;
 }
@@ -73,9 +74,17 @@ export const instructionName = (ix: Instruction): InstructionName | null =>
 /** The 35 instructions that refuse a durable nonce are the ones that read the instructions sysvar. */
 export const takesInstructionsSysvar = (ix: Instruction) => ix.accounts?.some((m) => m.address === INSTRUCTIONS_SYSVAR) ?? false;
 
-/** `ix` with `from`'s signatures moved to `to`. For simulations only: the result holds no signer. */
-function resign(ix: Instruction, from: Address, to: Address): Instruction {
-  return { ...ix, accounts: ix.accounts?.map((m) => (m.address === from && isSignerRole(m.role) ? { address: to, role: m.role } : { address: m.address, role: m.role })) } as Instruction;
+/**
+ * `ix` with `from`'s signatures moved to `to`. For simulations only: the result
+ * holds no signer. When `from` signs twice, as the role (read-only) and as the
+ * rent payer (writable), only the role moves: a poor wallet would fail on the
+ * rent, which `init` takes before the program checks the role.
+ */
+export function resign(ix: Instruction, from: Address, to: Address): Instruction {
+  const signs = ix.accounts?.filter((m) => m.address === from && isSignerRole(m.role)) ?? [];
+  const role = signs.some((m) => !isWritableRole(m.role)) && signs.some((m) => isWritableRole(m.role));
+  const moves = (m: { address: string; role: AccountRole }) => m.address === from && isSignerRole(m.role) && !(role && isWritableRole(m.role));
+  return { ...ix, accounts: ix.accounts?.map((m) => ({ address: moves(m) ? to : m.address, role: m.role })) } as Instruction;
 }
 
 export class Sim {
@@ -131,6 +140,14 @@ export class Sim {
     const c = await this.account(CLOCK_SYSVAR);
     if (!c) throw new Error("the Clock sysvar is missing");
     return Buffer.from(c.data).readBigInt64LE(32);
+  }
+
+  /**
+   * Waits for a slot after the last transaction that landed. A refresh counts
+   * for its whole slot, so a `RefreshRequired` tried in that slot would pass.
+   */
+  private async nextSlot() {
+    while ((await this.rpc.getSlot({ commitment: "confirmed" }).send()) <= this.lastSlot) await this.clock.sleep(200);
   }
 
   /** Waits until the cluster's clock is past `ts`. */
@@ -268,6 +285,7 @@ export class Sim {
   /** A transaction that must fail with `error` exactly; `"ok"` checks an edge that must pass without sending it. A wrong result is a finding, and the phase goes on. */
   async refused(id: string, signer: KeyName, build: Build, error: string): Promise<void> {
     if (this.isDone(id)) return;
+    if (error === "RefreshRequired") await this.nextSlot();
     const ixs = [await build()].flat();
     const list = [setComputeUnitLimitInstruction(COMPUTE_UNITS), ...ixs];
     const s = await this.simulate(this.keys[signer].address, list);

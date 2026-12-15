@@ -1,10 +1,10 @@
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateKeyPairSigner, type Address } from "@solana/kit";
-import { findReserveAddresses, getPauseInstruction, getUnpauseInstruction, MUTAV_ERROR__DURABLE_NONCE_REFUSED, MUTAV_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
+import { AccountRole, generateKeyPairSigner, type Address } from "@solana/kit";
+import { findReserveAddresses, getPauseInstruction, getUnpauseInstruction, MUTAV_ERROR__DURABLE_NONCE_REFUSED, MUTAV_ERROR__REFRESH_REQUIRED, MUTAV_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { errorName, Sim, StepFailed, takesInstructionsSysvar, type Keys, type SimRpc } from "../engine";
+import { errorName, resign, Sim, StepFailed, takesInstructionsSysvar, type Keys, type SimRpc } from "../engine";
 import type { SigningSession } from "../guard";
 import { KEY_NAMES, Run } from "../run";
 import { transferSol } from "../token-ix";
@@ -82,6 +82,16 @@ describe("an expected refusal", () => {
     expect(run.state.landed).toEqual([]);
   });
 
+  it("for a missing refresh waits for a slot after the last transaction: a refresh counts for its whole slot", async () => {
+    const f = fake({ simulate: [null, custom(MUTAV_ERROR__REFRESH_REQUIRED)], land: [null, custom(MUTAV_ERROR__REFRESH_REQUIRED)] });
+    const slots = [5n, 5n, 6n];
+    const { sim, run } = setup({ ...f.rpc, getSlot: () => ({ send: async () => slots.shift()! }) } as unknown as SimRpc);
+    await sim.act("lands in slot 5", "deployer", plain());
+    await sim.refused("8.no-refresh", "deployer", plain, "RefreshRequired");
+    expect(slots).toEqual([]);
+    expect(run.readLog()).toMatchObject([{ got: "RefreshRequired", pass: true }]);
+  });
+
   it("with another error is a finding, and the phase goes on", async () => {
     const { sim, run } = setup(fake({ simulate: [UNAUTHORIZED] }).rpc);
     await sim.refused("48.paused", "deployer", plain, "Paused");
@@ -140,6 +150,14 @@ describe("the probes of an instruction's first step", () => {
     await expect(sim.ok("26.a", "admin", () => getUnpauseInstruction({ ...accounts, admin: keys.admin }))).rejects.toThrow("had to be refused with Unauthorized");
   });
 
+  it("swap the role and leave the rent payer, when one key signs as both", () => {
+    const [self, other] = [keys.admin.address, keys.outsider.address];
+    const ix = (...roles: AccountRole[]) => ({ programAddress: MUTAV_PROGRAM_ADDRESS, accounts: roles.map((role) => ({ address: self, role })) });
+    const signers = (i: ReturnType<typeof ix>) => resign(i, self, other).accounts!.map((m) => m.address);
+    expect(signers(ix(AccountRole.READONLY_SIGNER, AccountRole.WRITABLE_SIGNER))).toEqual([other, self]);
+    expect(signers(ix(AccountRole.WRITABLE_SIGNER))).toEqual([other]);
+    expect(signers(ix(AccountRole.READONLY_SIGNER, AccountRole.WRITABLE))).toEqual([other, self]);
+  });
   it("know which instructions refuse a nonce by the sysvar they read", () => {
     expect(takesInstructionsSysvar(getUnpauseInstruction({ ...accounts, admin: keys.admin }))).toBe(true);
     expect(takesInstructionsSysvar(getPauseInstruction({ ...accounts, signer: keys.pauser }))).toBe(false);
