@@ -26,8 +26,8 @@ use anchor_lang::prelude::*;
 use crate::instructions::admin::refuse_advance_nonce;
 use crate::{
     constants::{
-        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, MIN_CONFIG_DELAY_SECS,
-        PROTOCOL_SEED, ROLE_ADMIN, ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
+        field, ADMIN_HANDOVER_DELAY_SECS, HANDOVER_WINDOW_SECS, PROTOCOL_SEED, ROLE_ADMIN,
+        ROLE_OPERATOR, ROLE_PAUSER, SEGMENT_SEED, STATE_SEED,
     },
     errors::MutavError,
     events::{
@@ -526,11 +526,7 @@ pub fn handle_propose_operator(ctx: Context<ProposeOperator>, key: Pubkey) -> Re
     let ts = Clock::get()?.unix_timestamp;
     // The config delay, as for a loosening (ADR 0040). The ready time is not
     // stored: it is `expires_at - HANDOVER_WINDOW_SECS`.
-    let delay = ctx
-        .accounts
-        .protocol
-        .config_delay_secs
-        .max(MIN_CONFIG_DELAY_SECS);
+    let delay = ctx.accounts.protocol.config_delay();
     let r = &mut ctx.accounts.reserve_config;
     let mut ch = ConfigChanges::default();
     let (_, expires_at) = propose(operator_pending(r), key, ts, delay, &mut ch)?;

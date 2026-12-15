@@ -308,11 +308,7 @@ pub fn handle_activate_product(ctx: Context<SetProductStatus>) -> Result<()> {
     // A new product version loosens what reaches every reserve, so it waits
     // the config delay from its creation; guardians veto with
     // `retire_product` (audit #5 NEW-P2-2, ADR 0038 d7).
-    let delay = ctx
-        .accounts
-        .protocol
-        .config_delay_secs
-        .max(MIN_CONFIG_DELAY_SECS);
+    let delay = ctx.accounts.protocol.config_delay();
     let ready_at = ctx
         .accounts
         .product
