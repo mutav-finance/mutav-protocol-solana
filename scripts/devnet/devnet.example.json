@@ -9,7 +9,7 @@
     "_comment": "Admin multisig: 2-of-2, time lock >= 300 s on devnet (24 h on the real pilot).",
     "multisig": "<FILL: admin Squads v4 multisig address>",
     "vaultIndex": 0,
-    "members": ["<FILL: member 1 (Julia)>", "<FILL: member 2 (Draau stand-in on devnet)>"],
+    "members": ["<FILL: member 1>", "<FILL: member 2 (devnet stand-in)>"],
     "threshold": 2,
     "timeLockFloorSecs": 300
   },
@@ -17,7 +17,7 @@
     "_comment": "Upgrade multisig: same members, 2-of-2, time lock >= 3600 s on devnet (7 days on the real pilot).",
     "multisig": "<FILL: upgrade Squads v4 multisig address>",
     "vaultIndex": 0,
-    "members": ["<FILL: member 1 (Julia)>", "<FILL: member 2 (Draau stand-in on devnet)>"],
+    "members": ["<FILL: member 1>", "<FILL: member 2 (devnet stand-in)>"],
     "threshold": 2,
     "timeLockFloorSecs": 3600
   },
