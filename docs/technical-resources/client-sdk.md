@@ -1,8 +1,14 @@
 # Client SDK
 
-`@mutav-finance/mutav-protocol-solana` is the TypeScript client for the `mutav` program. It lives in [`clients/js`](../../clients/js/), is licensed MIT (Copyright (c) 2026 MUTAV), ships as ESM and is built on `@solana/kit`.
+This page is the integrator's guide to `@mutav-finance/mutav-protocol-solana`, the TypeScript client for the MUTAV reserve program. It shows how to derive addresses, read accounts, preview a fill, compose an instruction and read events. The client lives in [`clients/js`](../../clients/js/), is licensed MIT (Copyright (c) 2026 MUTAV), ships as ESM and is built on `@solana/kit`.
 
-It **composes** instructions and **reads** accounts. It holds no keys and never signs. The caller signs: a capital provider's wallet, an operator key in the MUTAV platform, or the admins' wallets through a Squads proposal.
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
+
+Checked against `main` at `c02bc72`: function names and signatures from [`clients/js/src/`](../../clients/js/src/).
+
+Client 0.4.0 matches the program on `main`. It cannot read a program other than the one on `main`; see [client versions](../status.md#client-versions).
+
+The client **composes** instructions and **reads** accounts. It holds no keys and never signs. The caller signs: a capital provider with its wallet, the operator with the operator key, and the multisig members who approve a protocol-admin proposal.
 
 ## Guarantees the package makes
 
@@ -25,20 +31,7 @@ The package is not on npm yet. Each release is a GitHub Release asset, cut from 
 
 ## Modules
 
-| Module | Contents |
-|---|---|
-| `generated/` | Codama output from the Anchor IDL: one builder per instruction (`get<Name>Instruction` and `get<Name>InstructionAsync`), account decoders and fetchers, events, errors, `MUTAV_PROGRAM_ADDRESS` and the PDAs the IDL can describe. Do not edit. |
-| `pdas` | `protocolPda`, `reservePda`, `productPda`, `bookPda`, `guaranteePda`, `filingPda`, `adjustmentPda`, `pendingConfigPda`, `operatorKeyPda`, `findReserveAddresses(reserveIndex, { programAddress })`, `findDepositRequestPda`, `findRedeemRequestPda` (seeded by queue `seq`), `findOwnerTokenAddress` (the owner's associated token account, the only destination of cancels and claims), `findIncomeInboxAddress` (the token program is required). |
-| `reads` | `fetchReserve(rpc, reserveIndex, { programAddress })`, `listGuaranteesByBook` and `verifyAgencyBook`, claim-filing scans, queue positions, the income inbox balance. |
-| `math` | Exact `bigint` mirror of the program's math and coverage code (`math.rs`, `coverage.rs`, the redeem size rule). |
-| `preview` | Previews of `fulfil_deposits` and `fulfil_redeems`, applying the program's checks in program order. |
-| `allowlist` | Domain-separated Merkle leaves and nodes, `buildAllowlist`, `verifyAllowlistProof`. |
-| `initialize` | `getInitializeProtocolInstructionForProgramAsync`: `initialize_protocol` with `programData` derived from the given `programAddress` (#151). |
-| `records` | Record hashes mirroring the program's `hashing.rs` (ADR 0036): `stateHash`, `filingHash`, `agencyKey`, `foldHistory`. |
-| `events` | `decodeMutavEvents`: reads the self-CPI events for indexers (ADR 0036 decision 14). |
-| `refs` | The document layer behind `refs_root` (ADR 0036 decision 15): leaves, roots and proofs (`refsRoot`, `refProof`, `verifyRefProof`). |
-| `returns` | The off-chain record check of a `return_unsolicited` (ADR 0024): `returnRefHash`, `returnTransferProblems`. |
-| `config` | Helpers for sparse `set_reserve_config` / `propose_config_change` lists (`configParamsDiff`, `configParamsNeedRefresh`, `MAX_CONFIG_PARAMS`; `reserveParamLoosens` and `protocolParamLoosens` tell which changes must wait the config delay), `nav_bounds` (`navBoundsAround`, `ANY_NAV`) and `capsInputFromConfig` for `init_reserve`. |
+The module list, with every exported helper, is kept in the [client README](../../clients/js/README.md#contents). This page shows how to use them.
 
 ## PDAs
 
@@ -54,8 +47,9 @@ import {
 const program = { programAddress: address('<the deployment's program id>') };
 const reserveMint = address('BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4');
 const a = await findReserveAddresses(0, program); // reserve_index 0
-// a.config, a.state, a.vaultAuthority, a.shareMint, a.reserve,
-// a.pendingDeposits, a.pendingRedemptions, a.claims, a.unsolicited, a.eventAuthority
+// a.config (the ReserveConfig), a.state, a.vaultAuthority, a.shareMint,
+// a.reserve, a.pendingDeposits, a.pendingRedemptions, a.claims, a.unsolicited, a.lockedShares,
+// a.eventAuthority, a.protocol
 
 const [deposit] = await findDepositRequestPda({ config: a.config, seq: 0n }, program);
 const [redeem] = await findRedeemRequestPda({ config: a.config, seq: 0n }, program);
@@ -67,7 +61,7 @@ const inbox = await findIncomeInboxAddress({
 });
 ```
 
-The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"` and `"fee"` seed prefixes) come from the generated `pdas` module.
+The record PDAs have short helpers in `pdas.ts`: `bookPda`, `guaranteePda`, `filingPda`, `adjustmentPda`, `pendingConfigPda`, `operatorKeyPda` and `unsolicitedReceiptPda`. An `IncomeReceipt` has three seed prefixes: `"fee"` for a guarantee fee (generated `findFeeReceiptPda`), `"income"` for an issuer statement (generated `findIncomeReceiptPda`) and `"unasked"` for a booking of unsolicited money or a backstop (`unsolicitedReceiptPda`). Seeds and sizes are in [Accounts](../architecture/accounts.md).
 
 **`{ programAddress }` is required** by every hand-written PDA, read, event-decode and `initialize_protocol` helper (since 0.4.0, #151): a call without it throws `programAddress is required` instead of deriving under the declared id, which no cluster has to run. The generated builders, `find*Pda` functions and `isMutavError` still default to `MUTAV_PROGRAM_ADDRESS`: pass `{ programAddress }` to the builders and PDA functions, and use `isProgramError(error, message, programAddress, code)` from `@solana/kit` for errors of another deployment.
 
@@ -75,22 +69,31 @@ The record PDAs (`Guarantee`, `ClaimFiling`, `IncomeReceipt` under its `"income"
 
 ## Reads
 
+Every read helper takes `{ programAddress }` and, where it matters, `{ commitment, minContextSlot }`.
+
 | Function | Returns |
 |---|---|
-| `fetchReserve(rpc, reserveMint)` | `{ addresses, config, state, coverage }`. Config and state are read in one `getMultipleAccounts` call, so they come from the same slot. `coverage` is the program's spec §4 snapshot (stable assets, required coverage, surplus, free capital, liquid budget, net assets, mode) computed client-side. |
-| `fetchGuaranteesForReserve(rpc, config)` | Every `Guarantee` of the reserve. Each account is kept only if it is the PDA of `(config, id)`. |
-| `fetchClaimFilingsForGuarantee(rpc, guarantee)` | Every `ClaimFiling` of a guarantee, with its status (`FILED`, `PAID`, `SETTLED`; `WITHDRAWN` is reserved for a later upgrade), payment and settlement fields. `approved_amount` (0 until the admin's `approve_claim`) and `revision`. |
-| `getDepositQueuePosition(rpc, config, seq)`, `getRedeemQueuePosition(rpc, config, seq)` | A request's place in its FIFO queue. |
-| `fetchIncomeInbox(rpc, { vaultAuthority, config })` | The income inbox address, whether it exists, and its balance. Untracked: it never counts toward NAV. |
-| `fetchIncomeReceiptsForReserve(rpc, config)` | One receipt per booked inflow, with its `kind`: issuer statement (0), guarantee fee (1), unsolicited (2) or backstop (3) (`INCOME_KIND_*`). |
+| `fetchReserve(rpc, reserveIndex, { programAddress })` | `{ addresses, config, state, coverage }`. `config` is the `ReserveConfig` and `state` the `VaultState`. `coverage` is the specification's section 4 snapshot (stable assets, required coverage, surplus, free capital, liquid budget, net assets, mode and deficit) computed client-side. |
+| `listGuaranteesByBook(rpc, { reserveConfig, agencyKey, from, to }, opts)` | The guarantees of one agency book with `agency_seq` in `[from, to)`, read by address. A missing account is a record that was closed and reclaimed. |
+| `verifyAgencyBook(rpc, { reserveConfig, agencyKey, expectedCount }, opts)` | A report that checks an agency's `AgencyBook` against its guarantee records: the count of open guarantees, the sum of remaining cover and the sum of provisions. `expectedCount` is the agency's own count and is optional. |
+| `fetchClaimFilingsForGuarantee(rpc, guarantee, opts)` | Every `ClaimFiling` of a guarantee that is still on chain, with its status (`FILED`, `PAID`, `WITHDRAWN` or `SETTLED`), `approvedAmount` (0 until `approve_claim`) and `approvedAt`. |
+| `getDepositQueuePosition(rpc, config, seq, opts)`, `getRedeemQueuePosition(rpc, config, seq, opts)` | A request's place in its FIFO queue. |
+| `fetchLiveDepositRequests(rpc, addresses, opts)`, `fetchLiveRedeemRequests(rpc, addresses, opts)` | Requests by address. A closed one reads `exists: false`, even if someone sent it lamports. |
+| `fetchIncomeInbox(rpc, { vaultAuthority, config })` | The income inbox address, whether it exists, and its balance. The balance never counts toward NAV. |
 
-Scans use `getProgramAccounts` with a discriminator filter, so they need an RPC that serves it. Per-agency figures are derived from the `agency_id` of guarantee accounts; the program keeps no per-agency account.
+Notes:
+
+- **No helper scans every account of a type.** `fetchGuaranteesForReserve` and `fetchIncomeReceiptsForReserve` were removed. Guarantees are listed per agency through the book, by address, with `getMultipleAccounts`. Lists across a whole reserve come from an indexer that reads events (see [Reading events](#reading-events)).
+- **One scan is left.** `fetchClaimFilingsForGuarantee` uses `getProgramAccounts` with a filter on the type and the guarantee, so it needs an RPC that serves it.
+- **Per-agency figures** come from the agency's `AgencyBook` account, which holds its totals and its optional exposure limit.
+- **Coverage ratio.** `coverage` is computed from the reserve's own `coverageRatioBps`. The program uses the higher of that and the protocol's `minCoverageRatioBps`. The two differ only if the protocol floor was raised above a reserve's ratio.
 
 ```ts
 import { createSolanaRpc, address } from '@solana/kit';
 import { fetchReserve, previewDepositFulfil } from '@mutav-finance/mutav-protocol-solana';
 
-const rpc = createSolanaRpc('https://api.devnet.solana.com');
+// A localnet validator with a seeded reserve. On devnet no reserve of the current program exists yet.
+const rpc = createSolanaRpc('http://127.0.0.1:8899');
 const r = await fetchReserve(rpc, 0, { programAddress: address('<the deployment's program id>') }); // reserve_index 0
 console.log(r.coverage.freeCapital, r.state.data.navPerShare);
 const { fills, stoppedBy } = previewDepositFulfil(r.config.data, r.state.data, [1_000_000_000n]);
@@ -105,8 +108,8 @@ Same formulas, same rounding, same failure points as the program. Functions thro
 | `mulDiv(a, b, d, 'down' \| 'up')` | The program's `mul_div` in `u128`. |
 | `sharesFor`, `assetsFor`, `conversionNav` | Share pricing of deposit and redemption fills. |
 | `coverageRequired`, `stressTerm`, `surplus`, `liquidBudget`, `netAssets` | Required coverage, including the stress-buffer term, and the quantities derived from it. |
-| `claimWindowPaid(state, now)`, `CLAIM_WINDOW_DAYS` | The sum of the 31 daily buckets after the roll `pay_claim` applies, to check a payment against `max_claim_per_period`. |
-| `navPerShare`, `publishedNav` | Published NAV, floored at 1 when shares exist. |
+| `claimWindowPaid(state, now)`, `CLAIM_WINDOW_DAYS` | The sum of the 31 daily buckets after the roll `pay_claim` applies. A payment with no approval must fit `max_claim_per_period` with it. |
+| `navPerShare`, `publishedNav` | `publishedNav` is the NAV `refresh` publishes, floored at 1. In the source on `main` it throws with no shares outstanding, as the program fails; in release 0.4.0 it returned `0n` (an unreleased breaking change, see the [changelog](../../clients/js/CHANGELOG.md)). |
 | `isUnderwater(netAssets, sharesOutstanding)` | NAV per share below the smallest published unit with shares outstanding: both fills refuse with `ReserveUnderwater`. |
 | `redeemSizeError(value, remainder, canonical, minRequest, maxRequest)` | The `request_redeem` size rule, with `SUB_MINIMUM_EXIT_FLOOR_DIVISOR`: `null`, `'RequestTooSmall'` or `'RequestTooLarge'`. |
 | `computeCoverage` | Every spec §4 quantity from one snapshot, including stable assets, free capital, mode and deficit. |
@@ -121,7 +124,7 @@ Previews answer "would this go through, and at what price?" before anyone signs.
 
 | Function | What it checks |
 |---|---|
-| `previewDepositFulfil(config, state, requests)` | Returns `{ fills, stoppedBy }`. `requests` are BRS amounts or `{ assets, minSharesOut }`, head first. Checks the underwater refusal, zero-share fills and the owner's price limit, then prices each fill after the earlier ones. `stoppedBy` is `'ReserveUnderwater'`, `'RequestTooSmall'`, `'PriceLimitNotMet'` or `null`. Pause, halt, the NAV guard and the reserve-size cap are not replayed. |
+| `previewDepositFulfil(config, state, requests)` | Returns `{ fills, stoppedBy }`. `requests` are BRS amounts or `{ assets, minSharesOut }`, head first. Checks the underwater refusal, zero-share fills and the owner's price limit, then prices each fill after the earlier ones. `stoppedBy` is `'ReserveUnderwater'`, `'RequestTooSmall'`, `'PriceLimitNotMet'` or `null`. Pause, halt, the NAV guard and the `max_tvl` cap are not replayed. |
 | `previewRedeemFulfil(config, state, requests, { count, maxAssets })` | Returns `{ fills, stoppedBy }`. Pause (when `config.paused` is passed), mode, halt, required coverage, the underwater refusal, then per head: a head worth 0 BRS stops the batch (`'RequestTooSmall'`), the budget (`min(max_assets − paid, free_capital, liquid_budget)`, whole fills only, naming the binding term) and the price limit. The NAV guard is not replayed. |
 | `coverageFromAccounts(config, state)` | The spec §4 snapshot from decoded accounts. |
 
@@ -142,7 +145,7 @@ const [depositRequest] = await findDepositRequestPda({ config: r.addresses.confi
 
 const ix = await getRequestDepositInstructionAsync({
   owner: wallet,
-  config: r.addresses.config,
+  reserveConfig: r.addresses.config,
   depositRequest,
   source: ownerBrsAccount,
   reserveMint: r.config.data.reserveMint,
@@ -161,15 +164,18 @@ Account and argument names follow the generated builder. Read them from its inpu
 
 Deposit and redeem request PDAs are seeded by the global queue `seq`. If two requests are sent at the same time, one fails because the account is already in use. The client re-reads `next_deposit_seq` or `next_redeem_seq` and retries with the next seq.
 
-### Admin instructions
+### Protocol-admin instructions
 
-Admin instructions are signed by the admin multisig's vault, so they are wrapped in a Squads v4 vault-transaction proposal. Members create it in the admin console and approve and execute it in the Squads app, after checking it locally with `bun run verify-proposal` ([Verify a proposal](../security/verify-proposal.md)) and after the time lock.
+The protocol admin is a Squads v4 multisig, so its instructions are wrapped in a vault-transaction proposal. The multisig members check a proposal before they approve it ([Verify a proposal](../security/verify-proposal.md)). The program refuses a protocol-admin instruction in a transaction that advances a durable nonce.
 
-- `set_config`: pass only the `ConfigParam` values being changed, at least 1, at most 16 and no duplicates (`configParamsDiff` builds the list). The program validates the whole resulting config. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs a `refresh` in the same slot (`RefreshRequired`); `configParamsNeedRefresh` tells the console to put `refresh` first in the same transaction. The admin console lists the edited fields in the proposal memo.
-- `set_payments_account`, `set_treasury_account`, `set_allowlist_root`, the role handover (`propose_role`, `propose_admin`, `cancel_pending`, `revoke_pauser`) and `set_guardians` are separate instructions, never part of `set_config`.
-- `fulfil_deposits`, `fulfil_redeems` and `clear_fulfil_halt`: compose `nav_bounds` from the NAV the signers see when the proposal is created (`navBoundsAround(nav, toleranceBps)`).
-- `approve_claim(notice_ref_hash, amount, expected_revision)`: `amount` is the filing's provision and `expected_revision` its current `revision`, read when the proposal is created. No cap raise is bundled (ADR 0039): a payment that would not fit the 31-day window pays from `ClaimFiling.approved_at` plus the config delay, unless the pauser or a guardian sends `veto_approval`.
-- Unsolicited money (ADR 0024): `getSkimInstruction` (`SKIM_*`), `getClassifyUnsolicitedInstruction`, `getBookUnsolicitedInstruction` (receipt at `findIncomeReceiptPda`), `getReturnUnsolicitedInstruction` (`UnsolicitedSource`; the original transfer's signature in `ref_hash`); `untrackedSurplus(state, balances)` previews what `skim` would move.
+- **Config changes.** `set_reserve_config` and `set_protocol_config` take only the params being changed: 1 to 24 `ReserveParam` values (`MAX_CONFIG_PARAMS`) or 1 to 4 `ProtocolParam` values, with no duplicates. `configParamsDiff` builds the reserve list. They apply a tightening at once and refuse a loosening. `reserveParamLoosens` and `protocolParamLoosens` tell which params must instead go through `propose_config_change` (at most 8 params, `MAX_PENDING_PARAMS`) and `activate_config_change`. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs a `refresh` in the same slot (`RefreshRequired`); `configParamsNeedRefresh` says when to put `refresh` first in the same transaction.
+- **Destinations.** The payments, treasury, rent-collector and compliance accounts change through `propose_destination` and `activate_pending_destination`, never through a config param.
+- **Roles.** A new operator: `propose_operator`, then `accept_operator`. A new protocol admin: `propose_admin`, then `accept_admin`. A pauser when none is set: `propose_role`, then `accept_role`. Guardians: `set_guardians` for empty slots. Removing a pauser or a guardian is a `propose_config_change`. `withOperatorKeyMarkers(ix, keys, { programAddress })` appends the marker accounts that `propose_role`, `accept_role`, `propose_admin`, `accept_admin`, `set_guardians` and a guardian change need.
+- **Fills.** `fulfil_deposits`, `fulfil_redeems` and `clear_fulfil_halt` take `nav_bounds`. Compose it from the NAV shown when the proposal is created: `navBoundsAround(nav, toleranceBps)`.
+- **Claim approval.** `approve_claim(agency_key, agency_seq, notice_ref_hash, amount, expected_revision)`: `amount` is the filing's provision and `expected_revision` its `revision`, both read when the proposal is created. No cap change is bundled: a payment that would not fit the 31-day window pays from `ClaimFiling.approved_at` plus the config delay, unless the pauser or a guardian sends `veto_approval`.
+- **Unsolicited money.** `getSkimInstruction` (`SKIM_*`), `getClassifyUnsolicitedInstruction`, `getBookUnsolicitedInstruction` (its receipt is at `unsolicitedReceiptPda`), `getReturnUnsolicitedInstruction` (`UnsolicitedSource`, with a hash of the original transfer in `ref_hash`, built by `returnRefHash`). `untrackedSurplus(state, balances)` previews what `skim` would move.
+
+The arguments, checks and errors of each instruction are in the [Program reference](program-reference.md).
 
 ### Allowlist proofs
 
@@ -181,7 +187,31 @@ const proof = proofs.get(owner)!;                      // eligibility: { __kind:
 const ok = await verifyAllowlistProof(root, owner, proof);
 ```
 
-Leaves and nodes are domain-separated and match the program's `allowlist::verify`. Proofs are at most 32 levels deep. The admin publishes the root with `set_allowlist_root`; the app serves each owner's proof. `request_deposit` always checks it. `request_redeem` checks it only when the debited share account is empty: a holder exits without one.
+Leaves and nodes are domain-separated and match the program's `allowlist::verify`. Proofs are at most 32 levels deep. The protocol admin publishes the root with `set_allowlist_root`; the app serves each owner's proof. `request_deposit` always checks it. `request_redeem` checks it only when the debited share account is empty: a holder exits without one.
+
+## Reading events
+
+The program emits each event as a self-CPI: an inner instruction to the program itself, signed by the event authority PDA, which only the program can sign for. Events are not in the transaction logs.
+
+- **Decode.** `decodeMutavEvents(tx, { programAddress })` returns the events of one `getTransaction` result (`encoding: 'json'`, `maxSupportedTransactionVersion: 1`) in emission order. Each item has `name`, the decoded `event` and `data`, the raw bytes. A failed transaction yields none. An event the client cannot decode throws, unless you pass `onUndecoded`.
+- **Order.** Sort a reserve's events by `eventSeq`. It starts at 1 and has no gap; `VaultState.eventSeq` is the last one. Sort protocol events by `configSeq`, counted on `ProtocolConfig.configSeq`. `RentWithdrawn` has no sequence number.
+- **Prove you saw them all.** Start from 32 zero bytes and call `foldEvent(previous, eventSeq, data)` for each reserve event in order. The result must equal `VaultState.eventHash` at the same `eventSeq`. Protocol events are numbered and not hashed.
+- **Closed records.** A guarantee or claim filing that was reclaimed is gone from the chain. Its last state is in `GuaranteeFinalized` or `ClaimFilingFinalized`, and `stateHash`, `filingHash` and `foldHistory` reproduce `VaultState.closedHistoryRoot`.
+
+```ts
+import { decodeMutavEvents, foldEvent } from '@mutav-finance/mutav-protocol-solana';
+
+// txs = the reserve's transactions, oldest first, as getTransaction returns them.
+let hash = new Uint8Array(32);
+for (const tx of txs) {
+  for (const e of await decodeMutavEvents(tx, { programAddress })) {
+    if ('eventSeq' in e.event) hash = await foldEvent(hash, e.event.eventSeq as bigint, e.data);
+  }
+}
+// hash must equal r.state.data.eventHash once every event up to r.state.data.eventSeq is folded.
+```
+
+This is why the client has no helper that scans every account of a type: such a scan cannot show records that were closed, and it does not scale. An indexer that folds the events can prove its list is complete. The event list is in the [Program reference](program-reference.md#events).
 
 ## Versioning
 
@@ -204,26 +234,8 @@ After a deliberate program change, the vectors are regenerated from the program 
 
 ## Sources
 
-- [Client README](../../clients/js/README.md)
-- Client source: [`clients/js/src/`](../../clients/js/src/) (`pdas.ts`, `reads.ts`, `math.ts`, `preview.ts`, `allowlist.ts`, `config.ts`)
-- Client tests: [`clients/js/test/`](../../clients/js/test/)
+- [Client README](../../clients/js/README.md) and [changelog](../../clients/js/CHANGELOG.md)
+- Client source: [`clients/js/src/`](../../clients/js/src/) (`pdas.ts`, `reads.ts`, `math.ts`, `preview.ts`, `config.ts`, `events.ts`, `records.ts`)
 - Codama generation: [`scripts/generate-client.ts`](../../scripts/generate-client.ts); IDL compatibility: [`scripts/idl-compat.ts`](../../scripts/idl-compat.ts)
-- [Specification §14.4 Client and IDL compatibility](../spec.md#144-client-and-idl-compatibility)
-- [`@solana/kit`](https://github.com/anza-xyz/kit)
-- [Codama](https://github.com/codama-idl/codama)
-- [Squads v4 documentation](https://docs.squads.so/)
-
-## Decisions
-
-- [ADR 0002: Core program and capped adapters](../decisions/0002-core-program-and-capped-adapters.md)
-- [ADR 0004: On-chain NAV with internal accounting](../decisions/0004-onchain-nav-internal-accounting.md)
-- [ADR 0011: Phase-2 instant exit and upgrade readiness](../decisions/0011-phase2-instant-exit-and-upgrade-readiness.md) (client and IDL compatibility)
-- [ADR 0017: BRS income intake](../decisions/0017-brs-income-intake.md) (income inbox derivation)
-- [ADR 0018: BRS-only pilot reserve](../decisions/0018-brs-only-pilot-reserve.md)
-- [ADR 0019: v1 layout for the devnet release](../decisions/0019-v1-layout-for-the-devnet-release.md) (per-agency, payout and holder accounts removed)
-- [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md) (claim statuses, 31-day window)
-- [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016)
-- [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md) (`nav_bounds` composed by the admin console, sequence retry)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (receipt kinds, `UnsolicitedSource`)
-- [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (sparse `set_config`)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`isUnderwater`, `redeemSizeError`, preview stop reasons)
+- [Specification section 14.4, Client and IDL compatibility](../spec.md#144-client-and-idl-compatibility)
+- [`@solana/kit`](https://github.com/anza-xyz/kit), [Codama](https://github.com/codama-idl/codama)

@@ -1,12 +1,12 @@
 # Development provenance
 
-This document separates the work done during the hackathon from prior MUTAV work and from third-party code, as the submission requires.
+This page is the hackathon submission record. It separates the work done during the hackathon from prior MUTAV work and from third-party code, as the submission required. It is frozen as of 2026-10-12: work after that date is not listed here. For the program as it is today, see [Status](status.md).
 
 ## Hackathon window
 
 - **Hackathon:** Colosseum Crypto World's Fair (Solana track and Superteam BR Brazil track).
 - **Window:** 2026-09-14 → 2026-10-12 (submission due 2026-10-12, 23:59 BRT).
-- **This repository** (`mutav-finance/mutav-protocol-solana`) was **created on 2026-10-01**. Every commit in it falls inside the window.
+- **This repository** (`mutav-finance/mutav-protocol-solana`) was **created on 2026-10-01**. Every commit up to the submission on 2026-10-12 falls inside the window. Later commits are outside it and outside this record.
 
 ## Prior MUTAV work
 
@@ -15,8 +15,8 @@ Work that existed before this repository and that this build relies on:
 | Repository | What it holds | How it is used here |
 |---|---|---|
 | `mutav-finance/mutav` | Business model, market research, compliance work, pitch material | Source of the business rules that [`spec.md`](spec.md) implements |
-| `mutav-finance/mutav-app` | The guarantee-operations platform: agency onboarding, leases and guarantees, pricing, claim verification, invoices and PIX collection, admin console | Consumes this repo's client; the integration tasks (plan Tasks 14–18) are built there |
-| `mutav-finance/mutav-pulse` | An earlier reserve-vault prototype | Reference design for the reserve accounting, coverage gate and investor flows. Logic carried over from it is reimplemented for this program and noted here as it lands |
+| `mutav-finance/mutav-app` | The guarantee-operations platform: agency onboarding, leases and guarantees, pricing, claim verification, invoices and PIX collection, admin console | Consumes this repo's client; the integration tasks of the [historical plan](plan.md) (Tasks 14 to 18) belong there |
+| `mutav-finance/mutav-pulse` | An earlier reserve-vault prototype | Reference design for the reserve accounting, coverage gate and capital flows. Logic carried over from it is reimplemented for this program and noted here as it lands |
 
 ## Third-party code
 
@@ -29,13 +29,12 @@ Both are credited in the [README acknowledgements](../README.md#acknowledgements
 
 ## Built during the hackathon
 
-*Fill in as work proceeds. One line per deliverable, with the PR or commit link.*
+The names below (`VaultConfig`, `initialize`) are those of the hackathon build, the v1 devnet program. The program on `main` replaced them.
 
 | Date | Deliverable | Link |
 |---|---|---|
 | 2026-10-01 | Repository created; Anchor workspace scaffold | |
 | 2026-10-01 | Protocol spec, implementation plan, ADRs 0001–0006, repo docs | |
 | 2026-10-02 | Redemption liquidity design: partial fills at the queue head, phase-2 instant exit, upgrade readiness (spec §5.5, §13, §14; ADRs 0010, 0011) | |
-| 2026-10-06 | Task 1: core state (`VaultConfig`, `VaultState`), `initialize`, roles, pause, mint guard; account and authority skeleton adapted from `solana-foundation/vault` | |
+| 2026-10-06 | Task 1 of the hackathon build: core state (`VaultConfig`, `VaultState`), `initialize`, roles, pause, mint guard. The account and authority structure used `solana-foundation/vault` as a design reference; no upstream code remains (see [Third-party code](#third-party-code)) | |
 | 2026-10-12 | Devnet test deploy of commit `833c114` under Squads v4 multisigs; the pilot demo reserve initialized and exercised (test activity is visible) | [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet) |
-| | | |

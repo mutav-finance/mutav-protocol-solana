@@ -1,15 +1,17 @@
 # Verify a proposal before you approve it
 
-Every member of the admin and upgrade multisigs runs `verify-proposal` on their own machine before approving a Squads proposal. It closes audit #2 findings NEW-R3-1, NEW-R3-2, S9 and S14 ([report](../reviews/2026-10-internal-audit-2.md)).
+This page holds the rules for approving a Squads proposal on the protocol admin multisig or the upgrade multisig, and explains the check each member runs first. It is for multisig members and for anyone reviewing how proposals are signed. Other pages link here and do not restate the rules.
 
-**Why it is needed.** Squads `proposal_approve` commits to the multisig and the transaction index only. The wallet cannot show more: a Ledger blind-signs every Squads instruction, and Phantom, Solflare and Backpack show an unknown-program call. The member's approval means whatever the `VaultTransaction` or `ConfigTransaction` account at that index holds. A script on the page that builds the transaction can also change what the page shows. This tool reads that account from an RPC the member picks, decodes it, and compares it with an intent file the members reviewed in a repo PR before the proposal existed.
+Every member runs `verify-proposal` on their own machine before approving a proposal. The check was built after internal audit #2 ([report](../reviews/2026-10-internal-audit-2.md), findings NEW-R3-1, NEW-R3-2, S9 and S14).
+
+**Why it is needed.** Squads `proposal_approve` commits to the multisig and the transaction index only. The wallet cannot show more: hardware wallets blind-sign every Squads instruction, and browser wallets show an unknown-program call. The member's approval means whatever the `VaultTransaction` or `ConfigTransaction` account at that index holds. A script on the page that builds the transaction can also change what the page shows. This tool reads that account from an RPC the member picks, decodes it, and compares it with an intent file the members reviewed in a repo PR before the proposal existed.
 
 ## The rules
 
 1. **Intent first.** Every proposal has an intent file, reviewed and merged in a PR **before** the proposal is created.
 2. **Two interfaces.** One interface composes, a second one approves. Export the proposal from the reserve app's `/admin` (or CI), which signs nothing, and create it by importing the vault transaction into the Squads app; then run this check from a clean clone and approve from the Squads app or the Squads CLI on your own machine. `/admin` also drafts the intent file and prints the command below for that proposal. Never approve in the interface that built the bytes.
 3. **MATCH or nothing.** Approve only after `verify-proposal` prints `MATCH` and exits 0. Any `MISMATCH`, an error, or a warning you cannot explain stops the ceremony.
-4. **Compare the digest.** Read the transaction digest aloud to the other member on a call (a second channel). Both runs must print the same digest.
+4. **Compare the digest.** Compare the transaction digest with another member over a second channel. Both runs must print the same digest.
 5. **Approve only.** Never use "Approve + Execute". Execute is a separate step after the time lock, after re-running the check.
 6. **Never sign with a durable nonce.** Never sign a member transaction (create, approve, execute) that uses a durable nonce: it stays valid indefinitely and can be replayed after the context has changed. Refuse any prompt whose first instruction is `AdvanceNonceAccount`. The check fails, whatever the intent says, on any System nonce instruction inside the vault message.
 
@@ -32,7 +34,7 @@ The format is validated by [`scripts/release/lib/intent.ts`](../../scripts/relea
 | `multisig`, `index` | The multisig address and the transaction index. Both must equal `--multisig` and `--index`. |
 | `title`, `notes` | What the proposal does and why, in words. |
 | `mutavProgramId` | Optional. The MUTAV program comes from `program.id` in `governance/expected-state.<cluster>.json`, not from the intent; if the intent names one, it must equal that ID or the intent is refused. |
-| `minTimeLockSecs` | Required: the time-lock floor (ADR 0020). The floor applied is the larger of this and the multisig's `timeLockSecs` in `governance/expected-state.<cluster>.json`, so an intent can raise it but never lower it. The multisig's current time lock and the new value of any `SetTimeLock` action must be at or above it. Devnet and localnet: 300 (admin multisig) or 3600 (upgrade multisig); real pilot: 86400 (admin) or 604800 (upgrade). |
+| `minTimeLockSecs` | Required: the time-lock floor (ADR 0020). The floor applied is the larger of this and the multisig's `timeLockSecs` in `governance/expected-state.<cluster>.json`, so an intent can raise it but never lower it. The multisig's current time lock and the new value of any `SetTimeLock` action must be at or above it. Devnet and localnet: 300 (protocol admin multisig) or 3600 (upgrade multisig), applied on devnet from the redeploy ([Status](../status.md#what-runs-where)); real pilot: 86400 (protocol admin) or 604800 (upgrade). |
 | `transaction.kind` | `"vault"` or `"config"`. |
 | `transaction.vaultIndex`, `ephemeralSigners` | Vault transactions: the vault index (0) and the number of ephemeral signers (default 0). |
 | `transaction.instructions` | Vault transactions: the instructions, **in order**. |
@@ -75,7 +77,7 @@ For a `return_unsolicited`, add `--transfer-sig <signature of the original trans
 
 ## What it checks
 
-- The repo's `governance/expected-state.<cluster>.json` (or `--expected <file>`; localnet has no committed one) sets the MUTAV program ID and the time-lock floor: the multisig must be its admin or upgrade multisig, the intent's `mutavProgramId` and `upgrade.programId` must be its `program.id`, and that ID is never accepted raw. The file is parsed strictly, so until the devnet redeploy (layout-pass step 4.7) fills its `<FILL…>` placeholders and the new `program.id`, verify-proposal refuses to run on devnet.
+- The repo's `governance/expected-state.<cluster>.json` (or `--expected <file>`; localnet has no committed one) sets the MUTAV program ID and the time-lock floor: the multisig must be its protocol admin multisig or its upgrade multisig, the intent's `mutavProgramId` and `upgrade.programId` must be its `program.id`, and that ID is never accepted raw. The file is parsed strictly. The committed devnet file holds `<FILL…>` placeholders until the devnet redeploy fills them with the new `program.id` ([Status](../status.md#what-runs-where)), so until then verify-proposal refuses to run on devnet.
 - The multisig is owned by Squads v4, has no config authority (spec §14.5 step 8) and meets the floor (the larger of `minTimeLockSecs` and expected-state's `timeLockSecs`); no `SetTimeLock` action goes below it.
 - The account at the index is a `VaultTransaction` or `ConfigTransaction` of that multisig and index, of the kind the intent expects.
 - Vault transactions: the vault index and ephemeral signers match; no address lookup tables; every message signer is the vault (or one of its ephemeral signers); every instruction is decoded and compared with the intent in order. Differences are listed one by one (extra, missing, reordered, other args, other accounts).
@@ -85,8 +87,10 @@ For a `return_unsolicited`, add `--transfer-sig <signature of the original trans
 
 Every instruction is printed with every argument and account and a risk flag (`CRITICAL`: authority or code change; `HIGH`: moves money or changes reserve rules; `CAUTION`: worth a second look).
 
-- Config changes (audit #5 R5P-1, R5T-5): a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other is fatal (the program refuses it); one that leaves no vetoer besides the admin fails (the tool reads the protocol config and prints the vetoers left); two `propose_config_change` in one transaction fail. A change already pending on the target is a **warning**, not a failure (audit #5 R5T-5): activation is permissionless, so the slot may clear before execution; no warning when the same message cancels or activates that slot first.
-- The `/admin` decoder shows more than this tool for a `cancel_config_change` (audit #5 A-R3-1): it names the target (the protocol config or this reserve's) and, for a live proposal, what the slot holds now with `ready_at` and `expires_at`. A cancel acts on whatever is pending at execution; this tool checks only that the instruction matches the intent.
+Two more rules apply to config changes:
+
+- **A vetoer change stands alone and keeps two vetoers.** The check fails on a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other (the program refuses it too), on one that leaves fewer than two vetoers besides the protocol admin (the tool reads the protocol config and prints the vetoers left), and on two `propose_config_change` in one transaction. A change already pending on the target is a **warning**, not a failure: activation is permissionless, so the slot may clear before execution. There is no warning when the same message cancels or activates that slot first (audit #5 R5P-1, R5T-5).
+- **Read a cancel in `/admin` too.** For a `cancel_config_change`, this tool checks only that the instruction matches the intent. A cancel acts on whatever is pending at execution. The `/admin` decoder names the target (the protocol config or the reserve's) and, for a live proposal, shows what the slot holds with `ready_at` and `expires_at` (audit #5 A-R3-1).
 
 ## What MATCH means
 
@@ -94,4 +98,4 @@ Every instruction is printed with every argument and account and a risk flag (`C
 
 `MISMATCH` (exit code 1) lists each difference. Do not approve. Exit code 2 means the check could not run (bad arguments, an invalid intent, a refused cluster).
 
-After approving, post "checked, approved, index N, digest X" in the signing channel. Re-run the check before executing.
+After approving, confirm the index and the digest you checked to the other members. Re-run the check before executing.

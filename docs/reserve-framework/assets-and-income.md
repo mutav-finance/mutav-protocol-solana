@@ -1,53 +1,83 @@
 # Assets and income
 
-In this release the reserve holds one asset: BRS, a BRL token on Solana issued by Nora. Money enters the reserve through four booking paths: guarantee fees, issuer income, capital deposits and admin bookings of unsolicited or backstop money. Each has its own instruction and its own record.
+This page says which assets a reserve holds and how income reaches it. It is for capital providers, partners and auditors. It is the one home of the settlement asset, asset slots and the income paths.
 
-## The reserve asset: BRS only
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
+
+In short: every reserve has one **settlement asset**, the token that fees arrive in and claims are paid in. On the pilot it is BRS, a BRL token on Solana issued by Nora. The design leaves room for up to 8 more assets per reserve, called **asset slots**. One kind is built, the external slot, and it is inert until its parameters are set. The pilot reserve has no slot and holds BRS only. Money enters through four booking paths: guarantee fees, issuer income, capital deposits and bookings of unsolicited or backstop money by the protocol admin.
+
+## The settlement asset
 
 | Property | Value |
 |---|---|
-| Asset | BRS, issued by Nora. Valued at par: 1 BRS = R$1 |
-| Devnet mint | `BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4` (Nora's devnet BRS) |
-| Token program | Classic SPL Token |
-| Decimals | 6. `initialize` refuses a reserve mint with any other number of decimals |
-| Mint and freeze authority | Held by the issuer. A single issuer key can freeze any BRS account |
-| Mainnet mint | Set at deploy. Its authorities are to be confirmed with the issuer (spec §12 Q34, see [Open questions](../meta/open-questions.md#open-questions)) |
+| Where it is set | `ReserveConfig.reserve_mint`, written by `init_reserve`. It never changes for the life of the reserve ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md) decision 2) |
+| Pilot asset | BRS, issued by Nora. Valued at par: 1 BRS = R$1 |
+| Decimals | 6. `init_reserve` refuses a mint with any other number of decimals (`InvalidMint`), so every cap keeps its meaning in R$ |
+| Used for | Claim payments, redemptions, guarantee fees and MUTAV's fee take. `pay_claim` reads no other asset and no price |
+| Mint and freeze authority | Held by the issuer, not by MUTAV. The issuer can freeze any BRS account. The authorities of the mainnet mint are to be confirmed with the issuer ([Open questions](../meta/open-questions.md)) |
 
-The reserve mint is fixed in `VaultConfig` at `initialize` and never changes.
+**Mint guard.** `init_reserve` refuses a Token-2022 mint with any of these extensions: permanent delegate, transfer hook, a transfer fee or a transfer-fee authority, non-transferable, default-frozen accounts, scaled UI amount, interest-bearing or pausable ([`token_guard.rs`](../../programs/mutav/src/token_guard.rs)). Each would let the mint move, block or rescale reserve balances outside the program's accounting. A classic SPL Token mint passes.
 
-**Mint guard.** `initialize` refuses a Token-2022 reserve mint with any of these extensions: permanent delegate, transfer hook, transfer fee or fee authority, non-transferable, default-frozen, scaled UI amount, interest-bearing or pausable. Each would let the mint move, block or rescale reserve balances outside the program's accounting.
+**What one asset means.** With BRS alone the program reads no price feed. NAV moves only through fees, swept income, bookings, provisions and claim payments. The accepted cost is concentration on one issuer: a freeze, de-peg or redemption halt of BRS reaches the whole reserve ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)). The reserve splits its money across separate token accounts, a frozen `reserve` account counts as 0 in the coverage check, and MUTAV pays claims from its own bank account while the reserve cannot ([Claims](../for-agencies/claims.md)).
 
-**Why one asset.** Every claim is paid in BRS, and every guarantee fee arrives in BRS. Holding only BRS means no price feed to trust and no mark-to-market: NAV moves only through fees, swept income, provisions and claim payments (and admin bookings, once they ship). The accepted cost is concentration on one issuer: a freeze, de-peg or redemption halt of BRS reaches the whole reserve. The reserve splits its money across separate token accounts, a frozen `reserve` counts as 0 in every coverage check, and MUTAV pays claims from its own bank account while the reserve cannot. Before the reserve caps rise above the pilot's, MUTAV will ask the issuer to move the BRS freeze authority to a multisig.
+Deployed mint addresses are in [`deployments/devnet.json`](../../deployments/devnet.json).
 
 ## Settlement floor
 
-`min_settlement_bps` is the minimum share of stable assets held in the settlement token (liquid BRS, the token fees come in and claims go out in). All adapters together may use only the share above it ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)).
+The settlement floor is the least settlement asset (liquid BRS, the token fees come in and claims go out in) a reserve keeps while an asset slot holds value. Everything else the reserve holds must fit above it ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md), [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md) decision 5).
 
-In the devnet release and the pilot the floor is **100%**: the reserve is BRS only. v1 stores no floor field and no adapter slots. The binary has no allocation instruction, and `VaultConfig` carries only `adapter_count` and `adapter_bitmap`, both 0 ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)). In the program on `main` the floor is stored again, as `max_held_bps` (0 means 100%), with the external holdings slot, which is built and inert ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [ADR 0043](../decisions/0043-external-holdings-slot.md)).
+```text
+settlement_floor = max( ceil((10_000 − max_held_bps) × total_assets / 10_000),
+                        provisions + max_claim_per_period )
+```
 
-## More assets later, through adapters
+- **Stored as its complement.** `ReserveConfig.max_held_bps` is the share of total assets, at par, that may sit outside the settlement asset. 0, the starting value, means a floor of 100%. Raising it is a loosening and waits the config delay. No value is decided.
+- **Where it applies.** `fulfil_redeems` keeps it back while the external slot's booked value is above 0, and `move_to_custody` refuses to go below it (`SettlementFloorBreached`). It is never enforced on `pay_claim`.
+- **Without a slot** nothing can leave BRS, so the floor has nothing to limit.
+- **Still open:** the confirmation of the second term, `provisions + max_claim_per_period` ([ADR 0041, open questions](../decisions/0041-multi-asset-reserves-by-default.md#open-questions)). The program is built on it. The full rule is in [spec section 8](../spec.md#8-caps).
 
-The layout keeps room for other reserve assets, such as tokenized Brazilian treasury bonds. TESOURO, from Etherfuse, is the first candidate, pending a BRS route in and out of it. No adapter ships in this release: `whitelist_adapter`, `remove_adapter`, `allocate` and `deallocate` are not in the binary. The rules for a second asset are proposed in [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md); the points marked decided below are settled, the rest is a proposal. The TESOURO cap stays 0 until the open items with Etherfuse are closed (lead time, price account, authorities, the redeeming party, a BRS route; see [Open questions](../meta/open-questions.md#open-questions)).
+## Asset slots
 
-| Topic | Rule (ADR 0027) |
-|---|---|
-| Adapter record | One `AdapterState` PDA per adapter at `["adapter_state", config, program_id]`, holding the pinned adapter program and its last upgrade slot, the asset mint, the limits, the price source, the position and any in-transit entry. A new adapter starts at cap 0 |
-| Valuation | MUTAV values each position itself: tracked units times a bounded price. The adapter moves tokens and never reports a value. After every adapter CPI the program reloads the vault token accounts and requires the exact expected deltas |
-| Every adapter at every gate | `refresh` and every instruction that computes stable assets must pass the `AdapterState` of every adapter in the bitmap. A frozen or unreadable asset counts as 0 without blocking the others |
-| BRS liquidity floor | `brs_floor = max(ceil(min_settlement_bps × stable_assets / 10_000), obligations_floor)`. The recommended obligations floor is `provisions + max_claim_per_period × max(1, ceil(exit_lead_time_secs / 31 days))` |
-| Where the floor applies | `allocate` refuses a move that leaves BRS below the floor. **Decided:** `fulfil_redeems` refuses a fill that would take BRS below the floor while any adapter holds value. `pay_claim` never reads the floor |
-| Limits per adapter | `target_bps` with a band, an absolute `cap` and `max_share_bps`. Moves go toward the target only; no permissionless instruction moves BRS into an adapter |
-| Who moves assets | **Decided:** the reserve admin, through the time-locked Squads multisig, executes `allocate` and `deallocate`. No allocator role is added. Asynchronous moves are booked in transit at a haircut, capped by `max_in_transit` |
-| Slippage | A caller `min_out` plus a program bound `max_slippage_bps` from the bounded price |
-| TESOURO price | Etherfuse's `BondPrice` in BRL as primary, inside a rate band and an accrual corridor, with its own staleness limit and admin floor and cap. A second feed is a cross-check only. Without a fresh price, deposits and allocations fail closed, the gates use the last price with a haircut that grows with age, and `pay_claim` never reads a price |
-| Risk-adding changes | Raising limits, adding an adapter or changing a price source wait for a program-enforced delay of at least `max_queue_wait_secs` (once non-zero), on top of the admin time lock. Risk-reducing changes are fast |
-| Emergency path | **Decided:** guardians, the pauser and the admin may at once call `disable_adapter`, `impair_adapter` (the haircut can only rise), `pause` and `emergency_deallocate` (impaired adapters only, proceeds pinned to `reserve`, bounded by `min_out` and `max_emergency_discount_bps`). Undoing any of it goes through the admin time lock |
+Every reserve is one settlement asset plus up to 8 asset slots ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), accepted 2026-12-15). The rule is [spec section 3.9](../spec.md#39-asset-slots).
 
-The vault authority and the share mint authority are never passed into an adapter CPI.
+| Kind | What it is | Rules | Status |
+|---|---|---|---|
+| Held | A token account the reserve owns, holding another asset directly | [ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md) | Accepted, not built |
+| Adapter | A position reached through a pinned adapter program | [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) | Proposed, not built |
+| External | Assets in custody outside the program, with a posted and attested value | [ADR 0043](../decisions/0043-external-holdings-slot.md) | Built, inert until its parameters are set |
+
+What the current program contains:
+
+- **Two fields.** `ReserveConfig.adapter_count` and `ReserveConfig.adapter_bitmap` hold the count and the bitmap of enabled slots. The field names are kept from an earlier design; they cover slots of any kind. Both are 0 until `add_external_slot` sets the count to 1 and bit 0 of the bitmap. `MAX_ADAPTERS = 8` is the width of the bitmap.
+- **One external slot per reserve.** `add_external_slot` creates it with every bound 0. It then counts nothing and takes nothing. No instruction creates a held or an adapter slot, and none removes a slot.
+- **The slot is valued at every gate that takes it.** `refresh`, `fulfil_deposits` and `fulfil_redeems` take the slot account first and refuse a missing or wrong one (`AssetSlotMismatch`). The other gates read the totals cached on `VaultState`, which count 0 once they are older than `max_value_age_secs`.
+- **More than one slot fails closed.** `refresh` and both fills refuse a reserve whose `adapter_count` is above 1 (`FeatureNotSupported`). `return_unsolicited` returns no foreign token while the count or any bitmap bit is set.
+- **Room reserved.** The seed prefixes `asset_vault`, `asset_escrow` and `adapter_state` are reserved for the kinds that are not built. `asset_state` is in use by the external slot ([spec section 14.2](../spec.md#142-padding-and-version)).
+
+Another asset counts at par for NAV and at a haircut (a percentage cut for prudence) in the coverage gate (ADR 0041 decision 6).
+
+### Held BRL stablecoins (ADR 0042)
+
+- **What.** A second BRL stablecoin held in a token account the reserve owns. No adapter program and no price feed between two BRL assets.
+- **Why.** It spreads issuer risk for NAV and coverage. Claims are still paid only in the settlement asset, so it does not keep claims paying through a BRS freeze.
+- **Status.** Accepted on 2026-12-15 and not built. No coin passes the mint screen and the issuer bar. The coin, the de-peg bound and the caps are open: [ADR 0042, open questions](../decisions/0042-brl-stablecoins-held-directly.md#open-questions).
+
+### External holdings (ADR 0043)
+
+- **What.** Assets held in custody outside the program, with a value the protocol admin posts on chain and a third party attests. One capped slot per reserve.
+- **Why.** It is a way to hold income-bearing assets before adapters exist. It is a bounded exception to the rule that NAV is computed from amounts the program moved ([ADR 0004](../decisions/0004-onchain-nav-internal-accounting.md)).
+- **Moves.** The settlement asset leaves only to one pinned custody account, with `move_to_custody`, and comes back with `return_from_custody`. The amount moved is booked at once, so a move out leaves NAV where it was.
+- **Value.** A lowering applies at once. A raise waits the config delay, can be vetoed and is limited per period. A post that is too old counts 0. The pauser or a guardian can mark the slot down at once.
+- **Never liquid.** Claim payments and redemptions use the settlement asset only.
+- **Status.** Accepted on 2026-12-15. Built, and inert until its parameters are set, each through its delay. It still needs an external audit before its cap leaves 0. What it adds to trust and the limits of the build are in [Known limitations](../security/known-limitations.md#the-external-holdings-slot). The cap, the haircut, the attester and the legal home of the assets are open: [ADR 0043, open questions](../decisions/0043-external-holdings-slot.md#open-questions).
+
+### Adapters (ADR 0027)
+
+[ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) is proposed and not built. It describes how a position behind an adapter program is valued, limited and moved. Tokenized Brazilian treasury bonds (TESOURO, from Etherfuse) are the first candidate, pending a BRS route in and out. ADR 0041 accepted the parts of ADR 0027 that apply to any slot kind and replaced its delay rule with the config delay of [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md); the rest stays proposed. The split is listed in [ADR 0041, section 11](../decisions/0041-multi-asset-reserves-by-default.md#11-what-changes-in-earlier-adrs). The program has no `whitelist_adapter`, `allocate` or `deallocate` instruction.
 
 ## Guarantee fees
 
-The tenant pays the guarantee fee with the rent. Each agency pays MUTAV one bill a month. The operator books each invoice with `contribute_fees`.
+The tenant pays the guarantee fee with the rent. The fee is set off chain: a band rate times the monthly rent, fixed at signing ([Fees](../for-agencies/fees.md)). Each agency pays MUTAV one bill a month. The operator books each paid invoice with `contribute_fees`.
 
 ```text
 take = floor(amount × fee_take_bps / 10_000)   → MUTAV treasury account
@@ -56,94 +86,75 @@ net  = amount − take                           → reserve (NAV rises, no shar
 
 | Rule | Detail |
 |---|---|
-| Signer | Operator, who also signs the BRS transfer from its own account |
-| Once per invoice | An `IncomeReceipt` with kind `FEE` at `["fee", config, invoice_ref_hash]` must not exist yet. The `"fee"` seed prefix keeps invoice and statement references apart |
-| Take | `fee_take_bps` = 2,000 (20%) on devnet and the pilot ([ADR 0028](../decisions/0028-pilot-parameters.md)); program maximum 3,000 (30%). Goes straight to the treasury; the program holds no fee balance |
+| Signer | The operator, who also signs the BRS transfer from its own token account |
+| Once per invoice | An `IncomeReceipt` of kind `FEE` is created at `["fee", reserve_config, invoice_ref_hash]`. A second booking of the same invoice fails because the account exists |
+| Take | `fee_take_bps` is one protocol-wide value on `ProtocolConfig`, at most 3,000 (30%, `MAX_FEE_TAKE_BPS`). The pilot value is in [Parameters](parameters.md). The take goes straight to the treasury account; the program holds no fee balance |
 | Pause and coverage | Never paused, never coverage-gated |
-| No shares yet | Refused with `NoSharesOutstanding` while `shares_outstanding == 0`. Fees wait with the operator until the first deposit is filled |
-| Event | `FeesContributed { invoice_ref_hash, gross, take, net, fees_in_total, fee_take_total, brs_balance }` |
+| Locked minimum | Refused with `NoSharesOutstanding` until someone holds shares beyond the locked minimum. Fees wait with the operator until the first deposit is filled |
+| Event | `FeesContributed` |
 
 Fees never mint shares and never count as MUTAV capital. MUTAV benefits from them only through the shares it bought with its own capital, like every holder.
 
-`contribute_fees` is not the backstop path. MUTAV recapitalizes an underwater reserve by sending its own BRS to `unsolicited`; the reserve admin books it with `book_unsolicited(kind = BACKSTOP)`, with no take and no gross-up. A `BACKSTOP` booking also works with no shares outstanding, where `contribute_fees` is refused with `NoSharesOutstanding` ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md); [Coverage model](coverage-model.md#underwater)).
+`contribute_fees` is not the backstop path. MUTAV recapitalizes a reserve by sending its own BRS to `unsolicited`; the protocol admin books it with `book_unsolicited`, kind `BACKSTOP`, with no take ([Unsolicited money](unsolicited-money.md#backstop-contributions)).
 
 ## Issuer income
 
-The issuer shares part of its revenue with partners under a commercial agreement. MUTAV routes its share into the reserve. BRS itself pays holders nothing. The rate is set off-chain by the agreement, not by the program.
+The issuer of BRS shares part of its revenue with partners under a commercial agreement. MUTAV routes its share into the reserve ([ADR 0017](../decisions/0017-brs-income-intake.md)). BRS itself pays holders nothing. The rate is set off chain by the agreement, not by the program.
 
 ### The income inbox
 
-`initialize` creates the vault authority's associated token account for BRS: the **income inbox**. MUTAV gives this address to the issuer as its payee address.
+`init_reserve` creates the vault authority's associated token account for the settlement asset: the **income inbox**. MUTAV gives this address to the issuer as its payee address.
 
 - The inbox is not reserve money. Nothing in it counts toward NAV, stable assets or coverage until it is swept.
-- It has two exits: `reserve`, through `sweep_income`, and the `unsolicited` account, through the admin's `classify_unsolicited`, once every issuer statement for the period is swept.
+- It has two exits: `reserve`, through `sweep_income`, and the `unsolicited` account, through the protocol admin's `classify_unsolicited`, once every issuer statement for the period is swept.
 - Income is never returned to a sender. Returns leave only from the `unsolicited` account.
-- `reserve` stays a PDA, not the associated token account, so a send to the vault authority's address lands in the inbox and never in the live reserve.
+- `reserve` is a PDA, not the associated token account, so a send to the vault authority's address lands in the inbox and never in the live reserve.
 
 ### `sweep_income`
 
 Each month the operator sweeps the amount on the issuer's statement.
 
-```text
-sweep_income(income_ref_hash, period, amount)
-amount                                          → reserve (no take)
-```
-
 | Rule | Detail |
 |---|---|
-| Signer | Operator. The vault authority signs the transfers |
-| Statement | `income_ref_hash` commits to the statement; `period` is a `YYYYMM` month; `amount` is the statement's amount |
-| Source | The inbox must be the vault authority's associated token account for BRS. `amount ≤` inbox balance |
+| Signer | The operator. The vault authority signs the transfer |
+| Arguments | `income_ref_hash` commits to the statement; `period` is a `YYYYMM` month; `amount` is the statement's amount |
+| Source | The inbox must be the vault authority's associated token account (`InvalidIncomeSource`). `amount` is at most the inbox balance (`IncomeExceedsInbox`) |
 | Freeze | Refused if the inbox or `reserve` is frozen |
-| Once per statement | An `IncomeReceipt` at `["income", config, income_ref_hash]` must not exist yet. Several statements in one month each have their own reference |
-| Post-CPI check | `reserve` rose by exactly `amount` and the inbox fell by exactly `amount` |
+| Once per statement | An `IncomeReceipt` of kind `ISSUER_STATEMENT` is created at `["income", reserve_config, income_ref_hash]` |
+| Check after the transfer | `reserve` rose and the inbox fell by exactly `amount` (`PostCpiCheckFailed`) |
+| Take | None. The whole amount goes to `reserve`. The program has no income-take field ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)) |
 | Pause and coverage | Never paused, never coverage-gated, no mode check |
-| No shares yet | Refused with `NoSharesOutstanding` while `shares_outstanding == 0`. The income waits in the inbox |
-| Record | `IncomeReceipt` with kind `ISSUER_STATEMENT`; event `IncomeSwept { income_ref_hash, period, amount, inbox_after, income_total, brs_balance }` |
+| Locked minimum | Refused with `NoSharesOutstanding` until someone holds shares beyond the locked minimum. The income waits in the inbox |
+| Event | `IncomeSwept` |
 
-Anything in the inbox that is not on a statement stays there, untracked, until the admin classifies it as unsolicited (`classify_unsolicited`).
+Anything in the inbox that is not on a statement stays there, untracked, until the protocol admin classifies it as unsolicited.
 
-### No take on issuer income
-
-MUTAV takes nothing from issuer income: all of it builds the reserve. v1 has no income-take field, and `sweep_income` takes no treasury account ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)). A take, separate from the guarantee-fee take, would return as a carve only after a commercial decision (spec §12 Q47, see [Open questions](../meta/open-questions.md#open-questions)).
-
-### How income is shown
-
-Issuer income is labelled "issuer partnership revenue". It is a separate line from guarantee fees, never enters `fees_in_total`, and never counts in the coverage math. It depends on one agreement with one issuer, which can change its rate or end.
+Issuer income is shown as "issuer partnership revenue". It is a separate line from guarantee fees, never enters `fees_in_total`, and never counts in the coverage math. It depends on one agreement with one issuer, which can change its rate or end.
 
 ## Capital deposits
 
-Allowlisted capital providers, including MUTAV's own capital wallet, deposit BRS through a FIFO queue. The admin fills requests at the on-chain NAV. In the pilot the reserve runs on MUTAV's own capital and is not open to public investment. Deposit fills are refused while the reserve is underwater ([Coverage model](coverage-model.md#underwater)).
+Allowlisted capital providers, including MUTAV's own capital wallet, deposit BRS through a first-in, first-out queue. The protocol admin fills requests at the on-chain NAV. The pilot reserve runs on MUTAV's own capital and is not open to public investment. See [Deposits and redemptions](../for-capital-providers/deposits-and-redemptions.md).
 
 ## Booking paths compared
 
+Checked against `main` at `c02bc72`.
+
 | Inflow | Instruction | Signer | Mints shares | Record | Counts in `inflow_nav` |
 |---|---|---|---|---|---|
-| Guarantee fee (net) | `contribute_fees` | Operator | No | `IncomeReceipt` kind `FEE` | Yes |
-| Issuer income | `sweep_income` | Operator | No | `IncomeReceipt` kind `ISSUER_STATEMENT` | Yes |
-| Capital deposit | `fulfil_deposits` | Reserve admin | Yes, at NAV | `DepositRequest` | No (priced at NAV) |
-| Unsolicited money | `book_unsolicited` | Reserve admin | No | `IncomeReceipt` kind `UNSOLICITED` | Yes |
-| MUTAV backstop | `book_unsolicited` | Reserve admin | No | `IncomeReceipt` kind `BACKSTOP` | Yes |
+| Guarantee fee (net) | `contribute_fees` | Operator | No | `IncomeReceipt` kind `FEE` (1) | Yes |
+| Issuer income | `sweep_income` | Operator | No | `IncomeReceipt` kind `ISSUER_STATEMENT` (0) | Yes |
+| Capital deposit | `fulfil_deposits` | Protocol admin | Yes, at NAV | `DepositRequest` | No (priced at NAV) |
+| Unsolicited money | `book_unsolicited` | Protocol admin | No | `IncomeReceipt` kind `UNSOLICITED` (2) | Yes |
+| MUTAV backstop | `book_unsolicited` | Protocol admin | No | `IncomeReceipt` kind `BACKSTOP` (3) | Yes |
 
-Receipt kinds are `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2) and `BACKSTOP` (3). Every booking path except a capital deposit and a `BACKSTOP` booking is refused while `shares_outstanding == 0` (`NoSharesOutstanding`).
+**The locked minimum.** `init_reserve` mints 10 BRS of shares into an account that can never redeem them ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 1). Fees, issuer income and `UNSOLICITED` bookings are refused until someone holds or can claim shares beyond that minimum. A `BACKSTOP` booking is the exception: it is accepted even when only the locked minimum is left.
+
+`inflow_nav` is the counter the NAV-move guard subtracts, so a verified inflow is not mistaken for a price shock ([Coverage model](coverage-model.md#inflows-and-the-share-value)). A reserve event carries `reserve` and `event_seq`; all but five also carry `ts`. Fields are in the [program reference](../technical-resources/program-reference.md).
 
 ## Sources
 
-- [Specification §2.1 Money flows](../spec.md#21-three-separate-mutav-money-flows-adr-0009-and-issuer-income-adr-0017), [§3.3 Vault authority and token accounts](../spec.md#33-vault-authority-and-token-accounts), [§5.3 Guarantee fees](../spec.md#53-guarantee-fees-operator), [§5.3a Issuer income](../spec.md#53a-issuer-income-operator), [§5.7 Reserve allocation](../spec.md#57-reserve-allocation-protocol-admin-through-adapters), [§12 Open questions](../spec.md#12-open-questions)
-- Program: [`programs/mutav/src/instructions/operator/contribute_fees.rs`](../../programs/mutav/src/instructions/operator/contribute_fees.rs), [`programs/mutav/src/instructions/operator/sweep_income.rs`](../../programs/mutav/src/instructions/operator/sweep_income.rs), [`programs/mutav/src/token_guard.rs`](../../programs/mutav/src/token_guard.rs), [`programs/mutav/src/state/income.rs`](../../programs/mutav/src/state/income.rs)
-- [SPL Token program](https://spl.solana.com/token), [Token-2022 extensions](https://spl.solana.com/token-2022/extensions)
-- Multi-asset research: `reports/Multi asset vaults on Solana.md` (workspace report cited by ADR 0027)
-
-## Decisions
-
-- [ADR 0002: Core program and capped adapters](../decisions/0002-core-program-and-capped-adapters.md)
-- [ADR 0007: Fee take direct to treasury](../decisions/0007-fee-take-direct-to-treasury.md)
-- [ADR 0009: Separate MUTAV money flows](../decisions/0009-separate-mutav-money-flows.md)
-- [ADR 0017: BRS income intake](../decisions/0017-brs-income-intake.md)
-- [ADR 0018: BRS-only pilot reserve](../decisions/0018-brs-only-pilot-reserve.md)
-- [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md) (fees and income refused while no shares exist)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (receipt kinds, `classify_unsolicited`)
-- [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (no income take, `FeeReceipt` folded into `IncomeReceipt`, adapter slots removed)
-- [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed; decided: admin moves assets, emergency path, floor on `fulfil_redeems`)
-- [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md) (fee take, 100% BRS)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`NoSharesOutstanding`; its recapitalization through `contribute_fees` is superseded by the `BACKSTOP` booking)
+- [Specification](../spec.md): sections 2.1, 3.3, 3.9, 5.3, 5.3a and 8.
+- Fees and income: [`contribute_fees.rs`](../../programs/mutav/src/instructions/operator/contribute_fees.rs), [`sweep_income.rs`](../../programs/mutav/src/instructions/operator/sweep_income.rs), [`state/income.rs`](../../programs/mutav/src/state/income.rs).
+- Slots: [`state/reserve.rs`](../../programs/mutav/src/state/reserve.rs), [`instructions/capital/mod.rs`](../../programs/mutav/src/instructions/capital/mod.rs) (`split_adapter_accounts`).
+- Mint guard: [`programs/mutav/src/token_guard.rs`](../../programs/mutav/src/token_guard.rs).
+- Research: [Multi-asset vaults on Solana](../research/multi-asset-vaults-on-solana.md).

@@ -1,140 +1,154 @@
 # Parameters
 
-Every parameter of the reserve for the devnet release, with its value and who sets it. The values are the pilot parameters of [ADR 0028](../decisions/0028-pilot-parameters.md): devnet runs with the values the pilot will use, and the deploy check (`verify.ts`) refuses a devnet config that holds other ones.
+This page lists the value each reserve parameter takes in the pilot plan, what the parameter limits, where the value comes from and who sets it. It is for agencies, capital providers and auditors who want to know how the pilot reserve is set up. It is the one place pilot values are kept; other pages link here.
 
-> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Amounts are in R$ and in BRS base units (6 decimals, 1 BRS = R$1). "Admin" means the reserve admin multisig, acting through a time-locked Squads proposal. Most admin parameters change with a sparse `set_config(params)`: each call lists only the fields it changes (at most 16, no duplicates), the program validates the whole resulting config, and it emits one `ConfigUpdated { field, old, new }` per changed field. Money accounts, the allowlist, roles and guardians have their own instructions.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: field names and what enforces them from the program code, values from the decisions named in each row.
 
-## Who can change what
+How to read it:
 
-| Who | How | Changes |
-|---|---|---|
-| Program upgrade authority (upgrade multisig) | `initialize`, once | Reserve mint, first roles, first parameters |
-| Reserve admin (admin multisig) | `set_config` and dedicated instructions (`set_payments_account`, `set_treasury_account`, `set_allowlist_root`, role and guardian instructions), under the admin time lock | Coverage ratio, stress buffer, caps, fee take, NAV bound, reinstatement window, exit-fallback wait, accounts, allowlist, guardians, roles (two-step) |
-| Program upgrade | A time-locked program upgrade | Program constants and bounds |
-| Runbook | Operating procedure, not enforced by the program | Return window and dust threshold for unsolicited money |
+- **Planned values, not a deployment.** The values below are the ones decided for the pilot and for the next devnet deploy. What a deployment actually holds is recorded in [`deployments/devnet.json`](../../deployments/devnet.json), and [Status](../status.md#what-runs-where) says which program that file describes.
+- **Bounds are elsewhere.** The range each parameter may take, and which direction counts as a loosening, are in [Configuration and reference](../technical-resources/configuration-and-reference.md#settable-parameters).
+- **Units.** Amounts are in R$ and in base units of the settlement asset. The pilot's settlement asset is BRS, with 6 decimals, valued 1 BRS = R$1. *bps* means basis points: 10,000 bps is 100%.
+
+## Who sets a parameter
+
+The *protocol admin* is the Squads multisig stored as `ProtocolConfig.admin`. It sets every parameter on this page except the product fields, which are fixed when a product is created.
+
+- A **tightening** (a change that lowers risk) applies at once, with `set_reserve_config` or `set_protocol_config`.
+- A **loosening** (a change that raises risk) is proposed with `propose_config_change`, waits the config delay and can be vetoed by the pauser or a guardian. Anyone can then apply it with `activate_config_change`.
+- Money destinations, roles and the allowlist have their own instructions. See [Governance and keys](../security/governance-and-keys.md) for the roles, the delays and the vetoes.
 
 ## Coverage
 
-| Parameter | Field | Devnet value | Base units | Set by |
+| Parameter | Field | What it limits | Pilot value | Source |
 |---|---|---|---|---|
-| Coverage ratio `c` | `coverage_ratio_bps` | 0.25 | 2,500 bps | Admin. Floor 1,000 bps (0.10, program constant), cap 10,000 bps |
-| Stress buffer | `caps.stress_buffer` | R$19,000 | 19,000,000,000 | Admin. Sized from the book (three largest rents plus one exit payment); set and locked on devnet. Must be ≤ `max_tvl`; 0 turns the term off |
+| Coverage ratio `c` | `ReserveConfig.coverage_ratio_bps` | The share of all remaining cover the reserve must hold before it takes new cover or fills a redemption. | 0.25 (2,500 bps) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Protocol coverage floor | `ProtocolConfig.min_coverage_ratio_bps` | The lowest ratio any reserve may use. The gate uses the higher of the two. | 0.10 (1,000 bps) | [Spec section 8](../spec.md#8-caps) |
+| Stress buffer | `caps.stress_buffer` | An amount of claims that could be filed next, held on top of open provisions. 0 turns it off. | R$19,000 (19,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
 
-## Reserve size and guarantees
+The formula is explained in [Coverage model](coverage-model.md).
 
-| Parameter | Field | Devnet value | Base units | Set by |
+## Reserve size and new cover
+
+| Parameter | Field | What it limits | Pilot value | Source |
 |---|---|---|---|---|
-| Maximum reserve | `caps.max_tvl` | R$1,000,000 | 1,000,000,000,000 | Admin. Must be > 0 |
-| Cover per guarantee | `caps.max_cover_per_guarantee` | R$120,000 | 120,000,000,000 | Admin. Must be > 0 |
-| Cover per agency | None | No per-agency cap in this release | n/a | n/a |
-| Reinstatement window | `caps.max_reinstate_age` | 0 (`reinstate_guarantee` is not in this binary) | seconds | Admin. Field carved now; planned 30 days once `reinstate_guarantee` ships (Wave 2) |
+| Maximum total assets | `caps.max_tvl` | Total assets, at par, after a deposit fill. It is a ceiling, not a target and not the reserve's size. | R$1,000,000 (1,000,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Cover per guarantee | `caps.max_cover_per_guarantee` | The total cover of one guarantee, at registration and after a cover adjustment. | R$120,000 (120,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| New cover per 31 days | `caps.max_new_cover_per_period` | The cover added in any 31 UTC days by registrations and cover adjustments. 0 is off. | R$1,350,000 (1,350,000,000,000) | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 2 (founder decision, 2026-12-08) |
+| Agency exposure limit | `AgencyBook.exposure_limit` | The remaining cover one agency's book may reach with new cover. 0 is off. Set per agency with `set_agency_exposure_limit`. | 0 (off) for every agency | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 3 (founder decision, 2026-12-08) |
+| Eligible products | `product_mask` | Which products the reserve accepts. | Product 1 only | [Spec section 8](../spec.md#8-caps) |
+| Risk bands | `risk_band_min`, `risk_band_max` | The range of `risk_band` a registration may carry. | 0 to 255 (every band) | [Spec section 8](../spec.md#8-caps) |
 
-At `c = 0.25`, a R$1,000,000 reserve backs about R$4,000,000 of cover. The founders' business plan for the pilot (R$39,600 of cover per lease, so R$9,900 of required coverage per lease) is a simulator input, not a program value ([ADR 0028](../decisions/0028-pilot-parameters.md)).
+`max_new_cover_per_period` has no field in `init_reserve`. The reserve-creation proposal sets it right after, which is a tightening and applies at once.
+
+## Cover adjustment
+
+A cover adjustment raises a guarantee's cover after the lease's yearly rent adjustment ([ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md)).
+
+| Parameter | Field | What it limits | Pilot value | Source |
+|---|---|---|---|---|
+| Adjustment cap | `caps.max_cover_adjust_bps` | The most one adjustment may raise each leg. 0 turns adjustments off. | 0 (off) | [Spec section 8](../spec.md#8-caps) |
+| Cap validity | `max_cover_adjust_until` | The date until which the cap may be used. | 0 (not set) | Program default at `init_reserve` |
+| Protocol ceiling | `ProtocolConfig.max_cover_adjust_bps_ceiling` | The highest cap any reserve may set. | 5,000 bps | [Spec section 8](../spec.md#8-caps) |
 
 ## Claims
 
-| Parameter | Field | Devnet value | Base units | Set by |
+| Parameter | Field | What it limits | Pilot value | Source |
 |---|---|---|---|---|
-| Claim payment per call | `caps.max_claim_per_call` | R$15,000 | 15,000,000,000 | Admin. Must be > 0 |
-| Claim payments per sliding 31-day window | `caps.max_claim_per_period` | R$20,000 | 20,000,000,000 | Admin. Must be ≥ the per-call cap. Raised temporarily for a large approved claim, in the same proposal as `approve_claim` |
-| Window length | None | 31 daily buckets | n/a | Program constant `CLAIM_WINDOW_DAYS = 31`; no parameter |
-| Approval threshold | (same as `max_claim_per_call`) | R$15,000 | n/a | No separate parameter. Above it, `pay_claim` needs the admin's `approve_claim` of the exact amount; MUTAV may pay bank-first while the approval waits |
-| Payout deadline | None | Not in the program. Kept in the MUTAV platform | n/a | n/a |
+| Claim payment per call | `caps.max_claim_per_call` | The most the operator may pay on one claim without the protocol admin's approval. | R$15,000 (15,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Automatic claim budget | `caps.max_claim_per_period` | The claim payments of the last 31 UTC days that the operator may make without an approval. | R$20,000 (20,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Open provisions | `caps.max_open_provisions` | The total of filed, unpaid claims. It gates `file_claim` only, never a payment. 0 is off. | 0 (off). ADR 0038 names R$100,000 as the reference value for when it is turned on. | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 5 (founder decision, 2026-12-08) |
 
-## Capital queue
+How the two claim caps work ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)): a payment with no approval must fit both caps. A payment above the per-call cap needs the protocol admin's `approve_claim` for the exact amount. An approved payment is not refused by the 31-day budget: if it would not fit, it waits the config delay from its approval, and the pauser or a guardian can cancel the approval with `veto_approval`. A claim filed within 60 days of registration or of a cover adjustment needs an approval at any amount. Nobody raises a cap for a large claim. The flow is in [Claims](../for-agencies/claims.md).
 
-| Parameter | Field | Devnet value | Base units | Set by |
+`amend_claim`, `refile_claim` and `reinstate_guarantee` are deferred, with none planned. To correct a filing, the protocol admin withdraws it with `withdraw_filing` and the operator files again under a new notice reference. A close is final. See [Known limitations](../security/known-limitations.md#deferred-features).
+
+## Capital queues
+
+| Parameter | Field | What it limits | Pilot value | Source |
 |---|---|---|---|---|
-| Smallest request | `caps.min_request` | R$1,000 | 1,000,000,000 | Admin. Must be > 0. Below it, only an exit of the balance worth at least `min_request / 10` (R$100) |
-| Largest request | `caps.max_request` | R$100,000 | 100,000,000,000 | Admin. Must be ≥ `min_request` |
-| Requests per fill call | `count` | 1 to 8 | n/a | Program constant `MAX_FULFIL_BATCH = 8` |
-| Exit fallback wait | `caps.max_queue_wait_secs` | 0 (off) | seconds | Admin. Field carved now, feature built before outside capital. The upgrade time lock must be at least this wait once it is non-zero |
+| Smallest request | `caps.min_request` | The smallest deposit or redemption request. Below it, only a redemption that leaves less than the minimum behind and is worth at least a tenth of the minimum. | R$1,000 (1,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Largest request | `caps.max_request` | The largest deposit or redemption request. | R$100,000 (100,000,000,000) | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| NAV-move bound | `caps.max_nav_move_bps` | How far NAV per share may move, net of booked inflows, before fills halt. | 10,000 bps on devnet. At 10,000 bps (100%) no fall in NAV can trip the guard; only a rise to more than double the baseline, net of booked inflows, does. The value for the real pilot is not decided ([open questions](../meta/open-questions.md#open-questions)). | [ADR 0028](../decisions/0028-pilot-parameters.md) |
+| Deposit stop | `disabled_ops` bit 0 | Stops new deposit requests and deposit fills on one reserve. | 0 (deposits open) | [Spec section 8](../spec.md#8-caps) |
+| Exit fallback wait | `caps.max_queue_wait_secs` | Reserved for a rule that is not built. Read by no instruction. | 0 | [Spec section 8](../spec.md#8-caps) |
 
 ## Assets, fees and income
 
-| Parameter | Field | Devnet value | Base units | Set by |
+| Parameter | Field | Value | Set by | Notes |
 |---|---|---|---|---|
-| Reserve mint | `reserve_mint` | Nora devnet BRS `BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4`, 6 decimals | n/a | Upgrade authority at `initialize`. Immutable |
-| Settlement floor | None in v1 | 100% (BRS only; no adapter slots or allocation instructions) | n/a | Stored again in the program on `main` as `max_held_bps` (0 means 100%; value not decided), with the external holdings slot ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [ADR 0043](../decisions/0043-external-holdings-slot.md)) |
-| Guarantee-fee take | `fee_take_bps` | 20% | 2,000 bps | Admin. Program maximum 3,000 bps |
-| Issuer-income take | None in v1 | 0 | n/a | No field. A take returns as a carve after a commercial decision (spec §12 Q47) |
-| Treasury account | `treasury_account` | Set at deploy | n/a | Admin (`set_treasury_account`). A MUTAV BRS account; not owned by the operator, the capital wallet or the vault authority |
-| Payments account | `payments_account` | Set at deploy | n/a | Admin (`set_payments_account`). Same ownership rules; different from the treasury |
-| MUTAV capital wallet | `mutav_capital_wallet` | Set at deploy | n/a | Admin. Disclosed; no special treatment |
+| Settlement asset | `reserve_mint` | BRS, 6 decimals | Protocol admin at `init_reserve` | Fixed for the life of the reserve. |
+| Settlement floor | `max_held_bps` | Not decided. Starts at 0, a floor of 100% | Protocol admin | The share of total assets that may sit outside the settlement asset. Read only once the reserve has an external slot ([spec section 8](../spec.md#8-caps), [Assets and income](assets-and-income.md#settlement-floor)). |
+| Maximum age of the slot totals | `max_value_age_secs` | Not decided. Starts at 0: slot totals never count | Protocol admin | How long the cached value of an asset slot counts after it was last valued ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
+| External slot bounds | `ExternalSlot`: `cap_bps`, `haircut_bps`, `max_age_secs`, `raise_period_secs`, `max_raise_per_period` | Not decided. All start at 0: the slot is inert | Protocol admin | The pilot reserve has no slot ([ADR 0043](../decisions/0043-external-holdings-slot.md), [Configuration and reference](../technical-resources/configuration-and-reference.md#external-slot-bounds)). |
+| Fee take | `ProtocolConfig.fee_take_bps` | 20% (2,000 bps) | Protocol admin | MUTAV's share of each guarantee fee the operator contributes. The rest goes to the reserve. [ADR 0028](../decisions/0028-pilot-parameters.md). |
+| Take on issuer income | None | None | n/a | No field. All issuer income goes to the reserve. |
+| Treasury account | `treasury_account` | An address set per deployment | Protocol admin, through `propose_destination` | Receives the fee take. |
+| Payments account | `payments_account` | An address set per deployment | Protocol admin, through `propose_destination` | The only destination of claim payments. |
+| MUTAV capital wallet | `mutav_capital_wallet` | An address set per deployment | Protocol admin | Disclosed on chain. It uses the same queues as every capital provider. |
 
-## Price and NAV safety
+The fee take is not the guarantee fee. The guarantee fee is what the tenant pays: a band rate set by the tenant's score, times the monthly rent, fixed at signing. It is not a program parameter. The rule is in [Guarantee fees](../for-agencies/fees.md).
 
-| Parameter | Field | Devnet value | Base units | Set by |
+## Record reclaim
+
+Record reclaim closes the accounts of closed guarantees and their claim filings and returns the rent to the rent collector.
+
+| Parameter | Field | What it limits | Pilot value | Source |
 |---|---|---|---|---|
-| NAV-move bound | `caps.max_nav_move_bps` | 100% | 10,000 bps | Admin. Kept at 100% on devnet so a claim against a small demo reserve does not halt fills; lowered for the real pilot (value open) |
-| Feature flags | `feature_flags` | None | 0 | Admin. Only flags in `SUPPORTED_FEATURES` (0 in this release) |
+| Close delay | `close_delay_secs` | How long a guarantee must be closed before its accounts can be reclaimed. 0 turns reclaim off. | 0 (off) | [Spec section 8](../spec.md#8-caps) |
+| Settle grace | `settle_grace_secs` | The extra wait before a paid, unsettled filing can be reclaimed. | 30 days | [Spec section 8](../spec.md#8-caps) |
+| Reclaim stop | `disabled_ops` bit 2 | Stops reclaim on one reserve. | 0 | [Spec section 8](../spec.md#8-caps) |
+| Reinstatement window | `caps.max_reinstate_age` | A floor of the close delay. `reinstate_guarantee` does not exist. | 0 | [Spec section 8](../spec.md#8-caps) |
 
-## Unsolicited money (runbook)
+## Delays
 
-| Parameter | Value | Set by |
-|---|---|---|
-| Return window | 30 days from arrival. After it, the admin books the money | Runbook |
-| Dust threshold | R$10. Below it, the admin books directly | Runbook and app setting. There is no on-chain field |
+| Parameter | Field | What it delays | Value | Source |
+|---|---|---|---|---|
+| Config delay | `ProtocolConfig.config_delay_secs` | A loosening config change, the activation of a product, a new operator's acceptance, and an approved claim payment that does not fit the 31-day budget. | 48 hours on the default build | [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 7 |
+| Destination delay | Program constant | A change of the payments, treasury, rent-collector or compliance account, or of the external slot's custody account. | 48 hours | [Configuration and reference](../technical-resources/configuration-and-reference.md#delays-and-windows) |
+| Handover delay | Program constant | The acceptance of a new protocol admin. | 24 hours | [Configuration and reference](../technical-resources/configuration-and-reference.md#delays-and-windows) |
 
-## Roles and governance
+The `short-delays` test build, for localnet and devnet only, sets these three to 60 seconds ([Status](../status.md#what-runs-where)).
 
-| Parameter | Devnet value | Set by |
-|---|---|---|
-| Admin multisig | Squads v4, 2-of-2, two devnet wallets standing in for the founders. Real keys replace them before real money | Set at deploy |
-| Upgrade multisig | Same members as the admin multisig | Set at deploy |
-| Admin time lock | 5 minutes on devnet; 24 hours on the real pilot | Squads multisig configuration |
-| Upgrade time lock | 1 hour on devnet; 7 days on the real pilot | Squads multisig configuration |
-| Operator | A key generated at deploy | Upgrade authority at `initialize`; then admin `propose_role(1, key)` and the new key's `accept_role(1)` within 72 hours. The pauser or the admin can `revoke_operator` at once |
-| Pauser | A separate key generated at deploy | Same as operator, with role id 2. The admin can `revoke_pauser` at once |
-| Guardians | 1 on devnet, separate from the pauser (program maximum 3). Pause only | Admin, in one step (`set_guardians`) |
-| Pending handover expiry | 72 hours per role (operator, pauser, admin). `cancel_pending(role)` clears one earlier | Program |
-| Admin rotation | `propose_admin`, then `accept_admin` by the new admin | Admin |
-| Allowlist root | Set after deploy | Admin (`set_allowlist_root`) |
+The two Squads multisigs have their own time locks, outside the program. Their floors, set by [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md), are in [Governance and keys](../security/governance-and-keys.md#the-two-multisigs).
 
-## Program constants
+## Product 1, the rental guarantee
 
-Changed only by a program upgrade.
+A product's fields are fixed when the protocol admin creates it. A change is a new product version. The values below are **script values**: what the devnet deploy script passes to `create_product` ([`scripts/devnet/lib/compose.ts`](../../scripts/devnet/lib/compose.ts), `productV1`). They are not decided pilot values. In particular the real claims tail is open ([spec section 3.15](../spec.md#315-product)).
 
-| Constant | Value | Meaning |
-|---|---|---|
-| `MIN_COVERAGE_RATIO_BPS` | 1,000 | Floor on `c` (0.10) |
-| `MAX_COVERAGE_RATIO_BPS` | 10,000 | Cap on `c` (1.0) |
-| `MAX_FEE_TAKE_BPS` | 3,000 | Maximum guarantee-fee take (30%) |
-| `BPS_DENOMINATOR` | 10,000 | 100% |
-| `NAV_SCALE` | 10⁹ | Fixed-point scale of NAV per share |
-| `VIRTUAL_OFFSET` | 1 | One share is worth 1 BRS at launch |
-| `SHARE_DECIMALS` | 6 | Share mint decimals |
-| `MAX_FULFIL_BATCH` | 8 | Most requests per fill call |
-| `MAX_ADAPTERS` | 8 | Most adapters the `adapter_bitmap` can mark; `adapter_count` and the bitmap are 0 |
-| `SUPPORTED_FEATURES` | 0 | No optional feature can be switched on |
-| Maximum guardians | 3 | Pause-only keys |
-| `CLAIM_WINDOW_DAYS` | 31 | Daily buckets in the sliding claim window |
-| `SUB_MINIMUM_EXIT_FLOOR_DIVISOR` | 10 | An exit of the balance below `min_request` must be worth at least `max(1, min_request / 10)` |
-| `MAX_CONFIG_PARAMS` | 16 | Most fields one `set_config` call may change |
-| `HANDOVER_WINDOW_SECS` | 259,200 (72 hours) | How long a proposed role key has to accept |
-| `PROGRAM_LAYOUT_VERSION` | 1 | Layout version written by every account init |
+| Field | Script value |
+|---|---|
+| `legs` | Leg 1 (default) takes claim categories 1, 2 and 7. Leg 2 (exit) takes 1, 2, 3, 4, 6 and 7. Legs 3 and 4 are unused. |
+| `adjust_enabled` | 1 (on) |
+| `adjust_interval_secs` | 365 days |
+| `adjust_window_secs` | 30 days |
+| `adjust_delay_secs` | 48 hours |
+| `adjust_proposal_lifetime_secs` | 30 days |
+| `claims_tail_secs` | 365 days |
+| `payment_term_secs` | 0 |
+| `guarantor_notice_secs` | 120 days |
+| `end_reason_rules` | Reason 1 ends the liability when the asset is returned. Reason 2 ends it by the guarantor's notice. |
+| `terms_hash` | Zero until the rental template is frozen |
+| `ref_schema` | 1 |
+
+The category numbers are listed in [Configuration and reference](../technical-resources/configuration-and-reference.md#status-and-selector-values).
+
+## Unsolicited money (operating rules)
+
+These two values are operating rules. The program has no field for them ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)).
+
+| Rule | Value |
+|---|---|
+| Return window | 30 days. If the sender is identified and asks within it, the money is returned after screening. Otherwise it is booked. |
+| Dust threshold | R$10. A smaller balance is booked directly. |
+
+See [Unsolicited money](unsolicited-money.md).
 
 ## Sources
 
-- [Specification §8 Caps](../spec.md#8-caps), [§12 Open questions](../spec.md#12-open-questions) (Q3, Q4, Q34, Q47); open items are tracked in [Open questions](../meta/open-questions.md)
-- Program: [`programs/mutav/src/constants.rs`](../../programs/mutav/src/constants.rs), [`programs/mutav/src/state/config.rs`](../../programs/mutav/src/state/config.rs) (`Caps`)
-- [Squads v4 documentation](https://docs.squads.so/)
-
-## Decisions
-
-- [ADR 0016: Coverage ratio below one](../decisions/0016-coverage-ratio-below-one.md) (c floor; its per-agency cap is removed by ADR 0019 and ADR 0022; its devnet values superseded by ADR 0028)
-- [ADR 0017: BRS income intake](../decisions/0017-brs-income-intake.md) (income take)
-- [ADR 0018: BRS-only pilot reserve](../decisions/0018-brs-only-pilot-reserve.md) (settlement floor)
-- [ADR 0007: Fee take direct to treasury](../decisions/0007-fee-take-direct-to-treasury.md)
-- [ADR 0020: Operator/admin separation and operator-compromise recovery](../decisions/0020-operator-admin-separation-and-recovery.md) (two-step roles, guardians, two multisigs, `max_reinstate_age`)
-- [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md) (31-day window)
-- [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016; cap on `c`)
-- [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md) (exit of the balance below `min_request`)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md) (runbook values)
-- [ADR 0025: Exit fallback: a cooldown exit after `max_queue_wait_secs`](../decisions/0025-exit-fallback-cooldown-exit.md)
-- [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md) (sparse `set_config`; removed fields)
-- [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md) (the values on this page)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (`stress_buffer ≤ max_tvl`, the sub-minimum exit floor)
-- ADR 0019: v1 layout for the devnet release (payout deadline and per-agency cap removed; `stress_buffer`, `max_reinstate_age`, window and exit-fallback fields carved)
+- [Specification section 8, Caps](../spec.md#8-caps) and [section 3.15, Product](../spec.md#315-product)
+- [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md), [ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md), [ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)
+- Program: [`state/config.rs`](../../programs/mutav/src/state/config.rs) (`Caps`), [`state/reserve.rs`](../../programs/mutav/src/state/reserve.rs), [`state/protocol.rs`](../../programs/mutav/src/state/protocol.rs)
+- Devnet script values: [`scripts/devnet/lib/compose.ts`](../../scripts/devnet/lib/compose.ts), [`scripts/devnet/devnet.example.json`](../../scripts/devnet/devnet.example.json)
