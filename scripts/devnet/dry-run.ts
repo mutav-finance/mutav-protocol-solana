@@ -54,6 +54,7 @@ import {
   findDepositRequestPda,
   findReserveAddresses,
   getRequestDepositInstruction,
+  operatorReadyAt,
 } from '../../clients/js/src';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -235,7 +236,7 @@ export async function dryRun(programKeypair?: string) {
     const proposedOpAt = await chainNow(rpc);
     await sendAs(vault!, await composeProposeRoles({ ...devnet, operator: op2!.address }, before, vault!));
     const pendingOp = (await fetchChain(rpc, cfg)).reserve;
-    const readyAt = pendingOp.pendingOperatorExpiresAt - 72n * 3_600n; // HANDOVER_WINDOW_SECS (program constant)
+    const readyAt = operatorReadyAt(pendingOp.pendingOperatorExpiresAt);
     if (pendingOp.pendingOperator !== op2!.address) throw new Error(`pending operator is ${pendingOp.pendingOperator}`);
     // The clock was read before the proposal landed, so this is a floor with no slack.
     if (readyAt < proposedOpAt + SHORT_DELAY_SECS) throw new Error(`accept_operator opens at ${readyAt}, before the config delay`);

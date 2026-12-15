@@ -9,7 +9,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { address as toAddress } from "@solana/kit";
-import { MIN_COVERAGE_RATIO_BPS } from "@mutav-finance/mutav-protocol-solana";
+import { MIN_COVERAGE_RATIO_BPS, operatorReadyAt } from "@mutav-finance/mutav-protocol-solana";
 import { usePoll } from "@/lib/client/use-poll";
 import type { InvestorView } from "@/lib/server/investor";
 import { Section } from "@/components/Section";
@@ -28,7 +28,7 @@ import { fmtBrs, fmtPct, fmtTime, parseBrs } from "@/lib/format";
 import { ixLabel } from "@/lib/tx-kinds";
 import { WalletSign } from "@/components/admin/WalletSign";
 import { ACCOUNT_ROLES } from "@/lib/roles";
-import { operatorDay, operatorReadyAt } from "@/lib/operator";
+import { operatorDay } from "@/lib/operator";
 import { paymentsAlerts, type PendingConfigRow } from "@/lib/view";
 import { ProductRules } from "@/components/reserve/ProductRules";
 import { bytesToHex } from "@/lib/serde";

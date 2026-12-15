@@ -122,6 +122,7 @@ import {
   withPendingExternalSlot,
   ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
   findOwnerTokenAddress,
+  operatorReadyAt,
   TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
 import { ALLOWLIST_TEXT, checkAllowlist } from "../allowlist";
@@ -130,7 +131,6 @@ import { capsError, generalConfigError, rolesError } from "../admin";
 import { isConfigWrite, pendingSetConfig, pendingSetConfigText, setConfigChanges, type ConfigChange, type ConfigSnapshot } from "../config-diff";
 import { fromHex } from "../serde";
 import { fmtTime } from "../format";
-import { operatorReadyAt } from "../operator";
 import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING } from "../view";
 import type { ConfigTarget, GuaranteeKey, TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS, MAX_APPROVALS_PER_PROPOSAL } from "../tx-kinds";

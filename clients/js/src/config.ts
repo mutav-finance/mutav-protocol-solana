@@ -60,6 +60,12 @@ export type SettableConfig = {
   >;
 };
 
+/** The accept window of a role handover, a destination or a config change after its ready time, in seconds (the program's `HANDOVER_WINDOW_SECS`, 72 h). */
+export const HANDOVER_WINDOW_SECS = 259_200n;
+
+/** When the proposed operator may accept: the config delay after `propose_operator`, derived from the stored expiry (ADR 0040). */
+export const operatorReadyAt = (pendingOperatorExpiresAt: bigint) => pendingOperatorExpiresAt - HANDOVER_WINDOW_SECS;
+
 /** Most params one `set_reserve_config` call may carry (`MAX_CONFIG_PARAMS`). */
 export const MAX_CONFIG_PARAMS = 26;
 

@@ -28,7 +28,7 @@
  * Reads the chain first and refuses a step out of order. Signs nothing.
  */
 import { createNoopSigner, fetchEncodedAccount, type Address, type Instruction } from '@solana/kit';
-import { buildAllowlist, fetchMaybeProduct, fetchMaybeProtocolConfig, fetchMaybeReserveConfig, productPda, protocolPda, reservePda } from '../../clients/js/src';
+import { buildAllowlist, fetchMaybeProduct, fetchMaybeProtocolConfig, fetchMaybeReserveConfig, productPda, programDataUpgradeAuthority, protocolPda, reservePda } from '../../clients/js/src';
 import { assertConfigCluster, guardCluster, opt, parseArgs, req, type Args } from './lib/cli';
 import {
   composeActivateProduct,
@@ -44,7 +44,7 @@ import {
 import { compareConfig } from './lib/compare';
 import { loadConfig, type DeployConfig } from './lib/config';
 import { SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT } from './lib/compute';
-import { checkDestinationKey, checkReserveMint, postDeployChecks, programDataUpgradeAuthority, RESERVE_SANDBOX } from './lib/checks';
+import { checkDestinationKey, checkReserveMint, postDeployChecks, RESERVE_SANDBOX } from './lib/checks';
 import { toPayload, writePayload } from './lib/proposal';
 import { accountData, accountInfo, fetchChain, rpcFor, type ReadRpc } from './lib/rpc';
 import { squadsVaultAddress } from './lib/squads';

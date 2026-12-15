@@ -103,14 +103,6 @@ export const DUTIES: Duty[] = [
   },
 ];
 
-// ── Operator handover ───────────────────────────────────────────────────────
-
-/** The accept window after the ready time (the program's `HANDOVER_WINDOW_SECS`). */
-export const HANDOVER_WINDOW_SECS = 72n * 3_600n;
-
-/** When the proposed operator may accept: the config delay after propose_operator, derived from the stored expiry (ADR 0040). */
-export const operatorReadyAt = (expiresAt: bigint) => expiresAt - HANDOVER_WINDOW_SECS;
-
 // ── Claim-payment cap window ────────────────────────────────────────────────
 
 export type ClaimCap = {
