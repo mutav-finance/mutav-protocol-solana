@@ -8,7 +8,7 @@ Demo and reference app for the MUTAV reserve program on Solana (Colosseum Crypto
 
 - **No keys.** The app composes transactions; the connected wallet signs. No secret material in the repo, env or code. Admin actions are Squads proposals, exported from `/admin` and signed by members' wallets in the Squads app. "Admin" here is the protocol admin (the Squads multisig), never the `mutavStaff` admin role; roles are defined in the [security baseline](../docs/security/baseline.md#roles) and mapped in the [glossary](../docs/introduction/glossary.md#authority).
   - `app/`, `components/`, `lib/` never build a signer from bytes (ESLint enforces it). Server routes compose **unsigned** transactions (fee payer = the connected wallet) and relay **already-signed** ones; they hold no key.
-  - `scripts/` is localnet-only tooling. It may sign with throwaway local keys, and refuses any non-local RPC URL.
+  - `scripts/` may sign, with throwaway keys kept outside the repo: on localnet, and on devnet for a throwaway program ID only (founder decision, 2026-12-15). The devnet case is the simulation alone (`scripts/simulate.ts`), behind the one guard in `scripts/sim/guard.ts`; every other script refuses any non-local RPC URL.
 - **Cluster by env:** `NEXT_PUBLIC_CLUSTER` = `localnet` or `devnet`. Mainnet is refused (`lib/cluster.ts`): in the env parser, the RPC URL check, the tx relay and the scripts.
 - **Read the chain, don't mirror it.** Every number on screen comes from on-chain accounts via the client's read helpers (`@mutav-finance/mutav-protocol-solana`). Previews (the coverage gate) use the client's math mirror and are **labelled as previews**. Never hardcode or cache a number the chain owns.
 - **Language:** English. MUTAV's guarantee is a *fiança*: say "guarantee fee", "claim payment", "reserve". Never "premium", "insurance", "policy", "yield vault" (a unit test greps the UI for these).
@@ -18,7 +18,7 @@ Demo and reference app for the MUTAV reserve program on Solana (Colosseum Crypto
 
 ## Dependencies
 
-- `@mutav-finance/mutav-protocol-solana` is a `file:../clients/js` dependency on this repo's client; the postinstall builds and copies it (see README). Never edit it from app work; never import from the repo-root `scripts/` in app code (only `app/scripts/` may, for localnet seeding).
+- `@mutav-finance/mutav-protocol-solana` is a `file:../clients/js` dependency on this repo's client; the postinstall builds and copies it (see README). Never edit it from app work; never import from the repo-root `scripts/` in app code (only `app/scripts/` may, for localnet seeding and the simulation).
 - Never edit `branding/` or `.design/branding/` — brand is vendored from the `brand` repo.
 
 ## Styling (ported from mutav-pulse — read before writing UI)

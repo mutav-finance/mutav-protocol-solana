@@ -51,6 +51,7 @@
 * [Compute units](technical-resources/compute-units.md)
 * [Client SDK](technical-resources/client-sdk.md)
 * [Deployment and operations](technical-resources/deployment-and-operations.md)
+* [Simulation](technical-resources/simulation.md)
 
 ## Security
 
