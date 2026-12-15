@@ -1321,48 +1321,74 @@ describe('checkUnsolicited (ADR 0024)', () => {
     expect(x!.message).toContain('run skim');
   });
 
-  /** A transaction leaving `acct` at `amount`. */
-  const at_ = (acct: string, amount: bigint): TxBalances => ({ accountKeys: [acct], pre: [], post: [{ accountIndex: 0, amount: String(amount) }] });
+  /** A transaction taking `acct` from `before` to `amount` (no `before`: the account held no tokens). */
+  const at_ = (acct: string, amount: bigint, before?: bigint): TxBalances => ({
+    accountKeys: [acct],
+    pre: before === undefined ? [] : [{ accountIndex: 0, amount: String(before) }],
+    post: [{ accountIndex: 0, amount: String(amount) }],
+  });
   const day = 86_400;
+  const windowStart = new Date((NOW - 30 * day) * 1000).toISOString();
 
-  test('dated from the last time the balance was at most R$10: past 30 days is HIGH (audit #5 R5T-6)', async () => {
+  test('above R$10 for the whole 30 days is HIGH; a low point inside them is not (audit #5 R5T-6)', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
-    // Newest first: 50 BRS after a transfer 1 day ago, 20 BRS after one 40 days ago, 0 before that.
+    // Newest first: 20 → 50 BRS a day ago; the 20 BRS came 40 days ago, in a transaction the walk never reads.
     f.sigs = [
       { signature: 'new', blockTime: NOW - day, err: null },
       { signature: 'old', blockTime: NOW - 40 * day, err: null },
       { signature: 'open', blockTime: NOW - 50 * day, err: null },
     ];
-    f.txs = { new: at_(at.unsolicited, 50n * BRS), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 20n * BRS) };
     const [x] = await checkUnsolicited(source(f), e, NOW);
-    expect(x?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
-    // Back at R$5 forty days ago: above the line only since yesterday.
-    f.txs.old = at_(at.unsolicited, 5n * BRS);
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'unsolicited' });
+    expect(x!.message).toContain(`since before ${windowStart}`);
+    expect(x!.message).toContain('past the 30-day return window');
+    // At R$5 until yesterday: above the line only since then.
+    f.txs.new = at_(at.unsolicited, 50n * BRS, 5n * BRS);
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
   });
 
-  test('many transfers under R$10 each add up and are dated; a balance at most R$10 is not reported', async () => {
+  test('many transfers under R$10 each add up; a balance at most R$10 is not reported', async () => {
     const { e, f, at } = await chain({ unsolicited: 25n * BRS });
     f.sigs = [
       { signature: 'a', blockTime: NOW - 3_600, err: null },
       { signature: 'b', blockTime: NOW - 40 * day, err: null },
       { signature: 'c', blockTime: NOW - 41 * day, err: null },
     ];
-    f.txs = { a: at_(at.unsolicited, 25n * BRS), b: at_(at.unsolicited, 15n * BRS), c: at_(at.unsolicited, 9n * BRS) };
+    // 9, then 15 forty days ago, then 25 an hour ago: no single transfer above R$10.
+    f.txs = { a: at_(at.unsolicited, 25n * BRS, 15n * BRS) };
     expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('past the 30-day return window');
     f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(10n * BRS) });
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
   });
 
-  test('a transaction the RPC listed but does not serve fails the check: skipped, it could hide how old the money is', async () => {
+  test('history older than 30 days is never read: a pruned transaction there cannot fail the run, and old money is still HIGH', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
-    // The money has been above the line for 35 days ('gone'); skipping that transaction dated it from yesterday: no finding.
+    // The money came 5 days ago; the node no longer serves the account's older transactions.
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - 5 * day, err: null },
+      { signature: 'pruned', blockTime: NOW - 60 * day, err: null },
+      { signature: 'pruned2', blockTime: NOW - 90 * day, err: null },
+    ];
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 0n) };
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+    // Nothing moved for 45 days: the balance now is the balance the 30 days opened with.
+    f.sigs = f.sigs.slice(1).map((x) => ({ ...x, blockTime: NOW - 45 * day }));
+    f.txs = {};
+    const [x] = await checkUnsolicited(source(f), e, NOW);
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'unsolicited' });
+    expect(x!.message).toContain(`since before ${windowStart}`);
+    expect(x!.message).toContain('older history is not read');
+  });
+
+  test('inside the 30 days, a transaction the RPC listed but does not serve fails the check: skipped, it could hide a low point', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
     f.sigs = [
       { signature: 'new', blockTime: NOW - day, err: null },
-      { signature: 'gone', blockTime: NOW - 35 * day, err: null },
+      { signature: 'gone', blockTime: NOW - 20 * day, err: null },
       { signature: 'open', blockTime: NOW - 50 * day, err: null },
     ];
-    f.txs = { new: at_(at.unsolicited, 50n * BRS), open: at_(at.unsolicited, 0n) };
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 40n * BRS) };
     await expect(checkUnsolicited(source(f), e, NOW)).rejects.toThrow('transaction gone not found');
     const r = await runChecks(source(f), e, { nowSecs: NOW, intentExists: noIntents });
     expect(exitCode(r)).toBe(2);
@@ -1373,22 +1399,22 @@ describe('checkUnsolicited (ADR 0024)', () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
     f.sigs = [
       { signature: 'new', blockTime: NOW - day, err: null },
-      { signature: 'other', blockTime: NOW - 36 * day, err: null },
+      { signature: 'other', blockTime: NOW - 2 * day, err: null },
+      { signature: 'prior', blockTime: NOW - 3 * day, err: null },
       { signature: 'old', blockTime: NOW - 40 * day, err: null },
-      { signature: 'open', blockTime: NOW - 50 * day, err: null },
     ];
-    f.txs = { new: at_(at.unsolicited, 50n * BRS), other: at_('11111111111111111111111111111111', 0n), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
-    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 30n * BRS), other: at_('11111111111111111111111111111111', 0n), prior: at_(at.unsolicited, 30n * BRS, 20n * BRS) };
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain(`since before ${windowStart}`);
   });
 
   test('the scan pages back 100 at a time; no low point in 500 is HIGH, older than the scan', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
     f.sigs = Array.from({ length: 150 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 3_600, err: null }));
-    f.txs = Object.fromEntries(f.sigs.map((x, i) => [x.signature, at_(at.unsolicited, i === 149 ? 0n : 50n * BRS)]));
+    f.txs = Object.fromEntries(f.sigs.map((x, i) => [x.signature, at_(at.unsolicited, i === 149 ? 0n : 50n * BRS, 50n * BRS)]));
     // The low point is on page 2, at 150 h: the balance rose at 149 h, within 30 days.
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
     f.sigs = Array.from({ length: 600 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 60, err: null }));
-    f.txs = Object.fromEntries(f.sigs.map((x) => [x.signature, at_(at.unsolicited, 50n * BRS)]));
+    f.txs = Object.fromEntries(f.sigs.map((x) => [x.signature, at_(at.unsolicited, 50n * BRS, 50n * BRS)]));
     expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 500 transactions');
   });
 

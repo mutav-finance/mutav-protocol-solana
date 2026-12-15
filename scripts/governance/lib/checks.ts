@@ -614,15 +614,17 @@ const tokenAmount = (data: Uint8Array) => new DataView(data.buffer, data.byteOff
  * above `UNSOLICITED_ALERT_UNITS` in `reserve`, `pending_deposits` or
  * `claims` (run `skim`), and a balance in `unsolicited` older than 30 days
  * (return or book it). The R$10 dust line is a balance rule (ADR 0024), so
- * the balance is dated from the last time it was at or below R$10 (audit #5
- * R5T-6): the transactions of `unsolicited` are walked newest first, and the
- * first one whose post-balance is at most R$10 is that low point; the money
- * held now has been above the line since the transaction after it. A
- * balance at or below R$10 now is not reported; many small transfers that
- * add up above it are. A transaction with no post-balance for the account is
- * skipped, never taken as a low point; one the RPC lists but does not serve
- * fails the check (`WatchSource.transaction` throws): skipped, it could be
- * the oldest one above the line and the money would look younger than it is.
+ * the question is whether the balance was at or below R$10 at any time in
+ * the last 30 days (audit #5 R5T-6): the transactions of `unsolicited` in
+ * those 30 days are walked newest first (`dustAge`). A post-balance at most
+ * R$10 among them is a low point, and the money is younger than 30 days;
+ * with none, the balance the 30 days opened with decides. A balance at or
+ * below R$10 now is not reported; many small transfers that add up above it
+ * are. A transaction with no post-balance for the account is skipped, never
+ * taken as a low point; one inside the 30 days that the RPC lists but does
+ * not serve fails the check (`WatchSource.transaction` throws): skipped, it
+ * could hide a low point or the balance the window opened with. History
+ * older than 30 days is not read.
  * Limit: `UNSOLICITED_SCAN_LIMIT` × `UNSOLICITED_SCAN_PAGES` signatures; with
  * no low point in them the balance is reported as older than the scan.
  */
@@ -649,47 +651,68 @@ export async function checkUnsolicited(src: WatchSource, e: ExpectedState, nowSe
       out.push({ severity: 'HIGH', check, message: `${label}: ${name} ${a} holds ${units(surplus)} BRS untracked above its tracked ${units(tracked)} BRS; run skim, then return or book it (docs/security/incident-response.md#unsolicited-money-and-backstops)` });
     }
   }
-  if ((await balance(at.unsolicited)) <= UNSOLICITED_ALERT_UNITS) return out;
-  const since = await aboveDustSince(src, at.unsolicited);
-  if (since === 'beyond' || (since !== null && nowSecs - since > UNSOLICITED_MAX_AGE_SECS)) {
-    const when = since === 'beyond' ? `older than the last ${UNSOLICITED_SCAN_LIMIT * UNSOLICITED_SCAN_PAGES} transactions` : `since ${iso(since)}`;
+  const held = await balance(at.unsolicited);
+  if (held <= UNSOLICITED_ALERT_UNITS) return out;
+  const windowStart = nowSecs - UNSOLICITED_MAX_AGE_SECS;
+  const age = await dustAge(src, at.unsolicited, held, windowStart);
+  if (age !== null) {
+    const when =
+      age === 'beyond'
+        ? `older than the last ${UNSOLICITED_SCAN_LIMIT * UNSOLICITED_SCAN_PAGES} transactions`
+        : `since before ${iso(windowStart)} (above R$10 for the whole 30 days read; older history is not read)`;
     out.push({ severity: 'HIGH', check, message: `${label}: unsolicited ${at.unsolicited} holds money ${when}, past the 30-day return window; book it (book_unsolicited) or return it (return_unsolicited)` });
   }
   return out;
 }
 
-/** The account's post-balance in `tx`, or null when the transaction carries none for it. */
-function postBalance(tx: TxBalances, tokenAccount: string): bigint | null {
+/** The account's balance on one side of `tx`, or null when the transaction carries none for it. */
+function tokenBalance(tx: TxBalances, side: 'pre' | 'post', tokenAccount: string): bigint | null {
   const i = tx.accountKeys.indexOf(tokenAccount);
-  const b = i < 0 ? undefined : tx.post.find((x) => x.accountIndex === i);
+  const b = i < 0 ? undefined : tx[side].find((x) => x.accountIndex === i);
   return b ? BigInt(b.amount) : null;
 }
 
 /**
- * When `account`'s balance last rose above the dust line: the block time of
- * the transaction after its newest post-balance at or below R$10 (audit #5
- * R5T-6). `beyond`: no such point in the scanned pages. null: the newest
- * readable transaction is itself at or below the line (nothing to date).
+ * Whether `account`, holding `held` (above the dust line), has been above
+ * the line since before `windowStart` (audit #5 R5T-6). The walk reads the
+ * transactions of the window only, newest first:
+ *
+ * - a post-balance at or below R$10 inside the window: null (the money is
+ *   younger than the window);
+ * - none, and an older transaction exists: the balance the window opened
+ *   with decides. It is the pre-balance of the oldest transaction read (the
+ *   balance does not move between two transactions of the account), or
+ *   `held` when the window holds none. Above the line: `window`;
+ * - `beyond`: no low point in the scanned pages, or no dated history.
+ *
+ * Nothing older than `windowStart` is fetched: the rule does not need it,
+ * and a node that pruned old transactions would fail the run on each of them
+ * for as long as the money stays.
  */
-async function aboveDustSince(src: WatchSource, account: Address): Promise<number | 'beyond' | null> {
+async function dustAge(src: WatchSource, account: Address, held: bigint, windowStart: number): Promise<'window' | 'beyond' | null> {
   let after: number | null = null;
+  let opened = held;
   let before: string | undefined;
   for (let page = 0; page < UNSOLICITED_SCAN_PAGES; page++) {
     const sigs = await src.signatures(account, { before, limit: UNSOLICITED_SCAN_LIMIT });
-    const ok = sigs.filter((x) => !x.err);
+    const old = sigs.findIndex((x) => x.blockTime !== null && x.blockTime < windowStart);
+    const ok = (old < 0 ? sigs : sigs.slice(0, old)).filter((x) => !x.err);
     // A batch at a time: the walk stops at the first low point, so it never fetches a whole page past it.
     for (let i = 0; i < ok.length; i += FETCH_CONCURRENCY) {
       const batch = ok.slice(i, i + FETCH_CONCURRENCY);
       const txs = await pooled(batch, (x) => src.transaction(x.signature));
       for (const [j, sig] of batch.entries()) {
-        const post = postBalance(txs[j]!, account);
+        const post = tokenBalance(txs[j]!, 'post', account);
         if (post === null) continue;
-        if (post <= UNSOLICITED_ALERT_UNITS) return after;
+        if (post <= UNSOLICITED_ALERT_UNITS) return null;
         after = sig.blockTime;
+        // No pre-balance: the account held no tokens before this transaction.
+        opened = tokenBalance(txs[j]!, 'pre', account) ?? 0n;
       }
     }
-    // History ends: the account opened above the line, or was created by the oldest one read.
-    if (sigs.length < UNSOLICITED_SCAN_LIMIT) return after ?? 'beyond';
+    if (old >= 0) return opened > UNSOLICITED_ALERT_UNITS ? 'window' : null;
+    // History ends inside the window: the account opened above the line, or was created by the oldest one read.
+    if (sigs.length < UNSOLICITED_SCAN_LIMIT) return after === null ? 'beyond' : null;
     before = sigs.at(-1)?.signature;
   }
   return 'beyond';
