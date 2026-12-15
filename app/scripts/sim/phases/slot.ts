@@ -199,6 +199,7 @@ export async function P9(sim: Sim) {
   // 69 a loss above the value floors it at 0, and an empty slot holds no fill back.
   await sim.ok("69.write-off", "admin", async () => post((await slot()).value + 1n));
   await sim.check("69.floors-at-0", "the value is 0", async () => (await slot()).value === 0n);
+  if (!sim.isDone("48.written-off")) await topUp(sim, "investorB", at(1_000), r.mint);
   await sim.ok("48.written-off", "investorB", () => r.requestDeposit("investorB", at(1_000)));
   await fill("written-off", "ok");
   await sim.ok("49.written-off", "investorB", () => r.cancelDeposit("investorB", "investorB", 2n));
