@@ -111,6 +111,29 @@ jobs:
           fi
           sudo chown -R "$(id -u):$(id -g)" target
 
+      # #188: the binary says what it is. A short-delays build embeds the
+      # string MUTAV_BUILD_FLAVOUR=short-delays (programs/mutav/src/lib.rs) and
+      # a default build holds no such bytes. The artifact must be the flavour
+      # the input asked for (so a default release never carries the marker,
+      # and a short-delays build that lost its marker fails here), and a
+      # marked one goes to devnet only. A check of its own, beside the input
+      # guard above and the hash gate.
+      - name: Build flavour marker
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          FEATURES: ${{ inputs.features }}
+        run: |
+          built=default
+          if LC_ALL=C grep -aq 'MUTAV_BUILD_FLAVOUR=short-delays' target/deploy/mutav.so; then built=short-delays; fi
+          if [ "$built" != "$FEATURES" ]; then
+            echo "::error::target/deploy/mutav.so is a '$built' build by its build-flavour marker, but features is '$FEATURES'"
+            exit 1
+          fi
+          if [ "$built" != "default" ] && [ "$CLUSTER" != "devnet" ]; then
+            echo "::error::a '$built' build is refused on '$CLUSTER': only devnet may run it"
+            exit 1
+          fi
+
       - name: Executable hash
         id: hash
         run: |
