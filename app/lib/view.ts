@@ -95,12 +95,18 @@ export type Ledger = {
    * read (audit #5 A-R3-4).
    */
   eventsUndecoded?: number;
+  /**
+   * Unix seconds of the oldest transaction the event read covered, when the
+   * page was full (older history exists); null or absent when it covered all
+   * of it. Fills and claim payments before it are not in the ledger.
+   */
+  windowStart?: bigint | null;
 };
 
 /** The ledger's account reads (/api/accounts): what coverage, claims and the queue need. */
 export type LedgerAccounts = Pick<Ledger, "books" | "guarantees" | "filings" | "deposits" | "redeems" | "listing">;
 /** The ledger's history (/api/history): receipts, capital-queue fills and claim payments, the heavy read. */
-export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing" | "eventsUndecoded">;
+export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing" | "eventsUndecoded" | "windowStart">;
 
 export type ReserveAddressesView = {
   config: string;

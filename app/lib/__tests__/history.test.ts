@@ -24,6 +24,17 @@ describe("stableAssetsHistory", () => {
     expect(h.opening).toBe(300n);
   });
 
+  it("keeps rows older than the event window in the opening balance", () => {
+    // The fee predates the oldest transaction read: the fills of its era are not in the ledger either.
+    const mixed = [row("deposit", 1n, 1_000n), row("fee", 10n, 100n)];
+    const h = stableAssetsHistory(mixed, 5_000n, NOW, NOW - 5n * DAY);
+    expect(h.steps.map((s) => s.kind)).toEqual(["deposit"]);
+    expect(h.opening).toBe(4_000n);
+    // No window (the page covered all history): unchanged.
+    expect(stableAssetsHistory(mixed, 5_000n, NOW, null)).toEqual(stableAssetsHistory(mixed, 5_000n, NOW));
+    expect(stableAssetsHistory(mixed, 5_000n, NOW).opening).toBe(3_900n);
+  });
+
   it("is flat with no dated movement", () => {
     const h = stableAssetsHistory([], 10n, NOW);
     expect(h.steps).toEqual([]);

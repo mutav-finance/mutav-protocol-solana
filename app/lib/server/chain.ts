@@ -524,7 +524,7 @@ export async function readLedgerHistory(env = serverEnv(), reserve?: ReserveView
   // Guarantee fees and issuer income share one receipt type, told apart by
   // `kind` (ADR 0019): 1 = FEE, 0 = ISSUER_STATEMENT.
   const [fees, income] = await Promise.all([timed(newest(1)), timed(newest(0))]);
-  const out: LedgerHistory = { capitalEvents: ev.capital, claimPayments: ev.claims, registrations: ev.registrations, fees, income };
+  const out: LedgerHistory = { capitalEvents: ev.capital, claimPayments: ev.claims, registrations: ev.registrations, fees, income, windowStart: ev.windowStart };
   return { ...out, ...(ev.missing > 0 ? { fillsMissing: ev.missing } : {}), ...(ev.undecoded > 0 ? { eventsUndecoded: ev.undecoded } : {}) };
 }
 
@@ -656,7 +656,7 @@ export const EVENT_PAGE = 100;
  * RPC is busy, the rest are left for the next read (decoded transactions are
  * cached) and counted in `missing`. Any other failure is not masked.
  */
-export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number; undecoded: number }> {
+export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number; undecoded: number; windowStart: bigint | null }> {
   const rpc = rpcFor(env);
   const now = opts.now ?? Date.now;
   const rows = await rpc.getSignaturesForAddress(r.addresses.reserve as Address, { ...READ, limit: EVENT_PAGE }).send();
@@ -685,5 +685,7 @@ export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetM
     refTimes: new Map(all.flatMap((x) => x.refTimes)),
     missing,
     undecoded: all.reduce((t, x) => t + x.undecoded, 0),
+    // A full page means older transactions exist; an unknown block time cuts nothing.
+    windowStart: rows.length === EVENT_PAGE && rows.at(-1)?.blockTime != null ? BigInt(rows.at(-1)!.blockTime as unknown as number) : null,
   };
 }

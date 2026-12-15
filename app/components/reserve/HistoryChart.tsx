@@ -24,13 +24,13 @@ const NUM = { fontVariantNumeric: "tabular-nums" } as const;
 
 const day = (ts: bigint) => new Date(Number(ts) * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
-export function HistoryChart({ rows, stableAssets, now }: { rows: FlowRow[]; stableAssets: bigint; now: bigint }) {
+export function HistoryChart({ rows, stableAssets, now, windowStart }: { rows: FlowRow[]; stableAssets: bigint; now: bigint; windowStart: bigint | null }) {
   // Until the reader picks a window, open on the smallest one that holds all the data.
   const [picked, setPeriod] = useState<Period | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const plot = useRef<HTMLDivElement>(null);
 
-  const history = useMemo(() => stableAssetsHistory(rows, stableAssets, now), [rows, stableAssets, now]);
+  const history = useMemo(() => stableAssetsHistory(rows, stableAssets, now, windowStart), [rows, stableAssets, now, windowStart]);
   const period = picked ?? coveringPeriod<Period>(history, PERIODS, "90D");
   const w = useMemo(() => historyWindow(history, PERIODS[period]), [history, period]);
   const moves = rows.filter((r) => r.at !== null && inPeriod(r.at, now, period)).length;
@@ -162,7 +162,7 @@ export function HistoryChart({ rows, stableAssets, now }: { rows: FlowRow[]; sta
       </div>
 
       <figcaption className="font-body text-(--color-text-3) text-2xs leading-relaxed">
-        Reconstructed from recent activity (last 100 transactions per account): today&apos;s reserve balance, walked back through the dated guarantee fees, issuer income, claim payments and queue fills.
+        Reconstructed from recent activity: today&apos;s reserve balance, walked back through the dated guarantee fees, issuer income, claim payments and queue fills. The line starts at the oldest transaction read; anything older stays in the opening balance.
       </figcaption>
 
       {/* sr-only on a <div>: a table sizes to its content and would widen the page. */}

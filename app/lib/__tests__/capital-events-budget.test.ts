@@ -45,7 +45,7 @@ describe("readEvents: one signature page on the reserve account, a time budget i
   it("decodes every signature within the budget", async () => {
     txCalls = 0;
     const r = await readEvents(env(), reserve, { budgetMs: 60_000 });
-    expect(r).toMatchObject({ capital: [], claims: [], registrations: [], missing: 0 });
+    expect(r).toMatchObject({ capital: [], claims: [], registrations: [], missing: 0, windowStart: null });
     expect(txCalls).toBe(3);
   });
 
