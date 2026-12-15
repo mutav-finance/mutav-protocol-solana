@@ -57,6 +57,44 @@ describe('coverageFromAccounts', () => {
     expect(s.freeCapital).toBe(7_000n * BRL);
   });
 
+  test('counts the cached slot totals while fresh: par in NAV, the haircut in the gate (ADR 0041)', () => {
+    const { config, state } = reserve({
+      brsBalance: 40_000n * BRL,
+      remainingCoverTotal: 45_000n * BRL,
+      heldParTotal: 10_000n * BRL,
+      heldValueTotal: 9_000n * BRL,
+      heldValuedAt: 1_000n,
+    });
+    const c = { ...config, maxValueAgeSecs: 60, maxHeldBps: 4_000, caps: { ...config.caps, maxClaimPerPeriod: 20_000n * BRL } };
+    const fresh = coverageFromAccounts(c, state, { now: 1_060n });
+    expect([fresh.totalAssets, fresh.stableAssets, fresh.netAssets]).toEqual([50_000n * BRL, 49_000n * BRL, 50_000n * BRL]);
+    expect(fresh.freeCapital).toBe(4_000n * BRL);
+    expect(fresh.liquidBudget).toBe(40_000n * BRL);
+    // A second too old, or no age limit: the totals count 0 (fail closed).
+    for (const s of [coverageFromAccounts(c, state, { now: 1_061n }), coverageFromAccounts({ ...c, maxValueAgeSecs: 0 }, state, { now: 1_000n })]) {
+      expect([s.totalAssets, s.stableAssets]).toEqual([40_000n * BRL, 40_000n * BRL]);
+      expect(s.underCovered).toBe(true);
+    }
+    // While the external slot holds value, redemptions keep the floor back: 60% of 50,000.
+    const floored = coverageFromAccounts(c, state, { now: 1_060n, externalValue: 10_000n * BRL });
+    expect(floored.liquidBudget).toBe(10_000n * BRL);
+    // A reserve with no slot reads no clock.
+    expect(coverageFromAccounts(config, { ...state, heldParTotal: 0n, heldValueTotal: 0n }).totalAssets).toBe(40_000n * BRL);
+  });
+
+  test('a deposit fill waits for a pending raise; a redemption fill keeps the floor (ADR 0043)', () => {
+    const { config, state } = reserve({ brsBalance: 30_000n * BRL, sharesOutstanding: 50_000n * BRL, heldParTotal: 20_000n * BRL, heldValueTotal: 20_000n * BRL, heldValuedAt: 1_000n });
+    const c = { ...config, maxValueAgeSecs: 60, maxHeldBps: 5_000, caps: { ...config.caps, maxClaimPerPeriod: 20_000n * BRL } };
+    expect(previewDepositFulfil(c, state, [1_000n * BRL], { now: 1_000n, raisePending: true })).toEqual({ fills: [], stoppedBy: 'ExternalRaisePending' });
+    expect(previewDepositFulfil(c, state, [1_000n * BRL], { now: 1_000n }).fills[0]!.shares).toBe(1_000n * BRL);
+    const heads = [{ seq: 0n, shares: 5_000n * BRL }, { seq: 1n, shares: 6_000n * BRL }];
+    const out = previewRedeemFulfil(c, state, heads, { now: 1_000n, externalValue: 20_000n * BRL });
+    expect(out.fills.map((f) => f.assets)).toEqual([5_000n * BRL]);
+    expect(out.stoppedBy).toBe('InsufficientLiquidBalance');
+    // Without the slot's value the floor does not apply: both fill.
+    expect(previewRedeemFulfil(c, state, heads, { now: 1_000n }).fills).toHaveLength(2);
+  });
+
 });
 
 describe('previewDepositFulfil', () => {

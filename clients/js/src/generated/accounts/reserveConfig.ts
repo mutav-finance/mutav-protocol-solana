@@ -135,6 +135,18 @@ export type ReserveConfig = {
   pendingPaymentsExpiresAt: bigint;
   pendingTreasuryExpiresAt: bigint;
   /**
+   * The settlement floor, stored as its complement (ADR 0041 d5): the
+   * most of total assets at par that may sit outside the settlement
+   * asset. `0` = everything in the settlement asset. Carved from
+   * `_reserved`.
+   */
+  maxHeldBps: number;
+  /**
+   * A cached slot total older than this counts `0` (ADR 0041 d8). `0` =
+   * it never counts. Carved from `_reserved`.
+   */
+  maxValueAgeSecs: number;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `ExitParams` 275, the backstop amount and commitment 40, ADR 0034 d2
    * per-reserve pause 33. (The d4 new-cover budget lives in `Caps`.)
@@ -215,6 +227,18 @@ export type ReserveConfigArgs = {
   pendingPaymentsExpiresAt: number | bigint;
   pendingTreasuryExpiresAt: number | bigint;
   /**
+   * The settlement floor, stored as its complement (ADR 0041 d5): the
+   * most of total assets at par that may sit outside the settlement
+   * asset. `0` = everything in the settlement asset. Carved from
+   * `_reserved`.
+   */
+  maxHeldBps: number;
+  /**
+   * A cached slot total older than this counts `0` (ADR 0041 d8). `0` =
+   * it never counts. Carved from `_reserved`.
+   */
+  maxValueAgeSecs: number;
+  /**
    * Zeroed. Never read or written by logic. Planned: phase-2
    * `ExitParams` 275, the backstop amount and commitment 40, ADR 0034 d2
    * per-reserve pause 33. (The d4 new-cover budget lives in `Caps`.)
@@ -269,7 +293,9 @@ export function getReserveConfigEncoder(): FixedSizeEncoder<ReserveConfigArgs> {
       ["pendingTreasuryAt", getI64Encoder()],
       ["pendingPaymentsExpiresAt", getI64Encoder()],
       ["pendingTreasuryExpiresAt", getI64Encoder()],
-      ["reserved", fixEncoderSize(getBytesEncoder(), 496)],
+      ["maxHeldBps", getU16Encoder()],
+      ["maxValueAgeSecs", getU32Encoder()],
+      ["reserved", fixEncoderSize(getBytesEncoder(), 490)],
     ]),
     (value) => ({ ...value, discriminator: RESERVE_CONFIG_DISCRIMINATOR }),
   );
@@ -321,7 +347,9 @@ export function getReserveConfigDecoder(): FixedSizeDecoder<ReserveConfig> {
     ["pendingTreasuryAt", getI64Decoder()],
     ["pendingPaymentsExpiresAt", getI64Decoder()],
     ["pendingTreasuryExpiresAt", getI64Decoder()],
-    ["reserved", fixDecoderSize(getBytesDecoder(), 496)],
+    ["maxHeldBps", getU16Decoder()],
+    ["maxValueAgeSecs", getU32Decoder()],
+    ["reserved", fixDecoderSize(getBytesDecoder(), 490)],
   ]);
 }
 

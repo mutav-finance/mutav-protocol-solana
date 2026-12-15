@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  afterCut,
   assetsFor,
   computeCoverage,
+  countedPar,
+  settlementFloor,
   conversionNav,
   coverageRequired,
   MIN_COVERAGE_RATIO_BPS,
@@ -119,6 +122,54 @@ describe('coverage parity (free_capital, liquid_budget, …)', () => {
         (v: any) => v.input.coverageRatioBps < 10_000 && v.output.coverageRequired === v.input.provisions && v.input.provisions !== '0',
       ),
     ).toBe(true);
+  });
+});
+
+describe('the valuation seam and the external slot (ADR 0041, ADR 0043)', () => {
+  const seam = vectors.seam;
+  test('a cut rounds down, parity', () => {
+    expect(seam.afterCut.length).toBeGreaterThan(30);
+    for (const v of seam.afterCut) expect(afterCut(BigInt(v.value), v.cutBps).toString()).toBe(v.out);
+  });
+  test('the cap clamps the counted value, parity', () => {
+    expect(seam.countedPar.some((v: any) => v.out !== '0' && v.out !== v.value)).toBe(true);
+    for (const v of seam.countedPar) {
+      expect(countedPar(BigInt(v.value), v.markdownBps, v.capBps, BigInt(v.brsBalance)).toString()).toBe(v.out);
+    }
+  });
+  test('the settlement floor, parity', () => {
+    for (const v of seam.settlementFloor) {
+      const out = settlementFloor(v.minSettlementBps, BigInt(v.totalAssets), BigInt(v.provisions), BigInt(v.maxClaimPerPeriod));
+      expect(out.toString()).toBe(v.out);
+    }
+  });
+  test.each(seam.coverage.map((v: any, i: number) => [i, v]))('coverage with slot totals, case %i', (_i, v: any) => {
+    const i = v.input;
+    const s = computeCoverage({
+      brsBalance: BigInt(i.brsBalance),
+      heldPar: BigInt(i.heldPar),
+      heldHaircut: BigInt(i.heldHaircut),
+      settlementFloor: BigInt(i.settlementFloor),
+      remainingCoverTotal: BigInt(i.remainingCoverTotal),
+      coverageRatioBps: i.coverageRatioBps,
+      provisions: BigInt(i.provisions),
+      stressBuffer: BigInt(i.stressBuffer),
+    });
+    expect({
+      totalAssets: s.totalAssets.toString(),
+      stableAssets: s.stableAssets.toString(),
+      coverageRequired: s.coverageRequired.toString(),
+      surplus: s.surplus.toString(),
+      freeCapital: s.freeCapital.toString(),
+      liquidBudget: s.liquidBudget.toString(),
+      netAssets: s.netAssets.toString(),
+      mode: s.mode,
+      deficit: s.deficit.toString(),
+    }).toEqual(v.output);
+  });
+  test('with no slot the totals are the settlement balance', () => {
+    const s = computeCoverage({ brsBalance: 7n, remainingCoverTotal: 0n, coverageRatioBps: 10_000, provisions: 2n, stressBuffer: 0n });
+    expect([s.totalAssets, s.stableAssets, s.netAssets, s.liquidBudget]).toEqual([7n, 7n, 5n, 5n]);
   });
 });
 

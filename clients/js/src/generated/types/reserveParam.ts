@@ -20,6 +20,8 @@ import {
   getTupleEncoder,
   getU16Decoder,
   getU16Encoder,
+  getU32Decoder,
+  getU32Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -59,7 +61,9 @@ export type ReserveParam =
   | { __kind: "SettleGraceSecs"; fields: readonly [bigint] }
   | { __kind: "DisabledOps"; fields: readonly [number] }
   | { __kind: "MaxNewCoverPerPeriod"; fields: readonly [bigint] }
-  | { __kind: "MaxOpenProvisions"; fields: readonly [bigint] };
+  | { __kind: "MaxOpenProvisions"; fields: readonly [bigint] }
+  | { __kind: "MaxHeldBps"; fields: readonly [number] }
+  | { __kind: "MaxValueAgeSecs"; fields: readonly [number] };
 
 export type ReserveParamArgs =
   | { __kind: "CoverageRatioBps"; fields: readonly [number] }
@@ -84,7 +88,9 @@ export type ReserveParamArgs =
   | { __kind: "SettleGraceSecs"; fields: readonly [number | bigint] }
   | { __kind: "DisabledOps"; fields: readonly [number] }
   | { __kind: "MaxNewCoverPerPeriod"; fields: readonly [number | bigint] }
-  | { __kind: "MaxOpenProvisions"; fields: readonly [number | bigint] };
+  | { __kind: "MaxOpenProvisions"; fields: readonly [number | bigint] }
+  | { __kind: "MaxHeldBps"; fields: readonly [number] }
+  | { __kind: "MaxValueAgeSecs"; fields: readonly [number] };
 
 export function getReserveParamEncoder(): Encoder<ReserveParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -179,6 +185,14 @@ export function getReserveParamEncoder(): Encoder<ReserveParamArgs> {
     [
       "MaxOpenProvisions",
       getStructEncoder([["fields", getTupleEncoder([getU64Encoder()])]]),
+    ],
+    [
+      "MaxHeldBps",
+      getStructEncoder([["fields", getTupleEncoder([getU16Encoder()])]]),
+    ],
+    [
+      "MaxValueAgeSecs",
+      getStructEncoder([["fields", getTupleEncoder([getU32Encoder()])]]),
     ],
   ]);
 }
@@ -276,6 +290,14 @@ export function getReserveParamDecoder(): Decoder<ReserveParam> {
     [
       "MaxOpenProvisions",
       getStructDecoder([["fields", getTupleDecoder([getU64Decoder()])]]),
+    ],
+    [
+      "MaxHeldBps",
+      getStructDecoder([["fields", getTupleDecoder([getU16Decoder()])]]),
+    ],
+    [
+      "MaxValueAgeSecs",
+      getStructDecoder([["fields", getTupleDecoder([getU32Decoder()])]]),
     ],
   ]);
 }
@@ -497,6 +519,22 @@ export function reserveParam(
   "__kind",
   "MaxOpenProvisions"
 >;
+export function reserveParam(
+  kind: "MaxHeldBps",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "MaxHeldBps"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxHeldBps">;
+export function reserveParam(
+  kind: "MaxValueAgeSecs",
+  data: GetDiscriminatedUnionVariantContent<
+    ReserveParamArgs,
+    "__kind",
+    "MaxValueAgeSecs"
+  >["fields"],
+): GetDiscriminatedUnionVariant<ReserveParamArgs, "__kind", "MaxValueAgeSecs">;
 export function reserveParam<K extends ReserveParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,

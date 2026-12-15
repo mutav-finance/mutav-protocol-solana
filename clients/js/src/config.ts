@@ -38,6 +38,10 @@ export type SettableConfig = {
   closeDelaySecs: bigint;
   settleGraceSecs: bigint;
   disabledOps: number;
+  /** The settlement floor as its complement (ADR 0041): `0` = everything in the settlement asset. */
+  maxHeldBps: number;
+  /** The age after which the cached slot totals count 0 (ADR 0041); `0` = they never count. */
+  maxValueAgeSecs: number;
   caps: Pick<
     Caps,
     | 'maxTvl'
@@ -57,22 +61,23 @@ export type SettableConfig = {
 };
 
 /** Most params one `set_reserve_config` call may carry (`MAX_CONFIG_PARAMS`). */
-export const MAX_CONFIG_PARAMS = 24;
+export const MAX_CONFIG_PARAMS = 26;
 
 type TopKey = Exclude<keyof SettableConfig, 'caps'>;
 type CapKey = keyof SettableConfig['caps'];
 
-type FieldKind = 'u8' | 'u16' | 'u64' | 'i64' | 'address';
+type FieldKind = 'u8' | 'u16' | 'u32' | 'u64' | 'i64' | 'address';
 const RANGE = {
   u8: [0n, 0xffn],
   u16: [0n, 0xffffn],
+  u32: [0n, 0xffff_ffffn],
   u64: [0n, 2n ** 64n - 1n],
   i64: [-(2n ** 63n), 2n ** 63n - 1n],
 } as const;
 
 /**
  * Throws unless `v` is what the field's encoder takes: an integer `number`
- * in range for a `u8` / `u16`, a `bigint` in range for a `u64` / `i64`, an
+ * in range for a `u8` / `u16` / `u32`, a `bigint` in range for a `u64` / `i64`, an
  * address. The encoders write `NaN` and `undefined` as 0 and truncate
  * fractions, and a `bigint` vs `number` mismatch would diff as a change (#151).
  */
@@ -81,7 +86,7 @@ function assertField(name: string, v: unknown, kind: FieldKind) {
     if (typeof v !== 'string' || !isAddress(v)) throw new TypeError(`configParamsDiff: ${name} must be an address, got ${String(v)}`);
     return;
   }
-  const small = kind === 'u8' || kind === 'u16';
+  const small = kind === 'u8' || kind === 'u16' || kind === 'u32';
   const ok = small ? typeof v === 'number' && Number.isInteger(v) : typeof v === 'bigint';
   const [lo, hi] = RANGE[kind];
   if (!ok || BigInt(v as number | bigint) < lo || BigInt(v as number | bigint) > hi) {
@@ -115,6 +120,8 @@ const ORDER: (['top', TopKey, FieldKind] | ['cap', CapKey, FieldKind])[] = [
   ['top', 'disabledOps', 'u8'],
   ['cap', 'maxNewCoverPerPeriod', 'u64'],
   ['cap', 'maxOpenProvisions', 'u64'],
+  ['top', 'maxHeldBps', 'u16'],
+  ['top', 'maxValueAgeSecs', 'u32'],
 ];
 
 /**
@@ -142,11 +149,13 @@ export function configParamsDiff(current: SettableConfig, next: SettableConfig):
 
 /**
  * `true` when the params change a field that needs a `refresh` in the same
- * slot first (`coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer`):
- * compose `refresh` before `set_reserve_config` in the same transaction.
+ * slot first (`coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer`,
+ * `max_value_age_secs`): compose `refresh` before `set_reserve_config` in the
+ * same transaction.
  */
 export function configParamsNeedRefresh(params: readonly ReserveParam[]): boolean {
-  return params.some((p) => p.__kind === 'CoverageRatioBps' || p.__kind === 'MaxNavMoveBps' || p.__kind === 'StressBuffer');
+  const kinds: ReserveParam['__kind'][] = ['CoverageRatioBps', 'MaxNavMoveBps', 'StressBuffer', 'MaxValueAgeSecs'];
+  return params.some((p) => kinds.includes(p.__kind));
 }
 
 /** Bounds that accept every NAV. */
@@ -206,6 +215,9 @@ export function reserveParamLoosens(param: ReserveParam, c: ReserveConfig): bool
     }
     case 'MaxNewCoverPerPeriod': return offCapLoosens(k.maxNewCoverPerPeriod, v as bigint);
     case 'MaxOpenProvisions': return offCapLoosens(k.maxOpenProvisions, v as bigint);
+    // A lower settlement floor, or an older cached value that still counts (ADR 0041).
+    case 'MaxHeldBps': return (v as number) > c.maxHeldBps;
+    case 'MaxValueAgeSecs': return (v as number) > c.maxValueAgeSecs;
   }
 }
 

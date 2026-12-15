@@ -10,6 +10,7 @@ export * from "./caps";
 export * from "./capsInput";
 export * from "./createProductArgs";
 export * from "./eligibility";
+export * from "./externalBounds";
 export * from "./leg";
 export * from "./legRules";
 export * from "./legRulesInput";

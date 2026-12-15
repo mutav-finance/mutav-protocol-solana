@@ -38,6 +38,7 @@ import {
   getAgencyBookCodec,
   getClaimFilingCodec,
   getDepositRequestCodec,
+  getExternalSlotCodec,
   getGuaranteeCodec,
   getIncomeReceiptCodec,
   getPendingAdjustmentCodec,
@@ -53,6 +54,8 @@ import {
   type ClaimFilingArgs,
   type DepositRequest,
   type DepositRequestArgs,
+  type ExternalSlot,
+  type ExternalSlotArgs,
   type Guarantee,
   type GuaranteeArgs,
   type IncomeReceipt,
@@ -79,6 +82,7 @@ import {
   getActivateConfigChangeInstructionAsync,
   getActivatePendingDestinationInstructionAsync,
   getActivateProductInstructionAsync,
+  getAddExternalSlotInstructionAsync,
   getAdjustCoverInstructionAsync,
   getAdvanceQueueHeadInstructionAsync,
   getAmendRefsInstructionAsync,
@@ -106,9 +110,12 @@ import {
   getFulfilRedeemsInstructionAsync,
   getInitializeProtocolInstructionAsync,
   getInitReserveInstructionAsync,
+  getMarkDownExternalInstructionAsync,
+  getMoveToCustodyInstructionAsync,
   getOpenAgencyBookInstructionAsync,
   getPauseInstructionAsync,
   getPayClaimInstructionAsync,
+  getPostExternalValueInstructionAsync,
   getPromoteReserveInstructionAsync,
   getProposeAdminInstructionAsync,
   getProposeConfigChangeInstructionAsync,
@@ -122,11 +129,13 @@ import {
   getRequestDepositInstructionAsync,
   getRequestRedeemInstructionAsync,
   getRetireProductInstructionAsync,
+  getReturnFromCustodyInstructionAsync,
   getReturnUnsolicitedInstructionAsync,
   getRevokeOperatorInstructionAsync,
   getRevokePauserInstructionAsync,
   getSetAgencyExposureLimitInstructionAsync,
   getSetAllowlistRootInstructionAsync,
+  getSetExternalBoundsInstructionAsync,
   getSetGuardiansInstructionAsync,
   getSetProtocolConfigInstructionAsync,
   getSetReserveConfigInstructionAsync,
@@ -143,6 +152,7 @@ import {
   parseActivateConfigChangeInstruction,
   parseActivatePendingDestinationInstruction,
   parseActivateProductInstruction,
+  parseAddExternalSlotInstruction,
   parseAdjustCoverInstruction,
   parseAdvanceQueueHeadInstruction,
   parseAmendRefsInstruction,
@@ -170,9 +180,12 @@ import {
   parseFulfilRedeemsInstruction,
   parseInitializeProtocolInstruction,
   parseInitReserveInstruction,
+  parseMarkDownExternalInstruction,
+  parseMoveToCustodyInstruction,
   parseOpenAgencyBookInstruction,
   parsePauseInstruction,
   parsePayClaimInstruction,
+  parsePostExternalValueInstruction,
   parsePromoteReserveInstruction,
   parseProposeAdminInstruction,
   parseProposeConfigChangeInstruction,
@@ -186,11 +199,13 @@ import {
   parseRequestDepositInstruction,
   parseRequestRedeemInstruction,
   parseRetireProductInstruction,
+  parseReturnFromCustodyInstruction,
   parseReturnUnsolicitedInstruction,
   parseRevokeOperatorInstruction,
   parseRevokePauserInstruction,
   parseSetAgencyExposureLimitInstruction,
   parseSetAllowlistRootInstruction,
+  parseSetExternalBoundsInstruction,
   parseSetGuardiansInstruction,
   parseSetProtocolConfigInstruction,
   parseSetReserveConfigInstruction,
@@ -207,6 +222,7 @@ import {
   type ActivateConfigChangeAsyncInput,
   type ActivatePendingDestinationAsyncInput,
   type ActivateProductAsyncInput,
+  type AddExternalSlotAsyncInput,
   type AdjustCoverAsyncInput,
   type AdvanceQueueHeadAsyncInput,
   type AmendRefsAsyncInput,
@@ -234,6 +250,8 @@ import {
   type FulfilRedeemsAsyncInput,
   type InitializeProtocolAsyncInput,
   type InitReserveAsyncInput,
+  type MarkDownExternalAsyncInput,
+  type MoveToCustodyAsyncInput,
   type OpenAgencyBookAsyncInput,
   type ParsedAcceptAdminInstruction,
   type ParsedAcceptOperatorInstruction,
@@ -241,6 +259,7 @@ import {
   type ParsedActivateConfigChangeInstruction,
   type ParsedActivatePendingDestinationInstruction,
   type ParsedActivateProductInstruction,
+  type ParsedAddExternalSlotInstruction,
   type ParsedAdjustCoverInstruction,
   type ParsedAdvanceQueueHeadInstruction,
   type ParsedAmendRefsInstruction,
@@ -268,9 +287,12 @@ import {
   type ParsedFulfilRedeemsInstruction,
   type ParsedInitializeProtocolInstruction,
   type ParsedInitReserveInstruction,
+  type ParsedMarkDownExternalInstruction,
+  type ParsedMoveToCustodyInstruction,
   type ParsedOpenAgencyBookInstruction,
   type ParsedPauseInstruction,
   type ParsedPayClaimInstruction,
+  type ParsedPostExternalValueInstruction,
   type ParsedPromoteReserveInstruction,
   type ParsedProposeAdminInstruction,
   type ParsedProposeConfigChangeInstruction,
@@ -284,11 +306,13 @@ import {
   type ParsedRequestDepositInstruction,
   type ParsedRequestRedeemInstruction,
   type ParsedRetireProductInstruction,
+  type ParsedReturnFromCustodyInstruction,
   type ParsedReturnUnsolicitedInstruction,
   type ParsedRevokeOperatorInstruction,
   type ParsedRevokePauserInstruction,
   type ParsedSetAgencyExposureLimitInstruction,
   type ParsedSetAllowlistRootInstruction,
+  type ParsedSetExternalBoundsInstruction,
   type ParsedSetGuardiansInstruction,
   type ParsedSetProtocolConfigInstruction,
   type ParsedSetReserveConfigInstruction,
@@ -301,6 +325,7 @@ import {
   type ParsedWithdrawFilingInstruction,
   type PauseAsyncInput,
   type PayClaimAsyncInput,
+  type PostExternalValueAsyncInput,
   type PromoteReserveAsyncInput,
   type ProposeAdminAsyncInput,
   type ProposeConfigChangeAsyncInput,
@@ -314,11 +339,13 @@ import {
   type RequestDepositAsyncInput,
   type RequestRedeemAsyncInput,
   type RetireProductAsyncInput,
+  type ReturnFromCustodyAsyncInput,
   type ReturnUnsolicitedAsyncInput,
   type RevokeOperatorAsyncInput,
   type RevokePauserAsyncInput,
   type SetAgencyExposureLimitAsyncInput,
   type SetAllowlistRootAsyncInput,
+  type SetExternalBoundsAsyncInput,
   type SetGuardiansAsyncInput,
   type SetProtocolConfigAsyncInput,
   type SetReserveConfigAsyncInput,
@@ -334,6 +361,7 @@ import {
   findBookPda,
   findClaimFilingPda,
   findClaimsPda,
+  findExternalPda,
   findFeeReceiptPda,
   findGuaranteePda,
   findIncomeReceiptPda,
@@ -359,6 +387,7 @@ export enum MutavAccount {
   AgencyBook,
   ClaimFiling,
   DepositRequest,
+  ExternalSlot,
   Guarantee,
   IncomeReceipt,
   PendingAdjustment,
@@ -406,6 +435,17 @@ export function identifyMutavAccount(
     )
   ) {
     return MutavAccount.DepositRequest;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([241, 162, 133, 225, 32, 193, 33, 81]),
+      ),
+      0,
+    )
+  ) {
+    return MutavAccount.ExternalSlot;
   }
   if (
     containsBytes(
@@ -539,6 +579,11 @@ export enum MutavEvent {
   DestinationActivated,
   DestinationCancelled,
   DestinationProposed,
+  ExternalBoundsSet,
+  ExternalMarkdownSet,
+  ExternalMoved,
+  ExternalSlotAdded,
+  ExternalValuePosted,
   FeesContributed,
   FulfilHaltCleared,
   FulfilHaltRaised,
@@ -880,6 +925,61 @@ export function identifyMutavEvent(
     )
   ) {
     return MutavEvent.DestinationProposed;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([216, 31, 174, 180, 174, 248, 111, 127]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ExternalBoundsSet;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([232, 93, 91, 217, 186, 104, 209, 140]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ExternalMarkdownSet;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([193, 252, 28, 212, 212, 251, 193, 127]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ExternalMoved;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([95, 52, 245, 235, 131, 84, 197, 8]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ExternalSlotAdded;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([218, 173, 239, 139, 185, 80, 72, 165]),
+      ),
+      0,
+    )
+  ) {
+    return MutavEvent.ExternalValuePosted;
   }
   if (
     containsBytes(
@@ -1443,6 +1543,7 @@ export enum MutavInstruction {
   ActivateConfigChange,
   ActivatePendingDestination,
   ActivateProduct,
+  AddExternalSlot,
   AdjustCover,
   AdvanceQueueHead,
   AmendRefs,
@@ -1470,9 +1571,12 @@ export enum MutavInstruction {
   FulfilRedeems,
   InitReserve,
   InitializeProtocol,
+  MarkDownExternal,
+  MoveToCustody,
   OpenAgencyBook,
   Pause,
   PayClaim,
+  PostExternalValue,
   PromoteReserve,
   ProposeAdmin,
   ProposeConfigChange,
@@ -1486,11 +1590,13 @@ export enum MutavInstruction {
   RequestDeposit,
   RequestRedeem,
   RetireProduct,
+  ReturnFromCustody,
   ReturnUnsolicited,
   RevokeOperator,
   RevokePauser,
   SetAgencyExposureLimit,
   SetAllowlistRoot,
+  SetExternalBounds,
   SetGuardians,
   SetProtocolConfig,
   SetReserveConfig,
@@ -1572,6 +1678,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.ActivateProduct;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([235, 31, 81, 82, 255, 98, 237, 101]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.AddExternalSlot;
   }
   if (
     containsBytes(
@@ -1874,6 +1991,28 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([51, 71, 95, 164, 55, 247, 116, 31]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.MarkDownExternal;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([174, 218, 163, 25, 17, 153, 50, 103]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.MoveToCustody;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([247, 199, 83, 20, 9, 99, 4, 227]),
       ),
       0,
@@ -1902,6 +2041,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.PayClaim;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([140, 111, 130, 7, 21, 249, 188, 250]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.PostExternalValue;
   }
   if (
     containsBytes(
@@ -2050,6 +2200,17 @@ export function identifyMutavInstruction(
     containsBytes(
       data,
       fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([56, 208, 244, 182, 119, 55, 15, 37]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.ReturnFromCustody;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
         new Uint8Array([84, 16, 56, 121, 188, 18, 31, 55]),
       ),
       0,
@@ -2100,6 +2261,17 @@ export function identifyMutavInstruction(
     )
   ) {
     return MutavInstruction.SetAllowlistRoot;
+  }
+  if (
+    containsBytes(
+      data,
+      fixEncoderSize(getBytesEncoder(), 8).encode(
+        new Uint8Array([9, 250, 50, 161, 124, 30, 197, 177]),
+      ),
+      0,
+    )
+  ) {
+    return MutavInstruction.SetExternalBounds;
   }
   if (
     containsBytes(
@@ -2239,6 +2411,9 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.ActivateProduct;
     } & ParsedActivateProductInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.AddExternalSlot;
+    } & ParsedAddExternalSlotInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.AdjustCover;
     } & ParsedAdjustCoverInstruction<TProgram>)
   | ({
@@ -2320,6 +2495,12 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.InitializeProtocol;
     } & ParsedInitializeProtocolInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.MarkDownExternal;
+    } & ParsedMarkDownExternalInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.MoveToCustody;
+    } & ParsedMoveToCustodyInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.OpenAgencyBook;
     } & ParsedOpenAgencyBookInstruction<TProgram>)
   | ({
@@ -2328,6 +2509,9 @@ export type ParsedMutavInstruction<
   | ({
       instructionType: MutavInstruction.PayClaim;
     } & ParsedPayClaimInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.PostExternalValue;
+    } & ParsedPostExternalValueInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.PromoteReserve;
     } & ParsedPromoteReserveInstruction<TProgram>)
@@ -2368,6 +2552,9 @@ export type ParsedMutavInstruction<
       instructionType: MutavInstruction.RetireProduct;
     } & ParsedRetireProductInstruction<TProgram>)
   | ({
+      instructionType: MutavInstruction.ReturnFromCustody;
+    } & ParsedReturnFromCustodyInstruction<TProgram>)
+  | ({
       instructionType: MutavInstruction.ReturnUnsolicited;
     } & ParsedReturnUnsolicitedInstruction<TProgram>)
   | ({
@@ -2382,6 +2569,9 @@ export type ParsedMutavInstruction<
   | ({
       instructionType: MutavInstruction.SetAllowlistRoot;
     } & ParsedSetAllowlistRootInstruction<TProgram>)
+  | ({
+      instructionType: MutavInstruction.SetExternalBounds;
+    } & ParsedSetExternalBoundsInstruction<TProgram>)
   | ({
       instructionType: MutavInstruction.SetGuardians;
     } & ParsedSetGuardiansInstruction<TProgram>)
@@ -2458,6 +2648,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.ActivateProduct,
         ...parseActivateProductInstruction(instruction),
+      };
+    }
+    case MutavInstruction.AddExternalSlot: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.AddExternalSlot,
+        ...parseAddExternalSlotInstruction(instruction),
       };
     }
     case MutavInstruction.AdjustCover: {
@@ -2649,6 +2846,20 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseInitializeProtocolInstruction(instruction),
       };
     }
+    case MutavInstruction.MarkDownExternal: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.MarkDownExternal,
+        ...parseMarkDownExternalInstruction(instruction),
+      };
+    }
+    case MutavInstruction.MoveToCustody: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.MoveToCustody,
+        ...parseMoveToCustodyInstruction(instruction),
+      };
+    }
     case MutavInstruction.OpenAgencyBook: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -2668,6 +2879,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.PayClaim,
         ...parsePayClaimInstruction(instruction),
+      };
+    }
+    case MutavInstruction.PostExternalValue: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.PostExternalValue,
+        ...parsePostExternalValueInstruction(instruction),
       };
     }
     case MutavInstruction.PromoteReserve: {
@@ -2761,6 +2979,13 @@ export function parseMutavInstruction<TProgram extends string>(
         ...parseRetireProductInstruction(instruction),
       };
     }
+    case MutavInstruction.ReturnFromCustody: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.ReturnFromCustody,
+        ...parseReturnFromCustodyInstruction(instruction),
+      };
+    }
     case MutavInstruction.ReturnUnsolicited: {
       assertIsInstructionWithAccounts(instruction);
       return {
@@ -2794,6 +3019,13 @@ export function parseMutavInstruction<TProgram extends string>(
       return {
         instructionType: MutavInstruction.SetAllowlistRoot,
         ...parseSetAllowlistRootInstruction(instruction),
+      };
+    }
+    case MutavInstruction.SetExternalBounds: {
+      assertIsInstructionWithAccounts(instruction);
+      return {
+        instructionType: MutavInstruction.SetExternalBounds,
+        ...parseSetExternalBoundsInstruction(instruction),
       };
     }
     case MutavInstruction.SetGuardians: {
@@ -2890,6 +3122,8 @@ export type MutavPluginAccounts = {
     SelfFetchFunctions<ClaimFilingArgs, ClaimFiling>;
   depositRequest: ReturnType<typeof getDepositRequestCodec> &
     SelfFetchFunctions<DepositRequestArgs, DepositRequest>;
+  externalSlot: ReturnType<typeof getExternalSlotCodec> &
+    SelfFetchFunctions<ExternalSlotArgs, ExternalSlot>;
   guarantee: ReturnType<typeof getGuaranteeCodec> &
     SelfFetchFunctions<GuaranteeArgs, Guarantee>;
   incomeReceipt: ReturnType<typeof getIncomeReceiptCodec> &
@@ -2934,6 +3168,10 @@ export type MutavPluginInstructions = {
   activateProduct: (
     input: ActivateProductAsyncInput,
   ) => ReturnType<typeof getActivateProductInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  addExternalSlot: (
+    input: MakeOptional<AddExternalSlotAsyncInput, "payer">,
+  ) => ReturnType<typeof getAddExternalSlotInstructionAsync> &
     SelfPlanAndSendFunctions;
   adjustCover: (
     input: MakeOptional<AdjustCoverAsyncInput, "payer">,
@@ -3043,6 +3281,14 @@ export type MutavPluginInstructions = {
     input: MakeOptional<InitializeProtocolAsyncInput, "payer">,
   ) => ReturnType<typeof getInitializeProtocolInstructionAsync> &
     SelfPlanAndSendFunctions;
+  markDownExternal: (
+    input: MarkDownExternalAsyncInput,
+  ) => ReturnType<typeof getMarkDownExternalInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  moveToCustody: (
+    input: MoveToCustodyAsyncInput,
+  ) => ReturnType<typeof getMoveToCustodyInstructionAsync> &
+    SelfPlanAndSendFunctions;
   openAgencyBook: (
     input: MakeOptional<OpenAgencyBookAsyncInput, "payer">,
   ) => ReturnType<typeof getOpenAgencyBookInstructionAsync> &
@@ -3053,6 +3299,10 @@ export type MutavPluginInstructions = {
   payClaim: (
     input: PayClaimAsyncInput,
   ) => ReturnType<typeof getPayClaimInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  postExternalValue: (
+    input: PostExternalValueAsyncInput,
+  ) => ReturnType<typeof getPostExternalValueInstructionAsync> &
     SelfPlanAndSendFunctions;
   promoteReserve: (
     input: PromoteReserveAsyncInput,
@@ -3105,6 +3355,10 @@ export type MutavPluginInstructions = {
     input: RetireProductAsyncInput,
   ) => ReturnType<typeof getRetireProductInstructionAsync> &
     SelfPlanAndSendFunctions;
+  returnFromCustody: (
+    input: ReturnFromCustodyAsyncInput,
+  ) => ReturnType<typeof getReturnFromCustodyInstructionAsync> &
+    SelfPlanAndSendFunctions;
   returnUnsolicited: (
     input: ReturnUnsolicitedAsyncInput,
   ) => ReturnType<typeof getReturnUnsolicitedInstructionAsync> &
@@ -3124,6 +3378,10 @@ export type MutavPluginInstructions = {
   setAllowlistRoot: (
     input: SetAllowlistRootAsyncInput,
   ) => ReturnType<typeof getSetAllowlistRootInstructionAsync> &
+    SelfPlanAndSendFunctions;
+  setExternalBounds: (
+    input: SetExternalBoundsAsyncInput,
+  ) => ReturnType<typeof getSetExternalBoundsInstructionAsync> &
     SelfPlanAndSendFunctions;
   setGuardians: (
     input: SetGuardiansAsyncInput,
@@ -3169,6 +3427,7 @@ export type MutavPluginPdas = {
   protocol: typeof findProtocolPda;
   state: typeof findStatePda;
   product: typeof findProductPda;
+  external: typeof findExternalPda;
   pending: typeof findPendingPda;
   reserve: typeof findReservePda;
   book: typeof findBookPda;
@@ -3207,6 +3466,7 @@ export function mutavProgram() {
             client,
             getDepositRequestCodec(),
           ),
+          externalSlot: addSelfFetchFunctions(client, getExternalSlotCodec()),
           guarantee: addSelfFetchFunctions(client, getGuaranteeCodec()),
           incomeReceipt: addSelfFetchFunctions(client, getIncomeReceiptCodec()),
           pendingAdjustment: addSelfFetchFunctions(
@@ -3259,6 +3519,14 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getActivateProductInstructionAsync(input),
+            ),
+          addExternalSlot: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getAddExternalSlotInstructionAsync({
+                ...input,
+                payer: input.payer ?? client.payer,
+              }),
             ),
           adjustCover: (input) =>
             addSelfPlanAndSendFunctions(
@@ -3425,6 +3693,16 @@ export function mutavProgram() {
                 payer: input.payer ?? client.payer,
               }),
             ),
+          markDownExternal: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getMarkDownExternalInstructionAsync(input),
+            ),
+          moveToCustody: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getMoveToCustodyInstructionAsync(input),
+            ),
           openAgencyBook: (input) =>
             addSelfPlanAndSendFunctions(
               client,
@@ -3442,6 +3720,11 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getPayClaimInstructionAsync(input),
+            ),
+          postExternalValue: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getPostExternalValueInstructionAsync(input),
             ),
           promoteReserve: (input) =>
             addSelfPlanAndSendFunctions(
@@ -3517,6 +3800,11 @@ export function mutavProgram() {
               client,
               getRetireProductInstructionAsync(input),
             ),
+          returnFromCustody: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getReturnFromCustodyInstructionAsync(input),
+            ),
           returnUnsolicited: (input) =>
             addSelfPlanAndSendFunctions(
               client,
@@ -3541,6 +3829,11 @@ export function mutavProgram() {
             addSelfPlanAndSendFunctions(
               client,
               getSetAllowlistRootInstructionAsync(input),
+            ),
+          setExternalBounds: (input) =>
+            addSelfPlanAndSendFunctions(
+              client,
+              getSetExternalBoundsInstructionAsync(input),
             ),
           setGuardians: (input) =>
             addSelfPlanAndSendFunctions(
@@ -3597,6 +3890,7 @@ export function mutavProgram() {
           protocol: findProtocolPda,
           state: findStatePda,
           product: findProductPda,
+          external: findExternalPda,
           pending: findPendingPda,
           reserve: findReservePda,
           book: findBookPda,

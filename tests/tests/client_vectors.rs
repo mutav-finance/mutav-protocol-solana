@@ -28,7 +28,10 @@ use anchor_lang::{
 use mutav::{
     allowlist,
     constants::*,
-    coverage::{is_underwater, nav_per_share, Coverage, CoverageInputs},
+    coverage::{
+        after_cut, counted_par, is_underwater, nav_per_share, settlement_floor, Coverage,
+        CoverageInputs,
+    },
     errors::MutavError,
     hashing,
     instructions::operator::sweep_income::is_valid_period,
@@ -196,6 +199,130 @@ fn coverage_case(i: &CoverageInputs) -> Value {
         },
         "output": out,
     })
+}
+
+/// The valuation seam and the external slot's valuation (ADR 0041,
+/// ADR 0043): cuts, the cap, the settlement floor, and coverage with slot
+/// totals. Fixed inputs, no generator, so no other vector moves.
+fn seam_vectors() -> Value {
+    let amounts = [0u64, 3, 50_000_000_000, MAX];
+    let bps = [
+        0u16,
+        1,
+        1_000,
+        3_333,
+        5_000,
+        9_999,
+        10_000,
+        10_001,
+        u16::MAX,
+    ];
+    let mut cut = vec![];
+    let mut counted = vec![];
+    let mut floor = vec![];
+    for b in bps {
+        for v in amounts {
+            cut.push(json!({ "value": s(v), "cutBps": b, "out": s(after_cut(v, b)) }));
+            for markdown in [0u16, 2_000] {
+                for brs in [0u64, 40_000_000_000, MAX] {
+                    counted.push(json!({
+                        "value": s(v),
+                        "markdownBps": markdown,
+                        "capBps": b,
+                        "brsBalance": s(brs),
+                        "out": s(counted_par(v, markdown, b, brs)),
+                    }));
+                }
+            }
+            for (provisions, per_period) in [(0u64, 0u64), (5_000, 10_000), (MAX, 1)] {
+                floor.push(json!({
+                    "minSettlementBps": b,
+                    "totalAssets": s(v),
+                    "provisions": s(provisions),
+                    "maxClaimPerPeriod": s(per_period),
+                    "out": s(settlement_floor(b, v, provisions, per_period)),
+                }));
+            }
+        }
+    }
+    let base = CoverageInputs {
+        brs_balance: 100_000,
+        held_par: 20_000,
+        held_haircut: 18_000,
+        settlement_floor: 0,
+        remaining_cover_total: 110_000,
+        coverage_ratio_bps: 10_000,
+        provisions: 5_000,
+        stress_buffer: 0,
+    };
+    let cases = [
+        base,
+        // The floor keeps settlement back; one above the balance leaves 0.
+        CoverageInputs {
+            settlement_floor: 90_000,
+            ..base
+        },
+        CoverageInputs {
+            settlement_floor: 100_001,
+            ..base
+        },
+        // A floor below the provisions never loosens the budget.
+        CoverageInputs {
+            settlement_floor: 1,
+            ..base
+        },
+        // No slot value: under-covered on the settlement asset alone.
+        CoverageInputs {
+            held_par: 0,
+            held_haircut: 0,
+            ..base
+        },
+        // A 100% haircut: NAV counts the slot, the gate does not.
+        CoverageInputs {
+            held_haircut: 0,
+            ..base
+        },
+        // Totals that do not fit saturate.
+        CoverageInputs {
+            held_par: MAX,
+            held_haircut: MAX,
+            ..base
+        },
+        CoverageInputs {
+            brs_balance: 0,
+            ..base
+        },
+    ];
+    let coverage: Vec<Value> = cases
+        .iter()
+        .map(|i| {
+            let o = Coverage::compute(i).unwrap();
+            json!({
+                "input": {
+                    "brsBalance": s(i.brs_balance),
+                    "heldPar": s(i.held_par),
+                    "heldHaircut": s(i.held_haircut),
+                    "settlementFloor": s(i.settlement_floor),
+                    "remainingCoverTotal": s(i.remaining_cover_total),
+                    "coverageRatioBps": i.coverage_ratio_bps,
+                    "provisions": s(i.provisions),
+                    "stressBuffer": s(i.stress_buffer),
+                },
+                "output": {
+                    "totalAssets": s(o.total_assets),
+                    "stableAssets": s(o.stable_assets),
+                    "coverageRequired": s(o.coverage_required),
+                    "surplus": s(o.surplus),
+                    "freeCapital": s(o.free_capital),
+                    "liquidBudget": s(o.liquid_budget),
+                    "netAssets": s(o.net_assets),
+                    "mode": o.mode(),
+                    "deficit": s(o.deficit()),
+                },
+            })
+        })
+        .collect();
+    json!({ "afterCut": cut, "countedPar": counted, "settlementFloor": floor, "coverage": coverage })
 }
 
 fn coverage_vectors(rng: &mut Rng) -> Value {
@@ -1182,6 +1309,8 @@ fn rule_vectors() -> Value {
     c.close_delay_secs = 60;
     c.settle_grace_secs = 120;
     c.disabled_ops = DISABLED_OP_DEPOSITS;
+    c.max_held_bps = 2_000;
+    c.max_value_age_secs = 3_600;
     use ReserveParam as R;
     let reserve_params = [
         R::CoverageRatioBps(5_001),
@@ -1232,6 +1361,10 @@ fn rule_vectors() -> Value {
         R::MaxNewCoverPerPeriod(0),
         R::MaxOpenProvisions(0),
         R::MaxOpenProvisions(5),
+        R::MaxHeldBps(1_999),
+        R::MaxHeldBps(2_001),
+        R::MaxValueAgeSecs(3_599),
+        R::MaxValueAgeSecs(3_601),
     ];
     let mut p: ProtocolConfig = zeroed();
     p.fee_take_bps = 2_000;
@@ -1308,6 +1441,8 @@ fn build() -> Value {
         "documents": document_vectors(&mut Rng(0x444f_4353_5f56_3135)),
         // Audit 2026-12-14: fixed inputs, no generator.
         "rules": rule_vectors(),
+        // ADR 0041, ADR 0043: fixed inputs, no generator.
+        "seam": seam_vectors(),
     })
 }
 

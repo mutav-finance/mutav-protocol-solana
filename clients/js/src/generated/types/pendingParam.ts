@@ -20,6 +20,8 @@ import {
   getStructEncoder,
   getTupleDecoder,
   getTupleEncoder,
+  getU16Decoder,
+  getU16Encoder,
   getU64Decoder,
   getU64Encoder,
   getU8Decoder,
@@ -33,10 +35,14 @@ import {
   type ReadonlyUint8Array,
 } from "@solana/kit";
 import {
+  getExternalBoundsDecoder,
+  getExternalBoundsEncoder,
   getProtocolParamDecoder,
   getProtocolParamEncoder,
   getReserveParamDecoder,
   getReserveParamEncoder,
+  type ExternalBounds,
+  type ExternalBoundsArgs,
   type ProtocolParam,
   type ProtocolParamArgs,
   type ReserveParam,
@@ -56,7 +62,14 @@ export type PendingParam =
       limit: bigint;
     }
   | { __kind: "Guardian"; slot: number; key: Address; old: Address }
-  | { __kind: "RevokePauser"; old: Address };
+  | { __kind: "RevokePauser"; old: Address }
+  | {
+      __kind: "ExternalGain";
+      amount: bigint;
+      attestationHash: ReadonlyUint8Array;
+    }
+  | { __kind: "ExternalBounds"; fields: readonly [ExternalBounds] }
+  | { __kind: "ExternalMarkdown"; from: number; to: number };
 
 export type PendingParamArgs =
   | { __kind: "Reserve"; fields: readonly [ReserveParamArgs] }
@@ -67,7 +80,14 @@ export type PendingParamArgs =
       limit: number | bigint;
     }
   | { __kind: "Guardian"; slot: number; key: Address; old: Address }
-  | { __kind: "RevokePauser"; old: Address };
+  | { __kind: "RevokePauser"; old: Address }
+  | {
+      __kind: "ExternalGain";
+      amount: number | bigint;
+      attestationHash: ReadonlyUint8Array;
+    }
+  | { __kind: "ExternalBounds"; fields: readonly [ExternalBoundsArgs] }
+  | { __kind: "ExternalMarkdown"; from: number; to: number };
 
 export function getPendingParamEncoder(): Encoder<PendingParamArgs> {
   return getDiscriminatedUnionEncoder([
@@ -99,6 +119,26 @@ export function getPendingParamEncoder(): Encoder<PendingParamArgs> {
       ]),
     ],
     ["RevokePauser", getStructEncoder([["old", getAddressEncoder()]])],
+    [
+      "ExternalGain",
+      getStructEncoder([
+        ["amount", getU64Encoder()],
+        ["attestationHash", fixEncoderSize(getBytesEncoder(), 32)],
+      ]),
+    ],
+    [
+      "ExternalBounds",
+      getStructEncoder([
+        ["fields", getTupleEncoder([getExternalBoundsEncoder()])],
+      ]),
+    ],
+    [
+      "ExternalMarkdown",
+      getStructEncoder([
+        ["from", getU16Encoder()],
+        ["to", getU16Encoder()],
+      ]),
+    ],
   ]);
 }
 
@@ -132,6 +172,26 @@ export function getPendingParamDecoder(): Decoder<PendingParam> {
       ]),
     ],
     ["RevokePauser", getStructDecoder([["old", getAddressDecoder()]])],
+    [
+      "ExternalGain",
+      getStructDecoder([
+        ["amount", getU64Decoder()],
+        ["attestationHash", fixDecoderSize(getBytesDecoder(), 32)],
+      ]),
+    ],
+    [
+      "ExternalBounds",
+      getStructDecoder([
+        ["fields", getTupleDecoder([getExternalBoundsDecoder()])],
+      ]),
+    ],
+    [
+      "ExternalMarkdown",
+      getStructDecoder([
+        ["from", getU16Decoder()],
+        ["to", getU16Decoder()],
+      ]),
+    ],
   ]);
 }
 
@@ -184,6 +244,30 @@ export function pendingParam(
     "RevokePauser"
   >,
 ): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "RevokePauser">;
+export function pendingParam(
+  kind: "ExternalGain",
+  data: GetDiscriminatedUnionVariantContent<
+    PendingParamArgs,
+    "__kind",
+    "ExternalGain"
+  >,
+): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "ExternalGain">;
+export function pendingParam(
+  kind: "ExternalBounds",
+  data: GetDiscriminatedUnionVariantContent<
+    PendingParamArgs,
+    "__kind",
+    "ExternalBounds"
+  >["fields"],
+): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "ExternalBounds">;
+export function pendingParam(
+  kind: "ExternalMarkdown",
+  data: GetDiscriminatedUnionVariantContent<
+    PendingParamArgs,
+    "__kind",
+    "ExternalMarkdown"
+  >,
+): GetDiscriminatedUnionVariant<PendingParamArgs, "__kind", "ExternalMarkdown">;
 export function pendingParam<K extends PendingParamArgs["__kind"], Data>(
   kind: K,
   data?: Data,
