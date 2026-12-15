@@ -24,7 +24,7 @@ Terms used below, each once: the **external portion** is the assets in custody o
 - A reserve may have at most one slot of kind *external*. It uses one bit of the shared bitmap. The kind is named in ADR 0041 (decided by Julia (founder), 2026-12-15) and stays unusable until this ADR is built and its open parameters are set (see *Open questions*).
 - It is created inert: cap 0, posted value 0. Creating it moves nothing and counts nothing.
 - The assets sit in a custody multisig. **The program never holds them** and never signs for them.
-- The slot account's seeds and fields are set by the design pass that follows this ADR. None is designed yet.
+- The slot account reuses the `"asset_state"` prefix that ADR 0041 reserves. No prefix of its own is reserved before the freeze: any further prefix is added when this ADR is built, and reserving a prefix later needs no layout change. Its other seeds and its fields are set by the design pass that follows this ADR; none is designed yet.
 
 ### 2. The value is posted, with a delay and a veto on raises
 
@@ -60,7 +60,7 @@ Four bounds limit what a wrong or hostile post can do. Each is a parameter; a ch
 
 ### 6. Published addresses and third-party attestation
 
-- Every custody address is published.
+- Every custody **address** is published. Addresses are public and readable on chain. Who holds the keys and how they sign is never published (see the disclosure rule in decision 9).
 - An independent third party attests what those accounts hold, on a fixed cadence, and the attestation is published. Recommended: monthly (D3).
 - The posted value is expected to follow the latest attestation. The program cannot check that; the transparency page shows both so that anyone can.
 
@@ -132,7 +132,7 @@ The founder decisions below stay open after acceptance, with the parameter value
 | D2 | The cap and the haircut for that portion | Start at cap 0. First values are the founders' call (for example a cap of 20 to 30% of assets) |
 | D3 | Who attests, and how often | An independent third party, monthly, published |
 | D4 | The legal home of the custody assets | Decide with counsel, together with the regulated vehicle |
-| D5 | Where the yield on these assets goes | Share value first; the buffer decision is deferred to ADR 0044 (number proposed) |
+| D5 | Where the yield on these assets goes | Share value first; the buffer decision is deferred to a later ADR |
 | D6 | Which comes first after the audit: external holdings or held stablecoins | External holdings, unless a BRL stablecoin qualifies first |
 
 Design points this draft raises and does not settle (inferences, for the design pass):
@@ -142,7 +142,7 @@ Design points this draft raises and does not settle (inferences, for the design 
 - [ ] **A pending raise is public.** Someone could deposit before a known raise lands and take part of the step. On the pilot the allowlist and protocol-admin fills limit this; before outside capital it needs a rule.
 - [ ] **The NAV guard.** A raise, a markdown or an expiry that moves NAV beyond `max_nav_move_bps` halts fills. That is fail-closed, and it means a large post needs `clear_fulfil_halt`.
 - [ ] **The maximum change per period and the maximum age:** values, and the period.
-- [ ] **The slot's seeds**, and whether ADR 0041 should reserve a prefix for it before the freeze.
+- [ ] **The slot's other seeds**, after the `"asset_state"` prefix (decision 1).
 
 ## References
 

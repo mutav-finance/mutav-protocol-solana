@@ -1,6 +1,6 @@
 # 0041 — Multi-asset reserves by default
 
-- **Status:** Accepted (2026-12-15), decided by Julia (founder). Proposed (2026-12-15). Three questions stay open (in decisions 5, 9 and 11); until each is decided, the text as written applies. Amends ADR 0002 (an asset can also be held directly or sit in external custody, beside the adapter), ADR 0018 ("BRS only" becomes "settlement asset BRS, every other slot empty") and ADR 0033 (`reserve_mint` is the reserve's settlement asset). Accepts the asset-generic parts of ADR 0027 (decisions 1 to 3, the already-decided decisions 4 and 8, and amendment decisions A1, A2 and A7) and replaces its decision 7 with ADR 0038 decision 7. Builds on ADR 0004 (internal accounting), ADR 0005 (the coverage gate never blocks a claim payment), ADR 0024 (unsolicited money) and ADR 0026 (`adapter_count` and a bitmap carved at 0; per-asset state in its own account). No economic behaviour changes in this binary: only the settlement asset is live.
+- **Status:** Accepted (2026-12-15), decided by Julia (founder). Proposed (2026-12-15). Three founder questions stay open (in decisions 5, 9 and 11); until each is decided, the text as written applies. The floor's base (decision 5) is decided before level 2 is built. Amends ADR 0002 (an asset can also be held directly or sit in external custody, beside the adapter), ADR 0018 ("BRS only" becomes "settlement asset BRS, every other slot empty") and ADR 0033 (`reserve_mint` is the reserve's settlement asset). Accepts the asset-generic parts of ADR 0027 (decisions 1 to 3, the already-decided decisions 4 and 8, and amendment decisions A1, A2 and A7) and replaces its decision 7 with ADR 0038 decision 7. Builds on ADR 0004 (internal accounting), ADR 0005 (the coverage gate never blocks a claim payment), ADR 0024 (unsolicited money) and ADR 0026 (`adapter_count` and a bitmap carved at 0; per-asset state in its own account). No economic behaviour changes in this binary: only the settlement asset is live.
 - **Founder-decided** (Julia, 2026-12-15): the settlement asset is BRS on the pilot and fixed for the life of a reserve (decision 2); the Rust fields `adapter_count` and `adapter_bitmap` keep their names, and the rename is in meaning, in docs and comments (decision 3); the *external* slot kind is named now and stays unusable until ADR 0043 is built and its open parameters are set (decision 4); other assets count at par for NAV and at a haircut only in the coverage gate, which counts every asset (decision 6). Still open after acceptance: the ADR 0027 split, the floor's second term and the queue-wait link (see *Open questions*).
 - **Gate.** Accepted, or replaced, before the freeze tag and the external audit, because it fixes names, seed prefixes and padding earmarks that the frozen layout carries.
 - **Spec.** The implementing PR edits [`spec.md`](../spec.md) together with the code. The sections it changes are listed under *Consequences*.
@@ -49,7 +49,7 @@ The slot account stores its kind as a `u8` constant (spec §14.2 R2). The three 
 | **Adapter** | A position reached through a pinned adapter program acting through its own capped sub-authority | Tracked units × a price the program reads and bounds | ADR 0002, ADR 0027 | Not built |
 | **External** | Assets in custody outside the program | A value posted by the protocol admin and attested by a third party, within bounds | ADR 0043 (accepted, not built) | Not built |
 
-- **Slot accounts.** A held slot at `["asset_state", reserve_config, mint]`; an adapter slot at `["adapter_state", reserve_config, adapter_program_id]` (spec §3.9). Both share the bitmap. The external slot's seeds are set by ADR 0043.
+- **Slot accounts.** A held slot at `["asset_state", reserve_config, mint]`; an adapter slot at `["adapter_state", reserve_config, adapter_program_id]` (spec §3.9). Both share the bitmap. The external slot's account reuses the `"asset_state"` prefix; its other seeds are set when ADR 0043 is built, and any further prefix is reserved then (reserving a prefix later needs no layout change).
 - **Kind values.** Suggested: `HELD = 1`, `ADAPTER = 2`, `EXTERNAL = 3`, so that a zeroed byte names no kind (the rule ADR 0026 set for leg and role ids). The sources name the kinds, not their values. No code in this binary uses them; the upgrade that builds the first slot account pins them.
 - **The external kind is named now.** Decided by Julia (founder), 2026-12-15. ADR 0043 is accepted and not built: until it is built and its open parameters are set, no instruction can create an external slot.
 
@@ -62,7 +62,7 @@ settlement_floor = max( ceil(min_settlement_bps × stable_assets / 10_000),
                         provisions + max_claim_per_period )
 ```
 
-- The first term is a share of stable assets (ADR 0018). The second is in reais and follows the claim book: both inputs are on-chain, and `max_claim_per_period` bounds what the operator can pay alone in any 31 days (ADR 0027 decision 2, the issue #30 form; ADR 0039).
+- The first term is a share of stable assets (ADR 0018). Once a slot holds value, `stable_assets` has a par value and a haircut value (decision 6); which one the floor uses is open, to be decided before level 2 is built. The second is in reais and follows the claim book: both inputs are on-chain, and `max_claim_per_period` bounds what the operator can pay alone in any 31 days (ADR 0027 decision 2, the issue #30 form; ADR 0039).
 - For a slot whose asset needs more than 31 days to become the settlement asset, the second term is `provisions + max_claim_per_period × max(1, ceil(exit_lead_time_secs / 31 days))`, with the longest lead time among slots that hold value (ADR 0027 decision 2). With a lead time up to 31 days it is the formula above.
 - **Where it is enforced** (each with the instruction that needs it):
   - `fulfil_redeems` refuses a fill that would take the settlement balance below the floor while any slot holds value. The request waits. Decided by the founders on 2026-10-10.
@@ -78,7 +78,7 @@ settlement_floor = max( ceil(min_settlement_bps × stable_assets / 10_000),
 - `stable_assets = settlement balance + held_value`, where `held_value` is the value of every enabled slot. In this binary `held_value = 0`.
 - **The program values what it tracks** (ADR 0004; ADR 0027 decision 1). A slot never reports a value the program books. ADR 0043 accepts one bounded exception, for one capped external slot (not built).
 - **Every slot is present at every gate.** An instruction that computes `stable_assets` receives the state of every enabled slot, and their number equals the count. A missing or extra account refuses the call.
-- **Isolation.** A frozen, impaired or unreadable slot counts 0. It never makes the valuation of the others revert.
+- **Isolation.** A frozen or unreadable slot counts 0. It never makes the valuation of the others revert. An asset marked down by a raised haircut is not zeroed: it counts at that haircut (ADR 0042 decision 5).
 - **Two values per slot.** Decided by Julia (founder), 2026-12-15. A **haircut** is a percentage cut applied to an asset's value for prudence.
   - **NAV (the share price) counts other assets at par**, never above it. If NAV used the haircut, every deposit or rebalance at 1:1 would move NAV per share by the haircut.
   - **The coverage gate counts every asset, each at its haircut.** The settlement asset's haircut is 0.
@@ -211,6 +211,7 @@ The three founder questions below stay open after acceptance (2026-12-15). Until
 - [ ] **The ADR 0027 split** in decision 11: accepted as listed? Recommended: yes.
 - [ ] **The floor's second term:** the issue #30 form, `provisions + max_claim_per_period`? Recommended: yes. ADR 0027 recommended it and left the choice open.
 - [ ] **The queue-wait link** of ADR 0027 decision 7: keep "the delay is at least `max_queue_wait_secs`" for slot changes, or drop it with the move to `config_delay_secs`? The sources give no recommendation. Note for the decision: `config_delay_secs` is one protocol-wide delay (ADR 0038 decision 7), so tying it to `max_queue_wait_secs` would slow every loosening, not only slot changes; a longer wait for slot changes alone would need its own field.
+- [ ] **The floor's base:** the par value or the haircut value of `stable_assets` in the floor's first term (decision 5)? To be decided before level 2 is built.
 - [ ] Level-2 implementer: the slot-kind values (decision 4) and whether the par total is cached (decision 8).
 
 ## References
