@@ -12,6 +12,8 @@
  * - the payer file has no group or other permission bits;
  * - the `.so` is the verified build: its sha256 (trailing zeros trimmed,
  *   like `solana-verify get-executable-hash`) equals `--expected-hash`;
+ * - the `.so` is not a `short-delays` build, unless that cluster is local or
+ *   devnet (#188);
  * - `--upgrade-authority` equals the config's `upgradeAuthority`, which
  *   equals the vault derived from `upgradeSquads.multisig` + `vaultIndex`
  *   (and `admin` the vault of `squads`), so a typo cannot hand the program
@@ -45,7 +47,7 @@ import { assertOutsideRepo, opt, parseArgs, REPO_ROOT, req, type Args } from './
 import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } from './lib/cluster';
 import { programDataUpgradeAuthority } from './lib/checks';
 import { programDataAddress } from './lib/compose';
-import { executableHash, parseExpectedHash } from './lib/hash';
+import { checkBuildFlavour, executableHash, parseExpectedHash } from './lib/hash';
 import { loadConfig, type DeployConfig } from './lib/config';
 import { run } from './lib/exec';
 import { accountInfo, rpcFor, type ReadOptions } from './lib/rpc';
@@ -128,9 +130,13 @@ export async function deploy(o: DeployOptions, deps: DeployDeps = defaultDeps): 
   const programKeypair = assertOutsideRepo(o.programKeypair ?? join(REPO_ROOT, 'target', 'deploy', 'mutav-keypair.json'), '--program-keypair');
   const so = o.so ?? join(REPO_ROOT, 'target', 'deploy', 'mutav.so');
   if (o.expectedHash === undefined && !o.localStandIn) throw new Error('--expected-hash is required: deploy only the verified build');
+  const soBytes = deps.readSo(so);
+  // #188: by the cluster the genesis hash proved, not the config's label.
+  const flavour = checkBuildFlavour(soBytes, guarded.cluster, so);
+  if (flavour.length) throw new Error(`refusing to deploy: ${flavour[0]}`);
   if (o.expectedHash !== undefined) {
     const want = parseExpectedHash(o.expectedHash);
-    const got = executableHash(deps.readSo(so));
+    const got = executableHash(soBytes);
     if (got !== want) throw new Error(`refusing to deploy ${so}: its executable hash is ${got}, expected ${want} (solana-verify get-executable-hash)`);
   }
 

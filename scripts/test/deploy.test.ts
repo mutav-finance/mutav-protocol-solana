@@ -7,7 +7,7 @@ import { MUTAV_PROGRAM_ADDRESS } from '../../clients/js/src';
 import { deploy, READBACK_ATTEMPTS, READBACK_INTERVAL_MS, type DeployDeps } from '../devnet/deploy';
 import { DEVNET_GENESIS } from '../devnet/lib/cluster';
 import { programDataAddress } from '../devnet/lib/compose';
-import { executableHash } from '../devnet/lib/hash';
+import { executableHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
 import { parseConfig, type DeployConfig } from '../devnet/lib/config';
 import { squadsVaultAddress, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import { filled, multisigBytes, programData, testAddress } from './fixtures';
@@ -104,6 +104,14 @@ describe('deploy.ts preflight (refuses before any CLI run)', () => {
     const handover = calls[2]!;
     expect(handover[handover.indexOf('--new-upgrade-authority') + 1]).toBe(cfg.upgradeAuthority);
     expect(handover[handover.indexOf('--url') + 1]).toBe('https://api.devnet.solana.com/');
+  });
+
+  test('a short-delays build deploys on devnet, the cluster the genesis hash proved (#188)', async () => {
+    // Every other cluster is refused: checkBuildFlavour (checks.test.ts); the cluster guard lets none through today.
+    const marked = new Uint8Array([...SO, ...new TextEncoder().encode(SHORT_DELAYS_MARKER)]);
+    const { deps, calls, opts } = await setup();
+    await deploy({ ...opts, expectedHash: executableHash(marked) }, { ...deps, readSo: () => marked });
+    expect(calls.map((c) => c[2])).toContain('deploy');
   });
 
   test('--upgrade-authority different from the config', async () => {

@@ -39,7 +39,7 @@ import {
 } from '../../clients/js/src';
 import { blankConfig } from '../../clients/js/test/fakes';
 import { programDataAddress } from '../devnet/lib/compose';
-import { BPF_LOADER_UPGRADEABLE_ID, executableHash } from '../devnet/lib/hash';
+import { BPF_LOADER_UPGRADEABLE_ID, executableHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
 import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
@@ -516,19 +516,32 @@ describe('checkProgram', () => {
     const f = await matching(e);
     const pd = await programDataAddress(e.program.id);
     f.accounts.set(pd, { owner: BPF_LOADER_UPGRADEABLE_ID, data: programDataBytes(A) });
-    expect((await checkProgram(source(f), e.program))[0]).toMatchObject({ severity: 'CRITICAL', message: expect.stringContaining(`upgrade authority is ${A}`) });
+    expect((await checkProgram(source(f), e.program, e.cluster))[0]).toMatchObject({ severity: 'CRITICAL', message: expect.stringContaining(`upgrade authority is ${A}`) });
     f.accounts.set(pd, { owner: BPF_LOADER_UPGRADEABLE_ID, data: programDataBytes(null) });
-    expect((await checkProgram(source(f), e.program))[0]!.message).toContain('none (immutable)');
+    expect((await checkProgram(source(f), e.program, e.cluster))[0]!.message).toContain('none (immutable)');
     f.accounts.set(pd, { owner: BPF_LOADER_UPGRADEABLE_ID, data: programDataBytes(e.program.upgradeAuthority, new Uint8Array([9, 9, 9])) });
-    expect((await checkProgram(source(f), e.program))[0]!.message).toContain('an upgrade happened');
+    expect((await checkProgram(source(f), e.program, e.cluster))[0]!.message).toContain('an upgrade happened');
   });
 
   test('trailing zeros do not change the hash; a missing program is CRITICAL', async () => {
     const e = expected();
     const f = await matching(e);
-    expect(await checkProgram(source(f), e.program)).toEqual([]);
+    expect(await checkProgram(source(f), e.program, e.cluster)).toEqual([]);
     f.accounts.delete(e.program.id);
-    expect((await checkProgram(source(f), e.program))[0]!.message).toContain('not found');
+    expect((await checkProgram(source(f), e.program, e.cluster))[0]!.message).toContain('not found');
+  });
+
+  test('a deployed short-delays build is CRITICAL off localnet and devnet, even at the expected hash (#188)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const marked = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, ...new TextEncoder().encode(SHORT_DELAYS_MARKER)]);
+    f.accounts.set(await programDataAddress(e.program.id), { owner: BPF_LOADER_UPGRADEABLE_ID, data: programDataBytes(e.program.upgradeAuthority, marked) });
+    const program = { ...e.program, executableHash: executableHash(marked) };
+    expect(await checkProgram(source(f), program, 'devnet')).toEqual([]);
+    expect(await checkProgram(source(f), program, 'localnet')).toEqual([]);
+    expect(await checkProgram(source(f), program, 'mainnet')).toEqual([
+      { severity: 'CRITICAL', check: 'program', message: expect.stringContaining(`ProgramData holds the build-flavour marker ${SHORT_DELAYS_MARKER}`) },
+    ]);
   });
 });
 

@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { address, type Address } from '@solana/kit';
 import { programData } from './fixtures';
 import { checkDestinationKey, checkProgramHash, postDeployChecks, programDataUpgradeAuthority } from '../devnet/lib/checks';
-import { executableHash, programDataHash } from '../devnet/lib/hash';
+import { checkBuildFlavour, executableHash, programDataHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
 import { blankConfig } from '../../clients/js/test/fakes';
 import { blankProtocol } from './fixtures';
 import type { ProtocolConfig, ReserveConfig } from '../../clients/js/src';
@@ -58,6 +60,19 @@ describe('postDeployChecks', () => {
     ]);
     expect(postDeployChecks(programData(VAULT), c(86_400n), { ...e, cluster: 'mainnet' }).filter((m) => m.startsWith('config_delay_secs'))).toEqual([]);
     expect(postDeployChecks(programData(VAULT), c(60n), { ...e, cluster: 'devnet' }).filter((m) => m.startsWith('config_delay_secs'))).toEqual([]);
+  });
+
+  test('off localnet and devnet a deployed short-delays build is a failure, whatever config_delay_secs holds (#188)', () => {
+    // The upgrade case: config_delay_secs stays at its 48 h, only the deployed bytes changed.
+    const upgraded = new Uint8Array([...programData(VAULT), ...new TextEncoder().encode(`\x7fELF..${SHORT_DELAYS_MARKER}..`)]);
+    const c = chain({ configDelaySecs: 172_800n });
+    const flavour = (cluster: string, pd: Uint8Array = upgraded) => postDeployChecks(pd, c, { ...e, cluster }).filter((m) => m.includes(SHORT_DELAYS_MARKER));
+    expect(flavour('mainnet')).toEqual([
+      `the deployed program holds the build-flavour marker ${SHORT_DELAYS_MARKER}: a short-delays build is not allowed on mainnet, only on localnet and devnet (#188)`,
+    ]);
+    expect(flavour('mainnet', programData(VAULT))).toEqual([]);
+    expect(flavour('devnet')).toEqual([]);
+    expect(flavour('localnet')).toEqual([]);
   });
 
   test('off localnet two vetoers besides the admin are set (audit #5 NEW-P2-1)', () => {
@@ -148,5 +163,45 @@ describe('checkDestinationKey (audit #5 AV-P2-4)', () => {
     expect(checkDestinationKey('rentCollector', KEY, { owner: address('11111111111111111111111111111111') }, PROGRAM)).toEqual([]);
     expect(checkDestinationKey('rentCollector', KEY, null, PROGRAM)).toEqual([]);
     expect(checkDestinationKey('rentCollector', address('11111111111111111111111111111111'), { owner: PROGRAM }, PROGRAM)).toEqual([]);
+  });
+});
+
+describe('checkBuildFlavour (#188)', () => {
+  const marker = new TextEncoder().encode(SHORT_DELAYS_MARKER);
+  const ELF = [0x7f, 0x45, 0x4c, 0x46, 1, 2, 3];
+  const shortDelays = new Uint8Array([...ELF, ...marker, 0, 9, 9, 0, 0]);
+  const defaultBuild = new Uint8Array([...ELF, 0, 9, 9, 0, 0]);
+
+  test('localnet and devnet may run a short-delays build', () => {
+    for (const cluster of ['local', 'localnet', 'devnet']) expect(checkBuildFlavour(shortDelays, cluster, 'mutav.so')).toEqual([]);
+  });
+
+  test('every other cluster refuses it: an allowlist, so a cluster nobody listed is refused', () => {
+    for (const cluster of ['mainnet', 'mainnet-beta', 'testnet', 'Devnet', '']) {
+      expect(checkBuildFlavour(shortDelays, cluster, 'mutav.so')).toEqual([
+        `mutav.so holds the build-flavour marker ${SHORT_DELAYS_MARKER}: a short-delays build is not allowed on ${cluster}, only on localnet and devnet (#188)`,
+      ]);
+    }
+  });
+
+  test('a default build passes on every cluster', () => {
+    for (const cluster of ['local', 'localnet', 'devnet', 'mainnet', 'testnet']) expect(checkBuildFlavour(defaultBuild, cluster, 'mutav.so')).toEqual([]);
+  });
+
+  test('the marker is found anywhere, in a view too, and a cut marker is not one', () => {
+    const padded = new Uint8Array([...new Uint8Array(45), ...shortDelays]);
+    expect(checkBuildFlavour(padded.subarray(45), 'mainnet', 'x')).toHaveLength(1);
+    expect(checkBuildFlavour(new Uint8Array([...marker]), 'mainnet', 'x')).toHaveLength(1);
+    // A view that ends before the marker does must not read past its end.
+    expect(checkBuildFlavour(padded.subarray(0, padded.length - 6), 'mainnet', 'x')).toEqual([]);
+    expect(checkBuildFlavour(new Uint8Array([...marker.subarray(0, -1), 0x21]), 'mainnet', 'x')).toEqual([]);
+  });
+
+  test('the program embeds exactly this marker, only behind the short-delays feature', () => {
+    const lib = readFileSync(join(import.meta.dir, '..', '..', 'programs', 'mutav', 'src', 'lib.rs'), 'utf8');
+    expect(lib).toContain(
+      `#[cfg(all(feature = "short-delays", not(feature = "no-entrypoint")))]\n#[no_mangle]\npub static MUTAV_BUILD_FLAVOUR: &str = "${SHORT_DELAYS_MARKER}";\n`,
+    );
+    expect(lib.split('MUTAV_BUILD_FLAVOUR=')).toHaveLength(2);
   });
 });

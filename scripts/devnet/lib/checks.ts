@@ -4,7 +4,7 @@
  */
 import { address, getAddressDecoder, type Address } from '@solana/kit';
 import type { ProtocolConfig, ReserveConfig } from '../../../clients/js/src';
-import { programDataHash } from './hash';
+import { checkBuildFlavour, programDataHash } from './hash';
 import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 
 const DEFAULT_ADDRESS = address('11111111111111111111111111111111');
@@ -167,6 +167,8 @@ export function postDeployChecks(
   if (e.cluster && e.cluster !== 'localnet' && e.cluster !== 'devnet' && p.configDelaySecs < MAINNET_MIN_CONFIG_DELAY_SECS) {
     out.push(`config_delay_secs is ${p.configDelaySecs}, below ${MAINNET_MIN_CONFIG_DELAY_SECS} on ${e.cluster}: a short-delays build or a lowered delay`);
   }
+  // #188: an upgrade to a short-delays build leaves config_delay_secs as it was; only the deployed bytes show it.
+  if (e.cluster) out.push(...checkBuildFlavour(programData, e.cluster, 'the deployed program'));
   if (p.paused) out.push('protocol is paused');
   if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);
   if (e.sandboxed !== undefined) {
