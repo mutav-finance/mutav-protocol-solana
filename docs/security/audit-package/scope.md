@@ -2,7 +2,7 @@
 
 This page sets what the external audit covers, how big it is, how to build and test it, and where we want the auditor to look hardest. It is for the external auditor.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
 **Target commit: not chosen yet.** The audit covers the program on `main`, frozen at a commit that is not tagged yet. `main` holds the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187); ADRs 0033 to 0036 and 0038) and, built after it, ADR 0039, ADR 0040 and ADR 0041. ADR 0042 and ADR 0043 are accepted and not built. Every count below was taken on `main` at `c02bc72`, with the commands under [Size](#size). They are recounted at the freeze commit.
 
@@ -97,7 +97,7 @@ The last recorded test results are from `9bdc985`, a commit on the branch of #18
 
 ## Deployment model
 
-The audit target is not deployed anywhere. Devnet runs an older program that is **not** the target, and a redeploy of the current program to devnet is pending.
+The audit target is the current program at the frozen commit. What each network runs, and whether the target is deployed, is in [Status](../../status.md#what-runs-where).
 The plan for mainnet is in two steps ([ADR 0036 §11](../../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md#11-phased-path-and-what-to-freeze-now)): first a Squads vault holding BRS without this program, then the audited program under its declared ID at level L1 of the [baseline](../baseline.md#l1-capped-pilot-on-mainnet).
 
 What runs where, and the path to mainnet, are in [Status](../../status.md#what-runs-where).

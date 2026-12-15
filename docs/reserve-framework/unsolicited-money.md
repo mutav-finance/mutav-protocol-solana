@@ -4,7 +4,7 @@ This page explains what the program does with money nobody booked, and how MUTAV
 
 Unsolicited money is any token that reaches a program account outside a booking path: BRS sent straight to a reserve account, BRS in the income inbox that is not on an issuer statement, other tokens, or extra SOL. The program never counts it toward NAV or coverage on arrival. It holds it apart until the protocol admin books it into the reserve or returns it.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Every instruction on this page is built ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)). Two rules frame the design:
 

@@ -2,7 +2,7 @@
 
 This page lists every finding we know of, from every review of this repository, in one table. It is the one home of finding status. An auditor can use it to skip what is already known and to check that what we call fixed is fixed.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
 **Status on 2026-12-15, against `main` at `c02bc72`.** The table covers the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), squash-merged as `d30b1e8`), the fixes merged after it (#168 to #171, #180, #182 to #184) and [#202](https://github.com/mutav-finance/mutav-protocol-solana/pull/202) (ADR 0039, ADR 0040). The audit target is a freeze commit that is not chosen yet. Features we have chosen not to build are not repeated here: they are in [Known limitations](../known-limitations.md), with the deviations the layout pass accepts.
 

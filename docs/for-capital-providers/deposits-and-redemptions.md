@@ -4,7 +4,7 @@ This page explains how capital enters and leaves a MUTAV reserve: the two queues
 
 During the pilot the reserve is not open to public investment.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Capital enters and leaves the reserve through two asynchronous, first-in first-out (FIFO) queues. A capital provider makes a request; the protocol admin fills the queue in order at the NAV (net asset value per share) of the fill; the provider then collects shares or BRS. Nobody, MUTAV included, can move capital in or out any other way.
 

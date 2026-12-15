@@ -2,7 +2,7 @@
 
 This page lists the designed features that are not in the program, and the constraints it accepts. It is the one home of deferred and not-built features: other pages link here. None of the items in the first table is in the current program. Where the layout needs room for a later feature, the room is already carved or reserved, so no account migration is needed.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 ## Timing labels
 

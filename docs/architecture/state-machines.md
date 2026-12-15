@@ -2,7 +2,7 @@
 
 This page lists every lifecycle the program enforces, as states and transitions. It is for auditors and integrators who need to know which instruction moves which record, and who may send it. It is the one home of lifecycles as state machines.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: status constants in [`constants.rs`](../../programs/mutav/src/constants.rs), transitions in the handlers under [`instructions/`](../../programs/mutav/src/instructions/).
 

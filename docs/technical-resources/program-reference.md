@@ -2,7 +2,7 @@
 
 This page lists every instruction, event and error of the MUTAV reserve program on Solana. It is for integrators and auditors who need the exact arguments, signer, checks and effects of a call. The rules themselves live in the [specification](../spec.md); each entry links to its section and names the checks that matter.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: 64 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 76 events ([`events.rs`](../../programs/mutav/src/events.rs)), 97 errors, codes 6000 to 6096 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`.
 

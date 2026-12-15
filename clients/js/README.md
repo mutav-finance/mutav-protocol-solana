@@ -2,9 +2,9 @@
 
 TypeScript client for the MUTAV reserve program on Solana, for `@solana/kit` 8. This README is for integrators: it says which program the package matches, what each module holds and how to install it.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../../docs/status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../../docs/status.md).
 
-**Which program it matches.** Version 0.4.0 is generated from the program on `main`. It cannot read the program that devnet runs, whose accounts and instructions differ. The table of client versions is on the [Status](../../docs/status.md#client-versions) page. The source on `main` also holds unreleased breaking changes; see [Compatibility notes](#compatibility-notes).
+**Which program it matches.** Version 0.4.0 is generated from the program on `main`. It cannot read a program other than the one on `main`. The table of client versions is on the [Status](../../docs/status.md#client-versions) page. The source on `main` also holds unreleased breaking changes; see [Compatibility notes](#compatibility-notes).
 
 The client **composes** instructions and **reads** accounts. It holds no keys and never signs. The caller signs: a capital provider with its wallet, the operator with the operator key, and the multisig members who approve a protocol-admin proposal. CI fails on any secret-key or signing API in `src/` (`scripts/check-no-keys.sh`).
 

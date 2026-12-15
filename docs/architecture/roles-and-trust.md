@@ -2,7 +2,7 @@
 
 This page says what each key can cost if it is lost or misused, and what bounds that cost. It is for auditors, partners and capital providers weighing the trust the design asks for.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 It does not list who signs each instruction, how handovers work or which veto answers which change. That is the authority map in [Governance and keys](../security/governance-and-keys.md). Runbooks are in [Incident response](../security/incident-response.md).
 

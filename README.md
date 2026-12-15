@@ -11,11 +11,11 @@ MUTAV is an institutional *fiador* (guarantor). It gives Brazilian tenants a pai
 
 The reserve is operational infrastructure that keeps the guarantees healthy. It is not a yield product. Anyone can recompute its coverage from public accounts.
 
-> **Status.** The program on `main` is not deployed. Devnet runs an older program, [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet). Nothing runs on mainnet. The program has had internal reviews and no independent audit. See [docs/status.md](docs/status.md).
+> **Status.** This README describes the program on `main`. What each network runs is in [docs/status.md](docs/status.md). Nothing runs on mainnet. The program has had internal reviews and no independent audit.
 
 ## Pilot app
 
-[`app/`](app/) is a Next.js 16 demo and transparency app, built for the Colosseum Crypto World's Fair hackathon (14 September to 12 October 2026, submitted 2026-10-12). The hosted demo is at [reserve.mutav.finance](https://reserve.mutav.finance). It runs on devnet or a local validator only; mainnet is refused. The pilot is not open to public investment, and every page carries a banner that says so.
+[`app/`](app/) is a Next.js 16 demo and transparency app, built for the Colosseum Crypto World's Fair hackathon (14 September to 12 October 2026, submitted 2026-10-12). A hosted demo runs at [reserve.mutav.finance](https://reserve.mutav.finance); what it reads is in [Status](docs/status.md#what-runs-where). The routes below describe the app on `main`. It runs on devnet or a local validator only; mainnet is refused. The pilot is not open to public investment, and every page carries a banner that says so.
 
 | Page | What it shows |
 |---|---|
@@ -118,7 +118,7 @@ Deploy, upgrade and day-to-day steps are in [Deployment and operations](docs/tec
 
 ### Devnet addresses
 
-Devnet runs the v1 devnet program, `GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`. Its accounts, multisigs and deploy-time parameters are recorded in [`deployments/devnet.json`](deployments/devnet.json). [docs/status.md](docs/status.md) says how that program differs from the one on `main`.
+The devnet program, its accounts, multisigs and deploy-time parameters are recorded in [`deployments/devnet.json`](deployments/devnet.json). [docs/status.md](docs/status.md) says which program that is and how it differs from the one on `main`.
 
 ## Documentation
 

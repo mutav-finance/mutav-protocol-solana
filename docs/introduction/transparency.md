@@ -2,7 +2,7 @@
 
 MUTAV's promise to agencies is that they can see the two things guarantors usually hide: the reserve, and the record of claim payments. This page lists what anyone can verify on chain and on the pilot app's `/reserve` page, how to check it, and what stays off chain. It is for agencies, capital providers and anyone who wants to check the numbers for themselves.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 No wallet, account or permission is needed to read any of it.
 

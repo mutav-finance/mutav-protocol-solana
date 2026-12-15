@@ -2,7 +2,7 @@
 
 This page lists every path by which money enters and leaves a reserve, who signs it, and what it does to the reserve's numbers. It is for auditors and integrators.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`. "Protocol admin" is the key in `ProtocolConfig.admin`; "operator" is the key in `ReserveConfig.operator`. BRS is the pilot reserve's settlement asset ([Assets and income](../reserve-framework/assets-and-income.md)).
 

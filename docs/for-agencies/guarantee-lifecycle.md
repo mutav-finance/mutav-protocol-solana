@@ -2,7 +2,7 @@
 
 Each lease MUTAV guarantees becomes one `Guarantee` account on Solana. This page follows that account from registration to the close of its record, including the yearly rent adjustment, and lists what is public on chain and what stays in the MUTAV platform. It is for agencies and for anyone who wants to read a guarantee record.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Rule tables on this page were checked against `main` at `c02bc72`.
 

@@ -2,7 +2,7 @@
 
 This is the entry page for an external auditor of the MUTAV reserve program. It says what the audit target is, which pages to read and in which order.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
 ## Target
 

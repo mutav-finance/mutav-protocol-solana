@@ -2,7 +2,7 @@
 
 This page lists the verification that exists for the mutav program, its client and the pilot app: the test suites, the CI gates and the reviews done so far. It is for auditors and contributors.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 The program is unaudited. Its reviews are internal, apart from one outside review, and none is an independent audit. The dated reports are in [`docs/reviews/`](../reviews/README.md). Each report describes the code at the commit it reviewed; the current status of every finding is in [known issues](audit-package/known-issues.md). An external audit is planned before the program reaches mainnet. Its scope is written ([audit package](audit-package/README.md)); the auditor and the date are not chosen.
 

@@ -4,7 +4,9 @@ This is the entry page for wallets that hold, or may one day hold, shares of a M
 
 **The pilot runs on MUTAV's own capital. It is not open to public investment. Capital can take part only through a regulated vehicle, offered to eligible investors.** Nothing in these pages is an offer of securities, or legal, tax or investment advice.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
+>
+> The first mainnet phase of the pilot is planned without this program: until the audited program is deployed, its rules are enforced by MUTAV's app and the multisig members, not on chain. See [Status: path to mainnet](../status.md#path-to-mainnet).
 
 The reserve is operational infrastructure. It backs the rental guarantees (fiança) that MUTAV gives through real-estate agencies. It is not a yield product. MUTAV sets no return target and makes no return projection.
 

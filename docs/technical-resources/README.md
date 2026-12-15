@@ -2,9 +2,9 @@
 
 This is the entry page for integrators: people who build on the MUTAV reserve program on Solana with the TypeScript client or the pilot app. It says what to read, in which order. Auditors start at the [audit package](../security/audit-package/README.md) and use the reference pages below.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-The program is unaudited. The client matches the program on `main` and cannot read the program that devnet runs; see [client versions](../status.md#client-versions).
+The program is unaudited. The client matches the program on `main` and cannot read a program other than the one on `main`; see [client versions](../status.md#client-versions).
 
 ## Read in this order
 

@@ -2,7 +2,7 @@
 
 This page sets one authority model and one security baseline for every MUTAV deployment, whatever the chain. It names the roles without chain terms, sets three security levels (L0 to L2), and gives each chain a conformance table that maps every requirement to a mechanism on that chain. It is for auditors, partners and anyone who adds a chain.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 **This page is Proposed, not accepted.** It was drafted on 2026-10-25 and is proposed in [ADR 0031](../decisions/0031-chain-neutral-authority-model-and-security-levels.md), which is still Proposed. It becomes binding when ADR 0031 is accepted, before the real Solana deploy ([#91](https://github.com/mutav-finance/mutav-protocol-solana/issues/91)).
 

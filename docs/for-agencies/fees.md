@@ -2,7 +2,7 @@
 
 The guarantee fee (*taxa da fiança*) is what the tenant pays for the guarantee. This page covers the fee rule, who pays whom, and where each real goes once it reaches the chain. It is the one page that states the fee rule. It is for agencies, and for capital providers who want to see how fees reach the reserve.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 ## The fee rule
 

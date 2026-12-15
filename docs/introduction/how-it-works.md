@@ -2,7 +2,7 @@
 
 This page walks through the MUTAV reserve program from end to end: an agency is set up, a guarantee is registered, fees come in, a claim is paid, the lease ends, and capital enters and leaves. It is for agencies, capital providers, partners and anyone who wants the whole picture before reading the detail pages. It names who signs each step.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 ## Who does what
 

@@ -4,7 +4,7 @@ This section explains how the MUTAV reserve works: what it holds, how much it mu
 
 The reserve is the money that backs MUTAV's rental guarantees. MUTAV is an institutional *fiador*: it gives a paid personal guarantee of a lease (a *fiança*) through the real-estate agency that runs the lease. The `mutav` program on Solana holds the reserve, records every guarantee with its remaining cover, and pays claims from it.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 The reserve is operational infrastructure. Its job is to keep the guarantees healthy and to pay claims on time. It is not a yield product, and nothing in this section is an investment offer. The rules are in the [specification](../spec.md). Undecided items are in [Open questions](../meta/open-questions.md).
 

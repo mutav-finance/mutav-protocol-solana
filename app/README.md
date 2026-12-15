@@ -2,13 +2,13 @@
 
 This README is for a developer who wants to run or change the pilot app. The app is a small web app that shows the MUTAV reserve program working on Solana. It was first built for the Colosseum Crypto World's Fair (2026-09-14 to 2026-10-12). Spec: [`docs/spec.md`](docs/spec.md). App rules: [`CLAUDE.md`](CLAUDE.md) (plus the repo-root [`CLAUDE.md`](../CLAUDE.md)). It lives in `app/` of `mutav-protocol-solana`, next to the program and the client it reads through.
 
-> The app on `main` reads the program on `main`. It cannot read the older program that devnet still runs. See [Status](../docs/status.md).
+> The app on `main` reads the program on `main`. It cannot read a program other than the one on `main`; see [client versions](../docs/status.md#client-versions).
 
 MUTAV is an institutional rental guarantor in Brazil. Every guarantee (a *fiança*) is backed by a reserve anyone can verify on Solana. Capital actions are gated by an on-chain allowlist (KYC off-chain).
 
 **Not open to public investment.** The pilot runs on MUTAV's own capital, and every page carries the demo banner (`components/DemoBanner.tsx`). Copy for capital providers leads with: not open to public investment. Nothing in this app is an offer.
 
-The target host is `reserve.mutav.finance`. What is deployed where is in [Status](../docs/status.md).
+The target host is `reserve.mutav.finance`. What it serves is in [Status](../docs/status.md#what-runs-where).
 
 | Route | What it is |
 |---|---|
@@ -47,7 +47,7 @@ Port 3001 is a suggestion: 3000 is often taken by another local project.
 | `NEXT_PUBLIC_CAPITAL_FORMS_PUBLIC` | build time | `CAPITAL_FORMS_PUBLIC` (`lib/flags.ts`). Unset or anything but `false` (demo): the `/capital` form shows to every visitor, actions stay allowlist-gated. `false` before launch: the form shows only to allowlisted wallets (holders get redeem only) |
 | `NEXT_PUBLIC_ACCELERATED_CLOCK` | build time | `ACCELERATED_CLOCK` (`lib/flags.ts`). `1` only when recording the warped-clock localnet simulation: on localnet the banner reads "Local simulation · accelerated clock" (on localnet it always says "Local simulation"). Ignored on devnet |
 | `RPC_URL` | server, runtime | RPC for reads and the relay; defaults per cluster. Server-only (never `NEXT_PUBLIC_`): set a dedicated devnet RPC (Helius, Triton) for demos, the public one allows 10 `getTransaction`/`getProgramAccounts` per 10 s per IP |
-| `PROGRAM_ID` | server, runtime | defaults to the client's `MUTAV_PROGRAM_ADDRESS` (the ID declared in `lib.rs`). Set it to the ID of a deploy of the program on `main`; the app cannot read the older program on devnet |
+| `PROGRAM_ID` | server, runtime | defaults to the client's `MUTAV_PROGRAM_ADDRESS` (the ID declared in `lib.rs`). Set it to the ID of a deploy of the program on `main`; the app cannot read a program other than the one on `main` ([client versions](../docs/status.md#client-versions)) |
 | `RESERVE_INDEX` | server, runtime | the reserve shown, by index (ADR 0033); default `0`, the pilot reserve |
 | `CONFIG_ADDRESS` | server, runtime | optional cross-check: reserve `RESERVE_INDEX`'s `ReserveConfig` PDA; the app refuses to read when it differs |
 | `SQUADS_MULTISIG` | server, runtime | the Squads v4 multisig whose vault is `ProtocolConfig.admin` |
@@ -83,7 +83,7 @@ NEXT_PUBLIC_CLUSTER=localnet bun run build && bun run e2e   # Playwright smoke a
 
 ## Deploy settings
 
-The app is meant to be hosted on Vercel at `reserve.mutav.finance`. The repo holds no deploy configuration; these settings are entered in the host's project. Whether a deploy exists, and what it reads, is in [Status](../docs/status.md).
+The app is meant to be hosted on Vercel at `reserve.mutav.finance`. The repo holds no deploy configuration; these settings are entered in the host's project. Whether a deploy exists, and what it reads, is in [Status](../docs/status.md#what-runs-where).
 
 | Setting | Value |
 |---|---|

@@ -4,7 +4,7 @@ This page explains how the value of a reserve share is computed, what moves it, 
 
 During the pilot the reserve is not open to public investment.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 The program computes the value of a reserve share on chain: the NAV (net asset value) per share. Nobody pushes a price. Anyone can call `refresh` and get the same number from public accounts.
 

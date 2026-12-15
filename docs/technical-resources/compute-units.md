@@ -2,7 +2,7 @@
 
 This page says what each instruction of the MUTAV reserve program costs in compute units (CU), and which compute limits the off-chain composers ask for. It is for integrators who build transactions and for auditors who check that no instruction can run out of compute.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 The program is built with `opt-level = "z"` (size over speed): the binary was 724,472 bytes instead of 953,256 at `opt-level = 3`, which locks about 1.16 SOL less in ProgramData. In exchange, every instruction costs more CU. That binary size was measured for an earlier commit and was not rechecked.
 

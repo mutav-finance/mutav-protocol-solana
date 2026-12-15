@@ -4,7 +4,7 @@ This page explains how much the reserve must hold and what the program refuses w
 
 The reserve does not hold the full cover of every lease. It holds a share of it, set by the coverage ratio `c`, or enough to pay every filed claim plus the claims that could be filed next, whichever is larger. The program computes this target on chain and uses it to gate new cover and redemptions. It never uses it to refuse a claim payment.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 ## The formula
 

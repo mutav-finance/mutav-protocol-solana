@@ -2,7 +2,7 @@
 
 This page lists every account the MUTAV reserve program owns or uses: its seeds, its size, who creates it and who closes it, and what it holds. It is for integrators, indexers and auditors. It is the one place these facts are kept; other pages link here.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: 13 account types, sizes from [`constants.rs`](../../programs/mutav/src/constants.rs), fields from [`state/`](../../programs/mutav/src/state/), creators and closers from the instruction handlers.
 

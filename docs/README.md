@@ -4,7 +4,7 @@ This page routes each reader to the pages written for them. It also says which d
 
 MUTAV is an institutional *fiador* (guarantor) for residential leases in Brazil. Tenants get a paid rental guarantee (*fiança onerosa*) through the real-estate agencies that run their leases, with no personal guarantor and no cash deposit. Every guarantee is backed by a BRL reserve held by a Solana program, `mutav`. The program records the cover of every guarantee, refuses any capital movement that would leave that cover under-backed, and never blocks a claim payment on coverage. The reserve is operational infrastructure, not a yield product.
 
-> The program is unaudited. These pages describe the program on `main`. Devnet still runs an older program. See [Status](status.md).
+> The program is unaudited. These pages describe the program on `main`. What is deployed may differ. See [Status](status.md).
 >
 > Nothing here is legal advice or an offer of securities. The pilot is not open to public investment.
 

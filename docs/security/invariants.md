@@ -2,7 +2,7 @@
 
 This page lists the rules the mutav program keeps after every instruction. It is for auditors and for anyone checking the program against its specification. The specification asserts its invariants in tests after every instruction. Invariants added by ADRs 0020 to 0029 are tested in the change that builds them.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Each invariant has a stable number on this page. The "Basis" column points to the specification invariant or the decision it comes from.
 

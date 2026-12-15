@@ -2,7 +2,7 @@
 
 This page describes the tools the program gives MUTAV in an incident and the runbooks that use them. It is for the people who hold a role key and for an auditor reviewing the response paths. The aim is that no money gets stuck and that claims keep being paid.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Which veto applies to which pending change, with its delay and expiry, is one table: [Delayed changes and who can veto them](governance-and-keys.md#delayed-changes-and-who-can-veto-them).
 

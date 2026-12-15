@@ -2,11 +2,11 @@
 
 This page is the integrator's guide to `@mutav-finance/mutav-protocol-solana`, the TypeScript client for the MUTAV reserve program. It shows how to derive addresses, read accounts, preview a fill, compose an instruction and read events. The client lives in [`clients/js`](../../clients/js/), is licensed MIT (Copyright (c) 2026 MUTAV), ships as ESM and is built on `@solana/kit`.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 Checked against `main` at `c02bc72`: function names and signatures from [`clients/js/src/`](../../clients/js/src/).
 
-Client 0.4.0 matches the program on `main`. It cannot read the program that devnet runs, whose accounts and instructions differ; see [client versions](../status.md#client-versions).
+Client 0.4.0 matches the program on `main`. It cannot read a program other than the one on `main`; see [client versions](../status.md#client-versions).
 
 The client **composes** instructions and **reads** accounts. It holds no keys and never signs. The caller signs: a capital provider with its wallet, the operator with the operator key, and the multisig members who approve a protocol-admin proposal.
 

@@ -2,7 +2,9 @@
 
 This is the entry page for a real-estate agency (*imobiliária*) that works with MUTAV. It says what the agency does, what the Solana program records about its guarantees, and which pages to read next.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
+>
+> The first mainnet phase of the pilot is planned without this program: until the audited program is deployed, its rules are enforced by MUTAV's app and the multisig members, not on chain. See [Status: path to mainnet](../status.md#path-to-mainnet).
 
 ## Read in this order
 

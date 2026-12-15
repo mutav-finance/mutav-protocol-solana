@@ -2,7 +2,7 @@
 
 This page says what the governance watch checks, how to run it, and what it cannot see. It is for multisig members, the pauser and the guardians, and for an auditor reviewing the off-chain controls.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 A time lock protects the reserve only if someone notices a proposal before it executes. The governance watch is a stateless, read-only script, designed to run on a schedule. It compares the chain against a file in this repository and reports any difference, or any failure to check, as an alert.
 

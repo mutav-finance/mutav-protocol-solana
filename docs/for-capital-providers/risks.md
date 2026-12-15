@@ -4,7 +4,7 @@ Reserve shares absorb claim payments and receive net guarantee fees and issuer i
 
 During the pilot the reserve is not open to public investment. Capital can take part only through a regulated vehicle, offered to eligible investors.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 The program is new, upgradeable and unaudited. It has had internal reviews only, five internal security audits among them. An independent audit comes before the program reaches mainnet ([Reviews and audits](../security/reviews-and-audits.md), [Status](../status.md#path-to-mainnet)). Nothing here is legal, tax or investment advice, an offer of securities, or a promise of any return.
 

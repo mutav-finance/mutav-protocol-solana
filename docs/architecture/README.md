@@ -4,7 +4,7 @@ This section describes how MUTAV is built: the on-chain program, the systems aro
 
 MUTAV is an institutional *fiador* for Brazilian rental leases. One Solana program, `mutav`, holds a BRL reserve in BRS and records every guarantee MUTAV gives, with its remaining cover. It gates new cover and redemptions on a coverage check. It never gates a claim payment. The reserve is operational infrastructure that keeps the guarantees healthy. It is not a yield product.
 
-> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+> This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
 ## Pages in this section
 
