@@ -33,6 +33,9 @@ import {
   checkProposals,
   checkProtocol,
   checkReserveConfig,
+  scanReserveState,
+  stateScanFindings,
+  type EventScan,
   type Finding,
 } from './lib/checks';
 import { parseExpectedState, type ExpectedState } from './lib/expected';
@@ -74,9 +77,13 @@ export async function runChecks(
   await run('pending adjustments', () => checkPendingAdjustments(src, e, o.nowSecs));
   await run('limits', () => checkLimits(src, e, o.nowSecs));
   await run('unsolicited', () => checkUnsolicited(src, e, o.nowSecs));
-  await run('unsolicited moves', () => checkUnsolicitedMoves(src, e, o.nowSecs));
-  await run('immediate loosenings', () => checkImmediateLoosenings(src, e, o.nowSecs));
-  await run('beneficiary changes', () => checkBeneficiaryChangesOnChain(src, e, o.nowSecs));
+  // One walk of the reserve state for the three event checks. Had it failed, each of them reports the same error.
+  let scanning: Promise<EventScan> | undefined;
+  const stateScan = () => (scanning ??= scanReserveState(src, e, o.nowSecs));
+  await run('reserve state scan', async () => stateScanFindings(await stateScan(), e));
+  await run('unsolicited moves', async () => checkUnsolicitedMoves(await stateScan(), e, o.nowSecs));
+  await run('immediate loosenings', async () => checkImmediateLoosenings(src, await stateScan(), e, o.nowSecs));
+  await run('beneficiary changes', async () => checkBeneficiaryChangesOnChain(await stateScan(), o.nowSecs));
   const members = [...e.multisigs.admin.members, ...e.multisigs.upgrade.members].map((x) => x.key);
   await run('nonces', () => checkNonces(src, members));
   let summary = '';

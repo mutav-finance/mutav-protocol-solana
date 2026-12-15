@@ -33,7 +33,7 @@ import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PRO
 import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 import { decodeProposal, squadsProposalAddress, squadsTransactionAddress } from '../../release/lib/squads-tx';
 import { intentPath, type ExpectedMultisig, type ExpectedState } from './expected';
-import type { TxBalances, WatchSource } from './source';
+import type { SignatureInfo, TxBalances, WatchSource } from './source';
 
 export type Severity = 'CRITICAL' | 'HIGH';
 export type Finding = { severity: Severity; check: string; message: string };
@@ -619,8 +619,10 @@ const tokenAmount = (data: Uint8Array) => new DataView(data.buffer, data.byteOff
  * first one whose post-balance is at most R$10 is that low point; the money
  * held now has been above the line since the transaction after it. A
  * balance at or below R$10 now is not reported; many small transfers that
- * add up above it are. A transaction the RPC no longer serves, or one with no
- * post-balance for the account, is skipped, never taken as a low point.
+ * add up above it are. A transaction with no post-balance for the account is
+ * skipped, never taken as a low point; one the RPC lists but does not serve
+ * fails the check (`WatchSource.transaction` throws): skipped, it could be
+ * the oldest one above the line and the money would look younger than it is.
  * Limit: `UNSOLICITED_SCAN_LIMIT` × `UNSOLICITED_SCAN_PAGES` signatures; with
  * no low point in them the balance is reported as older than the scan.
  */
@@ -674,13 +676,17 @@ async function aboveDustSince(src: WatchSource, account: Address): Promise<numbe
   let before: string | undefined;
   for (let page = 0; page < UNSOLICITED_SCAN_PAGES; page++) {
     const sigs = await src.signatures(account, { before, limit: UNSOLICITED_SCAN_LIMIT });
-    for (const sig of sigs) {
-      if (sig.err) continue;
-      const tx = await src.transaction(sig.signature);
-      const post = tx ? postBalance(tx, account) : null;
-      if (post === null) continue;
-      if (post <= UNSOLICITED_ALERT_UNITS) return after;
-      after = sig.blockTime;
+    const ok = sigs.filter((x) => !x.err);
+    // A batch at a time: the walk stops at the first low point, so it never fetches a whole page past it.
+    for (let i = 0; i < ok.length; i += FETCH_CONCURRENCY) {
+      const batch = ok.slice(i, i + FETCH_CONCURRENCY);
+      const txs = await pooled(batch, (x) => src.transaction(x.signature));
+      for (const [j, sig] of batch.entries()) {
+        const post = postBalance(txs[j]!, account);
+        if (post === null) continue;
+        if (post <= UNSOLICITED_ALERT_UNITS) return after;
+        after = sig.blockTime;
+      }
     }
     // History ends: the account opened above the line, or was created by the oldest one read.
     if (sigs.length < UNSOLICITED_SCAN_LIMIT) return after ?? 'beyond';
@@ -690,39 +696,123 @@ async function aboveDustSince(src: WatchSource, account: Address): Promise<numbe
 }
 
 /**
- * Walks `address`'s signatures newest first back to `since`, at most
- * `pageSize × maxPages`, and hands every successful transaction's MUTAV
- * events to `on`. Returns false when it stopped at the bound.
+ * `getTransaction` calls in flight at once. The scans fetch one transaction
+ * per signature, and one at a time a busy week does not fit the watch job's
+ * 15 minutes; more than a few at once bursts past an RPC's rate limit (the
+ * source retries each HTTP 429 with backoff).
  */
-async function scanEvents(
-  src: WatchSource,
-  programId: Address,
-  address: Address,
-  since: number,
-  o: { pageSize?: number; maxPages?: number },
-  on: (ev: { name: string; event: Record<string, unknown> }, signature: string) => void,
-): Promise<boolean> {
+export const FETCH_CONCURRENCY = 6;
+
+/** `f` over `items`, in order, `FETCH_CONCURRENCY` at a time. The first rejection fails the call and starts no further batch. */
+async function pooled<T, R>(items: readonly T[], f: (x: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += FETCH_CONCURRENCY) out.push(...(await Promise.all(items.slice(i, i + FETCH_CONCURRENCY).map(f))));
+  return out;
+}
+
+type ScanBound = { pageSize?: number; maxPages?: number };
+
+/** How far one walk of an account's signatures got. */
+type WalkEnd = {
+  /** Signatures read inside the window, failed ones included. */
+  read: number;
+  /** False when the walk stopped at `pageSize × maxPages` before it left the window. */
+  complete: boolean;
+  /** Block time of the oldest signature read. */
+  oldest: number | null;
+};
+/** What `load` returned for each successful transaction, newest first. */
+type Walk<T> = WalkEnd & { rows: { sig: SignatureInfo; value: T }[] };
+
+/**
+ * Walks `address`'s signatures newest first back to `since`, at most
+ * `pageSize × maxPages`, and loads every successful transaction once
+ * (`FETCH_CONCURRENCY` at a time). A missing block time counts as inside the
+ * window. A transaction the source cannot serve throws: the walk never skips.
+ */
+async function walk<T>(src: WatchSource, address: Address, since: number, o: ScanBound, load: (signature: string) => Promise<T>): Promise<Walk<T>> {
   const pageSize = o.pageSize ?? 100;
   const maxPages = o.maxPages ?? 5;
+  const w: Walk<T> = { rows: [], read: 0, complete: false, oldest: null };
   let before: string | undefined;
   for (let page = 0; page < maxPages; page++) {
     const sigs = await src.signatures(address, { before, limit: pageSize });
-    for (const s of sigs) {
-      if (s.blockTime !== null && s.blockTime < since) return true;
-      if (s.err) continue;
-      for (const ev of await src.mutavEvents(s.signature, programId)) on(ev, s.signature);
-    }
-    if (sigs.length < pageSize) return true;
+    const old = sigs.findIndex((x) => x.blockTime !== null && x.blockTime < since);
+    const inWindow = old < 0 ? sigs : sigs.slice(0, old);
+    const ok = inWindow.filter((x) => !x.err);
+    const values = await pooled(ok, (x) => load(x.signature));
+    ok.forEach((sig, i) => w.rows.push({ sig, value: values[i]! }));
+    w.read += inWindow.length;
+    w.oldest = inWindow.filter((x) => x.blockTime !== null).at(-1)?.blockTime ?? w.oldest;
+    if (old >= 0 || sigs.length < pageSize) return { ...w, complete: true };
     before = sigs.at(-1)?.signature;
   }
-  return false;
+  return w;
 }
 
-const boundHit = (check: string, label: string, o: { pageSize?: number; maxPages?: number }, what: string): Finding => ({
+/** One MUTAV event with its transaction's signature and block time. */
+export type SeenEvent = { name: string; event: Record<string, unknown>; signature: string; blockTime: number | null };
+/** The MUTAV events of an account's transactions back to a window start, newest first. */
+export type EventScan = WalkEnd & { events: SeenEvent[] };
+
+async function scanEvents(src: WatchSource, programId: Address, address: Address, since: number, o: ScanBound): Promise<EventScan> {
+  const { rows, ...w } = await walk(src, address, since, o, (signature) => src.mutavEvents(signature, programId));
+  return { ...w, events: rows.flatMap(({ sig, value }) => value.map((ev) => ({ name: ev.name, event: ev.event, signature: sig.signature, blockTime: sig.blockTime }))) };
+}
+
+/** Inside the last `windowSecs`; a missing block time counts as inside. */
+const within = (ev: SeenEvent, nowSecs: number, windowSecs: number) => ev.blockTime === null || ev.blockTime >= nowSecs - windowSecs;
+
+const scanIncomplete = (check: string, label: string, scan: WalkEnd, what: string): Finding => ({
   severity: 'HIGH',
   check,
-  message: `${label}: scan incomplete: ${(o.pageSize ?? 100) * (o.maxPages ?? 5)} signatures read, window not covered; the scan for ${what} stopped at the bound`,
+  message: `${label}: scan incomplete: ${scan.read} signatures read, window not covered; ${what}`,
 });
+
+/**
+ * The reserve state scan's safety cap: 1 000 signatures a page (the RPC's
+ * maximum) and 10 pages. It pages to the window start, so a burst of cheap
+ * `refresh` writes cannot push an event out of view; only more than 10 000
+ * state transactions in 7 d stop it, and that is HIGH (re-audit).
+ */
+export const STATE_SCAN = { pageSize: 1000, maxPages: 10 };
+
+/**
+ * The one walk of the reserve state's transactions that the event checks
+ * share (`checkUnsolicitedMoves`, `checkImmediateLoosenings`,
+ * `checkBeneficiaryChangesOnChain`): back to the longest of their windows
+ * (the 7 d of the beneficiary rule), each transaction fetched and decoded
+ * once; each check then filters by its own window. The reserve state is the
+ * one fixed account that `amend_refs`, `classify_unsolicited`,
+ * `return_unsolicited`, `promote_reserve` and `set_allowlist_root` all take.
+ * Expected `getTransaction` calls per run: docs/security/governance-watch.md.
+ * shortcut: every run re-reads the whole window (no cursor is kept between runs), and over 10 000 state transactions a week hits the cap every run; keep a cursor, or feed the events from the platform event indexer, before the reserve nears that.
+ */
+export async function scanReserveState(src: WatchSource, e: ExpectedState, nowSecs: number, o: ScanBound = STATE_SCAN): Promise<EventScan> {
+  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  const windowSecs = Math.max(e.reserve.outflowWindowSecs, DEFAULT_BENEFICIARY_CHANGES.windowSecs);
+  return scanEvents(src, e.program.id, at.state, nowSecs - windowSecs, o);
+}
+
+/**
+ * A reserve state scan stopped at its cap is one HIGH, for the three checks
+ * that read it: what is older than the point it reached was not read. The
+ * message names that point, so the reader sees which windows are short.
+ */
+export function stateScanFindings(scan: EventScan, e: ExpectedState): Finding[] {
+  if (scan.complete) return [];
+  const hours = (e.reserve.outflowWindowSecs / 3600).toFixed(1);
+  const days = (DEFAULT_BENEFICIARY_CHANGES.windowSecs / 86_400).toFixed(1);
+  const reached = scan.oldest === null ? '' : `, at ${iso(scan.oldest)}`;
+  return [
+    scanIncomplete(
+      'reserve state scan',
+      `reserve ${e.reserveConfig.reserveIndex}`,
+      scan,
+      `the reserve state scan stopped at the bound${reached}: older transactions were not read, so unsolicited moves and immediate loosenings (last ${hours} h) or beneficiary changes (last ${days} d) before that point are not reported`,
+    ),
+  ];
+}
 
 /**
  * Unsolicited money moved by the admin (audit #5 R5P-2): `classify_unsolicited`
@@ -730,21 +820,16 @@ const boundHit = (check: string, label: string, o: { pageSize?: number; maxPages
  * `UnsolicitedClassified` and `UnsolicitedReturned` in the last
  * `reserve.outflowWindowSecs` (longer than the 6 h schedule, so each run
  * covers the time since the last) is HIGH: check it against the runbook.
- * Bounded read: the reserve state's signatures, at most `pageSize ×
- * maxPages`; a scan stopped at the bound is HIGH too.
+ * Reads the shared reserve state scan (`scanReserveState`).
  */
-export async function checkUnsolicitedMoves(
-  src: WatchSource,
-  e: ExpectedState,
-  nowSecs: number,
-  o: { pageSize?: number; maxPages?: number } = {},
-): Promise<Finding[]> {
+export function checkUnsolicitedMoves(scan: EventScan, e: ExpectedState, nowSecs: number): Finding[] {
   const check = 'unsolicited moves';
-  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
   const label = `reserve ${e.reserveConfig.reserveIndex}`;
   const out: Finding[] = [];
-  const done = await scanEvents(src, e.program.id, at.state, nowSecs - e.reserve.outflowWindowSecs, o, (ev, sig) => {
+  for (const ev of scan.events) {
+    if (!within(ev, nowSecs, e.reserve.outflowWindowSecs)) continue;
     const x = ev.event;
+    const sig = ev.signature;
     if (ev.name === 'UnsolicitedClassified') {
       out.push({ severity: 'HIGH', check, message: `${label}: classify_unsolicited moved ${units(x.amount as bigint)} BRS from the income inbox to unsolicited (${sig}); confirm every issuer statement of the period was swept first` });
     } else if (ev.name === 'UnsolicitedReturned') {
@@ -756,8 +841,7 @@ export async function checkUnsolicitedMoves(
       const what = burn ? `burned ${units(amount)} surplus shares` : `returned ${shown} (source ${x.source}) to ${x.destination}`;
       out.push({ severity: 'HIGH', check, message: `${label}: return_unsolicited ${what} (${sig}); confirm it with the return runbook (sender screened, ref_hash = sha256 of the original transfer's signature)` });
     }
-  });
-  if (!done) out.push(boundHit(check, label, o, 'classify/return'));
+  }
   return out;
 }
 
@@ -773,28 +857,34 @@ const PRODUCT_ACTIVE = 1;
  * is the alert that leaves time to veto (retire the draft), and its
  * activation (`ProductStatusChanged` to ACTIVE) is still reported. Each one
  * in the last `reserve.outflowWindowSecs` is HIGH: confirm it was a planned
- * admin act. Same bounded scan as `checkUnsolicitedMoves`.
+ * admin act. The reserve's events come from the shared reserve state scan
+ * (`scanReserveState`); the `ProtocolConfig`'s from its own walk of that
+ * window, at most `pageSize × maxPages` signatures (500), and a walk stopped
+ * at that bound is HIGH too.
  */
 export async function checkImmediateLoosenings(
   src: WatchSource,
+  scan: EventScan,
   e: ExpectedState,
   nowSecs: number,
-  o: { pageSize?: number; maxPages?: number } = {},
+  o: ScanBound = {},
 ): Promise<Finding[]> {
   const check = 'immediate loosenings';
-  const since = nowSecs - e.reserve.outflowWindowSecs;
-  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
+  const windowSecs = e.reserve.outflowWindowSecs;
   const label = `reserve ${e.reserveConfig.reserveIndex}`;
   const confirm = 'takes effect at once, without the config delay: confirm it was a planned admin act (an intent file), else pause and treat as an admin compromise';
   const out: Finding[] = [];
   const high = (message: string) => out.push({ severity: 'HIGH', check, message });
-  const reserveDone = await scanEvents(src, e.program.id, at.state, since, o, (ev, sig) => {
+  for (const ev of scan.events) {
+    if (!within(ev, nowSecs, windowSecs)) continue;
+    const sig = ev.signature;
     if (ev.name === 'ReservePromoted') high(`${label}: promote_reserve (${sig}) ${confirm}`);
     else if (ev.name === 'AllowlistRootUpdated') high(`${label}: set_allowlist_root to ${Buffer.from(ev.event.root as Uint8Array).toString('hex')} (${sig}) ${confirm}`);
-  });
-  if (!reserveDone) out.push(boundHit(check, label, o, 'promote/allowlist'));
-  const protocolDone = await scanEvents(src, e.program.id, e.protocol.address, since, o, (ev, sig) => {
+  }
+  const protocol = await scanEvents(src, e.program.id, e.protocol.address, nowSecs - windowSecs, o);
+  for (const ev of protocol.events) {
     const x = ev.event;
+    const sig = ev.signature;
     if (ev.name === 'Unpaused') high(`protocol: unpause by ${x.by} (${sig}) ${confirm}`);
     else if (ev.name === 'ProductCreated') {
       high(`protocol: create_product ${x.product} (${sig}): a draft activates after the config delay; if it was not planned, retire it (retire_product, pauser or guardian) before then`);
@@ -802,8 +892,8 @@ export async function checkImmediateLoosenings(
     else if (ev.name === 'ProductStatusChanged' && Number(x.status) === PRODUCT_ACTIVE) {
       high(`protocol: activate_product ${x.productId} v${x.productVersion} (${x.product}) by ${x.by} (${sig}) ${confirm}`);
     }
-  });
-  if (!protocolDone) out.push(boundHit(check, 'protocol', o, 'unpause/activate_product'));
+  }
+  if (!protocol.complete) out.push(scanIncomplete(check, 'protocol', protocol, 'the scan for unpause/activate_product stopped at the bound'));
   return out;
 }
 
@@ -837,47 +927,28 @@ export type OutflowScan = { findings: Finding[]; scanned: number; total: bigint 
  * `getSignaturesForAddress` (newest first, bounded pages), then each
  * successful transaction's pre/post token balances, which count every
  * transfer out, CPIs included. Over the threshold is HIGH; so is a scan that
- * hits the page bound before leaving the window.
+ * hits the page bound before leaving the window. A transaction the RPC lists
+ * but does not serve fails the check (`WatchSource.transaction` throws).
  */
 export async function checkOutflows(
   src: WatchSource,
   e: ExpectedState['reserve'],
   nowSecs: number,
-  o: { pageSize?: number; maxPages?: number } = {},
+  o: ScanBound = {},
 ): Promise<OutflowScan> {
-  const pageSize = o.pageSize ?? 100;
-  const maxPages = o.maxPages ?? 5;
-  const since = nowSecs - e.outflowWindowSecs;
-  const outflows: { signature: string; amount: bigint }[] = [];
-  let before: string | undefined;
-  let done = false;
-  let scanned = 0;
-  for (let page = 0; page < maxPages && !done; page++) {
-    const sigs = await src.signatures(e.tokenAccount, { before, limit: pageSize });
-    for (const s of sigs) {
-      // A missing blockTime is counted as inside the window.
-      if (s.blockTime !== null && s.blockTime < since) {
-        done = true;
-        break;
-      }
-      scanned++;
-      if (s.err) continue;
-      const tx = await src.transaction(s.signature);
-      if (!tx) throw new Error(`transaction ${s.signature} not found`);
-      const d = balanceDelta(tx, e.tokenAccount);
-      if (d < 0n) outflows.push({ signature: s.signature, amount: -d });
-    }
-    if (sigs.length < pageSize) done = true;
-    before = sigs.at(-1)?.signature;
-  }
+  const w = await walk(src, e.tokenAccount, nowSecs - e.outflowWindowSecs, o, (signature) => src.transaction(signature));
+  const outflows = w.rows
+    .map(({ sig, value }) => ({ signature: sig.signature, amount: -balanceDelta(value, e.tokenAccount) }))
+    .filter((x) => x.amount > 0n);
+  const scanned = w.read;
   const findings: Finding[] = [];
   const total = outflows.reduce((a, x) => a + x.amount, 0n);
   const hours = (e.outflowWindowSecs / 3600).toFixed(1);
-  if (!done) {
+  if (!w.complete) {
     findings.push({
       severity: 'HIGH',
       check: 'outflows',
-      message: `reserve token account ${e.tokenAccount}: more than ${pageSize * maxPages} transactions in the last ${hours} h; the scan stopped at the page bound (outflows counted so far: ${total})`,
+      message: `reserve token account ${e.tokenAccount}: more than ${scanned} transactions in the last ${hours} h; the scan stopped at the page bound (outflows counted so far: ${total})`,
     });
   }
   if (total > e.outflowAlertThreshold) {
@@ -893,14 +964,6 @@ export async function checkOutflows(
 
 /** ADR 0036 decision 15c: beneficiary changes per agency, before an alert. */
 export const DEFAULT_BENEFICIARY_CHANGES = { alertCount: 3, windowSecs: 7 * 86_400 };
-
-/**
- * The beneficiary scan's safety cap: 1 000 signatures a page (the RPC's
- * maximum) and 10 pages. It pages to the window start, so a burst of cheap
- * `refresh` writes cannot push a change out of view; only more than 10 000
- * state transactions in 7 d stop it, and that is HIGH (re-audit).
- */
-export const BENEFICIARY_SCAN = { pageSize: 1000, maxPages: 10 };
 
 /** `amend_refs` reason 3 (ADR 0036 decision 15c). */
 export const AMEND_BENEFICIARY_CHANGE = 3;
@@ -940,31 +1003,17 @@ export function checkBeneficiaryChanges(
 }
 
 /**
- * `checkBeneficiaryChanges` over the chain: the `RefsAmended` events on the
- * reserve state (`amend_refs` writes it) in the last
- * `DEFAULT_BENEFICIARY_CHANGES.windowSecs`, the rule's own 7 d window (a 7 h
- * scan would miss one change a day). It pages back to the window start, up to
- * `BENEFICIARY_SCAN`; a scan stopped there is HIGH ("scan incomplete").
+ * `checkBeneficiaryChanges` over the chain: the `RefsAmended` events of the
+ * shared reserve state scan (`scanReserveState`), which reads back the rule's
+ * own 7 d (`DEFAULT_BENEFICIARY_CHANGES.windowSecs`; a 7 h scan would miss
+ * one change a day) and reports a scan stopped at its cap once, as HIGH.
  * The reserve state is the one fixed account every `amend_refs` writes: the
  * guarantee and agency book are per guarantee and per agency (not known to
  * the watch), and the operator key misses changes signed before a rotation.
- * shortcut: over 10 000 state transactions a week hits the cap every run; feed it from the platform event indexer then.
  */
-export async function checkBeneficiaryChangesOnChain(
-  src: WatchSource,
-  e: ExpectedState,
-  nowSecs: number,
-  o: { pageSize?: number; maxPages?: number } = BENEFICIARY_SCAN,
-): Promise<Finding[]> {
-  const at = await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id });
-  const seen: RefsAmendedSeen[] = [];
-  // blockTime null: scanEvents already stops at `since`, so every event it hands over is inside the window.
-  const done = await scanEvents(src, e.program.id, at.state, nowSecs - DEFAULT_BENEFICIARY_CHANGES.windowSecs, o, (ev, signature) => {
-    if (ev.name !== 'RefsAmended') return;
-    const x = ev.event;
-    seen.push({ agencyKey: x.agencyKey as Uint8Array, agencySeq: Number(x.agencySeq), reason: Number(x.reason), blockTime: null, signature });
-  });
-  const out = checkBeneficiaryChanges(seen, nowSecs);
-  if (!done) out.push(boundHit('beneficiary changes', `reserve ${e.reserveConfig.reserveIndex}`, o, 'amend_refs'));
-  return out;
+export function checkBeneficiaryChangesOnChain(scan: EventScan, nowSecs: number): Finding[] {
+  const seen: RefsAmendedSeen[] = scan.events
+    .filter((ev) => ev.name === 'RefsAmended')
+    .map((ev) => ({ agencyKey: ev.event.agencyKey as Uint8Array, agencySeq: Number(ev.event.agencySeq), reason: Number(ev.event.reason), blockTime: ev.blockTime, signature: ev.signature }));
+  return checkBeneficiaryChanges(seen, nowSecs);
 }
