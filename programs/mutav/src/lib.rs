@@ -644,3 +644,13 @@ pub mod mutav {
         instructions::admin::unsolicited::handle_return_unsolicited(ctx, source, amount, ref_hash)
     }
 }
+
+// Build-flavour marker (#188, audit #5 S-R4-6): a `short-delays` build says
+// what it is. The deploy, upgrade, release and watch tooling scan a binary for
+// this string and refuse it outside localnet and devnet. The linker keeps it
+// the way it keeps `security_txt!`'s string above (`#[no_mangle] pub static`).
+// The default build has no such item, and it sits last in the file so that it
+// moves no line of that build.
+#[cfg(all(feature = "short-delays", not(feature = "no-entrypoint")))]
+#[no_mangle]
+pub static MUTAV_BUILD_FLAVOUR: &str = "MUTAV_BUILD_FLAVOUR=short-delays";

@@ -871,6 +871,17 @@ mod tests {
         assert_eq!(ADMIN_HANDOVER_DELAY_SECS, 60);
     }
 
+    /// #188: the string the tooling scans a binary for. A default build has
+    /// no such item (CI greps its `.so`).
+    #[cfg(feature = "short-delays")]
+    #[test]
+    fn short_delays_embeds_the_build_flavour_marker() {
+        assert_eq!(
+            crate::MUTAV_BUILD_FLAVOUR,
+            "MUTAV_BUILD_FLAVOUR=short-delays"
+        );
+    }
+
     #[test]
     fn instant_exit_is_not_supported_in_the_pilot() {
         assert_eq!(SUPPORTED_FEATURES & INSTANT_EXIT, 0);
