@@ -169,7 +169,7 @@ export async function mapLimit<A, B>(xs: readonly A[], fn: (x: A) => Promise<B>,
   return out;
 }
 
-/** Product versions probed per product id the reserve accepts (one getMultipleAccounts). */
+/** Product versions probed per product id the reserve accepts (read in ACCOUNT_BATCH batches). */
 const MAX_PRODUCT_VERSIONS = 4;
 
 export async function readReserve(env = serverEnv()): Promise<ReserveView> {
@@ -193,12 +193,9 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   );
   // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
   const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
-  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc, ...productAccs], inbox] = await Promise.all([
-    fetchEncodedAccounts(
-      rpc,
-      [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited, ...productAddrs.slice(0, 92)],
-      READ,
-    ),
+  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], productAccs, inbox] = await Promise.all([
+    fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited], READ),
+    Promise.all(chunks(productAddrs).map((c) => fetchEncodedAccounts(rpc, c, READ))).then((x) => x.flat()),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
   ]);
@@ -307,6 +304,9 @@ const seqRange = (next: bigint) => {
 /** Accounts per getMultipleAccounts call (the RPC limit is 100). */
 const ACCOUNT_BATCH = 100;
 
+/** `xs` split into getMultipleAccounts-sized batches. */
+const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
+
 /** The deposit seqs still in the queue, head first: [depositHead, nextDepositSeq), at most min(max, MAX_SEQS). */
 export function depositQueueSeqs(state: Pick<ReserveView["state"], "depositHead" | "nextDepositSeq">, max = Number(MAX_SEQS)): bigint[] {
   const { depositHead: head, nextDepositSeq: next } = state;
@@ -378,8 +378,6 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
     Promise.all(depSeqs.map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0])),
     Promise.all(redSeqs.map(async (seq) => (await findRedeemRequestPda({ config, seq }, o))[0])),
   ]);
-  // getMultipleAccounts takes at most ACCOUNT_BATCH addresses per call.
-  const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
   const [depAccs, redAccs] = await Promise.all([
     Promise.all(chunks(depAddrs).map((c) => fetchLiveDepositRequests(rpc, c, { ...o, ...READ }))).then((x) => x.flat()),
     Promise.all(chunks(redAddrs).map((c) => fetchLiveRedeemRequests(rpc, c, { ...o, ...READ }))).then((x) => x.flat()),
