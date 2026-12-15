@@ -1,191 +1,162 @@
 # Accounts
 
-The account model of the `mutav` program for the devnet release: every PDA with its seeds and purpose, the token accounts, sizes and padding, and the fields carved for this release.
+This page lists every account the MUTAV reserve program owns or uses: its seeds, its size, who creates it and who closes it, and what it holds. It is for integrators, indexers and auditors. It is the one place these facts are kept; other pages link here.
 
-> **Since the layout pass (merged 2026-12-10):** this page describes the deployed devnet binary (`v1.0.0-devnet`, layout v1). The program on `main` replaces `VaultConfig` with a `ProtocolConfig` and one `ReserveConfig` per reserve, and adds products, agency books, closable records and delayed config changes ([ADRs 0033–0036 and 0038](../meta/decisions.md#architecture-decision-records)). Until this page is rewritten, the [specification](../spec.md) is the reference for that program.
+> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
 
-## Conventions
+Checked against `main` at `c02bc72`: 13 account types, sizes from [`constants.rs`](../../programs/mutav/src/constants.rs), fields from [`state/`](../../programs/mutav/src/state/), creators and closers from the instruction handlers.
 
-- **One reserve per mint.** `VaultConfig` is seeded by the reserve mint. Every other PDA includes the config address (or a record that does) in its seeds.
-- **Header and padding.** Every program-owned account starts with `version: u8` and `bump: u8` and ends with a zeroed `_reserved: [u8; N]`. New fields are carved from the front of `_reserved`.
-- **Fixed-size types only.** Statuses, legs, kinds and modes are `u8` constants, never Borsh enums. No `Option`, `Vec` or `String`. An unknown version or status fails closed with `UnsupportedVersion`.
-- **Sizes include the 8-byte discriminator** and are pinned with a compile-time assertion per account.
-- **Seed strings are distinct and fixed.** A seed-collision test covers every seed prefix.
-- **Large accounts are boxed** in instruction contexts.
+A *PDA* (program-derived address) is an address computed from fixed seeds, so anyone can derive it. Sizes include the 8-byte Anchor discriminator. The rules that keep layouts stable across upgrades (version byte, reserved bytes, append-only values) are in [specification section 14.2](../spec.md#142-padding-and-version) and are not repeated here.
 
-## How the PDAs derive
+## Program accounts
 
-```mermaid
-flowchart TD
-  MINT["reserve_mint (BRS)"] --> CFG["VaultConfig: config, reserve_mint"]
-  CFG --> ST["VaultState: state, config"]
-  CFG --> AUTH["Vault authority: authority, config"]
-  CFG --> SM["Share mint: share_mint, config"]
-  CFG --> TA["Token accounts: reserve, pending_deposits, pending_redemptions, claims, unsolicited"]
-  AUTH --> INBOX["Income inbox: ATA of vault authority for BRS"]
-  CFG --> G["Guarantee: guarantee, config, id"]
-  G --> CF["ClaimFiling: claim, guarantee, notice_ref_hash"]
-  CFG --> FR["IncomeReceipt, kind FEE: fee, config, invoice_ref_hash"]
-  CFG --> IR["IncomeReceipt, other kinds: income, config, ref_hash"]
-  CFG --> DR["DepositRequest: deposit, config, seq"]
-  CFG --> RR["RedeemRequest: redeem, config, seq"]
-```
+| Account | Seeds | Size (bytes) | Reserved bytes | Created by | Closed by |
+|---|---|---:|---:|---|---|
+| `ProtocolConfig` | `["protocol"]` | 624 | 177 | `initialize_protocol` | Never |
+| `ReserveConfig` | `["segment", reserve_index]` (`u32` little-endian) | 1,256 | 496, plus 14 in `caps` | `init_reserve` | Never |
+| `VaultState` | `["state", reserve_config]` | 1,184 | 396, plus 24 at the tail | `init_reserve` | Never |
+| `Product` | `["product", product_id, product_version]` (each `u16` little-endian) | 353 | 127, plus 11 per leg | `create_product` | Never |
+| `AgencyBook` | `["book", reserve_config, agency_key]` | 256 | 186 | `open_agency_book` | Never |
+| `Guarantee` | `["guarantee", reserve_config, agency_key, agency_seq]` (`u32` little-endian) | 192 | 17 | `register_guarantee` | `close_guarantee_account`; rent to the rent collector |
+| `ClaimFiling` | `["filing", reserve_config, agency_key, agency_seq, notice_ref_hash]` | 160 | 20 | `file_claim` | `close_claim_filing`; rent to the rent collector |
+| `PendingAdjustment` | `["adjustment", guarantee]` | 142 | None | `adjust_cover` | `finalize_cover_adjustment`, `cancel_cover_adjustment` or `close_guarantee`; rent to its payer |
+| `DepositRequest` | `["deposit", reserve_config, seq]` (`u64` little-endian) | 187 | 56 | `request_deposit` | `claim_shares`, or `cancel_deposit` by the owner; rent to the owner |
+| `RedeemRequest` | `["redeem", reserve_config, seq]` (`u64` little-endian) | 187 | 48 | `request_redeem` | `claim_assets`, or `cancel_redeem` by the owner; rent to the owner |
+| `IncomeReceipt` | `[prefix, reserve_config, ref_hash]`, prefix `"fee"`, `"income"` or `"unasked"` | 143 | 32 | `contribute_fees`, `sweep_income`, `book_unsolicited` | Never |
+| `PendingConfigChange` | `["pending_config", target]` | 622 | None | `propose_config_change` | `activate_config_change` or `cancel_config_change`; rent to its payer |
+| `OperatorKey` | `["operator_key", key]` | 70 | 16 | `init_reserve` and `propose_operator`, if absent | Never |
 
-## Reserve-level accounts
+Notes:
 
-| Account | Seeds | Purpose |
-|---|---|---|
-| `VaultConfig` | `["config", reserve_mint]` | Configuration, roles and pending handovers, guardians, caps, accounts, allowlist root. One per reserve. Written only by admin instructions, `pause`, `revoke_operator` and the role-acceptance instructions |
-| `VaultState` | `["state", config]` | Internal accounting, queue sequences and heads, the 31-day claim window, lifetime counters, mode and halt flags |
-| Vault authority | `["authority", config]` | No data. Owns every reserve token account. Mint and freeze authority of the share mint |
-| Share mint | `["share_mint", config]` | Classic SPL Token mint, 6 decimals. Shares are minted only in `claim_shares`. The freeze authority is unused in v1 and kept so share-transfer restrictions stay possible without a new mint |
+- Reserves are indexed, not one per mint. Every per-reserve PDA uses the `ReserveConfig` address as a seed.
+- `Product` is protocol-wide: several reserves may back one product.
+- A `Guarantee` stores neither its agency key nor its reserve. The seeds bind both.
+- `IncomeReceipt` has three seed prefixes so a fee invoice, an issuer statement and a booking of unsolicited money can never share an address. Each reference books once.
+- `PendingConfigChange.params` is a `Vec`, the only variable-length field in any account. Its account is allocated for the largest case (8 params of 66 bytes).
+- `PendingAdjustment` and `PendingConfigChange` are short-lived, so they carry no reserved bytes.
+- The generated client has a decoder for 12 of the 13 accounts. `OperatorKey` has none, because the program creates the marker by hand and no instruction declares it as a typed account. Its layout is below.
 
-## Token accounts
+## Token accounts and other addresses of a reserve
 
-All are ordinary SPL Token accounts owned by the vault authority. Money is split across separate accounts so that one issuer freeze does not trap every balance.
+| Address | Seeds | Holds | Tracked by |
+|---|---|---|---|
+| Vault authority | `["authority", reserve_config]` | No data. Owns the reserve's token accounts and is the share mint's mint and freeze authority. | n/a |
+| Share mint | `["share_mint", reserve_config]` | Classic SPL Token mint, 6 decimals. | `VaultState.shares_outstanding` |
+| `reserve` | `["reserve", reserve_config]` | The settlement asset that backs coverage. | `brs_balance` |
+| `pending_deposits` | `["pending_deposits", reserve_config]` | Settlement asset escrowed by deposit requests. | `pending_deposits_total` |
+| `pending_redemptions` | `["pending_redemptions", reserve_config]` | Shares escrowed by redeem requests. | `pending_redeem_shares` |
+| `claims` | `["claims", reserve_config]` | Settlement asset owed on filled redemptions, until `claim_assets`. | `claimable_assets_total` |
+| `unsolicited` | `["unsolicited", reserve_config]` | Money that arrived outside a booking path, until it is booked or returned. | Nothing; it is outside NAV |
+| `locked_shares` | `["locked_shares", reserve_config]` | `LOCKED_MIN_SHARES` shares minted at `init_reserve`. The account is its own token authority, so no instruction can move, burn or redeem them. | Counted in `shares_outstanding` |
+| Income inbox | The vault authority's associated token account for the reserve mint | Issuer income, until `sweep_income` books a statement. | Nothing; it is outside NAV |
+| Event authority | `["__event_authority"]` | No data. Signs the event self-CPI. | n/a |
 
-| Account | Seeds | Mint | Holds | Tracked by |
-|---|---|---|---|---|
-| `reserve` | `["reserve", config]` | BRS | The liquid reserve | `VaultState.brs_balance` |
-| `pending_deposits` | `["pending_deposits", config]` | BRS | Escrowed deposit requests | `pending_deposits_total` |
-| `pending_redemptions` | `["pending_redemptions", config]` | Share | Escrowed redeem requests | `pending_redeem_shares` |
-| `claims` | `["claims", config]` | BRS | BRS owed to holders on filled redemptions | `claimable_assets_total` |
-| `unsolicited` | `["unsolicited", config]` | BRS | Created at `initialize`. `skim` and `classify_unsolicited` move untracked BRS into it; the admin books it (`book_unsolicited`) or returns it (`return_unsolicited`) ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md)) | Not tracked |
-| Income inbox | Associated token account of the vault authority for BRS | BRS | The issuer's monthly revenue share, waiting for `sweep_income` | Not tracked |
+`init_reserve` creates the share mint and every token account in the table. The vault authority and the event authority are addresses with no account data; the event authority is one address for the whole program. Shares are minted in two places: `init_reserve` mints the locked minimum, and `claim_shares` mints a fulfilled deposit's shares. `fulfil_redeems` burns shares, and `return_unsolicited` can burn surplus shares.
 
-Untracked balances never count toward stable assets, NAV or coverage. `reserve` is a PDA, not the associated token account, so a mistaken send to the vault authority's "wallet" address lands in the income inbox, outside NAV. The inbox exits to `reserve` (`sweep_income`) or to `unsolicited` (`classify_unsolicited`, once every issuer statement of the period is swept). Nothing is ever returned straight from the inbox or from `reserve`; returns go out of `unsolicited` only.
+The money destinations outside the program (the payments account, the treasury account, the rent collector and the compliance account) are stored as addresses in the config accounts. See [Governance and keys](../security/governance-and-keys.md).
 
-## Record accounts
+## Reserved and retired seed prefixes
 
-| Account | Seeds | Created by | Closed? | Purpose |
-|---|---|---|---|---|
-| `Guarantee` | `["guarantee", config, id]` | `register_guarantee` | Never | One per lease. Covers, paid and provisioned amounts per leg, status and close reason. A second registration of the same `id` fails at creation |
-| `ClaimFiling` | `["claim", guarantee, notice_ref_hash]` | `file_claim` | Never | One claim: its leg, provision, approval, payment and settlement, and status. Makes payment idempotent per notice. Withdrawal and re-filing under the same notice (`refile_claim`) are future work |
-| `IncomeReceipt` | `["fee", config, invoice_ref_hash]` for kind `FEE`; `["income", config, ref_hash]` for `ISSUER_STATEMENT`; `["unasked", config, ref_hash]` for `UNSOLICITED` and `BACKSTOP` (audit #5 R5P-7) | `contribute_fees` (`FEE`), `sweep_income` (`ISSUER_STATEMENT`), `book_unsolicited` (`UNSOLICITED`, `BACKSTOP`) | Never | Each booked inflow counts once. The separate `fee` prefix keeps an invoice reference and a statement reference from ever colliding |
-| `DepositRequest` | `["deposit", config, seq]`, `seq` as `u64` little-endian | `request_deposit` | On claim or the owner's cancel; rent to the owner. The admin's cancel parks it as `CANCELLED` and does not close it ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) | One FIFO deposit request |
-| `RedeemRequest` | `["redeem", config, seq]`, `seq` as `u64` little-endian | `request_redeem` | On claim or the owner's cancel; rent to the owner. The admin's cancel parks it as `CANCELLED` and does not close it | One FIFO redeem request. A head worth 0 BRS at fill time is never filled ([ADR 0029](../decisions/0029-claims-and-capital-rules-in-the-program.md)) |
+No account may use these prefixes. A test checks that no seed, live, reserved or retired, equals or prefixes another ([`constants.rs`](../../programs/mutav/src/constants.rs)).
 
-**Removed before the freeze** ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md), [ADR 0019](../decisions/0019-v1-layout-for-the-devnet-release.md)):
-
-- `Payout` merged into `ClaimFiling` ([ADR 0021](../decisions/0021-claims-approval-amendment-exact-payment.md)).
-- `FeeReceipt` became `IncomeReceipt` with `kind = FEE`.
-- `HolderState`: exit uses the owner's share balance ([ADR 0023](../decisions/0023-capital-flows-and-exit-rights.md)).
-- `AgencyExposure` and the per-agency cap ([ADR 0022](../decisions/0022-coverage-stress-buffer-underwater-reserve.md)). `Guarantee.agency_id` stays, and the app derives per-agency figures from guarantee accounts. A future concentration limit would return as a new account.
-
-The retired seeds `agency`, `payout` and `holder` are never reused.
-
-**Reserved seed prefixes**, never used by a v1 PDA: `exit_buffer`, `exit_limit`, `instant_exit`, `adapter_state`, `notice` (held for the planned claim notice).
-
-## Sizes and padding
-
-Every account carries reserved space so later features are carved from padding or added as new accounts. Exact sizes, discriminator included, and the `_reserved` left after each carve are pinned by the layout test and the golden v1 fixtures.
-
-| Account | Padding | Notes |
-|---|---|---|
-| `VaultConfig` | 411 | Holds the role, guardian, adapter and attestation carves listed below. The payout-SLA bytes and the removed exit, price, income-take and inline-adapter fields are gone |
-| `VaultState` | 224 | The 31 daily claim buckets and their day index take 256 bytes. Room is held for phase 2's `InstantExitState` (88 bytes) |
-| `Guarantee` | 203 | Grown before the freeze to hold the fiança-lifecycle fields (88 bytes) without migration. The removed display fields (`rent` and the multipliers) returned their bytes; `close_reason` took one |
-| `ClaimFiling` | 192 | Holds the payment and settlement fields from the former `Payout`, plus room for the lifecycle claim and settlement fields (114 bytes) |
-| `IncomeReceipt` | 64 | Carries `kind` |
-| `DepositRequest`, `RedeemRequest` | 56, 48 | Carry the requester price limits (`min_shares_out`, `min_assets_out`) and `RedeemRequest.shares_filled`; the rest of the partial-fill fields are carved later |
-| Nested `Caps` | inside `VaultConfig` | Carves `stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age` |
-
-Rent is `(128 + size) × lamports_per_byte`: 5,080 lamports per byte on mainnet as measured on 2026-11-30 (SIMD-0437 step 2, down from 6,960; [on-chain data cost](../research/onchain-data-cost-model.md)).
-
-## Fields carved for the devnet release
-
-Every carved field reads zero as the safe default on an account written before the carve.
-
-| Account | Field | Type | Meaning | Zero means |
-|---|---|---|---|---|
-| `VaultConfig` | `pending_operator`, `pending_pauser` | `Pubkey` ×2 | Keys proposed by `propose_role` | No pending handover |
-| `VaultConfig` | `pending_operator_expires_at`, `pending_pauser_expires_at` | `i64` ×2 | When each pending key stops being acceptable, 72 hours after the proposal | No pending handover |
-| `VaultConfig` | `pending_admin`, `pending_admin_expires_at` | `Pubkey`, `i64` | Admin proposed by `propose_admin`, and its expiry | No pending handover |
-| `VaultConfig` | `guardians` | `[Pubkey; 3]` | Guardian keys, appointed by the admin in one step | Empty slot |
-| `VaultConfig` | `adapter_count`, `adapter_bitmap` | `u8` ×2 | Number and slots of whitelisted adapters, each described by its own `AdapterState` account | BRS only |
-| `VaultConfig` | `disabled_ops`, `kyc_attester`, `attestation_program`, `required_attestation_type`, `attester_epoch` | | Per-direction capital stops and the KYC-attestation path. Read by no instruction of this binary | Off |
-| `Guarantee` | `close_reason` | `u8` | `RELEASED` (1) or `VOID` (2), written by `close_guarantee` | Active, or closed before the reason was recorded |
-| `Caps` | `stress_buffer` | `u64` | R$ amount added on top of provisions in `coverage_required` | No stress term |
-| `Caps` | `max_reinstate_age` | `i64` | How long after a close the future `reinstate_guarantee` is allowed. Read by no instruction of this binary; 0 on devnet | No reinstatement |
-| `Caps` | `max_queue_wait_secs` | `i64` | Wait after which the future exit fallback may fill the head redemption | Off. Shipped at 0 |
-| `VaultState` | `claim_day_buckets`, `claim_day_anchor` | `[u64; 31]`, `i64` | Payment totals per day for the last 31 days, and the day of the last write | No payments in the window |
-| `ClaimFiling` | `approved_amount` | `u64` | Amount the admin approves with `approve_claim`, always the filing's provision. Zero until approved | No approval; the per-call cap applies |
-| `ClaimFiling` | `payments_account`, `paid_at`, `paid_amount`, `pix_e2e_hash`, `settled_at` | | Payment and settlement record, formerly on `Payout` | Not paid, not settled |
-| `IncomeReceipt` | `kind` | `u8` | `ISSUER_STATEMENT` (0), `FEE` (1), `UNSOLICITED` (2), `BACKSTOP` (3) | An issuer statement |
-
-Names, types and offsets are pinned by the layout test.
-
-Fields **removed** before the freeze: `VaultConfig.payout_sla_secs`, `VaultState.late_payouts`, the `late` flag, `Caps.max_cover_per_agency`, `Caps.claim_period_secs`, the phase-2 `ExitParams` and the buffer earmark, the global TESOURO `PriceParams` and `tesouro_units`, `tesouro_price` and `tesouro_price_ts`, the cached `stable_assets`, `income_take_bps` and `income_take_total`, `min_fill_assets` and the partial-fill request fields, `pending_notices`, the inline `adapters[8]` and `max_allocated_bps`. Retired `ConfigUpdated` field ids are never reused.
-
-## Account contents
-
-### `VaultConfig`
-
-| Group | Fields |
+| Prefixes | Status |
 |---|---|
-| Header | `version`, `bump`, `authority_bump` |
-| Roles | `admin`, `operator`, `pauser`, the pending keys and their expiry times, `guardians` |
-| Mint | `reserve_mint`, `reserve_token_program`, `reserve_decimals` (immutable after `initialize`; 6), `share_mint` |
-| Economics | `coverage_ratio_bps` (c, from 1,000 to 10,000), `fee_take_bps` (at most 3,000) |
-| Accounts | `payments_account`, `treasury_account` (distinct, owned by none of the vault authority, the operator or the capital wallet), `mutav_capital_wallet` |
-| Allowlist | `investor_allowlist_root` |
-| Limits | `caps`: `max_tvl`, `max_cover_per_guarantee`, `max_claim_per_call`, `max_claim_per_period` (per 31-day window), `min_request`, `max_request`, `max_nav_move_bps`, `stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age` |
-| Flags | `paused`, `feature_flags` (0 in v1, fail-closed) |
-| Later | `adapter_count` and `adapter_bitmap` (0); `disabled_ops`, `kyc_attester`, `attestation_program`, `required_attestation_type`, `attester_epoch` (unused) |
+| `exit_buffer`, `exit_limit`, `instant_exit`, `adapter_state`, `notice`, `extension`, `registry_tree`, `hot`, `asset_state`, `asset_vault`, `asset_escrow` | 11 reserved for accounts that are designed and not built. |
+| `agency`, `payout`, `holder`, `config` | 4 retired. Never reused, so a stale client cannot address a new account by mistake. |
+
+## Fields
+
+Every account starts with `version: u8` and `bump: u8`. Field names are those of the code and the generated client. Amounts are in base units of the settlement asset unless noted.
+
+### `ProtocolConfig`
+
+- Pause: `paused` (0 or 1), for every reserve.
+- Bounds: `fee_take_bps`, `min_coverage_ratio_bps`, `max_cover_adjust_bps_ceiling`, `config_delay_secs`.
+- Counters: `product_count`, `reserve_count`, `config_seq` (the protocol event sequence).
+- Roles: `admin` (the protocol admin), `pauser`, `guardians` (3 slots; the default key is an empty slot).
+- Pending handovers: `pending_admin` with `pending_admin_ready_at` and `pending_admin_expires_at`; `pending_pauser` with `pending_pauser_expires_at`.
+- Destinations: `rent_collector` and `compliance_account`, each with a pending key, a ready time and an expiry.
+
+### `ReserveConfig`
+
+- Identity: `reserve_index`, `protocol`, `jurisdiction`, `authority_bump`, `status_flags` (bit 0 is the sandbox).
+- Operator: `operator` (the default key means revoked), `pending_operator`, `pending_operator_expires_at`.
+- Assets: `reserve_mint`, `reserve_token_program`, `reserve_decimals` (all fixed at `init_reserve`), `share_mint`, `adapter_count` and `adapter_bitmap` (the asset-slot count and bitmap, both 0).
+- Coverage and caps: `coverage_ratio_bps`, `caps` (below), `max_cover_adjust_until`.
+- Eligibility: `product_mask`, `risk_band_min`, `risk_band_max`, `investor_allowlist_root`.
+- Destinations: `payments_account`, `treasury_account`, each with a pending key, a ready time and an expiry; `mutav_capital_wallet`.
+- Record reclaim: `close_delay_secs`, `settle_grace_secs`, `disabled_ops`.
+- Written zero and read by no instruction: `reserve_admin`, `kyc_attester`, `attestation_program`, `required_attestation_type`, `attester_epoch`, `agency_root` (must be zero), `feature_flags` (no supported bit).
+
+`caps` holds `max_tvl`, `max_cover_per_guarantee`, `max_claim_per_call`, `max_claim_per_period`, `min_request`, `max_request`, `max_nav_move_bps`, `stress_buffer`, `max_queue_wait_secs`, `max_reinstate_age`, `max_cover_adjust_bps`, `max_new_cover_per_period` and `max_open_provisions`. What each one limits is in [Parameters](../reserve-framework/parameters.md).
 
 ### `VaultState`
 
-| Group | Fields |
-|---|---|
-| Health | `mode` (`NORMAL` 0, `UNDER_COVERED` 1), `remaining_cover_total`, `coverage_required`, `provisions`, `fulfil_halted`, `last_refresh_ts`, `last_refresh_slot`. Stable assets are computed at every gate, not stored |
-| Tracked balances | `brs_balance`, `pending_deposits_total`, `pending_redeem_shares`, `claimable_assets_total` |
-| Shares and NAV | `shares_outstanding`, `nav_per_share`, `inflow_nav` |
-| Queues | `next_deposit_seq`, `deposit_head`, `next_redeem_seq`, `redeem_head` |
-| Claim window | `claim_day_buckets`, `claim_day_anchor` |
-| Counters | `active_guarantees`, `fees_in_total`, `fee_take_total`, `claims_paid_total`, `income_total`, `deposited_assets_total`, `minted_shares_total`, `redeemed_shares_total`, `redeemed_assets_total` |
+- Link and mode: `reserve_config`, `mode`, `fulfil_halted`.
+- Coverage totals: `brs_balance`, `remaining_cover_total`, `coverage_required`, `provisions`, `active_guarantees`.
+- Shares and NAV: `shares_outstanding`, `unclaimed_shares`, `nav_per_share`, `nav_guard_baseline`, `inflow_nav`, `last_refresh_ts`, `last_refresh_slot`.
+- Queues: `pending_deposits_total`, `pending_redeem_shares`, `claimable_assets_total`, `next_deposit_seq`, `deposit_head`, `next_redeem_seq`, `redeem_head`.
+- Lifetime totals: `fees_in_total`, `fee_take_total`, `income_total`, `claims_paid_total`, `deposited_assets_total`, `minted_shares_total`, `redeemed_shares_total`, `redeemed_assets_total`, `unsolicited_total`, `backstop_total`, `burned_surplus_shares_total`.
+- 31-day windows: `claim_day_buckets` with `claim_day_anchor` (claim payments), `new_cover_day_buckets` with `new_cover_day_anchor` (new cover, in whole units).
+- Registry: `books_opened`, `guarantees_created`, `mutation_seq`, `closed_history_root`, `closed_history_count`.
+- Events: `event_seq`, `event_hash`.
+
+### `Product`
+
+- Identity: `product_id` (1 to 64), `product_version`, `kind`, `status`, `created_at`, `activated_at`.
+- Legs: `legs`, 4 entries of `meaning` and `category_mask`. A `meaning` of 0 is an unused leg.
+- Claim rules: `category_rules` (per claim category), `end_reason_rules` (per end reason), `claims_tail_secs`, `payment_term_secs`, `guarantor_notice_secs`.
+- Cover adjustment: `adjust_enabled`, `adjust_interval_secs`, `adjust_window_secs`, `adjust_delay_secs`, `adjust_proposal_lifetime_secs`.
+- Documents: `terms_hash`, `ref_schema`.
+
+Only `status` and `activated_at` change after creation.
+
+### `AgencyBook`
+
+`agency_key`, `guarantee_count` (guarantees not closed), `next_agency_seq`, `remaining_cover_sum`, `provisions_sum`, `claims_filed_count`, `claims_paid_sum`, `exposure_limit` (0 is off).
 
 ### `Guarantee`
 
-`id`, `agency_id`, `refs_hash`; `default_cover`, `exit_cover` (absolute leg sub-limits, never changed after registration); `default_paid`, `exit_paid`; `provision_default`, `provision_exit`; `open_claims`; `status` (`ACTIVE` 0, `CLOSED` 1); `registered_at`, `closed_at` (0 while active); `close_reason` (`RELEASED` 1, `VOID` 2; 0 while active).
+- Status: `status` (`ACTIVE`, `CLOSED`, `ENDING`, `ENDED`, `EXHAUSTED`), `prev_status`, `close_reason`, `end_reason`, `flags` (asset returned, adjustment pending).
+- Counters: `open_claims`, `live_filings`, `extensions` (always 0).
+- Identity: `product_id`, `product_version`, `agency_seq`.
+- Legs: `legs`, 4 entries of `cover`, `paid` and `provision`. Leg id `n` is entry `n − 1`.
+- Documents: `refs_root`, the root of the salted lease references.
+- Times: `liability_end_ts`, `end_recorded_day`, `closed_at`, `cover_anniversary_at`, `cover_adjusted_at`.
 
 ### `ClaimFiling`
 
-`guarantee`, `leg` (`DEFAULT` 1 for rent arrears, `EXIT` 2 for end-of-occupation debts; 0 is invalid), `notice_ref_hash`, `provision`, `filed_at`, `status` (`FILED` 0, `PAID` 1, `WITHDRAWN` 2 reserved and refused by this binary, `SETTLED` 3), `approved_amount` (zero until the admin's `approve_claim`), `revision`, `payments_account` at payment time, `paid_at`, `paid_amount`, `pix_e2e_hash`, `settled_at`.
+`leg`, `category`, `status` (`FILED`, `PAID`, `WITHDRAWN`, `SETTLED`), `flags`, `revision` (always 0), `provision`, `approved_amount` (0 means not approved), `approved_at`, `filed_at`, `accrued_until_ts`, `guarantee`, `notice_ref_hash`, `settlement_hash` (zero until settled).
 
-### Requests
+The filing stores no payment time and no settlement time. They are in the `ClaimPaid` and `PayoutSettled` events.
 
-- `DepositRequest`: `owner`, `seq`, `assets`, `shares_out`, `nav_at_fulfil`, `requested_at`, `fulfilled_at`, `status` (`PENDING`, `FULFILLED`), `min_shares_out`.
-- `RedeemRequest`: `owner`, `seq`, `shares`, `assets_out`, `nav_at_fill`, `requested_at`, `filled_at`, `status` (`PENDING`, `FILLED`), `shares_filled`, `min_assets_out`. Whole fills only.
+### `PendingAdjustment`
 
-### Receipts
+`guarantee`, `covers` (the proposed cover per leg), `refs_root`, `pending_at`, `payer`.
 
-- `IncomeReceipt`: `kind`, `ref_hash` (the invoice or statement commitment), `period` (`YYYYMM`, 0 for a fee), `gross`, `take` (the guarantee-fee take to the treasury; 0 for every other kind), `net` (to `reserve`), `slot`.
+### `DepositRequest` and `RedeemRequest`
+
+- `DepositRequest`: `reserve_config`, `owner`, `seq`, `assets`, `shares_out`, `nav_at_fulfil`, `requested_at`, `fulfilled_at`, `status` (`PENDING`, `FULFILLED`, `CANCELLED`), `min_shares_out`.
+- `RedeemRequest`: `reserve_config`, `owner`, `seq`, `shares`, `assets_out`, `nav_at_fill`, `requested_at`, `filled_at`, `status` (`PENDING`, `FILLED`, `CANCELLED`), `shares_filled`, `min_assets_out`.
+
+`CANCELLED` marks a request the protocol admin parked. Its escrow stays owed to the owner, who collects it with `cancel_deposit` or `cancel_redeem`.
+
+### `IncomeReceipt`
+
+`kind` (issuer statement, fee, unsolicited or backstop), `reserve_config`, `ref_hash`, `period` (a month as `YYYYMM`; 0 unless an issuer statement), `gross`, `take` (fees only), `net`, `slot`.
+
+### `PendingConfigChange`
+
+`target` (the `ReserveConfig` or the `ProtocolConfig`), `ready_at`, `expires_at`, `payer`, `params` (at most 8 `PendingParam` values).
+
+### `OperatorKey`
+
+`key`, `first_reserve_index`, `created_at`. It marks a key that is or was the operator, or a proposed operator, of some reserve. A key with a marker can never take a protocol role.
+
+Byte layout, for a reader without a generated decoder: discriminator (8), `version` (1), `bump` (1), `key` (32), `first_reserve_index` (`u32`, 4), `created_at` (`i64`, 8), reserved (16).
 
 ## Sources
 
-- [Protocol specification, §3 Accounts](../spec.md#3-accounts) and [§14.2 Padding and version](../spec.md#142-padding-and-version)
-- [Litepaper, §8 Implementation on Solana](../litepaper.md#8-implementation-on-solana)
-- Seeds and sizes: [`programs/mutav/src/constants.rs`](../../programs/mutav/src/constants.rs)
-- Structs: [`programs/mutav/src/state/`](../../programs/mutav/src/state/)
-- Layout fixtures: [`tests/fixtures/layout/`](../../tests/fixtures/layout/)
-- [Solana documentation: program-derived addresses](https://solana.com/docs/core/pda)
-- [Anchor account space](https://www.anchor-lang.com/docs/references/space)
-
-## Decisions
-
-- [ADR 0004: NAV computed on-chain with internal accounting](../decisions/0004-onchain-nav-internal-accounting.md)
-- [ADR 0006: Per-lease coverage stored as absolute amounts](../decisions/0006-per-lease-absolute-coverage.md)
-- [ADR 0011: Upgrade readiness](../decisions/0011-phase2-instant-exit-and-upgrade-readiness.md)
-- [ADR 0012: Guarantees aligned with a limited fiança onerosa](../decisions/0012-fianca-aligned-guarantee-lifecycle.md)
-- [ADR 0017: BRS income intake](../decisions/0017-brs-income-intake.md)
-- [ADR 0018: BRS-only pilot reserve](../decisions/0018-brs-only-pilot-reserve.md)
-- [ADR 0019: v1 layout for the devnet release](../decisions/0019-v1-layout-for-the-devnet-release.md) (padding, removals and carved fields)
-- [ADR 0020: Operator/admin separation and operator-compromise recovery](../decisions/0020-operator-admin-separation-and-recovery.md)
-- [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md)
-- [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016)
-- [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md)
-- [ADR 0025: Exit fallback: a cooldown exit after `max_queue_wait_secs`](../decisions/0025-exit-fallback-cooldown-exit.md)
-- [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md)
-- [ADR 0030: The admin's cancel parks the request](../decisions/0030-admin-cancel-parks-the-request.md)
+- [Specification section 3, Accounts](../spec.md#3-accounts) and [section 14.2, Padding and version](../spec.md#142-padding-and-version)
+- Program: [`constants.rs`](../../programs/mutav/src/constants.rs) (seeds and sizes), [`state/`](../../programs/mutav/src/state/) (fields), [`instructions/admin/init.rs`](../../programs/mutav/src/instructions/admin/init.rs) (what `init_reserve` creates)
+- Client: [`clients/js/src/pdas.ts`](../../clients/js/src/pdas.ts), [`clients/js/src/generated/accounts/`](../../clients/js/src/generated/accounts/)

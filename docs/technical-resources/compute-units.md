@@ -1,8 +1,102 @@
 # Compute units
 
-What each `mutav` instruction costs in compute units (CU), and the limits the off-chain composers ask for. The program is built with `opt-level = "z"` (size over speed): the binary is 724,472 bytes instead of 953,256 at `opt-level = 3`, which locks about 1.16 SOL less in ProgramData. In exchange, every instruction costs more CU.
+This page says what each instruction of the MUTAV reserve program costs in compute units (CU), and which compute limits the off-chain composers ask for. It is for integrators who build transactions and for auditors who check that no instruction can run out of compute.
 
-> Measured in LiteSVM on the `opt-level = "z"` and `opt-level = 3` builds of the same source, layout v1. CU figures move with PDA bump searches, which depend on the mint, wallet and request addresses, so the worst cases are ranges over fresh fixtures. A real cluster charges the same CU for the same work.
+> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+
+The program is built with `opt-level = "z"` (size over speed): the binary was 724,472 bytes instead of 953,256 at `opt-level = 3`, which locks about 1.16 SOL less in ProgramData. In exchange, every instruction costs more CU. That binary size was measured for an earlier commit and was not rechecked.
+
+## Current figures
+
+This table holds the latest figure this page has for each of the 64 instructions, in the order of `lib.rs`. No figure is new: each is copied from the runs kept under [History](#history).
+
+- **When:** measured on 2026-12-10 with `compute_unit_table`, in LiteSVM, at `opt-level = "z"`.
+- **What changed since:** the figures were taken before [ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) and [ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md) (PR #202) changed `pay_claim`, `approve_claim`, `propose_operator` and `accept_operator`, and before the audit-fix PR #203.
+- **Not measured:** `veto_approval`.
+- **Next:** every figure is measured again at the freeze commit.
+
+A single number is one call on one fixture. A range is the lowest and highest of 12 fresh fixtures. CU figures move with PDA bump searches, which depend on the mint, wallet and request addresses. A real cluster charges the same CU for the same work.
+
+| # | Instruction | CU at `opt-level = "z"` | Notes |
+|---:|---|---:|---|
+| 1 | `initialize_protocol` | 23,256 |  |
+| 2 | `init_reserve` | 189,927 to 203,427 | Worst of 12 fixtures. |
+| 3 | `promote_reserve` | 47,565 |  |
+| 4 | `create_product` | 34,582 |  |
+| 5 | `activate_product` | 23,986 |  |
+| 6 | `retire_product` | 24,099 |  |
+| 7 | `set_protocol_config` | 18,113 |  |
+| 8 | `set_reserve_config` | 48,167 | 93,833 with every field changed. |
+| 9 | `propose_operator` | 58,661 | Changed since by PR #202. |
+| 10 | `accept_operator` | 53,668 | Changed since by PR #202. |
+| 11 | `cancel_pending_operator` | 47,672 |  |
+| 12 | `propose_role` | 25,436 |  |
+| 13 | `accept_role` | 28,433 to 34,433 |  |
+| 14 | `propose_admin` | 25,439 |  |
+| 15 | `accept_admin` | 30,372 |  |
+| 16 | `cancel_pending` | 22,870 |  |
+| 17 | `set_guardians` | 26,227 |  |
+| 18 | `revoke_pauser` | 17,199 |  |
+| 19 | `propose_destination` | 54,882 | Payments or treasury. Rent collector 50,861. Compliance account 52,611 to 55,611. |
+| 20 | `activate_pending_destination` | 57,687 | Payments or treasury. Rent collector 53,386. Compliance account 55,141 to 58,141. |
+| 21 | `cancel_pending_destination` | 50,582 | Payments or treasury. Rent collector 49,901. |
+| 22 | `set_allowlist_root` | 48,105 |  |
+| 23 | `clear_fulfil_halt` | 42,034 |  |
+| 24 | `pause` | 21,484 |  |
+| 25 | `unpause` | 23,197 |  |
+| 26 | `revoke_operator` | 46,352 |  |
+| 27 | `approve_claim` | 49,083 | Changed since by PR #202. |
+| 28 | `open_agency_book` | 42,136 to 46,636 |  |
+| 29 | `register_guarantee` | 74,350 to 80,350 |  |
+| 30 | `adjust_cover` | 76,384 to 80,884 |  |
+| 31 | `finalize_cover_adjustment` | 74,890 to 74,905 |  |
+| 32 | `cancel_cover_adjustment` | 60,066 to 60,081 |  |
+| 33 | `record_liability_end` | 55,585 |  |
+| 34 | `amend_refs` | 50,817 |  |
+| 35 | `close_guarantee` | 62,766 to 62,800 |  |
+| 36 | `contribute_fees` | 68,942 |  |
+| 37 | `sweep_income` | 64,706 |  |
+| 38 | `file_claim` | 74,519 to 86,519 |  |
+| 39 | `pay_claim` | 77,806 to 83,806 | Book in step. 88,950 to 93,450 when approved, exhausting the guarantee, with both book totals clamped. Changed since by PR #202. |
+| 40 | `settle_payout` | 42,376 |  |
+| 41 | `record_late_settlement` | 35,112 |  |
+| 42 | `request_deposit` | 64,884 |  |
+| 43 | `cancel_deposit` | 63,630 |  |
+| 44 | `fulfil_deposits` | 77,089 | 152,318 with 8 whole fills. |
+| 45 | `claim_shares` | 63,800 | 54,800 to 68,300 across four runs of the same build: the cost moves with a bump search. |
+| 46 | `request_redeem` | 66,260 |  |
+| 47 | `cancel_redeem` | 74,266 |  |
+| 48 | `fulfil_redeems` | 85,833 | 170,329 with 8 whole fills. |
+| 49 | `claim_assets` | 61,184 |  |
+| 50 | `advance_queue_head` | 38,948 |  |
+| 51 | `refresh` | 54,150 | 54,291 after the redeem fills. |
+| 52 | `close_claim_filing` | 62,449 to 62,464 |  |
+| 53 | `close_guarantee_account` | 46,206 |  |
+| 54 | `withdraw_excess_rent` | 14,995 |  |
+| 55 | `veto_approval` | Not measured | Added by PR #202. |
+| 56 | `withdraw_filing` | 68,346 |  |
+| 57 | `set_agency_exposure_limit` | 44,543 |  |
+| 58 | `propose_config_change` | 61,318 |  |
+| 59 | `activate_config_change` | 62,343 |  |
+| 60 | `cancel_config_change` | 44,899 |  |
+| 61 | `skim` | 49,916 |  |
+| 62 | `classify_unsolicited` | 59,159 |  |
+| 63 | `book_unsolicited` | 67,214 |  |
+| 64 | `return_unsolicited` | 52,395 | Source `Unsolicited`. The other sources read 45,343 to 53,865 in the run before, and the last run added 33 to each. |
+
+Bundles and calls through Squads v4, from the same runs:
+
+| Call | CU at `opt-level = "z"` | Measured |
+|---|---:|---|
+| `refresh` + `set_reserve_config` (every field) + `refresh`, one transaction, signed directly | 205,315 | 2026-12-10 |
+| The same bundle through Squads `vault_transaction_execute` | 242,833 | 2026-12-09 |
+| `initialize_protocol` through the upgrade multisig | 51,431 | 2026-12-09 |
+| `init_reserve` through the protocol admin multisig | 228,136 to 241,636 | 2026-12-09 |
+| `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)`, the reserve-creation proposal, through Squads | 284,309 to 302,309 | 2026-12-09 |
+| `fulfil_deposits`, 8 whole fills, through Squads | 193,216 | 2026-12-09 |
+| `fulfil_redeems`, 8 whole fills, through Squads | 214,556 | 2026-12-09 |
+| `approve_claim` through Squads, one approval | 77,128 | 2026-12-09 |
+| `approve_claim` through Squads, a batch of four | 251,158 | 2026-12-09 |
 
 ## The limits that matter
 
@@ -11,33 +105,40 @@ What each `mutav` instruction costs in compute units (CU), and the limits the of
 | Default per instruction | 200,000 CU | A transaction without `SetComputeUnitLimit` gets 200,000 CU per top-level instruction (Compute Budget instructions excluded). A Squads `vault_transaction_execute` is one top-level instruction, so the whole proposal runs inside 200,000 CU unless the transaction asks for more. |
 | Maximum per transaction | 1,400,000 CU | The most `SetComputeUnitLimit` can request. |
 
-At `opt-level = "z"` several layout-pass calls pass the 200,000 default: a `refresh` + `set_reserve_config` + `refresh` bundle (up to 228,609 CU), and `init_reserve` through the admin multisig (up to 170,711 CU plus the Squads overhead). A fill of 8 requests comes close to it. So every transaction the composers build that can reach it sets an explicit limit, below.
+Several calls pass the 200,000 default: `init_reserve` (up to 203,427 CU directly and up to 241,636 through Squads) and the `refresh` + `set_reserve_config` + `refresh` bundle (205,315 CU in the latest run and 228,609 in an earlier one). A fill of 8 requests comes close to it. So every transaction the composers build that can reach the default sets an explicit limit, below.
 
-No instruction comes within 30% of the 1,400,000 maximum, the threshold at which the plan falls back to `opt-level = "s"`. The `compute_unit_table` test fails if one does.
+No instruction comes within 30% of the 1,400,000 maximum. The `compute_unit_table` test fails if one does.
 
 ## Limits the composers set
 
-Each limit is about 1.5 times the worst case measured at `opt-level = "z"`, rounded up, except `pay_claim`.
+Each limit was set at about 1.5 times the worst case measured when it was chosen, rounded up, except `pay_claim`. The limits were checked against [`scripts/devnet/lib/compute.ts`](../../scripts/devnet/lib/compute.ts) and [`app/lib/server/compose.ts`](../../app/lib/server/compose.ts) at `c02bc72`. The "Latest worst case" column is the figure from the tables above, and the last column is the limit divided by it.
 
-| Transaction | Composed by | Worst case (z) | `SetComputeUnitLimit` |
-|---|---|---:|---:|
-| Squads `vault_transaction_execute`, any proposal but the config bundle and the reserve init | `app/lib/server/squads.ts` (execute); `executeComputeUnitLimit` in every proposal payload from `scripts/devnet/*` and `scripts/release/upgrade-proposal.ts` (`SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT`) | `init_reserve` alone through Squads 241,636 | 320,000 |
-| Squads execute of the reserve-init proposal: `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)` (`init.ts --step reserve`) | `executeComputeUnitLimit` in that payload (`SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT`) | 302,309 through Squads (0.94 of 320,000) | 455,000 |
-| Squads execute of the `refresh` + `set_reserve_config` + `refresh` bundle (`caps.ts`) | `SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` (app and scripts) | 228,609 + Squads overhead | 405,000 |
-| `refresh` + `set_reserve_config` (every field) + `refresh`, signed directly | `app/lib/server/compose.ts` (localnet protocol admin), `CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` | 228,609 | 345,000 |
-| `init_reserve`, signed directly | `scripts/devnet/dry-run.ts`, `tests-fork/happy-path.ts`, `app/scripts/seed.ts` (localnet), `INIT_RESERVE_COMPUTE_UNIT_LIMIT` | 189,617 (with the locked minimum shares, ADR 0038 d1) | 285,000 |
-| `fulfil_deposits`, 8 requests | `app/lib/server/compose.ts` (direct, localnet protocol admin) | 141,014 | 225,000 |
-| `fulfil_redeems`, 8 requests | `app/lib/server/compose.ts` (direct, localnet protocol admin) | 158,595 | 250,000 |
-| `refresh` | `app/lib/server/compose.ts` | 46,938 | 75,000 |
-| `pay_claim` | `app/lib/server/compose.ts`, `PAY_CLAIM_COMPUTE_UNIT_LIMIT` | 97,817 | 170,000 |
+| Transaction | Constant | Latest worst case | `SetComputeUnitLimit` | Ratio |
+|---|---|---:|---:|---:|
+| Squads `vault_transaction_execute`, any proposal except the three below | `SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT` (app and scripts) | 241,636 (`init_reserve` alone) | 320,000 | 1.32 |
+| Squads execute of the reserve-creation proposal: `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)` | `SQUADS_INIT_RESERVE_COMPUTE_UNIT_LIMIT` (scripts) | 302,309 | 455,000 | 1.51 |
+| Squads execute of the `refresh` + `set_reserve_config` + `refresh` bundle | `SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` (app and scripts) | 242,833 | 405,000 | 1.67 |
+| Squads execute of a batch of four `approve_claim` | `SQUADS_APPROVE_BATCH_COMPUTE_UNIT_LIMIT` (scripts) | 251,158 | 380,000 | 1.51 |
+| `refresh` + `set_reserve_config` (every field) + `refresh`, signed directly | `CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` (scripts); `COMPUTE_UNIT_LIMITS.set_reserve_config` (app) | 205,315 | 345,000 | 1.68 |
+| `init_reserve`, signed directly | `INIT_RESERVE_COMPUTE_UNIT_LIMIT` (scripts) | 203,427 | 285,000 | 1.40 |
+| `fulfil_deposits`, 8 requests, signed directly | `COMPUTE_UNIT_LIMITS.fulfil_deposits` (app) | 152,318 | 225,000 | 1.48 |
+| `fulfil_redeems`, 8 requests, signed directly | `COMPUTE_UNIT_LIMITS.fulfil_redeems` (app) | 170,329 | 250,000 | 1.47 |
+| `refresh` | `COMPUTE_UNIT_LIMITS.refresh` (app) | 54,291 | 75,000 | 1.38 |
+| `pay_claim` | `PAY_CLAIM_COMPUTE_UNIT_LIMIT` (scripts); `COMPUTE_UNIT_LIMITS.pay_claim` (app) | 93,450 | 170,000 | 1.82 |
 
-`pay_claim` gets about 1.7 times its worst case, not 1.5: running out of compute must never act as a refusal of a claim payment. The limits live in [`scripts/devnet/lib/compute.ts`](../../scripts/devnet/lib/compute.ts) and in `COMPUTE_UNIT_LIMITS` / `SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT` / `SQUADS_CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT` in [`app/lib/server/compose.ts`](../../app/lib/server/compose.ts). The pilot's `initialize` (260,000) and `set_config` bundle (275,000) limits are gone with those instructions.
+`pay_claim` gets more headroom than the others on purpose: running out of compute must never act as a refusal of a claim payment. Its highest figure in any run on this page is 99,329 CU, which the limit covers 1.71 times. The protocol-admin transactions signed directly (the config bundle, `init_reserve` and the two fills) are used on localnet, in dry runs and in the fork tests.
 
-**Durable-nonce scan.** Every protocol-admin instruction (the **N** list, spec §5) loads every top-level instruction from the instructions sysvar to refuse `AdvanceNonceAccount`: about 1,300–1,500 CU for the scan plus about 400 CU for the extra account, so about 2,000 CU per admin instruction, inside every margin above.
+The code comments beside some of these constants quote figures from earlier runs. The limits themselves match the code.
 
-A Compute Budget instruction must be top-level: it does nothing inside a vault transaction. So the Squads limit goes on the transaction that sends `vault_transaction_execute`, not into the proposal. The deploy scripts write proposals as payloads for members to create in the admin console or the Squads app. Each payload names `executeComputeUnitLimit`, and whoever executes it puts `SetComputeUnitLimit(executeComputeUnitLimit)` first in the execute transaction. The pilot app's relay already accepts Compute Budget instructions.
+**Durable-nonce scan.** Every instruction signed by the protocol admin loads every top-level instruction from the instructions sysvar to refuse `AdvanceNonceAccount`: about 1,300 to 1,500 CU for the scan plus about 400 CU for the extra account, so about 2,000 CU per instruction, inside every margin above.
 
-## After the audit #5 delta re-review fixes (2026-12-10)
+**Where the limit goes.** A Compute Budget instruction must be top-level: it does nothing inside a vault transaction. So the Squads limit goes on the transaction that sends `vault_transaction_execute`, not into the proposal. The deploy scripts write each proposal as a payload that names `executeComputeUnitLimit`, and whoever executes it puts `SetComputeUnitLimit(executeComputeUnitLimit)` first in the execute transaction.
+
+## History
+
+The runs below are kept as they were written, newest first. Later runs supersede earlier ones where they differ. Their text uses the working names of the time ("pilot list", "layout pass", branch names and commit ids).
+
+### After the audit #5 delta re-review fixes (2026-12-10)
 
 `compute_unit_table`, one run before and one after `a55a89b` (the compliance account must be a System-owned wallet with no `OperatorKey` marker; `return_unsolicited` refuses the vault authority as the compliance account). Kind 4 now derives the marker address (`find_program_address`), so its cost moves with the bump search of the new key; the table now measures it.
 
@@ -51,13 +152,13 @@ A Compute Budget instruction must be top-level: it does nothing inside a vault t
 
 The `/admin` token return now prepends an Associated Token Account `CreateIdempotent` for the compliance account's ATA (`81374df`), an estimated 20,000–35,000 CU more in the same Squads execute (not measured in LiteSVM), well inside `SQUADS_EXECUTE_COMPUTE_UNIT_LIMIT` (320,000).
 
-## After the audit #5 program batch (2026-12-10)
+### After the audit #5 program batch (2026-12-10)
 
 `compute_unit_table` at `opt-level = "z"` on `feat/layout-pass` after `8d7ecaf..9bdc985` (L-P1-1, L-P1-2, AV-P2-3, NEW-P2-2, R5P-7, R5T-2 B, AV-P2-2, F-P2-1), one run. These figures supersede the "Every instruction" and "Worst cases" tables below where they differ; the composer limits above still hold: `init_reserve` 285,000 (1.40 times 203,427), the fills 225,000 and 250,000 (1.48 and 1.47), the config bundle 345,000 (1.68), `pay_claim` 170,000 (1.82 times 93,450).
 
 **`claim_shares` (+9k between `82b9037` and `ee7f18c`).** Not a code cost: F-P2-1 adds one `checked_sub` on an account already loaded writable. `claim_shares` creates the owner's share token account idempotently through the Associated Token program, which searches the bump of an address derived from the fixture's random investor key, about 1,500 CU per extra iteration. Four runs of the same build gave 54,800, 59,300, 63,800 and 68,300 (steps of 4,500, three bump iterations), so the single-fixture "Every instruction" row moves by several thousand CU from run to run; the 58,339 below was one such draw.
 
-### Every instruction (pilot list, one fixture)
+#### Every instruction (pilot list, one fixture)
 
 | Instruction | opt-level z |
 |---|---:|
@@ -109,7 +210,7 @@ The `/admin` token return now prepends an Associated Token Account `CreateIdempo
 | `unpause` | 23,197 |
 | `withdraw_filing` | 68,346 |
 
-### Layout lifecycle (worst of 12 fresh fixtures)
+#### Layout lifecycle (worst of 12 fresh fixtures)
 
 | Instruction | opt-level z |
 |---|---:|
@@ -144,7 +245,7 @@ The `/admin` token return now prepends an Associated Token Account `CreateIdempo
 | return_unsolicited, lamports (vault authority) | 47,370 |
 | return_unsolicited, surplus shares | 53,865 |
 
-### Worst cases (12 fresh fixtures each)
+#### Worst cases (12 fresh fixtures each)
 
 | Call | opt-level z |
 |---|---:|
@@ -163,7 +264,7 @@ The `/admin` token return now prepends an Associated Token Account `CreateIdempo
 | pay_claim, both book totals clamped | 88,962–91,962 |
 | one sequenced event (self-CPI + event_hash fold), from the two pay_claim rows | 2,578–7,078 |
 
-## ADR 0038 figures (2026-12-08, layout pass step 2.12)
+### ADR 0038 figures (2026-12-08, layout pass step 2.12)
 
 Measured at `opt-level = "z"` after ADR 0038 (locked minimum shares, NAV-guard baseline, seeds on every `reserve_config`, new-cover ring, exposure limit, `withdraw_filing`, pending config changes). Worst of 12 fresh fixtures where a range is given.
 
@@ -188,14 +289,14 @@ Measured at `opt-level = "z"` after ADR 0038 (locked minimum shares, NAV-guard b
 
 Seeds on `reserve_config` (ADR 0038 d9) add one `create_program_address` (about 1,500 CU) to the 13 contexts that lacked them. The composer limits above still hold: `init_reserve` 285,000 (1.5 times), `pay_claim` 165,000 (1.66 times), the fills 225,000 and 250,000, the config bundle 345,000.
 
-## Through Squads after ADR 0038 (2026-12-09)
+### Through Squads after ADR 0038 (2026-12-09)
 
 `squads_execute_overhead`, 6 fresh fixtures each, the whole execute transaction. Squads v4 binary dumped from mainnet on 2026-12-09 (SHA-256 `dec8d3e0…`, the same as the 2026-10-11 dump below); the harness fixture `97fb2a5c…` used before gave identical figures.
 
 | Call | opt-level z |
 |---|---:|
 | `initialize_protocol`, through the upgrade multisig | 51,431 |
-| `init_reserve`, through the admin multisig | 228,136–241,636 |
+| `init_reserve`, through the protocol admin multisig | 228,136–241,636 |
 | `init_reserve` + `set_reserve_config(MaxNewCoverPerPeriod)`, the reserve-init proposal | 284,309–302,309 |
 | `fulfil_deposits`, 8 whole fills | 193,216 |
 | `fulfil_redeems`, 8 whole fills | 214,556 |
@@ -204,7 +305,7 @@ Seeds on `reserve_config` (ADR 0038 d9) add one `create_program_address` (about 
 
 The reserve-init proposal reached 0.94 of the generic 320,000 execute limit, so it now carries its own `executeComputeUnitLimit` of 455,000 (1.5 times); the test fails if it passes 0.85 of that. The same run, direct: `init_reserve` 180,617–207,617 and `pay_claim` (approved, exhausting, both totals clamped) 87,317–97,817, so the 285,000 and 165,000 composer limits are now 1.37 and 1.69 times.
 
-## `approve_claim` batches (2026-12-09)
+### `approve_claim` batches (2026-12-09)
 
 The daily batch (`scripts/devnet/approve-claims.ts`, and "Approve the day's claims" on `/admin`) packs several `approve_claim` into one Squads proposal. `approve_claim_batch_capacity` (ignored, needs `SQUADS_V4_SO`) measures it, each claim on its own guarantee (two accounts of its own per approval, the worst case). Legacy transactions, no memo, no lookup table:
 
@@ -219,7 +320,7 @@ The daily batch (`scripts/devnet/approve-claims.ts`, and "Approve the day's clai
 
 What binds: the member's create transaction carries the whole vault message (147 B per approval) and passes the 1,232-byte packet at five. The execute transaction would fit eight, and Squads v4 fails at nine with an access violation in its default 32 KiB heap. Compute is not the limit (about 58,000 CU per approval). So `MAX_APPROVALS_PER_PROPOSAL` is 4, with an execute limit of 380,000 in the scripts' payloads (1.5 times); the app's generic 320,000 also covers it (0.78). More per proposal needs a Squads transaction buffer (to lift the create limit) or an address lookup table in the vault message, which `verify-proposal` refuses today.
 
-## Layout pass figures (2026-12-08)
+### Layout pass figures (2026-12-08)
 
 Measured at `opt-level = "z"` on `feat/layout-pass` (layout pass step 4.2), after the per-reserve event sequence and hash (ADR 0036 decision 14) and the durable-nonce check (ADR 0034). The `opt-level = 3` column of the earlier tables was not re-measured. Budget: no single instruction above 60% of the 200,000 default (120,000 CU); `compute_unit_table` fails if a typical call or a lifecycle call passes it, and allows only the worst cases listed below.
 
@@ -227,9 +328,9 @@ The rows dated 2026-12-09 were measured after ADR 0038 (`amend_refs` in `Fixture
 
 **Above the 120,000 budget** (all composed with an explicit `SetComputeUnitLimit` or sent through Squads): `init_reserve` (up to 170,711), `fulfil_deposits` and `fulfil_redeems` with 8 fills (141,014 and 158,595), `set_reserve_config` with every field changed (132,812), and `refresh` + `set_reserve_config` (every field) + `refresh` in one transaction (228,609, above the 200,000 default: the 275,000 composer limit still covers it, at 1.2 times instead of 1.5).
 
-`pay_claim`'s worst case is now 97,817 CU (approved, exhausting, both book totals clamped): the composers' limit was raised from 120,000 to 165,000 in stage 4 and to 170,000 on 2026-12-09 (Julia), keeping about 1.7× headroom.
+`pay_claim`'s worst case is now 97,817 CU (approved, exhausting, both book totals clamped): the composers' limit was raised from 120,000 to 165,000 in stage 4 and to 170,000 on 2026-12-09 (founder decision, 2026-12-09), keeping about 1.7× headroom.
 
-### Worst cases (12 fresh fixtures each, min to max)
+#### Worst cases (12 fresh fixtures each, min to max)
 
 | Call | opt-level z |
 |---|---:|
@@ -248,7 +349,7 @@ The rows dated 2026-12-09 were measured after ADR 0038 (`amend_refs` in `Fixture
 | `pay_claim`, both book totals clamped (two `AgencyBookDrift` more) | 81,669–92,239 |
 | One sequenced event: `emit_cpi!` self-CPI plus the `event_hash` fold (half the difference of the two rows above) | about 4,400 (4,428–10,428; the spread is bump searches across fixtures) |
 
-### Every instruction
+#### Every instruction
 
 The pilot instruction list on one fixture (typical calls, the larger figure where a name runs twice), then the layout lifecycle (`Fixture::layout_steps`: products, a second book, cover adjustment, liability end, the rent-collector destination, reclaim), worst of 12 fresh fixtures. Destinations of kinds 1–2 (payments, treasury) are in the pilot list; kind 3 (rent collector) in the lifecycle.
 
@@ -324,13 +425,13 @@ ADR 0024 (layout pass 2.13), measured in one later run of `compute_unit_table`, 
 | `return_unsolicited`, `Foreign` | 49,850 |
 | `return_unsolicited`, `Lamports` (program account / vault authority) | 44,758 / 46,784 |
 
-Instructions that write `VaultState` now pay for the event sequence and the `event_hash` fold on every event they emit, and the admin instructions read the instructions sysvar to refuse durable-nonce transactions: that is most of the growth over the pilot figures below.
+Instructions that write `VaultState` now pay for the event sequence and the `event_hash` fold on every event they emit, and the protocol-admin instructions read the instructions sysvar to refuse durable-nonce transactions: that is most of the growth over the pilot figures below.
 
-## Pilot figures (layout v1, before the layout pass)
+### The v1 devnet program (before PR #187)
 
-The tables below are kept for the `opt-level = 3` comparison and the Squads overhead; they predate the layout pass.
+These tables describe the v1 devnet program, not the current program ([Status](../status.md#names)). They are kept for the `opt-level = 3` comparison and the Squads overhead.
 
-### Worst cases (pilot)
+#### Worst cases (pilot)
 
 Fresh fixtures for each sample: 12 per row for direct calls, 6 for calls through Squads. Ranges are min to max.
 
@@ -347,7 +448,7 @@ Fresh fixtures for each sample: 12 per row for direct calls, 6 for calls through
 
 "Every field" is every settable `set_config` field changed at once, except `feature_flags`, which has no supported bit and is listed at its current value.
 
-### Through Squads v4 `vault_transaction_execute`
+#### Through Squads v4 `vault_transaction_execute`
 
 The whole execute transaction, with the vault as the inner instructions' signer: the upgrade authority and payer for `initialize`, `VaultConfig.admin` for the rest. Squads adds about 25,000 to 60,000 CU on top of the inner instructions, growing with the number of accounts.
 
@@ -359,7 +460,7 @@ The whole execute transaction, with the vault as the inner instructions' signer:
 | `refresh` + `set_config` (every field) + `refresh` | 130,025–148,025 | 191,548–203,548 | +38% |
 | `approve_claim` | 37,783 | 48,194 | +28% |
 
-### Every instruction (pilot)
+#### Every instruction (pilot)
 
 One call of each instruction, in the order the pilot instruction list runs them on one fixture (the larger figure where a name runs twice). These are typical calls, not worst cases.
 
