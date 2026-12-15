@@ -21,14 +21,14 @@ import {
 import { blankProtocol } from './fixtures';
 import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM, TOKEN_PROGRAM } from '../devnet/lib/compose';
 import { DEVNET_GENESIS, MAINNET_GENESIS } from '../devnet/lib/cluster';
-import { BUFFER_HEADER, executableHash } from '../devnet/lib/hash';
+import { BUFFER_HEADER, executableHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
 import { squadsVaultAddress, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import { decodeInstruction, resolveMessage, sha256Hex, type DecodedInstruction } from '../release/lib/decode';
 import { parseExpectedState } from '../governance/lib/expected';
 import { compareVault, intentPath, parseIntent, type Intent } from '../release/lib/intent';
 import { squadsProposalAddress, squadsTransactionAddress, type ConfigAction, type VaultTransactionMessage } from '../release/lib/squads-tx';
 import type { Account } from '../release/lib/upgrade-check';
-import { containsBytes } from '../release/lib/upgrade-check';
+import { checkUpgradeBuffer, containsBytes } from '../release/lib/upgrade-check';
 import { composeUpgrade } from '../release/upgrade-proposal';
 import { main, parseIndex, verify, type VerifyDeps } from '../release/verify-proposal';
 import { multisigBytes, programData, testAddress } from './fixtures';
@@ -535,6 +535,16 @@ describe('upgrades (S9, S14)', () => {
     const r = await run(intent, chain, {}, OTHER_ELF);
     expect(r.code).toBe(1);
     expect(r.out).toContain('do not contain the program ID');
+  });
+
+  test('a short-delays buffer is refused off localnet and devnet, even when every hash agrees (#188)', async () => {
+    const marked = new Uint8Array([...ELF, ...new TextEncoder().encode(SHORT_DELAYS_MARKER)]);
+    const { intent, chain, vault } = await setup({ program: marked, hash: executableHash(marked) });
+    // The tool's own clusters may run it.
+    expect((await run(intent, chain, {}, marked)).code).toBe(0);
+    const p = { upgrade: intent.upgrade, vault, buffer: bufferAccount(vault, marked), programData: { owner: BPF_LOADER_UPGRADEABLE, data: programData(vault) }, so: marked };
+    expect(checkUpgradeBuffer({ ...p, cluster: 'devnet' }).failures).toEqual([]);
+    expect(checkUpgradeBuffer({ ...p, cluster: 'mainnet' }).failures).toEqual([expect.stringContaining(`the buffer holds the build-flavour marker ${SHORT_DELAYS_MARKER}`)]);
   });
 
   test('an Upgrade from another buffer than the intent names fails', async () => {

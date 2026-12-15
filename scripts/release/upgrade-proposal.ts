@@ -11,9 +11,10 @@
  * `--expected-hash` is the output of `solana-verify get-executable-hash` for
  * the verified build. Before composing anything it reads, at `confirmed`:
  * - the buffer: owned by BPF Loader Upgradeable, its authority the upgrade
- *   vault (so nobody else can rewrite it before the vote executes), and its
+ *   vault (so nobody else can rewrite it before the vote executes), its
  *   program bytes hashing to `--expected-hash` (as `solana-verify
- *   get-buffer-hash` computes it);
+ *   get-buffer-hash` computes it), and not a `short-delays` build off localnet
+ *   and devnet (#188);
  * - ProgramData: owned by the loader, its upgrade authority the vault.
  *
  * The Program Metadata IDL write and the verify-PDA write are produced by
@@ -33,7 +34,7 @@ import { guardCluster, opt, parseArgs, req, type Args } from '../devnet/lib/cli'
 import { rpcGenesis, type GenesisSource } from '../devnet/lib/cluster';
 import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM } from '../devnet/lib/compose';
 import { programDataUpgradeAuthority } from '../devnet/lib/checks';
-import { BUFFER_HEADER, bufferAuthority, bufferHash, parseExpectedHash, PROGRAM_DATA_HEADER } from '../devnet/lib/hash';
+import { BUFFER_HEADER, bufferAuthority, bufferHash, checkBuildFlavour, parseExpectedHash, PROGRAM_DATA_HEADER } from '../devnet/lib/hash';
 import { toPayload, writePayload } from '../devnet/lib/proposal';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { parseVaultIndex, squadsVaultAddress } from '../devnet/lib/squads';
@@ -53,6 +54,8 @@ export function checkUpgradeSources(p: {
   programData: Account;
   vault: Address;
   expectedHash: string;
+  /** The cluster the upgrade is for: only localnet and devnet take a `short-delays` buffer (#188). */
+  cluster: string;
 }): string[] {
   const out: string[] = [];
   const { buffer, programData, vault } = p;
@@ -64,6 +67,7 @@ export function checkUpgradeSources(p: {
       if (auth !== vault) out.push(`buffer authority is ${auth ?? 'none'}, expected the upgrade vault ${vault}`);
       const h = bufferHash(buffer.data);
       if (h !== p.expectedHash) out.push(`buffer hash is ${h}, expected ${p.expectedHash} (solana-verify get-buffer-hash)`);
+      out.push(...checkBuildFlavour(buffer.data, p.cluster, 'the buffer'));
     } catch (e) {
       out.push(`buffer: ${(e as Error).message}`);
     }
@@ -144,7 +148,7 @@ export async function main(args: Args, deps: UpgradeDeps = defaultDeps) {
   const vault = await squadsVaultAddress(multisig, vaultIndex);
   const pd = await deps.account(url, await programDataAddress(programId));
   const bufferAccount = await deps.account(url, buffer);
-  const failures = checkUpgradeSources({ buffer: bufferAccount, programData: pd, vault, expectedHash });
+  const failures = checkUpgradeSources({ buffer: bufferAccount, programData: pd, vault, expectedHash, cluster });
   if (failures.length) throw new Error(`refusing to propose the upgrade of ${programId}:\n  ${failures.join('\n  ')}`);
   const ixs = await composeUpgrade({
     programId,
