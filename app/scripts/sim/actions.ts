@@ -109,6 +109,15 @@ export async function acceptAdmin(sim: Sim, by: Actor): Promise<Instruction> {
 }
 export const cancelPendingRole = async (sim: Sim, by: Actor, role: number): Promise<Instruction> => getCancelPendingInstruction({ ...(await protocolAccounts()), authority: sim.keys[by], role });
 
+/** P10 ends with the pauser's seat empty, for P11's timer. A phase run again after it needs the pauser back; that ends the timer. */
+export async function fillPauserSeat(sim: Sim) {
+  const p = await protocolConfig(sim);
+  if (p.pauser !== NONE) return;
+  if (p.pendingPauser !== NONE) await sim.act("the pending pauser is cancelled", "admin", await cancelPendingRole(sim, "admin", ROLE_PAUSER));
+  await sim.act("the pauser is proposed again", "admin", await proposePauser(sim, sim.keys.pauser.address));
+  await sim.act("and accepts", "pauser", await acceptPauser(sim, "pauser"));
+}
+
 // ---------------------------------------------------------------- destinations
 
 /** The account a destination instruction reads beside the new one: the other money account, or the new key's operator marker. */

@@ -27,6 +27,7 @@ import { isShortDelaysBuild, programDataHash } from "../../scripts/devnet/lib/ha
 import { assertNoProcess, LocalCluster } from "../../scripts/devnet/lib/local";
 import { redactUrl, redactUrls } from "../lib/cluster";
 import { keypairSigner, newKeypairFile } from "./lib/local";
+import { fillPauserSeat } from "./sim/actions";
 import { deploySol, fmt, needs, phaseSol } from "./sim/amounts";
 import { ataOf, DEVNET_BRS, held, settlementMint, sweep, topUpSol } from "./sim/bank";
 import { buildThrowaway, checkBinary, headCommit } from "./sim/build";
@@ -164,6 +165,7 @@ async function runPhase(sim: Sim, name: string): Promise<Outcome> {
   run.save();
   try {
     await topUpSol(sim);
+    if (isClosed(run, "P10") && !["P10", "P11"].includes(name)) await fillPauserSeat(sim);
     await phase[2](sim);
   } catch (e) {
     if (e instanceof WaitingForSigners || e instanceof TimersRunning) {

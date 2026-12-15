@@ -129,9 +129,11 @@ export async function P11(sim: Sim) {
   });
   await when("P10/protocol-handovers", async () => {
     await sim.refused("21.expired", "admin2", () => acceptAdmin(sim, "admin2"), "HandoverExpired");
-    await sim.refused("19.expired", "pauser2", () => acceptPauser(sim, "pauser2"), "HandoverExpired");
+    // A phase run again after P10 filled the seat and cancelled this proposal.
+    const pauserPending = (await protocolConfig(sim)).pendingPauser !== NONE || sim.isDone("19.expired");
+    if (pauserPending) await sim.refused("19.expired", "pauser2", () => acceptPauser(sim, "pauser2"), "HandoverExpired");
     await sim.ok("22.expired-admin", "admin", () => cancelPendingRole(sim, "admin", 3));
-    await sim.ok("22.expired-pauser", "admin", () => cancelPendingRole(sim, "admin", 2));
+    if (pauserPending) await sim.ok("22.expired-pauser", "admin", () => cancelPendingRole(sim, "admin", 2));
   });
   if (waiting) throw new TimersRunning();
   await r.exitChecks(ALL.map((g) => g.agency));

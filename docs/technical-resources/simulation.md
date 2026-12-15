@@ -91,6 +91,7 @@ bun run sim sweep d1 --confirm-cluster devnet         # everything back to the r
 - **An interrupted phase** goes on from its last step with the same command. A transaction that was sent is looked up first, never sent twice.
 - **A step that had to succeed and did not, or a refusal that succeeded,** stops the phase.
 - **A refusal with another error than the expected one** is a finding: the phase goes on and ends as `findings`.
+- **A phase run again after P10** first puts the run's pauser back, because P10 leaves the seat empty. P11 then skips the check of the expired pauser proposal.
 - **`--fresh`** costs another 10 locked BRS. Run P1 only once per run: it sets the protocol up.
 - **P12** sweeps at its end when nothing was found. Otherwise run `sweep` when no phase needs another go. After a sweep the run is over: its keys hold nothing.
 
