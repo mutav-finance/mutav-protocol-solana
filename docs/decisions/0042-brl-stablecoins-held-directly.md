@@ -1,7 +1,7 @@
 # 0042 — BRL stablecoins held directly
 
-- **Status:** Proposed (2026-12-15); not built; waits for a BRL stablecoin that passes the mint screen and the issuer bar. Builds on ADR 0041 (the settlement asset, asset slots of kind *held*, the settlement floor, the reserved seeds and earmarks) and on the parts of ADR 0027 accepted through it (decisions 1 to 4 and 8, A1, A2, A7). Takes up ADR 0027 A8 (in-transit accounting), A9 (a price bound that is never a pool's spot price) and A11 (a second BRL stablecoin as the first diversifier). Would amend ADR 0023 (redemptions pay in the settlement asset only and may wait for a rebalance), ADR 0024 (`skim` and unsolicited money per asset) and ADR 0017 (issuer income stays in the settlement asset). Uses ADR 0034 decision 7 (destination delay) and ADR 0038 decision 7 (config delay with veto).
-- **Spec.** [`spec.md`](../spec.md) is not edited until this ADR is accepted. The sections that change are listed under *Consequences*.
+- **Status:** Accepted (2026-12-15), decided by Julia (founder). Not built: building waits for a BRL stablecoin that passes the mint screen and the issuer bar. Proposed (2026-12-15). The questions under *Open questions* (which coin, the de-peg bound, the caps and the rest of F3 to F11) stay open, to be set before anything is built or enabled. Builds on ADR 0041 (the settlement asset, asset slots of kind *held*, the settlement floor, the reserved seeds and earmarks) and on the parts of ADR 0027 accepted through it (decisions 1 to 4 and 8, A1, A2, A7). Takes up ADR 0027 A8 (in-transit accounting), A9 (a price bound that is never a pool's spot price) and A11 (a second BRL stablecoin as the first diversifier). When built, amends ADR 0023 (redemptions pay in the settlement asset only and may wait for a rebalance), ADR 0024 (`skim` and unsolicited money per asset) and ADR 0017 (issuer income stays in the settlement asset). Uses ADR 0034 decision 7 (destination delay) and ADR 0038 decision 7 (config delay with veto).
+- **Spec.** Acceptance builds nothing, so [`spec.md`](../spec.md) is not edited for this ADR until the PR that builds it. The sections that change are listed under *Consequences*.
 
 ## Context
 
@@ -14,7 +14,7 @@ ADR 0041 makes every reserve one settlement asset plus up to 8 asset slots, and 
 
 Terms used below, each once: an asset's **haircut** is a percentage cut applied to its value for prudence; a **de-peg** is the asset trading away from R$1; **in transit** is value that has left the reserve for an issuer and has not yet come back as the settlement asset.
 
-## Proposed decision
+## Decision
 
 ### 1. The trigger and the issuer bar
 
@@ -166,7 +166,7 @@ BRLP and fxBRL have no identified issuer and are excluded. Preferred candidates 
 - **Program** (rough, from the design pass): about 500 lines changed and 1,800 to 2,500 added, with tests about twice that. New events: `AssetAdded`, `AssetCapsSet`, `AssetInputsDisabled`, `AssetImpaired`, `AssetRemoved`, `RebalanceStarted`, `RebalanceCompleted`, `SettlementFloorBreached` (a warning; an error of the same name also exists). `DepositRequested`, `DepositFulfilled` and the cancel events gain `asset_slot` and `mint`; `StateRefreshed` gains `held_value`; `ReserveFrozenDetected` covers asset vaults. Whether those field additions meet the event rule of spec §14.4 is **not checked**. New errors, appended: `AssetNotEnabled`, `AssetInputsDisabled`, `AssetCapExceeded`, `AssetShareExceeded`, `SettlementFloorBreached`, `PriceOutOfBounds`, `StalePrice`, `AssetAccountsMismatch`, `AssetNotEmpty`, `HaircutDecrease`, `InTransitExceeded`, `InTransitExpired`, `FreezeAuthorityChanged`.
 - **Compute and accounts** (estimates, **not measured**): `refresh` adds 2 accounts per slot, 3 with a price feed, and about 3,000 to 8,000 compute units per slot. `fulfil_deposits` adds 3 accounts per batch. Other gates stay flat because they read the cache.
 - **Client, app and scripts.** `computeCoverage` takes holdings while `liquidBudget` stays settlement-only; `/capital` gets an asset picker; `/reserve` shows each asset's issuer, mint, units, valuation basis, haircut, status and share against its cap, and the floor against the actual balance; `/admin` exports the new proposals; `verify-proposal` and the governance watch learn the new instructions, a floor breach and per-asset balances. The app assumes 6 decimals in many places, and a non-6-decimal coin breaks figures silently. Rough size: about 3.7k to 5.7k lines beyond level 1.
-- **Spec, when accepted.** §2 (guardian scope), §3 (`AssetState`, the per-asset vault, escrow and receiving accounts), §3.8 (the request carve), §5.1 (`add_asset`, `set_asset_caps`, `disable_asset_inputs`, `impair_asset`, `remove_asset`, the destination kind), §5.3b (`skim` per asset; `return_unsolicited`), §5.5 (deposits in any asset; fills), §5.7 (rebalance and in-transit), §5.8 (`refresh` with every slot), §6 (the rule for moving back under coverage stress), §7 (the de-peg guard), §8 (per-asset caps), §9 to §11 (events, errors, PC-27 pinning), §14 (layout). The design-pass list uses its working names (`whitelist_asset`, `disable_asset`) and also lists `SwapBudget` and `PegBand`, which this draft defers.
+- **Spec, when built.** §2 (guardian scope), §3 (`AssetState`, the per-asset vault, escrow and receiving accounts), §3.8 (the request carve), §5.1 (`add_asset`, `set_asset_caps`, `disable_asset_inputs`, `impair_asset`, `remove_asset`, the destination kind), §5.3b (`skim` per asset; `return_unsolicited`), §5.5 (deposits in any asset; fills), §5.7 (rebalance and in-transit), §5.8 (`refresh` with every slot), §6 (the rule for moving back under coverage stress), §7 (the de-peg guard), §8 (per-asset caps), §9 to §11 (events, errors, PC-27 pinning), §14 (layout). The design-pass list uses its working names (`whitelist_asset`, `disable_asset`) and also lists `SwapBudget` and `PegBand`, which this draft defers.
 - **Docs and runbooks.** Capital-provider, reserve-framework, agency, transparency, architecture and technical-reference pages; the incident runbook (de-peg, impair), the governance watch (mint authorities of every listed asset), `verify-proposal`, the baseline's conformance rows per issuer, and the threat model (secondary issuers; de-peg; a frozen secondary vault; a fake-asset listing; a mint authority changing after listing; donations to per-asset vaults; decimal rounding).
 - **Tests.** Property tests with capped threads: the valuation sum against a reference across assets and mixed decimals; the floor after random rebalance and fill sequences; haircut only rises; a frozen asset counts 0 without reverting the others; **the coverage gate never blocks `pay_claim` with several assets**, impaired or frozen ones included; the loss bound on every rebalance. The mint screen at listing and at use, with an authority change between the two.
 - **Audit and timing.** Audited later as a delta on a new tag, after an internal audit. Estimate (**uncertain**): 4 to 5 months from the trigger with one engineer, so about May 2027 at the earliest if the trigger lands in January 2027.
@@ -183,6 +183,8 @@ BRLP and fxBRL have no identified issuer and are excluded. Preferred candidates 
 
 ## Open questions
 
+Accepted on 2026-12-15 with every question below still open. Each is set before anything is built or enabled; until then no held slot can exist.
+
 - [ ] **F3.** Which coin: BRD, legacy BRZ, or wait for BRLA or BRLV on Solana? Recommended: wait. None passes the screen and the issuer bar.
 - [ ] **F4.** The issuer bar: the screen alone, or the screen plus the written terms of decision 1? Recommended: both.
 - [ ] **F5.** The de-peg source and bound. Recommended: par, capped, with human-triggered impairment and an off-chain alert at roughly 50 to 100 bps.
@@ -195,7 +197,7 @@ BRLP and fxBRL have no identified issuer and are excluded. Preferred candidates 
 
 ## References
 
-- ADR 0041 — Multi-asset reserves by default (Proposed).
+- ADR 0041 — Multi-asset reserves by default (Accepted).
 - ADR 0017, ADR 0018, ADR 0023, ADR 0024, ADR 0027 (decisions 2, 4, 5 and 8; A1, A2, A3, A4, A6, A7, A8, A9, A11), ADR 0028, ADR 0033, ADR 0034 decision 7, ADR 0038 decision 7.
 - Research: [BRL currencies on Solana](../research/brl-currencies-on-solana.md) (2026-10-01), [Solana vault swap paths](../research/solana-vault-swap-paths.md) (2026-11-29), [Keep claims liquid, price TESOURO at source](../research/multi-asset-vaults-on-solana.md).
 - The multi-asset design pass of 2026-12-15, read at `main` `387015f`. Working notes, not part of the repository.

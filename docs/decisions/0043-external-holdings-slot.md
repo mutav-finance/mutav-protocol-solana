@@ -1,7 +1,7 @@
 # 0043 — External holdings slot
 
-- **Status:** Proposed (2026-12-15), pending founder decision D1. Not built. A **bounded exception** to ADR 0004 (NAV is computed on-chain from amounts the program moved, "not pushed by an admin") and to ADR 0027 decision 1 as accepted through ADR 0041 ("MUTAV reads value itself"), for one capped slot. Would amend spec §1 principle 2 (only holdings and prices verifiable on-chain count toward the reserve) and principle 5 (one more destination for reserve outflows). Builds on ADR 0041 (the *external* slot kind, the settlement floor), ADR 0034 decision 7 (the 48 h destination delay with veto) and ADR 0038 decision 7 (the config delay with veto). Inspired by OnRe's custody portion ([OnRe as a comparable](../research/onre-comparable.md)).
-- **Spec.** [`spec.md`](../spec.md) is not edited until this ADR is accepted. The sections that change are listed under *Consequences*.
+- **Status:** Accepted (2026-12-15), decided by Julia (founder). Not built. Proposed (2026-12-15). Decision D1 is answered yes: one capped external portion may carry a posted, attested value. D2 to D6 and the parameter values stay open, and the slot stays unusable until they are set and it is built. A **bounded exception** to ADR 0004 (NAV is computed on-chain from amounts the program moved, "not pushed by an admin") and to ADR 0027 decision 1 as accepted through ADR 0041 ("MUTAV reads value itself"), for one capped slot. When built, amends spec §1 principle 2 (only holdings and prices verifiable on-chain count toward the reserve) and principle 5 (one more destination for reserve outflows). Builds on ADR 0041 (the *external* slot kind, the settlement floor), ADR 0034 decision 7 (the 48 h destination delay with veto) and ADR 0038 decision 7 (the config delay with veto). Inspired by OnRe's custody portion ([OnRe as a comparable](../research/onre-comparable.md)).
+- **Spec.** Acceptance builds nothing, so [`spec.md`](../spec.md) is not edited for this ADR until the PR that builds it. The sections that change are listed under *Consequences*.
 
 ## Context
 
@@ -16,14 +16,15 @@ The third way is the one this ADR sets rules for: **assets held in custody outsi
 
 Terms used below, each once: the **external portion** is the assets in custody outside the program; the **posted value** is the BRL value of that portion as written on-chain by the protocol admin; an **attestation** is a third party's published statement of what the custody accounts hold on a date.
 
-## Proposed decision
+## Decision
 
 ### 1. One external slot per reserve, of the kind named in ADR 0041
 
-- A reserve may have at most one slot of kind *external*. It uses one bit of the shared bitmap. The kind is named in ADR 0041 (decided by Julia (founder), 2026-12-15) and stays unusable until this ADR is accepted and built.
+- **One capped external portion may carry a posted, attested value** (D1). Decided by Julia (founder), 2026-12-15: yes, as a bounded exception to ADR 0004 and to ADR 0027 decision 1 (decision 7 below).
+- A reserve may have at most one slot of kind *external*. It uses one bit of the shared bitmap. The kind is named in ADR 0041 (decided by Julia (founder), 2026-12-15) and stays unusable until this ADR is built and its open parameters are set (see *Open questions*).
 - It is created inert: cap 0, posted value 0. Creating it moves nothing and counts nothing.
 - The assets sit in a custody multisig. **The program never holds them** and never signs for them.
-- The slot account's seeds and fields are set by the design pass that follows founder decision D1. None is designed yet.
+- The slot account's seeds and fields are set by the design pass that follows this ADR. None is designed yet.
 
 ### 2. The value is posted, with a delay and a veto on raises
 
@@ -105,16 +106,16 @@ On `/reserve`, public, for the external slot:
 
 - **Positive.** The reserve can hold income-bearing assets before a qualifying stablecoin or an adapter exists. The build is smaller than adapters and adds no CPI. Claims and redemptions stay on the settlement asset, behind the floor.
 - **Negative.** The reserve is no longer fully recomputable from chain state: this is the first number in NAV and coverage that depends on trust in MUTAV and an attester. It adds custody, counterparty and legal risk that no program rule can bound. The audit and the public pages must state it. A raise is known 48 h before it lands.
-- **Neutral.** Nothing changes until the founders decide D1, the slot is built and audited, and the cap leaves 0.
+- **Neutral.** Nothing changes until D2 to D6 and the parameter values are set, the slot is built and audited, and the cap leaves 0.
 - **Program** (rough estimate, **not a design pass**): 600 to 1,000 lines, plus client, app and governance-watch work. Instructions to create the slot, post a value (the raise through the pending-config path), mark it down, move the settlement asset out and book a return; a new destination kind; new events and errors. None is named yet.
 - **Off-chain setup.** The custody structure, the attester and the legal home of the assets, which ties to the regulated vehicle. The governance watch needs alerts for a pending raise, a value near its maximum age, and a post that differs from the latest attestation.
-- **Spec, when accepted** (derived by analogy with ADR 0042's list; to confirm in the design pass): §1 (principles 2 and 5), §2 (who posts, who vetoes, who marks down), §3 and §3.3 (the slot account; no token account for the portion), §3.9, §4 (`stable_assets` and the invariants), §5.1 (the destination kind; the loosening list), §5.7 (the move out and the booked return), §5.8 (`refresh` and the age rule), §7 (the bounds on a posted value), §8 (the cap), §9 and §10 (events and errors), §12, §14.2.
+- **Spec, when built** (derived by analogy with ADR 0042's list; to confirm in the design pass): §1 (principles 2 and 5), §2 (who posts, who vetoes, who marks down), §3 and §3.3 (the slot account; no token account for the portion), §3.9, §4 (`stable_assets` and the invariants), §5.1 (the destination kind; the loosening list), §5.7 (the move out and the booked return), §5.8 (`refresh` and the age rule), §7 (the bounds on a posted value), §8 (the cap), §9 and §10 (events and errors), §12, §14.2.
 - **Docs.** `introduction/transparency.md`, `for-capital-providers/risks.md`, `security/known-limitations.md`, the baseline's conformance table, the threat model (a hostile post; custody loss; a late or wrong attestation; a stale value) and the incident runbook.
 - **Audit.** A delta audit after an internal one. Then the cap rises from 0 in steps.
 
 ## Alternatives considered
 
-- **No external holdings: only assets the program can see** (ADR 0042 and adapters). It keeps ADR 0004 whole. The reserve then earns only issuer income on BRS until a coin qualifies or an adapter ships. This is the outcome if D1 is "no".
+- **No external holdings: only assets the program can see** (ADR 0042 and adapters). It keeps ADR 0004 whole. The reserve then earns only issuer income on BRS until a coin qualifies or an adapter ships. Not chosen: D1 was answered yes (Julia, 2026-12-15).
 - **An adapter into a tokenized bond** (ADR 0027, TESOURO). The program reads the value itself. It waits on a BRS route, a KYC record for a program address and a written redemption time, and on 2026-11-29 TESOURO had no DEX exit. Kept as the long-term path.
 - **A posted value for the whole reserve**, as OnRe does. Rejected: it removes the on-chain NAV and the coverage gate's meaning.
 - **Count the external portion at 0 in coverage and at its posted value in NAV.** The coverage gate then needs no trust in the post. Capital in custody then backs no cover. Not adopted as the rule, since the coverage gate counts every asset at its haircut (ADR 0041); a 100% haircut gives the same result, so the founders can choose it through D2.
@@ -122,11 +123,12 @@ On `/reserve`, public, for the external slot:
 
 ## Open questions
 
-Founder decisions, from the adoption plan:
+Decided on 2026-12-15 and moved into the decision text: D1 (decision 1), answered yes.
+
+The founder decisions below stay open after acceptance, with the parameter values: the cap, the haircut, the maximum change per period and its period, the maximum age, the attester and its cadence, and the legal home of the assets. **The slot stays unusable until they are set and it is built.**
 
 | # | Decision | Recommendation |
 |---|---|---|
-| D1 | Accept a posted, attested value for one capped external portion? | Yes, as a bounded exception, if yield assets are wanted before adapters are realistic |
 | D2 | The cap and the haircut for that portion | Start at cap 0. First values are the founders' call (for example a cap of 20 to 30% of assets) |
 | D3 | Who attests, and how often | An independent third party, monthly, published |
 | D4 | The legal home of the custody assets | Decide with counsel, together with the regulated vehicle |
@@ -145,7 +147,7 @@ Design points this draft raises and does not settle (inferences, for the design 
 ## References
 
 - ADR 0004, ADR 0005, ADR 0026, ADR 0027 (decisions 1, 4 and 8; the alternatives "adapter-reported values" and "a pure admin-set accrual price"), ADR 0034 decision 7, ADR 0038 decision 7.
-- ADR 0041 — Multi-asset reserves by default (Proposed) and ADR 0042 — BRL stablecoins held directly (Proposed).
+- ADR 0041 — Multi-asset reserves by default (Accepted) and ADR 0042 — BRL stablecoins held directly (accepted, not built).
 - Research: [OnRe as a comparable](../research/onre-comparable.md) (2026-09-30; OnRe docs re-read 2026-12-15).
 - The OnRe adoption plan and the multi-asset design pass of 2026-12-15. Working notes, not part of the repository.
 - Spec §1 (principles 2 and 5), §3.9, §5.7, §7, §8.

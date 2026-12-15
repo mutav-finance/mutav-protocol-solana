@@ -2,7 +2,7 @@
 
 - **Status:** Accepted for the pilot (Julia, 2026-10-07); builds on ADR 0017 (accepted 2026-10-15). Narrows how ADR 0002 applies in the pilot and generalises its single-asset limits to per-reserve and per-adapter ones. No program change in this PR; the follow-up (#29, before the layout freeze) replaced `max_tesouro_share_bps` with the settlement floor, chose option (a) below, carved `AdapterEntry.max_share_bps` and reserved the `AdapterState` seeds.
 - **Amended by [ADR 0019](0019-v1-layout-for-the-devnet-release.md):** the inline `adapters[8]`, `max_allocated_bps` (the settlement-floor complement), `PriceParams` and `tesouro_*` fields are removed before the freeze; `VaultConfig` carves `adapter_count` and `adapter_bitmap` (0), per-adapter state lives in the `AdapterState` PDA, and there is no on-chain settlement floor until adapters ship.
-- **Amendment proposed by [ADR 0041](0041-multi-asset-reserves-by-default.md) (Proposed, 2026-12-15):** "the pilot reserve holds BRS only" becomes "the pilot's settlement asset is BRS and every other asset slot is empty", and "assets expand through adapters" becomes "through asset slots", of which an adapter is one kind. The pilot's values do not change.
+- **Amended by [ADR 0041](0041-multi-asset-reserves-by-default.md) (2026-12-15):** "the pilot reserve holds BRS only" becomes "the pilot's settlement asset is BRS and every other asset slot is empty", and "assets expand through adapters" becomes "through asset slots", of which an adapter is one kind. The pilot's values do not change.
 
 ## Context
 

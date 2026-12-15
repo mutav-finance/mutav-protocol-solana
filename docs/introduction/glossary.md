@@ -47,7 +47,7 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 
 | Term | Meaning |
 |---|---|
-| Asset slot | One of up to 8 places where a reserve can hold an asset other than its settlement asset. Three kinds are named: held (a token account the reserve owns), adapter (a position behind a pinned adapter program) and external (custody outside the program). Each slot has its own account and starts with its caps at 0. No slot exists in v1, and nothing in the program can enable one ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), proposed). |
+| Asset slot | One of up to 8 places where a reserve can hold an asset other than its settlement asset. Three kinds are named: held (a token account the reserve owns), adapter (a position behind a pinned adapter program) and external (custody outside the program). Each slot has its own account and starts with its caps at 0. No slot exists in v1, and nothing in the program can enable one ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
 | Backstop | MUTAV's own BRS added to the reserve without minting shares, so it raises NAV for every holder. Used to recapitalise the reserve. MUTAV sends it to the `unsolicited` account and the admin books it with `book_unsolicited`, receipt kind `BACKSTOP`. No fee take applies, and it works even when no shares are outstanding. |
 | BRS | A BRL stablecoin on Solana issued by Nora. The reserve's only asset in v1. Classic SPL token, 6 decimals. |
 | Coverage ratio (`c`) | The share of all remaining cover the reserve must hold. Program floor 0.10, program maximum 1.0. Devnet and pilot value 0.25 (ADR 0028). |
@@ -196,7 +196,7 @@ Terms of the layout pass (ADRs 0033–0036, accepted 2026-12-10). See [spec §3]
 - [ADR 0025: Exit fallback: a cooldown exit after `max_queue_wait_secs`](../decisions/0025-exit-fallback-cooldown-exit.md)
 - [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md)
 - [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed; guardian emergency actions decided)
-- [ADR 0041: Multi-asset reserves by default](../decisions/0041-multi-asset-reserves-by-default.md) (proposed)
+- [ADR 0041: Multi-asset reserves by default](../decisions/0041-multi-asset-reserves-by-default.md)
 - [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md)
 - [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md)
 - [ADR 0030: The admin's cancel parks the request](../decisions/0030-admin-cancel-parks-the-request.md)

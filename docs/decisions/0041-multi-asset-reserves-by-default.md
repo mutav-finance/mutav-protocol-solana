@@ -1,9 +1,9 @@
 # 0041 — Multi-asset reserves by default
 
-- **Status:** Proposed (2026-12-15), pending founder acceptance; decisions 1 to 4 and 6 decided by Julia (founder), 2026-12-15; three questions open (in decisions 5, 9 and 11). Amends ADR 0002 (an asset can also be held directly or sit in external custody, beside the adapter), ADR 0018 ("BRS only" becomes "settlement asset BRS, every other slot empty") and ADR 0033 (`reserve_mint` is the reserve's settlement asset). Accepts the asset-generic parts of ADR 0027 (decisions 1 to 3, the already-decided decisions 4 and 8, and amendment decisions A1, A2 and A7) and replaces its decision 7 with ADR 0038 decision 7. Builds on ADR 0004 (internal accounting), ADR 0005 (the coverage gate never blocks a claim payment), ADR 0024 (unsolicited money) and ADR 0026 (`adapter_count` and a bitmap carved at 0; per-asset state in its own account). No economic behaviour changes in this binary: only the settlement asset is live.
-- **Founder-decided so far** (Julia, 2026-12-15): the settlement asset is BRS on the pilot and fixed for the life of a reserve (decision 2); the Rust fields `adapter_count` and `adapter_bitmap` keep their names, and the rename is in meaning, in docs and comments (decision 3); the *external* slot kind is named now and stays unusable until ADR 0043 is accepted and built (decision 4); other assets count at par for NAV and at a haircut only in the coverage gate, which counts every asset (decision 6). Still open: the ADR 0027 split, the floor's second term and the queue-wait link (see *Open questions*). Acceptance is the gate for merging the implementing PR.
+- **Status:** Accepted (2026-12-15), decided by Julia (founder). Proposed (2026-12-15). Three questions stay open (in decisions 5, 9 and 11); until each is decided, the text as written applies. Amends ADR 0002 (an asset can also be held directly or sit in external custody, beside the adapter), ADR 0018 ("BRS only" becomes "settlement asset BRS, every other slot empty") and ADR 0033 (`reserve_mint` is the reserve's settlement asset). Accepts the asset-generic parts of ADR 0027 (decisions 1 to 3, the already-decided decisions 4 and 8, and amendment decisions A1, A2 and A7) and replaces its decision 7 with ADR 0038 decision 7. Builds on ADR 0004 (internal accounting), ADR 0005 (the coverage gate never blocks a claim payment), ADR 0024 (unsolicited money) and ADR 0026 (`adapter_count` and a bitmap carved at 0; per-asset state in its own account). No economic behaviour changes in this binary: only the settlement asset is live.
+- **Founder-decided** (Julia, 2026-12-15): the settlement asset is BRS on the pilot and fixed for the life of a reserve (decision 2); the Rust fields `adapter_count` and `adapter_bitmap` keep their names, and the rename is in meaning, in docs and comments (decision 3); the *external* slot kind is named now and stays unusable until ADR 0043 is built and its open parameters are set (decision 4); other assets count at par for NAV and at a haircut only in the coverage gate, which counts every asset (decision 6). Still open after acceptance: the ADR 0027 split, the floor's second term and the queue-wait link (see *Open questions*).
 - **Gate.** Accepted, or replaced, before the freeze tag and the external audit, because it fixes names, seed prefixes and padding earmarks that the frozen layout carries.
-- **Spec.** The implementing PR edits [`spec.md`](../spec.md) together with the code and merges only once this ADR is accepted. The sections it changes are listed under *Consequences*.
+- **Spec.** The implementing PR edits [`spec.md`](../spec.md) together with the code. The sections it changes are listed under *Consequences*.
 
 ## Context
 
@@ -20,7 +20,7 @@ Founder direction: "one reserve holding several assets should be the default".
 
 Two levels are used below. **Level 1** is this ADR: the rule, the names and the reservations, with only the settlement asset live. **Level 2** is a second asset that holds value, under ADR 0042 (held stablecoins), ADR 0027 (adapters) or ADR 0043 (external holdings).
 
-## Proposed decision
+## Decision
 
 ### 1. Every reserve is multi-asset by design
 
@@ -45,13 +45,13 @@ The slot account stores its kind as a `u8` constant (spec §14.2 R2). The three 
 
 | Kind | What it is | How its value is known | Rules | Status |
 |---|---|---|---|---|
-| **Held** | A token account the reserve owns, holding another asset directly. No CPI | Tracked units, valued by the program within bounds | ADR 0042 (Proposed) | Not built |
+| **Held** | A token account the reserve owns, holding another asset directly. No CPI | Tracked units, valued by the program within bounds | ADR 0042 (accepted, not built) | Not built |
 | **Adapter** | A position reached through a pinned adapter program acting through its own capped sub-authority | Tracked units × a price the program reads and bounds | ADR 0002, ADR 0027 | Not built |
-| **External** | Assets in custody outside the program | A value posted by the protocol admin and attested by a third party, within bounds | ADR 0043 (Proposed, pending founder decision D1) | Not built |
+| **External** | Assets in custody outside the program | A value posted by the protocol admin and attested by a third party, within bounds | ADR 0043 (accepted, not built) | Not built |
 
 - **Slot accounts.** A held slot at `["asset_state", reserve_config, mint]`; an adapter slot at `["adapter_state", reserve_config, adapter_program_id]` (spec §3.9). Both share the bitmap. The external slot's seeds are set by ADR 0043.
 - **Kind values.** Suggested: `HELD = 1`, `ADAPTER = 2`, `EXTERNAL = 3`, so that a zeroed byte names no kind (the rule ADR 0026 set for leg and role ids). The sources name the kinds, not their values. No code in this binary uses them; the upgrade that builds the first slot account pins them.
-- **The external kind is named now.** Decided by Julia (founder), 2026-12-15. Naming it does not accept ADR 0043: until ADR 0043 is accepted and built, no instruction can create an external slot.
+- **The external kind is named now.** Decided by Julia (founder), 2026-12-15. ADR 0043 is accepted and not built: until it is built and its open parameters are set, no instruction can create an external slot.
 
 ### 5. The settlement floor
 
@@ -76,7 +76,7 @@ settlement_floor = max( ceil(min_settlement_bps × stable_assets / 10_000),
 ### 6. Valuation
 
 - `stable_assets = settlement balance + held_value`, where `held_value` is the value of every enabled slot. In this binary `held_value = 0`.
-- **The program values what it tracks** (ADR 0004; ADR 0027 decision 1). A slot never reports a value the program books. ADR 0043 proposes one bounded exception.
+- **The program values what it tracks** (ADR 0004; ADR 0027 decision 1). A slot never reports a value the program books. ADR 0043 accepts one bounded exception, for one capped external slot (not built).
 - **Every slot is present at every gate.** An instruction that computes `stable_assets` receives the state of every enabled slot, and their number equals the count. A missing or extra account refuses the call.
 - **Isolation.** A frozen, impaired or unreadable slot counts 0. It never makes the valuation of the others revert.
 - **Two values per slot.** Decided by Julia (founder), 2026-12-15. A **haircut** is a percentage cut applied to an asset's value for prudence.
@@ -206,6 +206,8 @@ The `Foreign` branch of `return_unsolicited` sends out tokens of a mint the rese
 
 Decided on 2026-12-15 and moved into the decision text: F1 and F2 (decision 2), F6 and F10 (decision 6), the external kind (decision 4).
 
+The three founder questions below stay open after acceptance (2026-12-15). Until each is decided, the text as written applies: the split as listed in decision 11, the issue #30 form of the floor's second term (decision 5), and no queue-wait link (decision 9).
+
 - [ ] **The ADR 0027 split** in decision 11: accepted as listed? Recommended: yes.
 - [ ] **The floor's second term:** the issue #30 form, `provisions + max_claim_per_period`? Recommended: yes. ADR 0027 recommended it and left the choice open.
 - [ ] **The queue-wait link** of ADR 0027 decision 7: keep "the delay is at least `max_queue_wait_secs`" for slot changes, or drop it with the move to `config_delay_secs`? The sources give no recommendation. Note for the decision: `config_delay_secs` is one protocol-wide delay (ADR 0038 decision 7), so tying it to `max_queue_wait_secs` would slow every loosening, not only slot changes; a longer wait for slot changes alone would need its own field.
@@ -214,7 +216,7 @@ Decided on 2026-12-15 and moved into the decision text: F1 and F2 (decision 2), 
 ## References
 
 - ADR 0002, ADR 0004, ADR 0005, ADR 0017, ADR 0018, ADR 0019, ADR 0024, ADR 0026, ADR 0027 (decisions 1 to 8, A1 to A11), ADR 0028, ADR 0033 (decisions 2, 3, 10 and 11), ADR 0036, ADR 0038 (decisions 2, 3, 6 and 7), ADR 0039.
-- ADR 0042 — BRL stablecoins held directly (Proposed) and ADR 0043 — External holdings slot (Proposed).
+- ADR 0042 — BRL stablecoins held directly and ADR 0043 — External holdings slot (both accepted, not built).
 - Research: [Keep claims liquid, price TESOURO at source](../research/multi-asset-vaults-on-solana.md), [OnRe as a comparable](../research/onre-comparable.md), [BRL currencies on Solana](../research/brl-currencies-on-solana.md).
 - The multi-asset design pass of 2026-12-15 (program, off-chain, and decisions/docs/audit reports), read at `main` `387015f`. Working notes, not part of the repository.
 - Spec §1, §3.1, §3.2, §3.3, §3.5, §3.9, §4, §5.2, §5.3b, §5.7, §7, §8, §12, §14.1, §14.2, §14.7.
