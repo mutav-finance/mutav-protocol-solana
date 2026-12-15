@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { behindReads, composeLedger, EMPTY_ACCOUNTS, needs, PANEL_NEEDS, panelStatus, readStatus, type Panel, type ReadPart, type ReadStatus } from "../client/reserve-reads";
 
 const reads = (o: Partial<Record<ReadPart, ReadStatus>> = {}): Record<ReadPart, ReadStatus> => ({ reserve: "ready", accounts: "ready", history: "ready", ...o });
@@ -63,6 +63,67 @@ describe("usePoll: the first read never waits for a visible tab", async () => {
     expect(shouldRead(false, "hidden")).toBe(false);
     expect(shouldRead(false, "visible")).toBe(true);
     expect(shouldRead(false, undefined)).toBe(true);
+  });
+});
+
+describe("startPoll: the loop behind usePoll", async () => {
+  const { startPoll } = await import("../client/use-poll");
+  afterEach(() => vi.useRealTimers());
+  const tab = (visibilityState: DocumentVisibilityState) => Object.assign(new EventTarget(), { visibilityState });
+  const show = (doc: ReturnType<typeof tab>) => {
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  it("pauses while the tab is hidden and reads at once when it is shown again, on one timer chain", async () => {
+    vi.useFakeTimers();
+    const doc = tab("visible");
+    let reads = 0;
+    const stop = startPoll(async () => ++reads, () => 10_000, undefined, doc as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    doc.visibilityState = "hidden";
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(reads).toBe(1);
+    // Back from sleep, 5 s before the next tick: no wait.
+    show(doc);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(2);
+    // The read restarted the wait: one read per interval, not two.
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(reads).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toBe(3);
+    stop();
+    show(doc);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(3);
+  });
+
+  it("a tab shown during a read does not start a second one", async () => {
+    vi.useFakeTimers();
+    const doc = tab("visible");
+    let reads = 0;
+    let land = () => {};
+    const stop = startPoll(() => (reads++, new Promise<number>((r) => (land = () => r(1)))), () => 10_000, undefined, doc as never);
+    show(doc);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    land();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads).toBe(2);
+    stop();
+  });
+
+  it("stays stopped once `done` says the answer cannot change", async () => {
+    vi.useFakeTimers();
+    const doc = tab("visible");
+    let reads = 0;
+    startPoll(async () => ++reads, () => 10_000, () => true, doc as never);
+    await vi.advanceTimersByTimeAsync(0);
+    show(doc);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(1);
   });
 });
 

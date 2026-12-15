@@ -51,8 +51,45 @@ export function shouldRead(first: boolean, visibility: DocumentVisibilityState |
   return first || visibility === undefined || visibility === "visible";
 }
 
+type PollDoc = Pick<Document, "visibilityState" | "addEventListener" | "removeEventListener">;
+
 /**
- * Poll a read route. Reads once at mount, then pauses while the tab is hidden; `refresh()` reads now
+ * The loop behind usePoll, apart from React so it can be tested. Reads now,
+ * then again after each `delay()`; later reads pause while the tab is hidden.
+ * A tab shown again reads at once: after sleep the figures on screen are old
+ * and the next tick may be a minute away. `done(data)` true ends the loop.
+ * Returns the stop function.
+ */
+export function startPoll<T>(read: () => Promise<T | null>, delay: () => number, done: (data: T) => boolean = () => false, doc: PollDoc | undefined = typeof document === "undefined" ? undefined : document): () => void {
+  let alive = true;
+  let first = true;
+  // Set only while waiting for the next tick: null during a read and once the loop has ended.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const tick = async () => {
+    timer = null;
+    if (shouldRead(first, doc?.visibilityState)) {
+      first = false;
+      const d = await read();
+      if (d !== null && done(d)) return;
+    }
+    if (alive) timer = setTimeout(tick, delay());
+  };
+  const onVisible = () => {
+    if (doc?.visibilityState !== "visible" || timer === null) return;
+    clearTimeout(timer);
+    void tick();
+  };
+  doc?.addEventListener("visibilitychange", onVisible);
+  void tick();
+  return () => {
+    alive = false;
+    if (timer) clearTimeout(timer);
+    doc?.removeEventListener("visibilitychange", onVisible);
+  };
+}
+
+/**
+ * Poll a read route. Reads once at mount, then pauses while the tab is hidden and reads at once when it is shown again; `refresh()` reads now
  * (used right after a transaction confirms) and skips the CDN's 3 s read
  * cache with a fresh query parameter, so "how the numbers moved" is current.
  * Never two reads of one poll at once; while the server says the chain is
@@ -69,7 +106,6 @@ export function usePoll<T>(url: string, intervalMs = 10_000, until?: (data: T) =
   const loading = settledUrl !== url;
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [stale, setStale] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const alive = useRef(true);
   const inflight = useRef<Promise<T | null> | null>(null);
   const failures = useRef(0);
@@ -117,19 +153,14 @@ export function usePoll<T>(url: string, intervalMs = 10_000, until?: (data: T) =
   useEffect(() => {
     alive.current = true;
     failures.current = 0;
-    let first = true;
-    const tick = async () => {
-      if (shouldRead(first)) {
-        first = false;
-        const d = await read();
-        if (d !== null && stop.current?.(d)) return;
-      }
-      if (alive.current) timer.current = setTimeout(tick, nextDelay(intervalMs, failures.current, retryAfter.current));
-    };
-    void tick();
+    const stopPoll = startPoll(
+      () => read(),
+      () => nextDelay(intervalMs, failures.current, retryAfter.current),
+      (d) => !!stop.current?.(d),
+    );
     return () => {
       alive.current = false;
-      if (timer.current) clearTimeout(timer.current);
+      stopPoll();
     };
   }, [read, intervalMs]);
 
