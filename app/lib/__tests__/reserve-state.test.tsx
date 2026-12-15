@@ -5,10 +5,11 @@ import { reserveStatus, type TokenFacts } from "../view";
 import { protocol, state } from "./fixtures";
 
 const token = (reserveFrozen = false): TokenFacts => ({ mint: "m", mintOwner: null, freezeAuthority: null, supply: null, reserveFrozen });
-const r = (over: { paused?: number; frozen?: boolean; mode?: number; fulfilHalted?: boolean } = {}) => ({
+const r = (over: { paused?: number; frozen?: boolean; mode?: number; fulfilHalted?: boolean; paymentsFrozen?: boolean } = {}) => ({
   protocol: protocol({ paused: over.paused ?? 0 }),
   state: state({ mode: over.mode ?? 0, fulfilHalted: over.fulfilHalted ?? false }),
   token: token(over.frozen),
+  payments: { exists: true, owner: "o", mint: "m", delegate: null, closeAuthority: null, frozen: over.paymentsFrozen ?? false, expectedOwner: null },
   now: 1_797_343_400n,
 });
 
@@ -16,16 +17,20 @@ describe("reserveStatus", () => {
   it("reads as fine when nothing is stopped", () => {
     expect(reserveStatus(r())).toEqual({ text: "Nothing paused: guarantees and queue fills run normally.", fine: true });
   });
-  it("lists what a pause stops, and keeps claim payments open", () => {
-    expect(reserveStatus(r({ paused: 1 })).text).toBe("Stopped: new guarantees, deposits, redemptions (paused). Claim payments are never stopped.");
-    expect(reserveStatus(r({ mode: 1 })).text).toBe("Stopped: new guarantees, redemptions (under-covered). Open: deposits. Claim payments are never stopped.");
+  it("lists what a pause, under-coverage or a halt stops, and keeps claim payments open", () => {
+    expect(reserveStatus(r({ paused: 1 })).text).toBe("Stopped: new guarantees, deposits, redemptions (paused). Claim payments are not stopped.");
+    expect(reserveStatus(r({ mode: 1 })).text).toBe("Stopped: new guarantees, redemptions (under-covered). Open: deposits. Claim payments are not stopped.");
+    expect(reserveStatus(r({ fulfilHalted: true })).text).toBe("Stopped: new deposits, redemptions (queue fills halted). Open: guarantees. Claim payments are not stopped.");
   });
-  it("says a frozen reserve account stops claim payments too", () => {
-    const s = reserveStatus(r({ frozen: true }));
-    expect(s.fine).toBe(false);
-    expect(s.text).toContain("frozen by the BRS issuer");
-    expect(s.text).toContain("claim payments included");
-    expect(s.text).not.toContain("never stopped");
+  it("says a frozen reserve account stops claim payments too, paused or not", () => {
+    const frozen = "Nothing can leave the frozen reserve token account, claim payments included.";
+    expect(reserveStatus(r({ frozen: true }))).toEqual({ text: `Stopped: new guarantees, deposits, redemptions (reserve token account frozen by the BRS issuer). ${frozen}`, fine: false });
+    expect(reserveStatus(r({ frozen: true, paused: 1 })).text).toBe(`Stopped: new guarantees, deposits, redemptions (reserve token account frozen by the BRS issuer; paused). ${frozen}`);
+  });
+  it("says a frozen payments account stops claim payments, and nothing else", () => {
+    const stopped = "Claim payments are stopped: the payments account is frozen and cannot receive them.";
+    expect(reserveStatus(r({ paymentsFrozen: true }))).toEqual({ text: stopped, fine: false });
+    expect(reserveStatus(r({ paymentsFrozen: true, paused: 1 })).text).toBe(`Stopped: new guarantees, deposits, redemptions (paused). ${stopped}`);
   });
 });
 

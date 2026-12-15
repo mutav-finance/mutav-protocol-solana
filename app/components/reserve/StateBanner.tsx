@@ -9,7 +9,7 @@
 import { fmtTime } from "@/lib/format";
 import { reserveStatus, type ReserveView } from "@/lib/view";
 
-export function StateBanner({ r, read }: { r: Pick<ReserveView, "protocol" | "state" | "token" | "now">; read?: "busy" | "failed" }) {
+export function StateBanner({ r, read }: { r: Pick<ReserveView, "protocol" | "state" | "token" | "payments" | "now">; read?: "busy" | "failed" }) {
   const s = reserveStatus(r);
   if (s.fine && !read) return null;
   return (

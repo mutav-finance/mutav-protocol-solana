@@ -173,15 +173,29 @@ export async function mapLimit<A, B>(xs: readonly A[], fn: (x: A) => Promise<B>,
 /**
  * The head of a `ProgramData` account (upgradeable loader): [0..4) variant 3,
  * [4..12) last deploy slot, [12] upgrade-authority option, [13..45) the
- * authority. Undefined when the account is missing or is not a ProgramData.
+ * authority. Undefined when the account is missing, is not a ProgramData, or
+ * its option tag is neither 0 (no authority) nor 1.
  */
 export function programFacts(programData: string, d: Uint8Array | null): ProgramFacts | undefined {
   if (!d || d.length < 45 || new DataView(d.buffer, d.byteOffset, d.byteLength).getUint32(0, true) !== 3) return undefined;
-  return { programData, upgradeAuthority: d[12] === 1 ? getAddressDecoder().decode(d.subarray(13, 45)) : null };
+  if (d[12] === 0) return { programData, upgradeAuthority: null };
+  return d[12] === 1 ? { programData, upgradeAuthority: getAddressDecoder().decode(d.subarray(13, 45)) } : undefined;
 }
 
 /** It changes only at an upgrade or a hand-over of the authority: read once a minute, not on every poll. */
 const PROGRAM_TTL_MS = 60_000;
+
+/**
+ * The program facts, read at most once a minute. Never a last-good value
+ * (the caller drops the stale flag): when the read fails the answer is
+ * undefined, shown as "unknown / not read", so a key from before a hand-over
+ * is never shown as the current one.
+ */
+export const cachedProgramFacts = (key: string, read: () => Promise<ProgramFacts | undefined>, now?: () => number): Promise<ProgramFacts | undefined> =>
+  cachedRead(`program:${key}`, read, { ttlMs: PROGRAM_TTL_MS, allowStale: false, now }).then(
+    (c) => c.value,
+    () => undefined,
+  );
 
 /** Who can upgrade the program. Reads 45 bytes in its own call: the account holds the whole executable. */
 async function readProgramFacts(env: ServerEnv): Promise<ProgramFacts | undefined> {
@@ -219,7 +233,7 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
     Promise.all(chunks(productAddrs).map((c) => fetchEncodedAccounts(rpc, c, READ))).then((x) => x.flat()),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
-    cachedRead(`program:${env.programId}`, () => readProgramFacts(env), { ttlMs: PROGRAM_TTL_MS }).then((c) => c.value),
+    cachedProgramFacts(env.programId, () => readProgramFacts(env)),
   ]);
   const products = productAccs.flatMap((a) => (a.exists && a.programAddress === env.programId ? [{ address: a.address as string, data: decodeProduct(a).data }] : []));
   const clock = clockFacts(clockAcc!);

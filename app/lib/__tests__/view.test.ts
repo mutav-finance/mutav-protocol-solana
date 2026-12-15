@@ -237,9 +237,9 @@ describe("investor requests", () => {
 
 describe("upgrade authority", () => {
   const p = protocol({ admin: "Admin1111111111111111111111111111111111111" as never });
-  it("is compared with the Reserve Admin key, never assumed", () => {
-    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: p.admin } })).toBe("the same key as the Reserve Admin");
-    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: "Other" } })).toBe("not the Reserve Admin key");
+  it("is compared with the Reserve Admin key, never assumed: a separate key is the design (ADR 0020)", () => {
+    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: p.admin } })).toBe("the same key as the Reserve Admin; the design calls for a separate key");
+    expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: "Other" } })).toBe("a separate key from the Reserve Admin, as designed");
     expect(upgradeAuthorityNote({ protocol: p, program: { programData: "PD", upgradeAuthority: null } })).toBe("the program cannot be upgraded");
     expect(upgradeAuthorityNote({ protocol: p })).toMatch(/^not read/);
   });

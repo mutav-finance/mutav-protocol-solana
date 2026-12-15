@@ -8,7 +8,7 @@ import { config, protocol } from "./fixtures";
 const NONE = "11111111111111111111111111111111";
 const addresses = Object.fromEntries(["config", "state", "vaultAuthority", "shareMint", "reserve", "pendingDeposits", "pendingRedemptions", "claims", "unsolicited", "lockedShares", "eventAuthority", "protocol"].map((k) => [k, `addr-${k}`])) as ReserveView["addresses"];
 
-const view = (upgradeAuthority: string | null): ReserveView =>
+const view = (upgradeAuthority: string | null | undefined): ReserveView =>
   ({
     programId: "program-id",
     explorerRpc: "",
@@ -17,7 +17,7 @@ const view = (upgradeAuthority: string | null): ReserveView =>
     config: config({ operator: "key-operator", mutavCapitalWallet: "key-capital", treasuryAccount: "acc-fee", paymentsAccount: "acc-payments", reserveMint: "mint-brs" } as never),
     token: { mint: "mint-brs", mintOwner: null, freezeAuthority: null, supply: null, reserveFrozen: false },
     incomeInbox: { address: "acc-inbox", exists: true, amount: 0n },
-    program: { programData: "addr-program-data", upgradeAuthority },
+    program: upgradeAuthority === undefined ? undefined : { programData: "addr-program-data", upgradeAuthority },
   }) as unknown as ReserveView;
 
 const html = (r: ReserveView) => renderToStaticMarkup(<><ProofCards r={r} /><Accounts r={r} /></>);
@@ -35,11 +35,16 @@ describe("the Verify tab's accounts", () => {
     expect(out).toContain("1 of the 3 guardian slots is set.");
   });
 
-  it("says when the upgrade authority is not the Reserve Admin key, and never assumes it is", () => {
-    expect(html(view("key-upgrade"))).toContain("not the Reserve Admin key");
-    expect(html(view("key-upgrade"))).not.toContain("Also the program&#x27;s upgrade authority");
-    expect(html(view("key-admin"))).toContain("the same key as the Reserve Admin");
-    expect(html(view("key-admin"))).toContain("Also the program&#x27;s upgrade authority");
+  it("reads a separate upgrade key as the design, and the Reserve Admin key as a deviation", () => {
+    expect(html(view("key-upgrade"))).toContain("a separate key from the Reserve Admin, as designed");
+    expect(html(view("key-admin"))).toContain("the same key as the Reserve Admin; the design calls for a separate key");
     expect(html(view(null))).toContain("the program cannot be upgraded");
+  });
+
+  it("shows unknown, not read, when the ProgramData read gave nothing", () => {
+    const out = html(view(undefined));
+    expect(out).toContain(">unknown<");
+    expect(out.match(/not read: the program&#x27;s ProgramData account was not found or could not be read/g)).toHaveLength(2);
+    expect(out).not.toContain("addr-program-data");
   });
 });

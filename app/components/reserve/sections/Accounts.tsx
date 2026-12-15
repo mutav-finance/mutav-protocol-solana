@@ -75,7 +75,7 @@ export function Accounts({ r }: { r: ReserveView }) {
 
   // Hero: the keys that sign. What a verifier checks first.
   const signers: Signer[] = [
-    { name: "Reserve Admin (Squads multisig)", address: r.protocol.admin, a: ACCOUNT_ROLES.admin, does: `Governs the reserve.${upgradeAuthority === r.protocol.admin ? " Also the program's upgrade authority." : ""}` },
+    { name: "Reserve Admin (Squads multisig)", address: r.protocol.admin, a: ACCOUNT_ROLES.admin, does: "Governs the reserve." },
     {
       name: "Pauser",
       address: r.protocol.pauser,
