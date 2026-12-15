@@ -25,7 +25,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::{AgencyBookDrift, ClaimPaid},
-    instructions::operator::guarantee_state,
+    instructions::operator::{bump_mutation_seq, guarantee_state},
     state::{AgencyBook, ClaimFiling, Guarantee, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -299,10 +299,7 @@ pub fn handle_pay_claim(
         .claims_paid_total
         .checked_add(amount)
         .ok_or(MutavError::MathOverflow)?;
-    state.mutation_seq = state
-        .mutation_seq
-        .checked_add(1)
-        .ok_or(MutavError::MathOverflow)?;
+    bump_mutation_seq(state)?;
 
     // The book: saturating, never an error (ADR 0036 F-T2-3 option (a)). A
     // clamp means the book had drifted below `state`; it is reported, not
