@@ -49,6 +49,9 @@ import {
   checkUnsolicited,
   checkUnsolicitedMoves,
   checkImmediateLoosenings,
+  FETCH_CONCURRENCY,
+  scanReserveState,
+  stateScanFindings,
   recoverAgencyKey,
   checkMultisig,
   checkNonces,
@@ -245,7 +248,10 @@ function source(f: Fake): WatchSource {
     },
     async transaction(s) {
       guard('transaction');
-      return f.txs[s] ?? null;
+      const tx = f.txs[s];
+      // As `kitSource`: a listed transaction the RPC does not serve is an error.
+      if (!tx) throw new Error(`transaction ${s} not found`);
+      return tx;
     },
     async mutavEvents(s) {
       guard('mutavEvents');
@@ -287,6 +293,10 @@ function tokenBytes(amount: bigint) {
 }
 
 const noIntents = () => false;
+
+/** A walk of the reserve state: the 7 d of the beneficiary rule unless `windowSecs` says the 7 h of the short checks. */
+const scanned = (f: Fake, e: ExpectedState, o?: { pageSize: number; maxPages: number }, windowSecs = 7 * 86_400) =>
+  scanReserveState(source(f), e, NOW, windowSecs, o);
 
 const stateAddress = async (e: ExpectedState) => (await findReserveAddresses(e.reserveConfig.reserveIndex, { programAddress: e.program.id })).state;
 
@@ -379,7 +389,65 @@ describe('runChecks', () => {
     };
     const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
     expect(exitCode(r)).toBe(2);
-    expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
+    expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['reserve state scan', 'unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
+  });
+
+  test('two walks of the reserve state serve the three event checks: 7 h for the short ones, then 7 d', async () => {
+    const e = expected();
+    const f = await matching(e);
+    const state = await stateAddress(e);
+    // One a day: older than the 7 h window of the moves and loosenings, inside the 7 d of the beneficiary rule.
+    f.sigs = Array.from({ length: 4 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - 86_400 * (i + 1), err: null }));
+    f.events = Object.fromEntries(f.sigs.map((x, i) => [x.signature, [{ name: 'RefsAmended', event: { agencyKey: new Uint8Array(16).fill(7), agencySeq: i, reason: 3 } }]]));
+    const src = source(f);
+    const { signatures, mutavEvents } = src;
+    const walks: string[] = [];
+    const reads: string[] = [];
+    src.signatures = async (a, o) => {
+      walks.push(a);
+      return a === state ? signatures(a, o) : [];
+    };
+    src.mutavEvents = async (s, p) => {
+      reads.push(s);
+      return mutavEvents(s, p);
+    };
+    const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
+    expect(r.errors).toEqual([]);
+    // One page each: the 7 h walk reads no transaction here, the 7 d walk reads each once.
+    expect(walks.filter((a) => a === state)).toHaveLength(2);
+    expect(reads.sort()).toEqual(['s0', 's1', 's2', 's3']);
+    expect(r.ran).toEqual(expect.arrayContaining(['reserve state scan', 'unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
+    expect(r.findings.map((x) => [x.check, x.severity])).toEqual([['beneficiary changes', 'CRITICAL']]);
+  });
+
+  test('an unserved transaction older than 7 h fails only the 7 d checks: the short ones still report', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // An allowlist root set and a classify an hour ago; the node has dropped a transaction of 6 days ago.
+    f.sigs = [
+      { signature: 'recent', blockTime: NOW - 3_600, err: null },
+      { signature: 'gone', blockTime: NOW - 6 * 86_400, err: null },
+    ];
+    f.events = { recent: [{ name: 'AllowlistRootUpdated', event: { root: new Uint8Array(32).fill(0xab) } }, { name: 'UnsolicitedClassified', event: { amount: 7_000_000n } }] };
+    f.txs = { recent: { accountKeys: [], pre: [], post: [] } };
+    const src = source(f);
+    const { mutavEvents } = src;
+    src.mutavEvents = async (s, p) => {
+      if (s === 'gone') throw new Error(`transaction ${s} not found`);
+      return mutavEvents(s, p);
+    };
+    const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
+    expect(exitCode(r)).toBe(2);
+    expect(r.errors).toEqual([
+      { check: 'reserve state scan', message: 'transaction gone not found' },
+      { check: 'beneficiary changes', message: 'transaction gone not found' },
+    ]);
+    expect(r.ran).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings']));
+    expect(r.findings.map((x) => [x.check, x.severity])).toEqual([
+      ['unsolicited moves', 'HIGH'],
+      ['immediate loosenings', 'HIGH'],
+    ]);
+    expect(r.findings[1]!.message).toContain('set_allowlist_root');
   });
 
   test('findings without errors exit 1', async () => {
@@ -880,6 +948,24 @@ describe('checkOutflows', () => {
     f.txs = {};
     await expect(checkOutflows(source(f), e.reserve, NOW)).rejects.toThrow('not found');
   });
+
+  test('transactions are fetched FETCH_CONCURRENCY at a time, never more', async () => {
+    const rows: [string, number, TxBalances][] = Array.from({ length: 20 }, (_, i) => [`s${i}`, NOW - i, tx(5n, 0n)]);
+    const src = source(chain(rows));
+    const { transaction } = src;
+    let inFlight = 0;
+    let peak = 0;
+    src.transaction = async (s) => {
+      peak = Math.max(peak, ++inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight--;
+      return transaction(s);
+    };
+    expect((await checkOutflows(src, e.reserve, NOW)).total).toBe(100n);
+    expect(FETCH_CONCURRENCY).toBeGreaterThanOrEqual(4);
+    expect(FETCH_CONCURRENCY).toBeLessThanOrEqual(8);
+    expect(peak).toBe(FETCH_CONCURRENCY);
+  });
 });
 
 describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
@@ -936,15 +1022,7 @@ describe('checkBeneficiaryChangesOnChain (ADR 0036 decision 15c)', () => {
     const f = await matching(e);
     f.sigs = sigs(4);
     f.events = Object.fromEntries(f.sigs.map((x, i) => [x.signature, amended(1)(i)]));
-    expect(await checkBeneficiaryChangesOnChain(source(f), e, NOW)).toEqual([]);
-  });
-
-  test('a scan stopped at its bound is HIGH', async () => {
-    const e = expected();
-    const f = await matching(e);
-    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
-    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
-    expect(out.map((x) => [x.severity, x.message.includes('stopped at the bound')])).toEqual([['HIGH', true]]);
+    expect(checkBeneficiaryChangesOnChain(await scanned(f, e), NOW)).toEqual([]);
   });
 
   test('many unrelated state writes newer than the changes do not hide them (re-audit: refresh blinding)', async () => {
@@ -954,33 +1032,99 @@ describe('checkBeneficiaryChangesOnChain (ADR 0036 decision 15c)', () => {
     const noise = Array.from({ length: 2000 }, (_, i) => ({ signature: `n${i}`, blockTime: NOW - 60, err: null }));
     f.sigs = [...noise, ...sigs(4)];
     f.events = Object.fromEntries(sigs(4).map((x, i) => [x.signature, amended(3)(i)]));
-    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW);
+    const out = checkBeneficiaryChangesOnChain(await scanned(f, e), NOW);
     expect(out.map((x) => x.severity)).toEqual(['CRITICAL']);
-  });
-
-  test('the safety cap is a HIGH "scan incomplete", never silence', async () => {
-    const e = expected();
-    const f = await matching(e);
-    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
-    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
-    expect(out).toHaveLength(1);
-    expect(out[0]!.severity).toBe('HIGH');
-    expect(out[0]!.message).toContain('scan incomplete: 2 signatures read, window not covered');
   });
 });
 
-describe('kitSource.mutavEvents', () => {
+describe('scanReserveState (the walks the event checks share)', () => {
+  test('the safety cap is one HIGH "scan incomplete" that says which windows are covered; a covered scan is quiet', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - i, err: null }));
+    const out = stateScanFindings(await scanned(f, e, { pageSize: 1, maxPages: 2 }), e, NOW);
+    expect(out.map((x) => [x.severity, x.check, x.message.includes('stopped at the bound')])).toEqual([['HIGH', 'reserve state scan', true]]);
+    expect(out[0]!.message).toContain('scan incomplete: 2 signatures read, window not covered');
+    expect(out[0]!.message).toContain(new Date((NOW - 1) * 1000).toISOString());
+    // Stopped 1 s back: neither window is covered.
+    expect(out[0]!.message).toContain('7.0 h window NOT covered');
+    expect(out[0]!.message).toContain('7.0 d window NOT covered');
+    // Stopped 8 h back: the short checks saw their whole window, the beneficiary rule did not.
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - i * 8 * 3_600, err: null }));
+    const [far] = stateScanFindings(await scanned(f, e, { pageSize: 1, maxPages: 2 }), e, NOW);
+    expect(far!.message).toContain('7.0 h window covered');
+    expect(far!.message).toContain('7.0 d window NOT covered');
+    expect(stateScanFindings(await scanned(f, e), e, NOW)).toEqual([]);
+  });
+
+  test('a capped scan still yields the findings of what it read', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - i, err: null }));
+    f.events = { s0: [{ name: 'UnsolicitedClassified', event: { amount: 7_000_000n } }] };
+    const scan = await scanned(f, e, { pageSize: 1, maxPages: 2 }, e.reserve.outflowWindowSecs);
+    expect(scan.complete).toBe(false);
+    expect(checkUnsolicitedMoves(scan, e, NOW).map((x) => [x.severity, x.message.includes('classify_unsolicited moved 7 BRS')])).toEqual([['HIGH', true]]);
+  });
+
+  test('it reads back to the start of its window and stops there; failed transactions are not fetched', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [
+      { signature: 'in', blockTime: NOW - 6 * 86_400, err: null },
+      { signature: 'failed', blockTime: NOW - 6 * 86_400, err: { failed: true } },
+      { signature: 'out', blockTime: NOW - 7 * 86_400 - 1, err: null },
+    ];
+    f.events = { in: [{ name: 'StateRefreshed', event: {} }], failed: [{ name: 'StateRefreshed', event: {} }], out: [{ name: 'StateRefreshed', event: {} }] };
+    const scan = await scanned(f, e);
+    expect(scan.events.map((x) => [x.signature, x.blockTime])).toEqual([['in', NOW - 6 * 86_400]]);
+    expect(scan).toMatchObject({ read: 2, complete: true });
+    expect(await scanned(f, e, undefined, e.reserve.outflowWindowSecs)).toMatchObject({ events: [], read: 0, complete: true });
+  });
+});
+
+describe('kitSource (transactions)', () => {
   const realFetch = globalThis.fetch;
   afterEach(() => {
     globalThis.fetch = realFetch;
   });
 
   test('a transaction the RPC listed but does not serve is an error, not "no events"', async () => {
+    let calls = 0;
     globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      calls++;
       const { id } = JSON.parse(String(init?.body));
       return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: null }), { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
-    await expect(kitSource('http://127.0.0.1:1').mutavEvents('sig', expected().program.id)).rejects.toThrow('not found');
+    const src = kitSource('http://127.0.0.1:1');
+    await expect(src.mutavEvents('sig', expected().program.id)).rejects.toThrow('not found');
+    // The same for the balances: every caller of `transaction` fails the run, none skips.
+    // A failure is not kept: the next check asks the RPC again.
+    await expect(src.transaction('sig')).rejects.toThrow('not found');
+    expect(calls).toBe(2);
+  });
+
+  test('one getTransaction per signature per run: the balances and the events share it', async () => {
+    const calls: string[] = [];
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      const { id, params } = JSON.parse(String(init?.body));
+      calls.push(params[0]);
+      const result = {
+        slot: 1,
+        blockTime: NOW,
+        meta: { err: null, innerInstructions: [], preTokenBalances: [], postTokenBalances: [{ accountIndex: 0, uiTokenAmount: { amount: '7' } }] },
+        transaction: { signatures: [params[0]], message: { accountKeys: [A] } },
+      };
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    const src = kitSource('http://127.0.0.1:1');
+    const [tx, events, again] = await Promise.all([src.transaction('sig'), src.mutavEvents('sig', expected().program.id), src.transaction('sig')]);
+    expect(tx).toEqual({ accountKeys: [A], pre: [], post: [{ accountIndex: 0, amount: '7' }] });
+    expect(again).toEqual(tx);
+    expect(events).toEqual([]);
+    expect(calls).toEqual(['sig']);
+    await src.transaction('other');
+    expect(calls).toEqual(['sig', 'other']);
   });
 
   test('an HTTP 429 (public-RPC rate limit) is retried with backoff, then the call succeeds', async () => {
@@ -1177,60 +1321,100 @@ describe('checkUnsolicited (ADR 0024)', () => {
     expect(x!.message).toContain('run skim');
   });
 
-  /** A transaction leaving `acct` at `amount`. */
-  const at_ = (acct: string, amount: bigint): TxBalances => ({ accountKeys: [acct], pre: [], post: [{ accountIndex: 0, amount: String(amount) }] });
+  /** A transaction taking `acct` from `before` to `amount` (no `before`: the account held no tokens). */
+  const at_ = (acct: string, amount: bigint, before?: bigint): TxBalances => ({
+    accountKeys: [acct],
+    pre: before === undefined ? [] : [{ accountIndex: 0, amount: String(before) }],
+    post: [{ accountIndex: 0, amount: String(amount) }],
+  });
   const day = 86_400;
+  const windowStart = new Date((NOW - 30 * day) * 1000).toISOString();
 
-  test('dated from the last time the balance was at most R$10: past 30 days is HIGH (audit #5 R5T-6)', async () => {
+  test('above R$10 for the whole 30 days is HIGH; a low point inside them is not (audit #5 R5T-6)', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
-    // Newest first: 50 BRS after a transfer 1 day ago, 20 BRS after one 40 days ago, 0 before that.
+    // Newest first: 20 → 50 BRS a day ago; the 20 BRS came 40 days ago, in a transaction the walk never reads.
     f.sigs = [
       { signature: 'new', blockTime: NOW - day, err: null },
       { signature: 'old', blockTime: NOW - 40 * day, err: null },
       { signature: 'open', blockTime: NOW - 50 * day, err: null },
     ];
-    f.txs = { new: at_(at.unsolicited, 50n * BRS), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 20n * BRS) };
     const [x] = await checkUnsolicited(source(f), e, NOW);
-    expect(x?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
-    // Back at R$5 forty days ago: above the line only since yesterday.
-    f.txs.old = at_(at.unsolicited, 5n * BRS);
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'unsolicited' });
+    expect(x!.message).toContain(`since before ${windowStart}`);
+    expect(x!.message).toContain('past the 30-day return window');
+    // At R$5 until yesterday: above the line only since then.
+    f.txs.new = at_(at.unsolicited, 50n * BRS, 5n * BRS);
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
   });
 
-  test('many transfers under R$10 each add up and are dated; a balance at most R$10 is not reported', async () => {
+  test('many transfers under R$10 each add up; a balance at most R$10 is not reported', async () => {
     const { e, f, at } = await chain({ unsolicited: 25n * BRS });
     f.sigs = [
       { signature: 'a', blockTime: NOW - 3_600, err: null },
       { signature: 'b', blockTime: NOW - 40 * day, err: null },
       { signature: 'c', blockTime: NOW - 41 * day, err: null },
     ];
-    f.txs = { a: at_(at.unsolicited, 25n * BRS), b: at_(at.unsolicited, 15n * BRS), c: at_(at.unsolicited, 9n * BRS) };
+    // 9, then 15 forty days ago, then 25 an hour ago: no single transfer above R$10.
+    f.txs = { a: at_(at.unsolicited, 25n * BRS, 15n * BRS) };
     expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('past the 30-day return window');
     f.accounts.set(at.unsolicited, { owner: TOKEN, data: tokenBytes(10n * BRS) });
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
   });
 
-  test('a transaction the RPC no longer serves, or with no post-balance, is never a low point', async () => {
+  test('history older than 30 days is never read: a pruned transaction there cannot fail the run, and old money is still HIGH', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    // The money came 5 days ago; the node no longer serves the account's older transactions.
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - 5 * day, err: null },
+      { signature: 'pruned', blockTime: NOW - 60 * day, err: null },
+      { signature: 'pruned2', blockTime: NOW - 90 * day, err: null },
+    ];
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 0n) };
+    expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
+    // Nothing moved for 45 days: the balance now is the balance the 30 days opened with.
+    f.sigs = f.sigs.slice(1).map((x) => ({ ...x, blockTime: NOW - 45 * day }));
+    f.txs = {};
+    const [x] = await checkUnsolicited(source(f), e, NOW);
+    expect(x).toMatchObject({ severity: 'HIGH', check: 'unsolicited' });
+    expect(x!.message).toContain(`since before ${windowStart}`);
+    expect(x!.message).toContain('older history is not read');
+  });
+
+  test('inside the 30 days, a transaction the RPC listed but does not serve fails the check: skipped, it could hide a low point', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
     f.sigs = [
       { signature: 'new', blockTime: NOW - day, err: null },
-      { signature: 'gone', blockTime: NOW - 35 * day, err: null },
-      { signature: 'other', blockTime: NOW - 36 * day, err: null },
-      { signature: 'old', blockTime: NOW - 40 * day, err: null },
+      { signature: 'gone', blockTime: NOW - 20 * day, err: null },
       { signature: 'open', blockTime: NOW - 50 * day, err: null },
     ];
-    f.txs = { new: at_(at.unsolicited, 50n * BRS), other: at_('11111111111111111111111111111111', 0n), old: at_(at.unsolicited, 20n * BRS), open: at_(at.unsolicited, 0n) };
-    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain(`since ${new Date((NOW - 40 * day) * 1000).toISOString()}`);
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 40n * BRS) };
+    await expect(checkUnsolicited(source(f), e, NOW)).rejects.toThrow('transaction gone not found');
+    const r = await runChecks(source(f), e, { nowSecs: NOW, intentExists: noIntents });
+    expect(exitCode(r)).toBe(2);
+    expect(r.errors.map((x) => x.check)).toContain('unsolicited');
+  });
+
+  test('a transaction with no post-balance for the account is never a low point', async () => {
+    const { e, f, at } = await chain({ unsolicited: 50n * BRS });
+    f.sigs = [
+      { signature: 'new', blockTime: NOW - day, err: null },
+      { signature: 'other', blockTime: NOW - 2 * day, err: null },
+      { signature: 'prior', blockTime: NOW - 3 * day, err: null },
+      { signature: 'old', blockTime: NOW - 40 * day, err: null },
+    ];
+    f.txs = { new: at_(at.unsolicited, 50n * BRS, 30n * BRS), other: at_('11111111111111111111111111111111', 0n), prior: at_(at.unsolicited, 30n * BRS, 20n * BRS) };
+    expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain(`since before ${windowStart}`);
   });
 
   test('the scan pages back 100 at a time; no low point in 500 is HIGH, older than the scan', async () => {
     const { e, f, at } = await chain({ unsolicited: 50n * BRS });
     f.sigs = Array.from({ length: 150 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 3_600, err: null }));
-    f.txs = Object.fromEntries(f.sigs.map((x, i) => [x.signature, at_(at.unsolicited, i === 149 ? 0n : 50n * BRS)]));
+    f.txs = Object.fromEntries(f.sigs.map((x, i) => [x.signature, at_(at.unsolicited, i === 149 ? 0n : 50n * BRS, 50n * BRS)]));
     // The low point is on page 2, at 150 h: the balance rose at 149 h, within 30 days.
     expect(await checkUnsolicited(source(f), e, NOW)).toEqual([]);
     f.sigs = Array.from({ length: 600 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - (i + 1) * 60, err: null }));
-    f.txs = Object.fromEntries(f.sigs.map((x) => [x.signature, at_(at.unsolicited, 50n * BRS)]));
+    f.txs = Object.fromEntries(f.sigs.map((x) => [x.signature, at_(at.unsolicited, 50n * BRS, 50n * BRS)]));
     expect((await checkUnsolicited(source(f), e, NOW))[0]?.message).toContain('older than the last 500 transactions');
   });
 
@@ -1258,7 +1442,7 @@ describe('checkUnsolicitedMoves (audit #5 R5P-2)', () => {
       x: [{ name: 'UnsolicitedClassified', event: { amount: 1n } }],
       old: [{ name: 'UnsolicitedClassified', event: { amount: 9n } }],
     };
-    const out = await checkUnsolicitedMoves(source(f), e, NOW);
+    const out = checkUnsolicitedMoves(await scanned(f, e), e, NOW);
     expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH']);
     // Audit #5 R5T-8: BRS and shares in units.
     expect(out[0]!.message).toContain('classify_unsolicited moved 7 BRS');
@@ -1274,17 +1458,9 @@ describe('checkUnsolicitedMoves (audit #5 R5P-2)', () => {
       f: [{ name: 'UnsolicitedReturned', event: { amount: 42n, source: 2, mint: A, destination: B } }],
       l: [{ name: 'UnsolicitedReturned', event: { amount: 9n, source: 3, mint: DEFAULT_PUBKEY, destination: B } }],
     };
-    const out = await checkUnsolicitedMoves(source(f), e, NOW);
+    const out = checkUnsolicitedMoves(await scanned(f, e), e, NOW);
     expect(out[0]!.message).toContain(`returned 42 base units of mint ${A} (source 2)`);
     expect(out[1]!.message).toContain('returned 9 lamports (source 3)');
-  });
-
-  test('a scan stopped at its bound is HIGH', async () => {
-    const e = expected();
-    const f = await matching(e);
-    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
-    const out = await checkUnsolicitedMoves(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
-    expect(out[0]!.message).toContain('stopped at the bound');
   });
 });
 
@@ -1305,7 +1481,7 @@ describe('checkImmediateLoosenings (audit #5 NEW-P2-2)', () => {
       x: [{ name: 'Unpaused', event: { by: A } }],
       old: [{ name: 'ReservePromoted', event: {} }],
     };
-    const out = await checkImmediateLoosenings(source(f), e, NOW);
+    const out = await checkImmediateLoosenings(source(f), await scanned(f, e), e, NOW);
     expect(out.map((x) => x.severity)).toEqual(['HIGH', 'HIGH', 'HIGH', 'HIGH', 'HIGH']);
     expect(out[0]!.message).toContain('promote_reserve (p)');
     expect(out[1]!.message).toContain(`set_allowlist_root to ${'ab'.repeat(32)}`);
@@ -1315,12 +1491,12 @@ describe('checkImmediateLoosenings (audit #5 NEW-P2-2)', () => {
     expect(out[4]!.message).toContain(`activate_product 2 v1 (${B})`);
   });
 
-  test('a scan stopped at its bound is HIGH', async () => {
+  test('the ProtocolConfig walk stopped at its bound is HIGH (the reserve state has its own finding)', async () => {
     const e = expected();
     const f = await matching(e);
     f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
-    const out = await checkImmediateLoosenings(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
-    expect(out.map((x) => x.message.includes('stopped at the bound'))).toEqual([true, true]);
+    const out = await checkImmediateLoosenings(source(f), await scanned(f, e), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out.map((x) => [x.severity, x.message.includes('protocol: scan incomplete: 2 signatures read, window not covered')])).toEqual([['HIGH', true]]);
   });
 });
 

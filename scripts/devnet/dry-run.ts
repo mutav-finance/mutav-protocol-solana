@@ -6,7 +6,8 @@
  * It needs the `short-delays` test build (localnet and devnet only, never
  * deployed anywhere else), the build devnet runs: the config delay, the
  * destination delay and the admin handover delay are 60 s there, so the real
- * path runs in minutes. A default build is refused after `init_reserve`.
+ * path runs in minutes. A default build is refused right after the deploy,
+ * by its missing build-flavour marker (#188).
  * Rebuild without the feature before `cargo test -p mutav-tests`.
  *
  * `--program-keypair` defaults to target/deploy/mutav-keypair.json; it must
@@ -78,7 +79,7 @@ import {
 import { postDeployChecks } from './lib/checks';
 import { CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, INIT_RESERVE_COMPUTE_UNIT_LIMIT, setComputeUnitLimitInstruction } from './lib/compute';
 import { run } from './lib/exec';
-import { airdrop, assertNoProcess, LocalCluster, send, tempDir, type LocalRpc } from './lib/local';
+import { airdrop, assertNoProcess, chainNow, LocalCluster, requireShortDelaysBuild, send, SHORT_DELAY_SECS, tempDir, waitUntil } from './lib/local';
 import { accountData, fetchChain } from './lib/rpc';
 import { deploy } from './deploy';
 import { composeStep } from './init';
@@ -87,26 +88,7 @@ const RPC_PORT = 28899;
 const URL = `http://127.0.0.1:${RPC_PORT}`;
 const BRL = 1_000_000n;
 
-/** `config_delay_secs`, `DESTINATION_DELAY_SECS` and `ADMIN_HANDOVER_DELAY_SECS` of the `short-delays` build. */
-const SHORT_DELAY_SECS = 60n;
-
 const step = (s: string) => console.log(`\n== ${s}`);
-
-/** The Clock sysvar's `unix_timestamp` (offset 32): what the program compares to a ready time. */
-async function chainNow(rpc: LocalRpc): Promise<bigint> {
-  const clock = await accountData(rpc, address('SysvarC1ock11111111111111111111111111111111'), { commitment: 'confirmed' });
-  if (!clock) throw new Error('the Clock sysvar is missing');
-  return Buffer.from(clock).readBigInt64LE(32);
-}
-
-/** Waits until the validator's clock is past `readyAt`. */
-async function waitUntil(rpc: LocalRpc, readyAt: bigint) {
-  const deadline = Date.now() + 180_000;
-  while ((await chainNow(rpc)) <= readyAt) {
-    if (Date.now() > deadline) throw new Error(`the validator clock did not reach ${readyAt} in 180 s`);
-    await Bun.sleep(2_000);
-  }
-}
 
 /**
  * `spl-token` against the local validator. Its CLI config (in the temp dir)
@@ -191,7 +173,7 @@ export async function dryRun(programKeypair?: string) {
       minCoverageRatioBps: 1_000,
       maxCoverAdjustBpsCeiling: 5_000,
       rentCollector: capital!.address,
-      // The short-delays build (checked after init_reserve): initialize_protocol writes 60 s.
+      // The short-delays build (checked after the deploy, by its marker): initialize_protocol writes 60 s.
       configDelaySecs: Number(SHORT_DELAY_SECS),
       settleGraceSecs: 30 * 86_400,
       caps: {
@@ -217,6 +199,7 @@ export async function dryRun(programKeypair?: string) {
       localStandIn: true,
       ...(programKeypair ? { programKeypair } : {}),
     });
+    await requireShortDelaysBuild(rpc, programId, 'the dry run');
 
     const sendAs = (signer: TransactionSigner, ixs: Instruction[]) => send(rpc, signer, ixs);
 
@@ -230,10 +213,6 @@ export async function dryRun(programKeypair?: string) {
     await sendAs(vault!, [setComputeUnitLimitInstruction(INIT_RESERVE_COMPUTE_UNIT_LIMIT), await composeInitReserve(cfg, vault!)]);
     await sendAs(vault!, await composeSetNewCoverBudget(cfg, vault!));
     const a = await findReserveAddresses(0, { programAddress: programId });
-    const built = (await fetchChain(rpc, cfg)).protocol.configDelaySecs;
-    if (built !== SHORT_DELAY_SECS) {
-      throw new Error(`config_delay_secs is ${built} s: the dry run needs the short-delays build (\`anchor build --ignore-keys -p mutav -- --features short-delays\`); the default build's 48 h destination delay cannot pass here`);
-    }
 
     // Audit #5 S-R4-5: init.ts's real promote step, as a devnet config with one guardian (the vetoer floor and
     // the guardian check apply off localnet). Before the roles, the guardian and the root it must refuse.

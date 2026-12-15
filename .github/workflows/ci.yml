@@ -21,14 +21,18 @@ env:
   NO_DNA: "1"
 
 jobs:
-  # Audit #5 S-R4-8: the full history scanned with this repo's .gitleaks.toml (Solana keypair and base58 secret
+  # Audit #5 S-R4-8: git history scanned with this repo's .gitleaks.toml (Solana keypair and base58 secret
   # rules). Light: one pinned binary, no toolchain. A hit means a key reached the repo: rotate it, do not
-  # only delete it.
+  # only delete it. A pull request scans its own commits (base..head, each commit's diff, so a key added
+  # and removed inside the PR is still found); a push to main scans the full history.
   secrets:
     runs-on: ubuntu-24.04
     env:
       GITLEAKS_VERSION: "8.30.1"
       GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+      # Empty on a push. Passed through env, never interpolated into the script.
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,7 +43,18 @@ jobs:
           echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
           tar -xzf gitleaks.tgz gitleaks
           rm gitleaks.tgz
-          ./gitleaks git --no-banner --redact --config .gitleaks.toml .
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            # Fail closed: both ends of the range must be commits of this checkout, or the scan could cover nothing.
+            for sha in "$BASE_SHA" "$HEAD_SHA"; do
+              case "$sha" in
+                "" | *[!0-9a-f]*) echo "::error::pull request without a base or head SHA: cannot scope the scan"; exit 1 ;;
+              esac
+              git cat-file -e "${sha}^{commit}"
+            done
+            ./gitleaks git --no-banner --redact --config .gitleaks.toml --log-opts="${BASE_SHA}..${HEAD_SHA}" .
+          else
+            ./gitleaks git --no-banner --redact --config .gitleaks.toml .
+          fi
 
   build-test:
     runs-on: ubuntu-24.04
@@ -88,15 +103,31 @@ jobs:
           solana --version
           anchor --version
 
-      # The program crate's own unit tests, in both build flavours: the
-      # cfg-gated delay constants (the default build's 24 h / 48 h, the
-      # short-delays test build's 60 s) and the seed-collision test. The
-      # LiteSVM suite below loads the default .so and never compiles them.
+      # The program crate's own unit tests: the cfg-gated delay constants
+      # (the default build's 24 h / 48 h, the short-delays test build's 60 s)
+      # and the seed-collision test. The LiteSVM suite below loads the default
+      # .so and never compiles them. Every unit test runs in the default
+      # build; the short-delays build runs only the tests that exist behind
+      # the feature (name them `short_delays_*`): its delay constants and the
+      # build-flavour marker. Each is checked by name, so a renamed or
+      # filtered-out test fails the step instead of passing with 0 run.
       - name: cargo test (program unit tests, default build)
         run: cargo test -p mutav --lib
 
-      - name: cargo test (program unit tests, short-delays build)
-        run: cargo test -p mutav --lib --features short-delays
+      - name: cargo test (short-delays build, its flavour-specific tests)
+        run: |
+          set -o pipefail
+          # Plain output (CARGO_TERM_COLOR is always): the names are grepped below.
+          cargo test -p mutav --lib --features short-delays short_delays_ -- --color never | tee "$RUNNER_TEMP/short-delays-tests.txt"
+          for t in \
+            short_delays_drops_the_config_delay_floor_to_60s \
+            short_delays_drops_the_destination_and_admin_handover_delays_to_60s \
+            short_delays_embeds_the_build_flavour_marker; do
+            if ! grep -Eq "::${t} \.\.\. ok" "$RUNNER_TEMP/short-delays-tests.txt"; then
+              echo "::error::${t} did not run and pass in the short-delays build"
+              exit 1
+            fi
+          done
 
       # CI has no program keypairs (they never enter git); skip the
       # keypair/declare_id check and build against the committed IDs.
@@ -105,7 +136,7 @@ jobs:
 
       # #188: only a short-delays build embeds the build-flavour marker
       # (programs/mutav/src/lib.rs; its unit test runs in the short-delays
-      # step above). The default binary must hold none.
+      # step above, checked by name). The default binary must hold none.
       - name: The default build holds no build-flavour marker
         run: |
           test -s target/deploy/mutav.so

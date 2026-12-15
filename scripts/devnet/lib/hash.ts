@@ -37,6 +37,11 @@ export const SHORT_DELAYS_MARKER = 'MUTAV_BUILD_FLAVOUR=short-delays';
 /** The only clusters that may run a `short-delays` build. An allowlist: a cluster added later is refused until it is named here. */
 const SHORT_DELAYS_CLUSTERS = ['local', 'localnet', 'devnet'];
 
+/** Whether `bytes` (a `.so`, or a Buffer or ProgramData account with its header) hold the `short-delays` marker. */
+export function isShortDelaysBuild(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(SHORT_DELAYS_MARKER);
+}
+
 /**
  * A `short-delays` build is refused outside localnet and devnet (#188, audit
  * #5 S-R4-6): its destination and admin handover delays are 60 s constants
@@ -46,7 +51,7 @@ const SHORT_DELAYS_CLUSTERS = ['local', 'localnet', 'devnet'];
  */
 export function checkBuildFlavour(bytes: Uint8Array, cluster: string, what: string): string[] {
   if (SHORT_DELAYS_CLUSTERS.includes(cluster)) return [];
-  if (!Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).includes(SHORT_DELAYS_MARKER)) return [];
+  if (!isShortDelaysBuild(bytes)) return [];
   return [`${what} holds the build-flavour marker ${SHORT_DELAYS_MARKER}: a short-delays build is not allowed on ${cluster}, only on localnet and devnet (#188)`];
 }
 
