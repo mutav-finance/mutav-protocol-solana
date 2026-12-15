@@ -94,7 +94,7 @@ export type DeployConfig = {
   /** Owners allowlisted for `request_deposit` / `request_redeem`. */
   allowlist: Address[];
   /**
-   * Optional pause-only guardian keys (`set_guardians`, up to 3). Absent or
+   * Optional guardian keys (`set_guardians`, up to 3). Absent or
    * empty means no guardian: verify.ts fails on any guardian set on-chain.
    */
   guardians?: Address[];

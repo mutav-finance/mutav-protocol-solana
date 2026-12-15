@@ -24,7 +24,7 @@ Agencies, tenants and landlords never sign on chain. They work in the MUTAV plat
 
 - the **operator**, one per reserve, runs the guarantee and claim cycle;
 - the **protocol admin**, a Squads v4 multisig, sets the ceilings the operator works within, fills the capital queues and approves large claim payments;
-- the **pauser** and up to three **guardians** can pause, and can veto a pending change;
+- the **pauser** and up to three **guardians** can pause, can revoke the operator, and can veto a pending change;
 - the **upgrade authority**, a second Squads v4 multisig, can replace the program.
 
 Capital providers hold reserve shares from their own wallets. Anyone can send the permissionless instructions that recompute the reserve's health, apply a change whose delay has passed, or close a finished record.
@@ -155,8 +155,7 @@ Arguments, accounts, rules, events and errors of each instruction are in the [pr
 |---|---|---|
 | Upgrade authority | 1 | `initialize_protocol` |
 | Protocol admin | 28 | `init_reserve`, `promote_reserve`, `create_product`, `activate_product`, `set_protocol_config`, `set_reserve_config`, `set_agency_exposure_limit`, `propose_config_change`, `propose_destination`, `propose_operator`, `propose_role`, `propose_admin`, `set_guardians`, `revoke_pauser`, `set_allowlist_root`, `clear_fulfil_halt`, `unpause`, `approve_claim`, `withdraw_filing`, `fulfil_deposits`, `fulfil_redeems`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, `add_external_slot`, `set_external_bounds`, `post_external_value`, `move_to_custody` |
-| Protocol admin, pauser or a guardian | 5 | `pause`, `retire_product`, `mark_down_external`, `cancel_pending_destination`, `cancel_config_change` (anyone once it has expired) |
-| Protocol admin or pauser | 1 | `revoke_operator` |
+| Protocol admin, pauser or a guardian | 6 | `pause`, `revoke_operator`, `retire_product`, `mark_down_external`, `cancel_pending_destination`, `cancel_config_change` (anyone once it has expired) |
 | Protocol admin; the pauser or a guardian for a protocol-admin handover | 1 | `cancel_pending` |
 | Protocol admin or a guardian | 1 | `cancel_pending_operator` |
 | Pauser or a guardian | 1 | `veto_approval` |

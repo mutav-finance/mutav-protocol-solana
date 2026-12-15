@@ -132,6 +132,7 @@
 * [ADR 0041: Multi-asset reserves by default](decisions/0041-multi-asset-reserves-by-default.md)
 * [ADR 0042: BRL stablecoins held directly](decisions/0042-brl-stablecoins-held-directly.md)
 * [ADR 0043: External holdings slot](decisions/0043-external-holdings-slot.md)
+* [ADR 0044: Guardians may revoke the operator](decisions/0044-guardians-may-revoke-the-operator.md)
 
 ## Research
 

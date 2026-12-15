@@ -72,7 +72,7 @@ const HANDLER_CHECKED: Record<string, "admin-or-veto"> = {
   cancel_pending_operator: "admin-or-veto", // a guardian only, ADR 0040
 };
 
-function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "pauser-or-admin" | "veto" | "owner" | "upgrade-authority" | "proposed" | "none" {
+function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "operator-or-veto" | "admin-pauser-or-guardian" | "veto" | "owner" | "upgrade-authority" | "proposed" | "none" {
   if (HANDLER_CHECKED[ix]) return HANDLER_CHECKED[ix];
   const { file, struct } = SOURCE[ix] ?? { file: ix, struct: null };
   const dir = ["admin", "operator", "capital", "public"].find((d) => readdirSync(join(PROGRAM, "instructions", d)).includes(`${file}.rs`));
@@ -83,7 +83,7 @@ function signerCheck(ix: string): "admin" | "admin-or-veto" | "operator" | "oper
     const end = whole.indexOf("\n}\n", at);
     src = whole.slice(at, end);
   }
-  if (/is_pauser_or_admin|can_pause/.test(src)) return "pauser-or-admin";
+  if (/can_pause/.test(src)) return "admin-pauser-or-guardian";
   // Operator, pauser or a guardian (ADR 0032; audit #3 A-R3-11).
   if (/can_veto/.test(src) && /is_operator\(/.test(src)) return "operator-or-veto";
   if (/is_operator\(/.test(src)) return "operator";
@@ -103,7 +103,7 @@ describe("role map", () => {
   });
 
   it("matches each instruction's signer check in the program", () => {
-    const expected = { admin: "admin", "admin-or-veto": "admin", "upgrade-authority": "admin", "pauser-or-admin": "admin", veto: "admin", operator: "operator", "operator-or-veto": ["operator", "admin"], owner: "investor", proposed: "admin", none: "anyone" } as const;
+    const expected = { admin: "admin", "admin-or-veto": "admin", "upgrade-authority": "admin", "admin-pauser-or-guardian": "admin", veto: "admin", operator: "operator", "operator-or-veto": ["operator", "admin"], owner: "investor", proposed: "admin", none: "anyone" } as const;
     for (const ix of programInstructions()) {
       expect([ix, INSTRUCTION_ROLE[ix as keyof typeof INSTRUCTION_ROLE]]).toEqual([ix, expected[signerCheck(ix)]]);
     }
@@ -112,7 +112,7 @@ describe("role map", () => {
   it("agrees with the signer the UI warns about for every composable kind", () => {
     const kinds: TxKind[] = ["register_guarantee", "contribute_fees", "sweep_income", "file_claim", "pay_claim", "settle_payout", "close_guarantee", "fulfil_deposits", "fulfil_redeems", "set_protocol_config", "set_reserve_config", "set_allowlist_root", "set_roles", "propose_destination", "propose_admin", "accept_admin", "create_product", "activate_product", "retire_product", "record_liability_end", "amend_refs", "revoke_operator", "unpause", "clear_fulfil_halt", "pause", "request_deposit", "cancel_deposit", "claim_shares", "request_redeem", "cancel_redeem", "claim_assets", "refresh", "accept_role", "cancel_pending", "approve_claim", "approve_claims", "park_deposit", "park_redeem", "advance_queue_head", "cancel_cover_adjustment"];
     // The proposed key counts on the admin side (ADR 0020).
-    const map = { operator: "operator", admin: "admin", "pauser-or-admin": "admin", "operator, pauser or guardian": "operator", "admin, pauser or guardian": "admin", investor: "investor", anyone: "anyone", "proposed key": "admin" } as const;
+    const map = { operator: "operator", admin: "admin", "operator, pauser or guardian": "operator", "admin, pauser or guardian": "admin", investor: "investor", anyone: "anyone", "proposed key": "admin" } as const;
     for (const k of kinds) expect([k, roleOf(k)]).toEqual([k, map[expectedSigner(k)]]);
   });
 
@@ -164,7 +164,7 @@ describe("role map", () => {
     /** The program checks each group may meet: admin kinds admit the admin; role kinds a non-admin key; anyone kinds no signer. */
     const ALLOWED: Record<SignerGroup, string[]> = {
       admin: ["admin", "admin-or-veto", "owner"],
-      role: ["pauser-or-admin", "admin-or-veto", "operator-or-veto", "proposed"],
+      role: ["admin-pauser-or-guardian", "admin-or-veto", "operator-or-veto", "proposed"],
       anyone: ["none"],
       operator: ["operator", "operator-or-veto"],
       investor: ["owner"],

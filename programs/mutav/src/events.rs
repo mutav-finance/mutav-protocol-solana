@@ -483,7 +483,7 @@ pub struct ProtocolHandoverCancelled {
     pub by: Pubkey,
 }
 
-/// The admin set the pause-only guardian keys (ADR 0020). Default = empty
+/// The admin set the guardian keys (ADR 0020). Default = empty
 /// slot.
 #[event]
 pub struct GuardiansUpdated {

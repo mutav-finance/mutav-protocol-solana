@@ -187,7 +187,7 @@ In every case in the left column, MUTAV's bank-first payment can keep the agency
 
 Claim payments are the only way the operator key moves money out of the reserve. The claim caps bound them, and they can only reach MUTAV's own payments account. Two registry actions are also final: a recorded liability end can only move earlier, and a close cannot be undone; the lease is registered again.
 
-- The pauser or the protocol admin revokes the operator key with `revoke_operator`.
+- The pauser, a guardian or the protocol admin revokes the operator key with `revoke_operator`.
 - The protocol admin withdraws any false filing with `withdraw_filing`.
 - The protocol admin proposes a new operator with `propose_operator`. The new key can accept (`accept_operator`) only after the config delay, and within 72 hours of that. The protocol admin or a guardian can cancel the proposal meanwhile ([ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)).
 - The platform's records are reconciled with on-chain events.

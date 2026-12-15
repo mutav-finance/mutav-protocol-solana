@@ -128,7 +128,7 @@ export type RevokeOperatorAsyncInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The pauser or the admin. No time lock. */
+  /** The pauser, the protocol admin or a guardian (ADR 0044). No time lock. */
   signer: TAccountSigner;
   protocol?: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
@@ -287,7 +287,7 @@ export type RevokeOperatorInput<
     InstructionAccountInput,
   TAccountProgram extends InstructionAccountInput = InstructionAccountInput,
 > = {
-  /** The pauser or the admin. No time lock. */
+  /** The pauser, the protocol admin or a guardian (ADR 0044). No time lock. */
   signer: TAccountSigner;
   protocol: TAccountProtocol;
   reserveConfig: TAccountReserveConfig;
@@ -424,7 +424,7 @@ export type ParsedRevokeOperatorInstruction<
 > = {
   programAddress: Address<TProgram>;
   accounts: {
-    /** The pauser or the admin. No time lock. */
+    /** The pauser, the protocol admin or a guardian (ADR 0044). No time lock. */
     signer: TAccountMetas[0];
     protocol: TAccountMetas[1];
     reserveConfig: TAccountMetas[2];

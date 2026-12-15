@@ -50,6 +50,7 @@ The current program differs from the v1 devnet program through these pull reques
 - **#206**: the `short-delays` test build also shortens the destination and protocol-admin handover delays.
 - **#207**: a `short-delays` build embeds the marker `MUTAV_BUILD_FLAVOUR=short-delays`, and the deploy, upgrade, release and watch tooling refuse a build that holds it outside localnet and devnet.
 - **#211** (ADR 0041, ADR 0043): other assets can count in NAV, at par, and in the coverage gate, at a haircut. One external holdings slot per reserve is built for assets in custody outside the program. It is inert until its parameters are set, and it needs an external audit before its cap leaves 0. The settlement floor is stored.
+- **#213** (ADR 0044): a guardian may also revoke the operator.
 - ADR 0042 is accepted and not built.
 
 Deferred and not-built features are listed in [Known limitations](security/known-limitations.md#deferred-features).

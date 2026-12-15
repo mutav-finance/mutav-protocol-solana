@@ -71,7 +71,7 @@ Fees, income and backstop money raise the value of every share pro rata. MUTAV b
 | Capital provider (owner) | Requests deposits and redemptions; cancels; collects shares and BRS. Signs with its own wallet. |
 | Protocol admin | A Squads multisig with a time lock. Fills the deposit and redemption queues in first-in, first-out order, inside price bounds it fixes when proposing; sets caps; can park a pending request so the queue moves on, for the owner to collect; clears a NAV halt; books unsolicited money and backstops. |
 | Operator | Books guarantee fees and issuer income; files and pays claims. It cannot fill queues, mint shares or send reserve BRS anywhere but MUTAV's payments account. The most a misused operator key can pay out is bounded by the claim caps. |
-| Pauser and guardians | Can pause, and can veto pending changes, such as a loosened limit or a new payments account. A pause stops new requests, fills and new guarantees. It never stops cancels, collection or claim payments. |
+| Pauser and guardians | Can pause, can revoke the operator, and can veto pending changes, such as a loosened limit or a new payments account. A pause stops new requests, fills and new guarantees. It never stops cancels, collection or claim payments. |
 | Anyone | Runs the steps that need no judgment, such as `refresh` (recomputes NAV and records a NAV-move halt) and `advance_queue_head`. |
 
 The full list of what each role may sign, with the delays and vetoes, is in [Governance and keys](../security/governance-and-keys.md).

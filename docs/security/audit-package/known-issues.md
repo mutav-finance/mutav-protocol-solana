@@ -20,7 +20,7 @@ What was re-checked, and when:
 |---|---|---|---|---|---|---|
 | Pre-devnet review (2026-10-10, `f30664a`) | 40 | 3 | 3 | 8 | 1 | 55 |
 | Internal audit #1 (2026-10-11, `46ca747`), summary row and follow-ups | 2 | 0 | 0 | 1 | 0 | 3 |
-| Internal audit #2 (2026-10-29) | 8 | 2 | 14 | 3 | 3 | 30 |
+| Internal audit #2 (2026-10-29) | 9 | 2 | 13 | 3 | 3 | 30 |
 | Design review of `adjust_cover` (2026-11-28, `8b418e4`) | 9 | 0 | 1 | 1 | 0 | 11 |
 | Internal audit #3 (2026-12-01, `23d9ce4`) | 17 | 0 | 0 | 0 | 0 | 17 |
 | Outside review of `d196e12` (#139 to #155, index #156) | 11 | 3 | 3 | 0 | 0 | 17 |
@@ -30,7 +30,7 @@ What was re-checked, and when:
 | Internal audit #5, layout pass (2026-12-09, `41c854d`) | 26 | 2 | 2 | 0 | 0 | 30 |
 | Audit #5 follow-up review (2026-12-09, `41c854d..5ce2bcf`) | 14 | 0 | 0 | 0 | 0 | 14 |
 | Audit #5 delta re-review (2026-12-10, `..79de31a`) | 4 | 0 | 0 | 0 | 0 | 4 |
-| **Total** | **155** | **14** | **42** | **15** | **4** | **230** |
+| **Total** | **156** | **14** | **41** | **15** | **4** | **230** |
 
 The "Accepted" column includes the three rows whose status is "Deferred, none planned" (PD-F1, PD-NEW-E, A1-#56).
 
@@ -114,7 +114,7 @@ No Critical finding is known. One High is not fully closed: PD-F1, where exact p
 | A2-NEW-R3-1 | Members can only read a proposal through the origin that builds the bytes they sign | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Medium | Fixed | [#110](https://github.com/mutav-finance/mutav-protocol-solana/issues/110), [#113](https://github.com/mutav-finance/mutav-protocol-solana/pull/113), [#114](https://github.com/mutav-finance/mutav-protocol-solana/pull/114) |
 | A2-NEW-R3-2 | Squads config changes offered for Approve and Execute without their arguments | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Medium | Fixed | [#111](https://github.com/mutav-finance/mutav-protocol-solana/issues/111), [#113](https://github.com/mutav-finance/mutav-protocol-solana/pull/113) |
 | A2-AV-R1-4 | Payments-account rules checked only at install; `pay_claim` checks the address only | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Accepted (founder decision, 2026-12-15): no on-chain re-check in `pay_claim` | Redirecting payments this way needs the payments account owner's own key, whose holder can already move the money once it lands, and a re-check would add a reason to refuse a claim payment. Mitigation, planned and not built: an off-chain alert when the account's owner, delegate or close authority changes ([known limitations](../known-limitations.md#accepted-constraints)) |
-| A2-NEW-R1-5 | Guardians and `pause` cannot contain an operator compromise | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Guardians still cannot revoke ([threat model](threat-model.md#guardians-up-to-three-keys)) |
+| A2-NEW-R1-5 | Guardians and `pause` cannot contain an operator compromise | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Fixed | [#213](https://github.com/mutav-finance/mutav-protocol-solana/pull/213), ADR 0044: a guardian may sign `revoke_operator`. Accepted cost: one guardian key can stop on-chain claim payments ([known limitations](../known-limitations.md)) |
 | A2-F-R1-6 | No booking path returns a mistaken or fraudulent claim payment | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Not tracked in an issue |
 | A2-E-R1-7 | A compromised operator can stamp false settlement hashes for good | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Not tracked in an issue |
 | A2-S10 | Live devnet test multisigs have four harness-generated member keys on one machine | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | With [#91](https://github.com/mutav-finance/mutav-protocol-solana/issues/91), [#99](https://github.com/mutav-finance/mutav-protocol-solana/issues/99) |

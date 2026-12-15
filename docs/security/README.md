@@ -43,7 +43,7 @@ These protect the reserve but are not enforced by the program:
 
 ### What a stolen operator key can do
 
-It can pay claims up to the caps, and only into MUTAV's own payments account. It can also write false records. A false registration is voided by the next operator. A false claim filing is withdrawn by the protocol admin. A false close of a guarantee is final. The pauser or the protocol admin removes the operator at once. The steps are in [Incident response](incident-response.md#operator-compromise).
+It can pay claims up to the caps, and only into MUTAV's own payments account. It can also write false records. A false registration is voided by the next operator. A false claim filing is withdrawn by the protocol admin. A false close of a guarantee is final. The pauser or a guardian removes the operator at once; the protocol admin can too, through its time lock. The steps are in [Incident response](incident-response.md#operator-compromise).
 
 ### What is not built
 

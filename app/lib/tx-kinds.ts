@@ -207,7 +207,7 @@ export type AdminTx =
   | { kind: "retire_product"; productId: number; version: number }
   /** Propose new operator and pauser keys (distinct from the admin and each other); each new key then signs `accept_role` (ADR 0020). */
   | { kind: "set_roles"; operator: string; pauser: string }
-  /** Pauser key or admin, no time lock: clears the operator at once. */
+  /** Pauser key, admin or a guardian (ADR 0044), no time lock: clears the operator at once. */
   | { kind: "revoke_operator" }
   /**
    * Approve the exact amount of a filed claim above `max_claim_per_call`
@@ -339,14 +339,13 @@ export const ADMIN_KINDS = kindsIn("admin");
 export const OPERATOR_KINDS = kindsIn("operator");
 
 /** Which configured role the program checks as signer, for the UI warning. */
-export function expectedSigner(kind: TxKind): "operator" | "admin" | "pauser-or-admin" | "operator, pauser or guardian" | "admin, pauser or guardian" | "investor" | "anyone" | "proposed key" {
+export function expectedSigner(kind: TxKind): "operator" | "admin" | "operator, pauser or guardian" | "admin, pauser or guardian" | "investor" | "anyone" | "proposed key" {
   if (kind === "accept_role" || kind === "accept_admin") return "proposed key";
   if (kind === "cancel_cover_adjustment") return "operator, pauser or guardian";
-  if (kind === "cancel_destination" || kind === "veto_config_change" || kind === "veto_admin") return "admin, pauser or guardian";
+  if (kind === "pause" || kind === "revoke_operator" || kind === "cancel_destination" || kind === "veto_config_change" || kind === "veto_admin") return "admin, pauser or guardian";
   if (kind === "activate_destination" || kind === "activate_config_change") return "anyone";
   if (OPERATOR_KINDS.has(kind)) return "operator";
   if (ADMIN_KINDS.has(kind)) return "admin";
-  if (kind === "pause" || kind === "revoke_operator") return "pauser-or-admin";
   if (kind === "refresh" || kind === "advance_queue_head" || kind === "skim") return "anyone";
   return "investor";
 }
