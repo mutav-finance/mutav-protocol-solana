@@ -1155,7 +1155,7 @@ The core never passes the vault authority or the share-mint authority into a CPI
 
 An asynchronous conversion path for TESOURO (PC-18) is **TBD**; the pilot adapter interface is synchronous and the mock implements it.
 
-> **Predates ADR 0027.** This section and the `mutav-adapter-interface` crate (synchronous `deposit` / `withdraw` plus `report_value`) were written before ADR 0027. ADR 0027 (Proposed) has adapters that never report a value MUTAV books (decision 1: MUTAV values tracked units at the price it reads itself) and two-phase `allocate` / `deallocate`. If ADR 0027 is accepted, this section and the interface change with it; until then, neither is built into the program.
+> **Predates ADR 0027.** This section (synchronous `deposit` / `withdraw` plus `report_value`) was written before ADR 0027. ADR 0027 (Proposed) has adapters that never report a value MUTAV books (decision 1: MUTAV values tracked units at the price it reads itself) and two-phase `allocate` / `deallocate`. If ADR 0027 is accepted, this section changes with it; until then, it is not built into the program. The shared adapter interface will be defined with the first real adapter under ADR 0027 (the earlier `mutav-adapter-interface` crate was removed before the external audit, founder 2026-12-15).
 
 ### 5.8 Public
 

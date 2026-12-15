@@ -44,7 +44,6 @@ mutav-protocol-solana/
 ├── programs/
 │   ├── mutav/                    # core program: custody, shares, NAV, exposure registry,
 │   │                             # coverage gate, async queue, roles, claim payments
-│   ├── mutav-adapter-interface/  # crate: shared adapter discriminators and layouts
 │   └── mutav-adapter-mock/       # devnet and tests only
 ├── tests/                        # LiteSVM integration tests
 ├── tests-fork/                   # Surfpool mainnet/devnet-fork tests

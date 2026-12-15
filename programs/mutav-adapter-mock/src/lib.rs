@@ -1,5 +1,5 @@
 //! Mock reserve adapter. Devnet and tests only; never deploy to mainnet.
-//! Will implement `mutav-adapter-interface` once the interface is final.
+//! The shared adapter interface is defined with the first real adapter (ADR 0027).
 
 use anchor_lang::{
     prelude::*,

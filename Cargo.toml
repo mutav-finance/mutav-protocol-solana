@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "programs/mutav",
-    "programs/mutav-adapter-interface",
     "programs/mutav-adapter-mock",
     "tests",
 ]

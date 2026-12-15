@@ -9,8 +9,7 @@ What lives where in this repo, and why it lives there. The split follows two rul
 | Path | Component | Cadence |
 |---|---|---|
 | [`programs/mutav/`](../../programs/mutav/) | The core `mutav` program (Anchor) | Slow. Audit-gated, upgraded only through the upgrade multisig |
-| [`programs/mutav-adapter-interface/`](../../programs/mutav-adapter-interface/) | Crate fixing the discriminators and layouts every reserve-asset adapter implements | Slow |
-| [`programs/mutav-adapter-mock/`](../../programs/mutav-adapter-mock/) | Mock adapter for tests and devnet experiments. The devnet reserve holds no adapter | Test only |
+| [`programs/mutav-adapter-mock/`](../../programs/mutav-adapter-mock/) | Mock adapter for tests and devnet experiments. The devnet reserve holds no adapter. The shared adapter interface will be defined with the first real adapter ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | Test only |
 | [`clients/js/`](../../clients/js/) | TypeScript client, `@mutav-finance/mutav-protocol-solana` | Follows the IDL. Minor version per appended instruction, account, event or error |
 | [`app/`](../../app/) | Pilot web app (Next.js 16, Bun) at [reserve.mutav.finance](https://reserve.mutav.finance) | Fast |
 | [`scripts/`](../../scripts/) | Devnet deploy, initialize and verification; release tooling; CI checks | Medium |
