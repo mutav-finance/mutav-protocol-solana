@@ -149,10 +149,7 @@ impl Fixture {
             return;
         };
         let mut p = Product::try_deserialize(&mut acc.data.as_slice()).expect("decode product");
-        let delay = self
-            .protocol()
-            .config_delay_secs
-            .max(mutav::constants::MIN_CONFIG_DELAY_SECS);
+        let delay = self.protocol().config_delay();
         p.created_at = p
             .created_at
             .min(super::clock(&self.svm).unix_timestamp - delay);

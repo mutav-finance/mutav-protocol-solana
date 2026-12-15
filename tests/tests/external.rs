@@ -56,22 +56,6 @@ fn live(b: ExternalBounds, max_held_bps: u16) -> (Fixture, Keypair) {
     (f, owner)
 }
 
-fn funded(f: &mut Fixture) -> Keypair {
-    let k = Keypair::new();
-    f.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
-    k
-}
-
-/// One guardian in place.
-fn guardian(f: &mut Fixture) -> Keypair {
-    let g = funded(f);
-    let admin = f.admin.insecure_clone();
-    let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
-    f.send(ix, &admin).expect("set_guardians");
-    g
-}
-
 fn now(f: &Fixture) -> i64 {
     clock(&f.svm).unix_timestamp
 }
@@ -201,7 +185,7 @@ fn a_pinned_slot_with_no_bounds_still_takes_nothing() {
 fn only_the_protocol_admin_manages_the_slot() {
     let (mut f, _) = live(bounds(3_000, 0), 4_000);
     let custody = f.external().custody_account;
-    let stranger = funded(&mut f);
+    let stranger = f.funded();
     for by in [
         f.pauser.insecure_clone(),
         f.operator.insecure_clone(),
@@ -217,7 +201,7 @@ fn only_the_protocol_admin_manages_the_slot() {
     }
     // Nor does anyone else add a slot.
     let mut g = Fixture::new();
-    let stranger = funded(&mut g);
+    let stranger = g.funded();
     let ix = g.add_external_slot_ix(&stranger.pubkey());
     assert_mutav_err(g.send(ix, &stranger), MutavError::Unauthorized);
 }
@@ -693,9 +677,9 @@ fn a_lowering_is_immediate_and_a_raise_waits_its_delay() {
 fn a_pending_raise_can_be_vetoed() {
     let (mut f, _) = live(bounds(3_000, 0), 4_000);
     f.move_to_custody(10_000 * BRL).unwrap();
-    let g = guardian(&mut f);
+    let g = f.with_guardian();
     let (pauser, admin) = (f.pauser.insecure_clone(), f.admin.insecure_clone());
-    let stranger = funded(&mut f);
+    let stranger = f.funded();
     let target = f.pdas.config;
 
     for by in [&pauser, &g, &admin] {
@@ -812,9 +796,9 @@ fn a_large_post_halts_fills_until_the_halt_is_cleared() {
 fn guardians_and_the_pauser_mark_down_and_only_upwards() {
     let (mut f, _) = live(bounds(3_000, 1_000), 4_000);
     f.move_to_custody(10_000 * BRL).unwrap();
-    let g = guardian(&mut f);
+    let g = f.with_guardian();
     let (pauser, admin) = (f.pauser.insecure_clone(), f.admin.insecure_clone());
-    let (operator, stranger) = (f.operator.insecure_clone(), funded(&mut f));
+    let (operator, stranger) = (f.operator.insecure_clone(), f.funded());
 
     // A guardian marks 20% down, at once: in NAV and in the gate.
     let meta = f.mark_down_external(&g, 2_000).expect("a guardian");
@@ -1135,7 +1119,7 @@ fn an_expired_raise_of_any_kind_waits_for_anyone_to_clear_it() {
         let ix = f.activate_config_change_ix(f.pdas.config, None);
         assert_mutav_err(f.send(ix, &payer), MutavError::HandoverExpired);
         assert_fill_refused(&mut f, d, MutavError::ExternalRaisePending);
-        let stranger = funded(&mut f);
+        let stranger = f.funded();
         let ix = f.cancel_config_change_ix(&stranger.pubkey(), f.pdas.config);
         f.send(ix, &stranger).expect("anyone clears it");
         assert_raise_dropped(&mut f, d, left);
@@ -1402,7 +1386,7 @@ fn no_protocol_key_owns_the_custody_account() {
     let mut f = Fixture::new();
     set_time(&mut f.svm, T0);
     f.add_external_slot().unwrap();
-    let g = guardian(&mut f);
+    let g = f.with_guardian();
     let (admin, pauser) = (f.admin.insecure_clone(), f.pauser.pubkey());
     // Refused when it is proposed.
     for key in [admin.pubkey(), pauser, g.pubkey()] {

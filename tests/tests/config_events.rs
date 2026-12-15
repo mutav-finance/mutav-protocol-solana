@@ -13,7 +13,6 @@ use mutav::{
     ProtocolParam, ReserveParam,
 };
 use mutav_tests::helpers::*;
-use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 /// `true` for the fields that live on `ProtocolConfig` (ADR 0033): their
@@ -180,22 +179,11 @@ fn inject_feature_flags(f: &mut Fixture, flags: u64) {
 fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata {
     let admin = f.admin.insecure_clone();
     let a = admin.pubkey();
-    let fresh = |f: &mut Fixture| {
-        let k = Keypair::new();
-        f.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
-        k
-    };
     match id {
         // An acceptance changes the role and clears the pending key; a
         // proposal changes the pending key only.
         field::OPERATOR | field::PAUSER => {
-            let role = if id == field::OPERATOR {
-                ROLE_OPERATOR
-            } else {
-                ROLE_PAUSER
-            };
-            let k = fresh(f);
-            if role == ROLE_PAUSER {
+            if id == field::PAUSER {
                 // A set pauser changes through its delayed revocation
                 // (audit #5 NEW-P2-1); `propose_role` only fills an empty seat.
                 let (target, old) = (f.pdas.protocol, f.protocol().pauser);
@@ -207,11 +195,8 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
                     )
                     .expect("revoke the pauser");
             }
-            let ix = f.propose_role_ix(&a, role, k.pubkey());
-            f.send(ix, &admin).unwrap();
-            f.wait_operator_handover(); // ADR 0040; a no-op for the pauser
-            let ix = f.accept_role_ix(&k.pubkey(), role);
-            f.send(ix, &k)
+            let k = f.funded();
+            f.handover(ROLE_OPERATOR, &k)
         }
         field::PENDING_OPERATOR => {
             let ix = f.propose_role_ix(&a, ROLE_OPERATOR, Pubkey::new_unique());
@@ -226,7 +211,7 @@ fn change_field(f: &mut Fixture, id: u16) -> litesvm::types::TransactionMetadata
             f.send(ix, &admin)
         }
         field::ADMIN => {
-            let k = fresh(f);
+            let k = f.funded();
             let ix = f.propose_admin_ix(&a, k.pubkey());
             f.send(ix, &admin).unwrap();
             f.wait_for_admin_delay();
