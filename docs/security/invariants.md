@@ -78,7 +78,7 @@ Each invariant has a stable number on this page. The "Basis" column points to th
 
 | # | Invariant | Basis |
 |---|---|---|
-| 31 | BRS leaves the reserve's token accounts only to: the payments account (claims), the treasury (fee take), the claims escrow and on to its owner, or the owner of a cancelled pending deposit. Unsolicited money leaves `unsolicited` only to MUTAV's compliance account (`return_unsolicited`). | Spec principle 5; [ADR 0023](../decisions/0023-capital-flows-and-exit-rights.md), [ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md) |
+| 31 | BRS leaves the reserve's token accounts only to: the payments account (claims), the treasury (fee take), the claims escrow and on to its owner, or the owner of a cancelled pending deposit. Unsolicited money leaves `unsolicited` only to MUTAV's compliance account (`return_unsolicited`). A "foreign" token returned by `return_unsolicited` is never a reserve asset: not the settlement mint, not the share mint, and no mint at all while the reserve has an asset slot. | Spec principle 5, §5.3b; [ADR 0023](../decisions/0023-capital-flows-and-exit-rights.md), [ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md) decision 10 |
 | 32 | The income inbox exits only to `reserve` (`sweep_income`) or `unsolicited` (`classify_unsolicited`). There is no take on issuer income in v1. Issuer income is never returned. | [ADR 0017](../decisions/0017-brs-income-intake.md); [ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md); [ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md) |
 | 33 | The treasury and payments accounts are distinct BRS accounts, and neither is owned by the vault authority, the operator or the MUTAV capital wallet. | Spec §2.1; [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) |
 
@@ -93,6 +93,8 @@ Each invariant has a stable number on this page. The "Basis" column points to th
 ## Planned invariants
 
 The fiança lifecycle of ADR 0012 adds lifecycle invariants (spec invariants 18 to 23: coverage release by state, exhaustion, claims tail). They take effect when that lifecycle is built. See [Known limitations](known-limitations.md).
+
+Multi-asset reserves ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)) add invariants when the first asset slot is built: M1 to M9 of [ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md#13-invariants) (accepted, not built) for a held asset. Until then no slot exists and `stable_assets = brs_balance`.
 
 ## Sources
 

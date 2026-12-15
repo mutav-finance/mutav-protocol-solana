@@ -1,6 +1,7 @@
 # 0028 — Pilot parameters
 
 - **Status:** Accepted (2026-10-11), decided by the founders. Supersedes the devnet caps of ADR 0016 and ADR 0022 (§5, "Devnet caps after this ADR") and the "Devnet values" of the earlier devnet handoff. The coverage formula of ADR 0016 / ADR 0022 is unchanged; only the values move. The devnet config (`scripts/devnet/devnet.example.json`), the values `verify.ts` locks (`scripts/devnet/lib/compare.ts`) and the reserve simulator follow this ADR.
+- **Note (2026-12-15, [ADR 0041](0041-multi-asset-reserves-by-default.md)):** the settlement floor is 100% and no asset slot is enabled. No value in this ADR changes.
 
 ## Context
 

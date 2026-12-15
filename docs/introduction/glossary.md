@@ -47,6 +47,7 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 
 | Term | Meaning |
 |---|---|
+| Asset slot | One of up to 8 places where a reserve can hold an asset other than its settlement asset. Three kinds are named: held (a token account the reserve owns), adapter (a position behind a pinned adapter program) and external (custody outside the program). Each slot has its own account and starts with its caps at 0. No slot exists in v1, and nothing in the program can enable one ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). |
 | Backstop | MUTAV's own BRS added to the reserve without minting shares, so it raises NAV for every holder. Used to recapitalise the reserve. MUTAV sends it to the `unsolicited` account and the admin books it with `book_unsolicited`, receipt kind `BACKSTOP`. No fee take applies, and it works even when no shares are outstanding. |
 | BRS | A BRL stablecoin on Solana issued by Nora. The reserve's only asset in v1. Classic SPL token, 6 decimals. |
 | Coverage ratio (`c`) | The share of all remaining cover the reserve must hold. Program floor 0.10, program maximum 1.0. Devnet and pilot value 0.25 (ADR 0028). |
@@ -54,6 +55,7 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 | Coverage required (required coverage) | What the reserve must hold: `max(ceil(c × remaining cover), provisions + min(stress buffer, unprovisioned cover))`. Gates new guarantees and redemptions, never claim payments. On the claim path (`file_claim`, `pay_claim`, `close_guarantee`) the cached value saturates instead of failing. |
 | Fee take | MUTAV's share of each guarantee fee (`fee_take_bps`), sent straight to the treasury account. Program maximum 30%. Devnet and pilot value 20%. |
 | Free capital | Stable assets above coverage required. Backs new guarantees and redemptions. |
+| Haircut (coverage gate) | A percentage cut applied to an asset's value in the coverage gate, for prudence. The settlement asset's haircut is 0. NAV does not use it: other assets count at par there. No asset has one in v1. Not the phase-2 instant-exit haircut, which is a deduction on an instant redemption. |
 | Income inbox | The account where Nora pays issuer income. Untracked. Its money counts toward nothing until the operator books it with `sweep_income`. |
 | Internal accounting | The program tracks the amounts it moved, not raw token balances. A direct transfer into a reserve account does not move NAV. |
 | Issuer income | Nora's monthly partnership revenue, paid in BRS to the income inbox and booked with `sweep_income`. Reported apart from guarantee fees. Never enters the coverage math. BRS itself bears no interest. |
@@ -63,7 +65,8 @@ Terms used across the MUTAV docs, grouped by topic. Code names are in `monospace
 | Payments account | MUTAV's BRS token account that receives claim payments. Whitelisted by the admin. Not owned by the operator. |
 | Reserve | The BRS held by the `mutav` program to back the guarantees. Operational infrastructure, not a yield product. |
 | `ReserveUnderwater` | The refusal of deposit and redemption fills while the reserve is underwater, so new money never pays for old losses. Recovery is a MUTAV backstop. |
-| Settlement floor | The minimum share of stable assets held in BRS. 100% in v1. |
+| Settlement asset | The one asset a reserve pays and receives in: claim payments, redemptions, guarantee fees and MUTAV's fee take. It is the reserve's `reserve_mint`, fixed when the reserve is created. BRS on the pilot. |
+| Settlement floor | The least settlement asset a reserve keeps while any asset slot holds value: a minimum share of stable assets or, if larger, provisions plus the 31-day claim budget (that second term is still open). It protects liquidity for claims and is never enforced on `pay_claim`. 100% in v1, where no slot exists and no floor is stored. |
 | Stable assets | Tracked BRS in the reserve (plus any future priced asset). Excludes pending deposits and money owed to redeemers. A frozen reserve counts as 0. |
 | Stress buffer | An admin-set R$ amount for the claims that could be filed next, held on top of provisions. Sized from the book, for example the three largest rents plus one exit payment. Bounded by `max_tvl`; 0 turns it off. Devnet and pilot value R$19k, set and locked (ADR 0028). |
 | Treasury account | MUTAV's BRS token account that receives the fee take. Not part of the reserve. |
@@ -193,6 +196,7 @@ Terms of the layout pass (ADRs 0033–0036, accepted 2026-12-10). See [spec §3]
 - [ADR 0025: Exit fallback: a cooldown exit after `max_queue_wait_secs`](../decisions/0025-exit-fallback-cooldown-exit.md)
 - [ADR 0026: Program simplification for the freeze](../decisions/0026-program-simplification-for-the-freeze.md)
 - [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed; guardian emergency actions decided)
+- [ADR 0041: Multi-asset reserves by default](../decisions/0041-multi-asset-reserves-by-default.md)
 - [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md)
 - [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md)
 - [ADR 0030: The admin's cancel parks the request](../decisions/0030-admin-cancel-parks-the-request.md)

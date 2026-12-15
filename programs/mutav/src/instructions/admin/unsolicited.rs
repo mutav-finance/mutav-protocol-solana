@@ -485,13 +485,13 @@ pub fn handle_return_unsolicited(
             }
             _ => {
                 // Foreign: a classic SPL Token mint, never Token-2022, never
-                // the reserve or share mint. No adapter exists in this
-                // binary, so a reserve with adapters fails closed.
+                // a reserve asset: the settlement mint, the share mint or an
+                // asset slot's mint (ADR 0041). No slot exists in this
+                // binary, so a reserve with slots fails closed.
                 require!(rc.adapter_count == 0, MutavError::FeatureNotSupported);
                 require!(
                     *mint.to_account_info().owner == anchor_spl::token::ID
-                        && mint_key != rc.reserve_mint
-                        && mint_key != rc.share_mint,
+                        && !rc.is_reserve_asset_mint(&mint_key),
                     MutavError::InvalidReturnSource
                 );
                 (mint_key, anchor_spl::token::ID, 0)
