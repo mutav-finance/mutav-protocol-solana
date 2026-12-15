@@ -1380,7 +1380,7 @@ ADR 0036 §6. Closed records give their rent back to MUTAV's **rent collector**,
 #### `withdraw_excess_rent()`
 
 - **Accounts:** `P`, the rent collector (writable), `target` (writable, owned by this program).
-- **Rules:** `P.rent_collector` set (`RentCollectorNotSet`); the target's discriminator is one of `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling` (`InvalidParameter`; never a request or a `PendingAdjustment`, whose rent belongs to their payer); `excess = lamports − rent-exempt minimum > 0` (`InvalidParameter`).
+- **Rules:** `P.rent_collector` set (`RentCollectorNotSet`); the target's discriminator is one of `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling`, `ExternalSlot`, `OperatorKey` (`InvalidParameter`; never a request, a `PendingAdjustment` or a `PendingConfigChange`, whose rent belongs to their payer); `excess = lamports − rent-exempt minimum > 0` (`InvalidParameter`).
 - **Effects:** moves `excess` lamports to the rent collector (lamports someone sent to a program account, or a rent rate that fell).
 - **Event:** `RentWithdrawn { account, amount }`, **unsequenced**: the target may be `ProtocolConfig` itself, which cannot also be passed writable as the log ([accepted deviations](security/known-limitations.md#accepted-deviations-of-the-layout-pass)).
 

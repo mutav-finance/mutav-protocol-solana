@@ -202,7 +202,7 @@ Accounts cost SOL rent. It is not reserve money and never counts in NAV.
 | `Guarantee`, `ClaimFiling` | The `payer` of `register_guarantee` or `file_claim`. In `register_guarantee` it must not be the operator key | The **rent collector**, `ProtocolConfig.rent_collector`, through `close_guarantee_account` and `close_claim_filing` (anyone) |
 | `PendingAdjustment`, `PendingConfigChange` | The payer of the proposal | Back to that payer when the proposal is applied or dropped |
 | `DepositRequest`, `RedeemRequest` | The owner | Back to the owner on claim or cancel |
-| Config, state, product, agency book, receipt and external slot accounts | The payer of the instruction that creates them | Never closed. Lamports above the rent-exempt minimum can be swept to the rent collector with `withdraw_excess_rent` (anyone), except from an external slot, which that instruction does not take |
+| Config, state, product, agency book, receipt and external slot accounts | The payer of the instruction that creates them | Never closed. Lamports above the rent-exempt minimum can be swept to the rent collector with `withdraw_excess_rent` (anyone) |
 
 When records can be closed is in [State machines](state-machines.md#closing-the-record).
 
