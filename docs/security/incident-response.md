@@ -1,22 +1,28 @@
 # Incident response
 
-This page describes the tools the program gives MUTAV in an incident and the runbooks that use them. The aim is that no money gets stuck and that claims keep being paid. Instructions marked *later* are decided but not in the devnet binary.
+This page describes the tools the program gives MUTAV in an incident and the runbooks that use them. It is for the people who hold a role key and for an auditor reviewing the response paths. The aim is that no money gets stuck and that claims keep being paid.
+
+> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+
+Which veto applies to which pending change, with its delay and expiry, is one table: [Delayed changes and who can veto them](governance-and-keys.md#delayed-changes-and-who-can-veto-them).
 
 ## Pause
 
-`pause` is the emergency stop. The pauser or any guardian can call it with no time lock; the admin can also call it, through its multisig's time lock. Only the admin unpauses, through the admin multisig's time lock.
+`pause` is the emergency stop. It is one flag on `ProtocolConfig` and applies to every reserve. The pauser or any guardian can call it with no time lock; the protocol admin can also call it, through its multisig's time lock. Only the protocol admin unpauses, through that time lock.
+
+Checked against `main` at `c02bc72` (the six `Paused` checks in the handlers).
 
 | Stopped by pause | Always open |
 |---|---|
-| `request_deposit`, `request_redeem` (including holders who left the allowlist) | Every claim instruction: `file_claim`, `approve_claim`, `pay_claim`, `settle_payout` (and, *later*, `amend_claim`, `refile_claim`) |
-| `fulfil_deposits`, `fulfil_redeems` | `close_guarantee` (and, *later*, `reinstate_guarantee`) |
+| `request_deposit`, `request_redeem` (including holders who left the allowlist) | Every claim instruction: `file_claim`, `approve_claim`, `veto_approval`, `withdraw_filing`, `pay_claim`, `settle_payout`, `record_late_settlement` |
+| `fulfil_deposits`, `fulfil_redeems` | `record_liability_end`, `amend_refs`, `close_guarantee`, `cancel_cover_adjustment`, `open_agency_book` |
 | `register_guarantee` | `contribute_fees`, `sweep_income` |
-| | `cancel_deposit` and `cancel_redeem` (the owner collects; the admin parks, [ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)), `claim_shares`, `claim_assets` |
+| `adjust_cover`, `finalize_cover_adjustment` (raised cover) | `cancel_deposit` and `cancel_redeem` (the owner collects; the protocol admin parks, [ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)), `claim_shares`, `claim_assets` |
 | | `skim`, `classify_unsolicited`, `book_unsolicited` (both kinds, backstop included), `return_unsolicited` (every source) |
-| | `refresh`, `advance_queue_head` |
-| | Admin configuration, `propose_role` / `accept_role`, `propose_admin` / `accept_admin`, `cancel_pending`, `set_guardians`, `revoke_operator`, `revoke_pauser`, `clear_fulfil_halt` |
+| | `refresh`, `advance_queue_head`, `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent` |
+| | Configuration (`set_protocol_config`, `set_reserve_config`, the three config-change instructions, `set_allowlist_root`, `set_agency_exposure_limit`), the destination and product instructions, every role instruction (handovers, `set_guardians`, `revoke_operator`, `revoke_pauser`), `clear_fulfil_halt`, `init_reserve`, `promote_reserve` |
 
-Pause never traps holders' money and never blocks a claim. After the first adapter upgrade, the same keys that can pause also have the risk-reducing adapter actions described in [Adapter emergency](#adapter-emergency).
+Pause never traps holders' money and never blocks a claim.
 
 ### Deposit stop for one reserve
 
@@ -24,46 +30,46 @@ Pause never traps holders' money and never blocks a claim. After the first adapt
 
 ### NAV halt
 
-The NAV-move guard is a second, narrower stop. It runs in `refresh` and inline in both fill instructions. When NAV per share (net of booked inflows) moves more than `max_nav_move_bps` from the baseline, both fills refuse with `FulfilHalted`. The inline check runs at batch start and does not latch; `refresh` (anyone) latches `fulfil_halted`, and then both queues refuse fills until it is cleared. The halt is sticky. Only the admin's `clear_fulfil_halt(nav_bounds)` clears it and resets the baseline to the current NAV, which must lie within `nav_bounds`; it refuses while the reserve is frozen. On devnet `max_nav_move_bps` is 10,000, so the guard rarely trips there.
+The NAV-move guard is a second, narrower stop. It runs in `refresh` and inline in both fill instructions. When NAV per share (net of booked inflows) moves more than `max_nav_move_bps` from the baseline, both fills refuse with `FulfilHalted`. The inline check runs at batch start and does not latch; `refresh` (anyone) latches `fulfil_halted`, and then both queues refuse fills until it is cleared. The halt is sticky. Only the protocol admin's `clear_fulfil_halt(nav_bounds)` clears it and resets the baseline to the current NAV, which must lie within `nav_bounds`; it refuses while the reserve is frozen. At a `max_nav_move_bps` of 10,000 (100%) the guard rarely trips; the [baseline](baseline.md#l1-capped-pilot-on-mainnet) requires a value below 100% before L1.
 
-Each fill also carries `nav_bounds (min, max)` chosen by the admin when the proposal is composed. A fill outside them is refused with `NavOutOfBounds`.
+Each fill also carries `nav_bounds (min, max)` chosen by the protocol admin when the proposal is composed. A fill outside them is refused with `NavOutOfBounds`.
 
 ```mermaid
 stateDiagram-v2
     [*] --> Normal
-    Normal --> Paused: pause (pauser, guardian, admin)
-    Paused --> Normal: unpause (admin, time-locked)
+    Normal --> Paused: pause (pauser, guardian, protocol admin)
+    Paused --> Normal: unpause (protocol admin, time-locked)
     Normal --> Halted: NAV-move guard trips
-    Halted --> Normal: clear_fulfil_halt (admin, time-locked)
-    note right of Paused: capital flows and new guarantees stop; claims continue
+    Halted --> Normal: clear_fulfil_halt (protocol admin, time-locked)
+    note right of Paused: capital flows, new guarantees and raised cover stop, claims continue
     note right of Halted: queue fills stop; everything else continues
 ```
 
 ## Operator compromise
 
-Only the operator knows the contracts, so every registry action is an operator action and is meant to be reversible by another operator action (fully so once the Wave 2 claim instructions and `reinstate_guarantee` ship). The admin's role stays financial: it does not roll back the registry. There is no admin rollback instruction and no time-window argument.
+Only the operator knows the contracts, so registry actions are operator actions. Not all of them can be undone. `amend_claim`, `refile_claim` and `reinstate_guarantee` are deferred, with none planned ([Known limitations](known-limitations.md#deferred-features)). To correct a filing, the protocol admin withdraws it with `withdraw_filing` and the operator files again under a new notice reference. A close is final. The protocol admin's role stays financial: apart from `withdraw_filing` it does not change the registry, and there is no general rollback instruction.
 
 | Step | Who | Action |
 |---|---|---|
-| 1. Freeze | Pauser (or admin) | `revoke_operator` at once. Operator instructions fail from the next slot, and the pending operator key is cleared (the pending pauser key is not). `pause` as well if capital flows or new guarantees must stop. If the pauser key is suspect, remove it first ([Pauser compromise](#pauser-compromise)): a rogue pauser can revoke every new operator. |
-| 2. Appoint | Admin, then the new key | `propose_operator(key)`; the new key signs `accept_operator` after the config delay and within the 72 hours that follow (ADR 0040). Only the admin or a guardian can cancel it during the delay. If the pauser key is also suspect, propose the operator only after the pauser's removal has taken effect. |
-| 3. Reconcile | New operator | Compare the MUTAV platform's contract registry and audit trail (kept where the operator key cannot write) with on-chain events and `refs_hash` values since the compromise. |
-| 4. Correct | New operator | Use ordinary operator actions. Fake registrations: `close_guarantee(VOID)`. Until Wave 2 ships, a fake filing stays provisioned and is never paid. *Later:* wrongful closes, `reinstate_guarantee` within `max_reinstate_age`; fake filings, `amend_claim(0)`, which sets the filing to `WITHDRAWN`; wrong amounts, `amend_claim`; a withdrawn notice that turns out to be real, `refile_claim`, which starts it from scratch with no approval. |
-| 5. Accept the bounded loss | MUTAV | Claim payments made with the compromised key are irreversible. They are bounded by the claim caps and landed in MUTAV's own payments account. |
-| 6. Resume fills | Admin | The admin signs no redemption fill until reconciliation is done. |
+| 1. Freeze | Pauser (or protocol admin) | `revoke_operator` at once. Operator instructions fail from the next slot, and the pending operator key is cleared (the pending pauser key is not). `pause` as well if capital flows or new guarantees must stop. If the pauser key is suspect, remove it first ([Pauser compromise](#pauser-compromise)): a rogue pauser can revoke every new operator. |
+| 2. Appoint | Protocol admin, then the new key | `propose_operator(key)`; the new key signs `accept_operator` after the config delay and within the 72 hours that follow (ADR 0040). Only the protocol admin or a guardian can cancel it during the delay. If the pauser key is also suspect, propose the operator only after the pauser's removal has taken effect. |
+| 3. Reconcile | New operator | Compare the MUTAV platform's contract registry and audit trail (kept where the operator key cannot write) with on-chain events and `refs_root` values since the compromise. |
+| 4. Correct | New operator and protocol admin | Fake registrations: the operator closes each with `close_guarantee` (reason `VOID`), which needs nothing paid on it. Fake or wrong filings: the protocol admin withdraws each with `withdraw_filing`, which releases its provision, and the operator files again under a new notice reference where the claim is real. A wrongful close is final; the reconciliation records it. |
+| 5. Accept the bounded loss | MUTAV | Claim payments made with the compromised key are irreversible. Without an approval they are bounded by the claim caps, and they landed in MUTAV's own payments account. |
+| 6. Resume fills | Protocol admin | The protocol admin signs no redemption fill until reconciliation is done. |
 
 ```mermaid
 flowchart LR
     D["Detect<br/>(operator-activity feed)"] --> F["Freeze<br/>revoke_operator, pause"]
     F --> A["Appoint<br/>propose_operator / accept_operator"]
     A --> R["Reconcile<br/>registry vs on-chain events"]
-    R --> C["Correct<br/>close VOID; later reinstate,<br/>amend (0 withdraws)"]
+    R --> C["Correct<br/>close VOID (operator),<br/>withdraw_filing (protocol admin)"]
     C --> S["Resume<br/>unpause, fills"]
 ```
 
-**Detection.** The app shows an operator-activity feed: registrations, closes, filings and payments in the last 24 hours. A monitor also alerts when the owner of the payments account changes.
+**Detection.** The pilot app's `/operator` page lists recent operator transactions. The [governance watch](governance-watch.md) reports pending cover adjustments, limits near their cap and bursts of beneficiary changes.
 
-**Fills stay with the admin.** Queue fills are admin actions with admin-set `nav_bounds` and an inline NAV-move guard, and the admin signs no fill until reconciliation is done. Registry changes made with the operator key therefore cannot move value through the queues.
+**Fills stay with the protocol admin.** Queue fills are protocol-admin actions with `nav_bounds` it sets and an inline NAV-move guard, and the protocol admin signs no fill until reconciliation is done. Registry changes made with the operator key therefore cannot move value through the queues.
 
 ## Pauser compromise
 
@@ -73,7 +79,7 @@ The pauser can revoke the operator, which pauses operator actions, claim payment
 2. Then appoint the operator: `propose_operator(key)`, and the new key signs `accept_operator` after one more config delay (ADR 0040). The outage lasts about 2 x the config delay plus the Squads time locks.
 3. Propose a new pauser with `propose_role(PAUSER, key)` once the seat is empty.
 
-A doubtful pauser cannot veto its own removal. Appoint another guardian before step 1 if the removal would leave fewer than two vetoers besides the admin ([Rotating a vetoer](#rotating-a-vetoer)). Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+A doubtful pauser cannot veto its own removal. Appoint another guardian before step 1 if the removal would leave fewer than two vetoers besides the protocol admin ([Rotating a vetoer](#rotating-a-vetoer)). Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
 
 ### Rogue pauser revoking operators
 
@@ -85,11 +91,13 @@ A pauser that calls `revoke_operator` on every new operator stops on-chain claim
 
 ### Rotating a vetoer
 
-Appoint the replacement before proposing any removal (audit #5 NEW-P2-1). Filling an empty guardian slot (`set_guardians`) is instant; removing or replacing a vetoer waits the config delay, and the removed key may not veto it. Keep at least two vetoers besides the admin (pauser and guardians) at every step: with one left, a compromised admin could fill the vacated seat with its own key and remove the last honest vetoer after one delay. `verify-proposal` fails a removal that leaves fewer than two, and the governance watch rates it CRITICAL.
+Appoint the replacement before proposing any removal (audit #5 NEW-P2-1). Filling an empty guardian slot (`set_guardians`) is instant; removing or replacing a vetoer waits the config delay, and the removed key may not veto it. Keep at least two vetoers besides the protocol admin (pauser and guardians) at every step: with one left, a compromised protocol admin could fill the vacated seat with its own key and remove the last honest vetoer after one delay. `verify-proposal` fails a removal that leaves fewer than two, and the governance watch rates it CRITICAL.
 
-## Admin key compromise
+## Protocol-admin key compromise
 
-A single member key cannot act alone: the admin multisig needs the threshold and runs every action through the time lock, during which members can reject or cancel and the pauser can pause. To rotate a member, run a Squads proposal while both keys are live. To move `VaultConfig.admin` to a new multisig, use `propose_admin` then `accept_admin`.
+A single member key cannot act alone: the protocol admin multisig needs the threshold and runs every action through its time lock, during which members can reject or cancel and the pauser can pause. After the time lock, the program adds its own delay to every loosening, and the pauser or a guardian can veto it during that delay. The veto for each kind of pending change is in [Delayed changes and who can veto them](governance-and-keys.md#delayed-changes-and-who-can-veto-them).
+
+To rotate a member, run a Squads proposal while both keys are live. To move `ProtocolConfig.admin` to a new multisig, use `propose_admin`; the new key signs `accept_admin` no sooner than 24 hours later and within the 72 hours that follow. During that wait the pauser or a guardian can cancel the handover with `cancel_pending(ROLE_ADMIN)`.
 
 ## Frozen reserve
 
@@ -102,25 +110,26 @@ The BRS issuer can freeze any BRS account, the reserve's included.
 | `fulfil_deposits`, `fulfil_redeems` | Refuse with `ReserveFrozen`. |
 | `clear_fulfil_halt` | Refuses with `ReserveFrozen`. |
 | `skim`, `classify_unsolicited`, `book_unsolicited`, `return_unsolicited` | Refuse with `ReserveFrozen` when the source or the destination account of the reserve is frozen. |
-| `pay_claim` | Cannot transfer. MUTAV pays the agency by Pix from its own bank and the reserve reimburses the payments account after the freeze lifts. |
+| `adjust_cover`, `finalize_cover_adjustment` | Refuse with `ReserveFrozen`. |
+| `pay_claim` | Refuses with `ReserveFrozen`. MUTAV pays the agency by Pix from its own bank and the reserve reimburses the payments account after the freeze lifts. |
 
 The reserve's money is split across separate token accounts, so one freeze does not trap every balance. Owners can still cancel requests and claim from accounts that are not frozen.
 
 ## Underwater reserve
 
-The reserve is underwater when NAV per share is below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both `fulfil_deposits` and `fulfil_redeems` then refuse with `ReserveUnderwater`, so new money never pays for old losses. An empty reserve (no shares) is not underwater. `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop ([booking a backstop](#booking-a-backstop)): the protocol admin books MUTAV's money with `book_unsolicited` and receipt kind `BACKSTOP`. No shares are minted and there is no fee take, so the money raises NAV for every holder. Claim payments continue within the caps throughout. Public copy says "reserve below target; MUTAV backstop active".
+The reserve is underwater when NAV per share is below the smallest published unit while shares are outstanding (`net_assets × NAV_SCALE < shares_outstanding`). Both `fulfil_deposits` and `fulfil_redeems` then refuse with `ReserveUnderwater`, so new money never pays for old losses. `cancel_deposit` and `cancel_redeem` stay open. Recovery is a MUTAV backstop ([booking a backstop](#booking-a-backstop)): the protocol admin books MUTAV's money with `book_unsolicited` and receipt kind `BACKSTOP`. No shares are minted and there is no fee take, so the money raises NAV for every holder. Claim payments continue within the caps throughout. Public copy says "reserve below target; MUTAV backstop active".
 
 ## Unsolicited money and backstops
 
-Money that arrives outside a booking path does not move NAV. It is held apart in `unsolicited` and then returned or booked ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), spec §5.3b; built in the layout pass, 2026-12). Unsolicited money is the reserve admin's responsibility.
+Money that arrives outside a booking path does not move NAV. It is held apart in `unsolicited` and then returned or booked ([ADR 0024](../decisions/0024-unsolicited-money-and-backstop.md), spec §5.3b). Unsolicited money is the protocol admin's responsibility.
 
 | Source | First step | Who |
 |---|---|---|
 | Untracked BRS in `reserve`, `pending_deposits` or `claims` | `skim` moves the surplus over the tracked total into `unsolicited`. Run by a monitor. It also removes tainted BRS before it can draw an issuer freeze on the reserve. | Anyone |
-| BRS in the income inbox that is not on an issuer statement | `classify_unsolicited` moves it into `unsolicited`, after the operator has swept the statements. | Admin |
-| Foreign classic SPL tokens | `return_unsolicited` with source `Foreign`. Never the BRS, share or any adapter mint; never a Token-2022 mint. Foreign tokens are never listed in the app. | Admin |
-| SOL above the rent-exempt minimum | `return_unsolicited` with source `Lamports`. Never takes an account below its rent-exempt minimum. | Admin |
-| Surplus shares in `pending_redemptions` | `return_unsolicited` with source `PendingRedemptionsSurplus`, or burned by the admin. | Admin |
+| BRS in the income inbox that is not on an issuer statement | `classify_unsolicited` moves it into `unsolicited`, after the operator has swept the statements. | Protocol admin |
+| Foreign classic SPL tokens | `return_unsolicited` with source `Foreign`. Never the settlement mint or the share mint; never a Token-2022 mint. Foreign tokens are never listed in the app. | Protocol admin |
+| SOL above the rent-exempt minimum | `return_unsolicited` with source `Lamports`. Never takes an account below its rent-exempt minimum. | Protocol admin |
+| Surplus shares in `pending_redemptions` | `return_unsolicited` with source `PendingRedemptionsSurplus`, or burned by the protocol admin. | Protocol admin |
 
 Runbook for BRS in `unsolicited`:
 
@@ -141,7 +150,7 @@ Each receipt kind forms its `ref_hash` from a domain-separated UTF-8 input (a `m
 |---|---|
 | `sweep_income` (`ISSUER_STATEMENT`) | `sha256("mutav:income:" ‖ the statement reference)` (the app's `REF.income`) |
 | `book_unsolicited` (`UNSOLICITED`) | `sha256("mutav:unsolicited:" ‖ the original transfer's base58 signature)` (`REF.unsolicited`) |
-| `book_unsolicited` (`BACKSTOP`) | `sha256("mutav:backstop:" ‖ hex sha256 of the founders' signed decision record file)` (`REF.backstop`) |
+| `book_unsolicited` (`BACKSTOP`) | `sha256("mutav:backstop:" ‖ hex sha256 of the signed decision record file)` (`REF.backstop`) |
 | `return_unsolicited` (no receipt) | `sha256(the original transfer's signature bytes)` |
 
 The program checks only that a receipt's reference is new; the forms are a runbook rule, checked by `/admin` for returns and by every signer. A reference formed otherwise can pre-empt a later statement's or transfer's receipt: refuse it.
@@ -150,7 +159,7 @@ The program checks only that a receipt's reference is new; the forms are a runbo
 
 A backstop is MUTAV's own money booked into the reserve with no shares issued. The business rules (when it may and may not be used, who decides, disclosure) are in the mutav repo, `docs/operation/45-reserve-backstop.md`. The protocol steps:
 
-1. **Written decision.** Both founders, the multisig signers, sign a decision record stating the cause, the amount, the evidence (the claims or losses it repairs, by reference) and the paying entity. No record, no booking.
+1. **Written decision.** A signed decision record states the cause, the amount, the evidence (the claims or losses it repairs, by reference) and the paying entity. No record, no booking.
 2. **Reference hash.** `ref_hash = sha256("mutav:backstop:" ‖ hex sha256 of the decision record file)` ([reference hashes](#reference-hashes)). The receipt at `["unasked", reserve, ref_hash]` (audit #5 R5P-7) makes the record book once; anyone holding the record can check it.
 3. **Screening.** The paying account is screened like any inflow before money moves.
 4. **Transfer.** MUTAV sends the BRS to `unsolicited` (or to `reserve`, then anyone runs `skim`).
@@ -160,23 +169,15 @@ A backstop is MUTAV's own money booked into the reserve with no shares issued. T
 
 ## Adapter emergency
 
-The pilot reserve holds BRS only, so this path ships with the first adapter upgrade ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), decision 8, decided). Guardians, the pauser and the admin may act at once, and each action can only reduce risk:
-
-| Action | Effect |
-|---|---|
-| `disable_adapter` | No new allocations into the adapter; `deallocate` stays open. |
-| `impair_adapter(haircut_bps)` | Raises the adapter's valuation haircut. A lower value is refused. NAV, coverage and fills use the impaired value from the next call. |
-| `pause` | As above. |
-| `emergency_deallocate(adapter, units, min_out)` | Impaired adapters only. Proceeds land only in `reserve`. The price is bounded by `min_out` and by `max_emergency_discount_bps` from the bounded price. |
-
-Undoing any of these (re-enabling, lowering a haircut, raising a limit) goes through the admin time lock. Claims keep paying from BRS throughout.
+Not built. The emergency actions for an adapter are a design of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed), and none of its instructions exists in the program.
+A reserve holds its settlement asset only: no asset slot can be enabled ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)).
 
 ## Veto an unrecognised claim approval
 
 An approval whose payment would not fit the 31-day window pays only from `approved_at` plus the config delay ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)). Until then the pauser or a guardian can clear it with `veto_approval`, which is never paused.
 
-1. **Detect.** `verify-proposal` lists every `approve_claim` before members sign ([`scripts/release/verify-proposal.ts:222-226`](../../scripts/release/verify-proposal.ts#L222-L226)); the [governance watch](governance-watch.md) does not yet flag approvals. The trigger is a member, the pauser or a guardian reading that list (or, after execution, a filing with `approved_amount` set) and finding an approval whose payment would go over `max_claim_per_period` for a claim or an amount the founders do not recognise.
-2. **Veto.** Within the config delay from `approved_at`, a guardian or the pauser sends `veto_approval(agency_key, agency_seq, notice_ref_hash)` with its own key. **The tooling does not exist yet:** there is no `/admin` button or script for it; build the transaction by hand from the IDL until the follow-up (an `/admin` Veto card or a `veto-approval` script, like `cancel-cover-adjustment`) lands.
+1. **Detect.** `verify-proposal` lists every `approve_claim` before members sign ([`scripts/release/verify-proposal.ts:222-226`](../../scripts/release/verify-proposal.ts#L222-L226)); the [governance watch](governance-watch.md) does not flag approvals. The trigger is a member, the pauser or a guardian reading that list (or, after execution, a filing with `approved_amount` set) and finding an approval whose payment would go over `max_claim_per_period` for a claim or an amount they do not recognise.
+2. **Veto.** Within the config delay from `approved_at`, a guardian or the pauser sends `veto_approval(agency_key, agency_seq, notice_ref_hash)` with its own key. There is no `/admin` button or script for this veto: build the transaction by hand from the IDL.
 3. **Verify.** The `ClaimApprovalVetoed` event names the signer in `by`; the filing stays `FILED` with `approved_amount` and `approved_at` at 0. The protocol admin may approve it again, which restarts the delay.
 
 If the vetoer itself keeps vetoing a genuine approval, pay the landlord bank-first and remove that vetoer ([Rotating a vetoer](#rotating-a-vetoer)); it cannot veto its own removal.
@@ -185,11 +186,11 @@ If the vetoer itself keeps vetoing a genuine approval, pay the landlord bank-fir
 
 ## Veto a cover adjustment
 
-`adjust_cover` only proposes a raise; anyone can finalize it from `ready_at`, 48 hours after the proposal ([ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md) decision 9). Until then the pauser or any guardian (and the operator) can drop it with `cancel_cover_adjustment`, which is never paused. A correct proposal matches the lease's own readjustment index, reported by the agency. Anything else is vetoed. Several at the full cap at once means the operator key may be compromised.
+`adjust_cover` only proposes a raise; anyone can finalize it from `ready_at`, which is the proposal time plus the product's `adjust_delay_secs` (at least 24 hours; [ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md) decision 9). Until then the pauser or any guardian (and the operator) can drop it with `cancel_cover_adjustment`, which is never paused. A correct proposal matches the lease's own readjustment index, reported by the agency. Anything else is vetoed. Several at the full cap at once means the operator key may be compromised.
 
 1. **Detect.** The [governance watch](governance-watch.md) reports each pending adjustment (a `PendingAdjustment` account) as HIGH with the guarantee address, `agency_seq` and agency key, the covers before and after, the step and `ready_at`. It is CRITICAL when more than three were proposed within 24 hours, or more than three at the full cap within 24 hours. The `CoverAdjustmentProposed` event carries the same data.
 2. **Decode.** Check the step against the lease index on the operator platform (mutav-app) for that guarantee. If it does not match, or nobody can confirm it before `ready_at`, veto it. If many arrive at once, first run `revoke_operator` (see [Operator compromise](#operator-compromise)): a revoked operator cannot propose more, and its pending proposals stay finalizable until cancelled.
-3. **Cancel.** From the pauser's or a guardian's machine, with its Ledger:
+3. **Cancel.** The pauser or a guardian signs:
 
    ```sh
    bun run cancel-cover-adjustment -- --guarantee <address> [--agency-key <32 hex>] --signer <pauser or guardian> \
@@ -201,24 +202,12 @@ If the vetoer itself keeps vetoing a genuine approval, pay the landlord bank-fir
 
 ## Upgrade rollback
 
-The fast response to a bad upgrade is `pause`. The slow response is a time-locked upgrade back to the previous verified build, whose artefact and hash are kept in the release notes. Before a rollback that crosses the cover adjustment instructions, cancel every pending adjustment (an older binary leaves `pending_*` set on guarantees it closes); when the target binary has narrower bounds for fields 113 and 114, its first `set_config` resets both into those bounds. See [specification §14.6](../spec.md#146-rollback).
+The fast response to a bad upgrade is `pause`. The slow response is a time-locked upgrade back to the previous verified build, whose artefact and hash are kept in the release notes. Before a rollback, cancel every pending cover adjustment or let it finalize. When the target build has narrower bounds for the cover-adjustment settings, its first `set_reserve_config` must write both back into those bounds. See [specification §14.6](../spec.md#146-rollback).
+
+A rollback only works between builds that share an account layout. The current program's accounts cannot be read by the v1 devnet program or the reverse, so a rollback of the current program to it would need a migration.
 
 ## Sources
 
 - [Specification §5.1 Protocol, reserves, products and roles](../spec.md#51-protocol-reserves-products-and-roles), [§6 Under-coverage mode](../spec.md#6-under-coverage-mode), [§7 Price safety](../spec.md#7-price-safety), [§14.6 Rollback](../spec.md#146-rollback)
-- Technical reference §5.5, §7.4 and §9, devnet release design (branch `docs/protocol-reference`, PR #32)
 - Code: [`programs/mutav/src/instructions/admin/`](../../programs/mutav/src/instructions/admin/), [`programs/mutav/src/instructions/public/`](../../programs/mutav/src/instructions/public/), [`programs/mutav/src/token_guard.rs`](../../programs/mutav/src/token_guard.rs)
 - Tests: [`tests/tests/roles_pause.rs`](../../tests/tests/roles_pause.rs), [`tests/tests/freeze.rs`](../../tests/tests/freeze.rs), [`tests/tests/under_coverage.rs`](../../tests/tests/under_coverage.rs)
-
-## Decisions
-
-- [ADR 0008: One capital flow for everyone; pause never blocks claims](../decisions/0008-uniform-capital-flow-and-pause-scope.md)
-- [ADR 0015: Admin clear for the NAV-move halt](../decisions/0015-admin-clear-fulfil-halt.md)
-- [ADR 0016: Coverage ratio below 1.0](../decisions/0016-coverage-ratio-below-one.md)
-- [ADR 0017: BRS income intake](../decisions/0017-brs-income-intake.md)
-- [ADR 0020: Operator/admin separation and operator-compromise recovery](../decisions/0020-operator-admin-separation-and-recovery.md)
-- [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md)
-- [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016)
-- [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md)
-- [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed; the emergency path is decided)

@@ -1,39 +1,44 @@
 # Audit package
 
-What an external auditor needs to start on the MUTAV reserve program: the scope, the threat model, every known issue, and the reviews done so far.
+This is the entry page for an external auditor of the MUTAV reserve program. It says what the audit target is, which pages to read and in which order.
 
-> **Target: `<freeze commit, TBD>`**, the program after the layout pass (ADRs 0033 to 0036, with ADR 0038 and the full ADR 0024 set), merged to `main` as `d30b1e8` ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), 2026-12-10) and not yet tagged. These pages were written against `aec39e0`, brought up to `d30b1e8`, and are refreshed at the freeze.
+> This page describes the program on `main`. Devnet still runs an older program. See [Status](../../status.md).
+
+## Target
+
+The target is the program on `main`, at a freeze commit that is not chosen yet. `main` is at `c02bc72` (2026-12-15). The scope and the known-issues pages were checked against that commit; the threat model's line references are still those of `d30b1e8`. All three are refreshed at the freeze.
+
+What `main` holds:
+
+- The layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), merged 2026-12-10): ADRs 0033 to 0036, with ADR 0038 and the full ADR 0024 set. Internal audit #5 reviewed it.
+- Built after internal audit #5: [ADR 0039](../../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) (approved claim payments and `veto_approval`), [ADR 0040](../../decisions/0040-accept-operator-waits-the-config-delay.md) (a new operator waits the config delay) and [ADR 0041](../../decisions/0041-multi-asset-reserves-by-default.md) (a settlement asset plus asset slots; only the settlement asset is live). ADR 0039 and ADR 0040 merged in #202. ADR 0041 merged in #205, after the fixes of the last internal audit (#203).
+- Accepted and not built: [ADR 0042](../../decisions/0042-brl-stablecoins-held-directly.md) (BRL stablecoins held directly) and [ADR 0043](../../decisions/0043-external-holdings-slot.md) (external holdings).
+
+Every pull request that changed the program since the v1 devnet program, including those after internal audit #5, is listed in [Status: what changed since v1](../../status.md#what-changed-since-v1).
 
 ## Files
 
 | File | What it is |
 |---|---|
-| [Scope](scope.md) | What is in and out of scope, sizes and how they were counted, build and test commands, the deployment model, and where we want the auditor to look hardest. |
+| [Scope](scope.md) | What is in and out of scope, sizes and how they were counted, build and test commands, and where we want the auditor to look hardest. |
 | [Threat model](threat-model.md) | Actors, assets and trust assumptions; per actor what it can and cannot do, mapped to program constraints (`file:line`); the off-chain trust boundary. |
 | [Known issues](known-issues.md) | One table of every known finding, with source, severity, status and link. |
 
 ## Reading order
 
-1. [Scope](scope.md), for the size and the focus areas.
-2. [Specification](../../spec.md), the source of truth for accounts, instructions, invariants and caps, and [Known limitations](../known-limitations.md), for what is deliberately not built and the accepted deviations of the layout pass.
-3. [Authority model and security baseline](../baseline.md), then the [Threat model](threat-model.md).
-4. [Invariants](../invariants.md) and [Upgrades and layout](../../architecture/upgrades-and-layout.md).
-5. [Known issues](known-issues.md), so known findings are not reported twice.
-6. The [glossary](../../introduction/glossary.md) whenever a term is unclear, and the [decisions](../../meta/decisions.md) behind any rule.
+1. [Status](../../status.md), for which program runs where and the two program names these docs use.
+2. [Scope](scope.md), for the size and the focus areas.
+3. [Specification](../../spec.md), the source of truth for accounts, instructions, invariants and caps.
+4. [Program reference](../../technical-resources/program-reference.md) and [Accounts](../../architecture/accounts.md), for every instruction with its signer, and every account with its seeds and size.
+5. [Known limitations](../known-limitations.md), for what is deliberately not built and the accepted deviations.
+6. [Authority model and security baseline](../baseline.md), then [Governance and keys](../governance-and-keys.md) and the [Threat model](threat-model.md). The baseline is still Proposed ([ADR 0031](../../decisions/0031-chain-neutral-authority-model-and-security-levels.md)); its first lines say which parts this package relies on.
+7. [Invariants](../invariants.md) and [Upgrades and layout](../../architecture/upgrades-and-layout.md).
+8. [Known issues](known-issues.md), so known findings are not reported twice.
+9. [Prior-audit checklist](../prior-audit-checklist.md), a dated input: findings from other protocols' audits mapped to MUTAV code paths.
+10. The [glossary](../../introduction/glossary.md) whenever a term is unclear, and the [decisions](../../meta/decisions.md) behind any rule.
 
-Supporting pages: [Governance and keys](../governance-and-keys.md), [Verify a proposal](../verify-proposal.md), [Signing ceremony](../signing-ceremony.md), [Governance watch](../governance-watch.md), [Incident response](../incident-response.md), [Compute units](../../technical-resources/compute-units.md).
+Supporting pages: [Verify a proposal](../verify-proposal.md), [Signing ceremony](../signing-ceremony.md), [Governance watch](../governance-watch.md), [Incident response](../incident-response.md), [Compute units](../../technical-resources/compute-units.md).
 
-## Reviews index
+## Reviews so far
 
-The review cycle and the status of each step are in [Reviews and audits](../reviews-and-audits.md); the reports are indexed in [`docs/reviews/`](../../reviews/README.md). None is an independent audit.
-
-| Date | Review | Commit | Report |
-|---|---|---|---|
-| 2026-10-09 to 2026-10-10 | Pre-devnet adversarial review (55 findings) | `f30664a` | [Report](../../reviews/2026-10-pre-devnet-review.md), dated history ([#94](https://github.com/mutav-finance/mutav-protocol-solana/pull/94)) |
-| 2026-10-11 | Internal security audit #1 (Wave 1) | `46ca747` | No standalone report; fixes in #51, #52, #54, #58 |
-| 2026-10-29 | Internal security audit #2 (30 findings) | see report | [Report](../../reviews/2026-10-internal-audit-2.md), dated history ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) |
-| 2026-11-28 | Design review of `adjust_cover` | `8b418e4` | [Report](../../reviews/2026-11-28-adjust-cover-design-review.md) |
-| 2026-12-01 | Internal security audit #3 (17 findings) | `23d9ce4` | [Report](../../reviews/2026-12-internal-audit-3.md) |
-| 2026-12-03 | Outside security review of `d196e12` (17 issues, triaged 2026-12-05) | `d196e12` | Issues [#139 to #155](https://github.com/mutav-finance/mutav-protocol-solana/issues/156), recorded in [#167](https://github.com/mutav-finance/mutav-protocol-solana/pull/167) |
-| 2026-12-06 | Internal audit #4, scale to 200,000 contracts (38 findings) | see report | [Report](../../reviews/2026-12-internal-audit-4-scale.md), dated history ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) |
-| 2026-12-09 | Internal audit #5, the layout pass (30 findings: 4 Medium, 15 Low, 11 Info) | `41c854d` against `5ed7769` | [Report](../../reviews/2026-12-internal-audit-5.md), with its follow-up review and delta re-review; merged with the fixes in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187) |
+None is an independent audit. The dated reports, with the commit each covered, are indexed in [`docs/reviews/`](../../reviews/README.md). The review cycle, and the steps that index does not list (an outside review, the pre-audit triage and a whole-repo audit), are in [Reviews and audits](../reviews-and-audits.md).

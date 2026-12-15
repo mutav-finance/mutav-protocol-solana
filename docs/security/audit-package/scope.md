@@ -1,8 +1,10 @@
 # Audit scope
 
-This page sets what the external audit covers, how big it is, how to build and test it, how it is deployed, and where we want the auditor to look hardest.
+This page sets what the external audit covers, how big it is, how to build and test it, and where we want the auditor to look hardest. It is for the external auditor.
 
-> **Target commit: `<freeze commit, TBD>`.** The audit covers the program after the layout pass (ADRs 0033 to 0036 and 0038), merged to `main` as `d30b1e8` ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), 2026-12-10) and frozen at a commit that is not yet tagged. Every count below was taken on `main` at `d30b1e8`, with the method under [Size](#size) (which reproduces the earlier counts at `9bdc985` and `aec39e0` exactly). They are recounted at the freeze commit.
+> This page describes the program on `main`. Devnet still runs an older program. See [Status](../../status.md).
+
+**Target commit: not chosen yet.** The audit covers the program on `main`, frozen at a commit that is not tagged yet. `main` holds the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187); ADRs 0033 to 0036 and 0038) and, built after it, ADR 0039, ADR 0040 and ADR 0041. ADR 0042 and ADR 0043 are accepted and not built. Every count below was taken on `main` at `c02bc72`, with the commands under [Size](#size). They are recounted at the freeze commit.
 
 ## In scope
 
@@ -13,8 +15,10 @@ This page sets what the external audit covers, how big it is, how to build and t
 | Proposal check | [`scripts/release/verify-proposal.ts`](../../../scripts/release/verify-proposal.ts) and [`scripts/release/lib/`](../../../scripts/release/lib/) | The member-side check a Squads member runs before approving a proposal ([Verify a proposal](../verify-proposal.md)). |
 | Upgrade and veto tooling | [`scripts/release/upgrade-proposal.ts`](../../../scripts/release/upgrade-proposal.ts), [`cancel-cover-adjustment.ts`](../../../scripts/release/cancel-cover-adjustment.ts), [`guard-rpc.ts`](../../../scripts/release/guard-rpc.ts) | Builds the upgrade proposal from a verified buffer; composes the pauser or guardian veto of a pending cover adjustment. |
 | Governance watch | [`scripts/governance/`](../../../scripts/governance/) and [`governance/expected-state.devnet.json`](../../../governance/expected-state.devnet.json) | The scheduled read-only watcher that compares multisigs, program, configs, pending changes and reserve outflows against the repository ([Governance watch](../governance-watch.md)). |
-| Release and watch workflows | [`.github/workflows/release.yml`](../../../.github/workflows/release.yml), [`governance-watch.yml`](../../../.github/workflows/governance-watch.yml) | The verified build, buffer write and Squads upgrade proposal; the six-hourly watch run. |
-| CI gates, lower priority | [`scripts/idl-compat.ts`](../../../scripts/idl-compat.ts), [`scripts/check-no-keys.sh`](../../../scripts/check-no-keys.sh), [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) | The IDL compatibility rule and the no-keys scan. Open findings touch both (#149). |
+| Release and watch workflows | [`.github/workflows/release.yml`](../../../.github/workflows/release.yml), [`governance-watch.yml`](../../../.github/workflows/governance-watch.yml) | The verified build, buffer write and Squads upgrade proposal; the watch run. |
+| CI gates, lower priority | [`scripts/idl-compat.ts`](../../../scripts/idl-compat.ts), [`scripts/check-no-keys.sh`](../../../scripts/check-no-keys.sh), [`.github/workflows/ci.yml`](../../../.github/workflows/ci.yml) | The IDL compatibility rule and the no-keys scan. The findings of #149 on both are fixed (#180). |
+
+Undecided: whether [`sdk-release.yml`](../../../.github/workflows/sdk-release.yml), which packs the client for a GitHub release, is in scope.
 
 ## Out of scope
 
@@ -22,34 +26,46 @@ This page sets what the external audit covers, how big it is, how to build and t
 |---|---|
 | The pilot web app, [`app/`](../../../app/) | A demo and transparency app for the hackathon. It holds no keys and no on-chain authority; the production surfaces move to mutav-app. Its findings are tracked ([known issues](known-issues.md)) but are not audit targets. |
 | `mutav-adapter-mock` | Test-only. Its `forward` instruction exists to test the durable-nonce refusal and is never deployed to mainnet. |
-| mutav-app (`mutav-finance/mutav-app`) | A separate repository: the operator runtime (KMS-backed), the back office and the phase 1 registry. It consumes the SDK; nothing here imports from it. |
+| mutav-app (`mutav-finance/mutav-app`) | A separate repository: the operator runtime, the back office and the phase 1 registry. It consumes the SDK; nothing here imports from it. |
 | Devnet deploy scripts, [`scripts/devnet/`](../../../scripts/devnet/) | Operator-run tooling that refuses mainnet. Read them for context on the init sequence; they are not a target. |
 | Third-party programs | Squads v4, SPL Token and Token-2022, the Associated Token Account program, the System program, BPF Loader Upgradeable, and the BRS issuer's mint and freeze authority. Their behaviour is a trust assumption ([threat model](threat-model.md#trust-assumptions)). Our use of them (CPI targets, account checks, the mint guard) is in scope. |
 
 ## Size
 
-How we counted: `git ls-tree -r --name-only d30b1e8 -- <path>`, then for each file `git show d30b1e8:<file> | grep -cvE '^\s*$'` (non-blank lines, comments included); comment-only lines are those matching `^\s*//`. Instructions are the `pub fn` items after `#[program]` in [`lib.rs`](../../../programs/mutav/src/lib.rs). Account types are the structs under `#[account]`, with sizes from the `*_SIZE` constants in `constants.rs`; events are `#[event]` items in `events.rs`; errors are the `#[msg]` variants in `errors.rs`.
+How we counted, on a checkout of `c02bc72`:
 
-| Item | Count at `d30b1e8` |
+| What | Command |
 |---|---|
-| `programs/mutav/src` | 66 Rust files, 15,548 non-blank lines, of which 2,629 are comment-only lines. 21 files also carry in-file `#[cfg(test)]` modules, counted in that total. |
-| Instructions | 63 |
+| Files and non-blank lines of a path (comments included) | `find <path> -type f \| wc -l`, then `find <path> -type f -print0 \| xargs -0 cat \| grep -cvE '^\s*$'` |
+| Comment-only lines | the same, with `grep -cE '^\s*//'` |
+| Instructions: the `pub fn` items after `#[program]` in [`lib.rs`](../../../programs/mutav/src/lib.rs) | `awk '/#\[program\]/{p=1} p&&/^    pub fn /{c++} END{print c}' programs/mutav/src/lib.rs` |
+| Events | `grep -c '^#\[event\]' programs/mutav/src/events.rs` |
+| Error variants | `grep -c '#\[msg' programs/mutav/src/errors.rs` |
+| Account types | `grep -rc '^#\[account\]' programs/mutav/src/state`, summed; sizes from the `*_SIZE` constants in `constants.rs` |
+
+The generated client has one instruction builder per instruction (`ls clients/js/src/generated/instructions`, 64 besides the index).
+
+| Item | Count at `c02bc72` |
+|---|---|
+| `programs/mutav/src` | 66 Rust files, 15,809 non-blank lines, of which 2,703 are comment-only lines. 21 files also carry in-file `#[cfg(test)]` modules, counted in that total. |
+| Instructions | 64 |
 | Program-owned account types | 13: `ProtocolConfig` (624 B), `ReserveConfig` (1,256 B), `VaultState` (1,184 B), `Product` (353 B), `AgencyBook` (256 B), `Guarantee` (192 B), `ClaimFiling` (160 B), `PendingAdjustment` (142 B), `PendingConfigChange` (622 B, transient), `IncomeReceipt` (143 B), `DepositRequest` and `RedeemRequest` (187 B), `OperatorKey` (70 B, the permanent operator-key marker) |
-| Events | 75 |
-| Error variants | 95 |
-| SDK, hand-written (`clients/js/src/*.ts`) | 12 files, 1,790 lines |
-| SDK, generated (`clients/js/src/generated/`) | 191 files, 58,748 lines (Codama output; CI fails if it differs from a fresh generation) |
-| `scripts/release/` | 8 files, 1,992 lines |
-| `scripts/governance/` | 5 files, 1,603 lines |
-| `.github/workflows/` | 4 files, 559 lines |
+| Events | 76 |
+| Error variants | 97 (codes 6000 to 6096) |
+| SDK, hand-written (`clients/js/src/*.ts`) | 13 files, 1,902 non-blank lines |
+| SDK, generated (`clients/js/src/generated/`) | 193 files, 59,497 non-blank lines (Codama output; CI fails if it differs from a fresh generation) |
+| `scripts/release/` | 8 files, 2,022 non-blank lines |
+| `scripts/governance/` | 5 files, 1,687 non-blank lines |
+| `.github/workflows/` | 5 files, 663 non-blank lines |
 
-The request accounts use the 187-byte layout, which stores `reserve_config` (layout pass step 2.11a, in [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)); the 155-byte pilot structs are removed.
+The request accounts use the 187-byte layout, which stores `reserve_config` ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)).
 
-The 63 instructions by group:
+The 64 instructions by group:
 
 | Group | Instructions |
 |---|---|
 | Protocol and reserve set-up (protocol admin, upgrade authority for the first) | `initialize_protocol`, `init_reserve`, `promote_reserve`, `create_product`, `activate_product`, `retire_product`, `set_protocol_config`, `set_reserve_config`, `set_allowlist_root`, `set_agency_exposure_limit`, `clear_fulfil_halt`, `approve_claim`, `withdraw_filing` |
+| Veto of a claim approval (pauser or a guardian, ADR 0039) | `veto_approval` |
 | Loosening config changes under the config delay (ADR 0038 decision 7) | `propose_config_change` (protocol admin), `activate_config_change` (anyone, after the delay), `cancel_config_change` (protocol admin, pauser or a guardian; anyone once expired) |
 | Unsolicited money (ADR 0024) | `skim` (anyone), `classify_unsolicited`, `book_unsolicited`, `return_unsolicited` (protocol admin) |
 | Roles and destinations | `propose_operator`, `accept_operator`, `cancel_pending_operator`, `propose_role`, `accept_role`, `propose_admin`, `accept_admin`, `cancel_pending`, `set_guardians`, `revoke_pauser`, `revoke_operator`, `pause`, `unpause`, `propose_destination`, `activate_pending_destination`, `cancel_pending_destination` |
@@ -58,11 +74,11 @@ The 63 instructions by group:
 | Capital providers and fills | `request_deposit`, `cancel_deposit`, `fulfil_deposits`, `claim_shares`, `request_redeem`, `cancel_redeem`, `fulfil_redeems`, `claim_assets` |
 | Anyone | `advance_queue_head`, `refresh`, `close_claim_filing`, `close_guarantee_account`, `withdraw_excess_rent` |
 
-The [program reference](../../technical-resources/program-reference.md) and the [specification](../../spec.md) describe each one; the specification is the source of truth for rules, and its layout-pass sections merged with the program in #187.
+The [program reference](../../technical-resources/program-reference.md) lists all 64 with their signer, accounts, events and errors. The [specification](../../spec.md) is the source of truth for rules. Who may sign what, in one table, is in [Governance and keys](../governance-and-keys.md#roles).
 
 ## Build and test
 
-Toolchain (from the [README](../../../README.md#toolchain)): Anchor CLI 1.2.0 through `avm` (the `anchor-lang` crate is 1.2.2, #138), Agave 4.1.2, Rust 1.94.1 (pinned in `rust-toolchain.toml`), Surfpool 1.6.0 for fork tests, Bun.
+Toolchain: Anchor 1.2.2 and Agave 4.1.2 (`Anchor.toml`, and the versions `ci.yml` installs), Rust 1.95.0 (pinned in `rust-toolchain.toml`), Surfpool for fork tests, Bun. Set-up steps are in the [README](../../../README.md).
 
 ```sh
 anchor build                                              # program; tests load target/deploy
@@ -77,29 +93,27 @@ bun tests-fork/happy-path.ts --program-keypair <path>     # Surfpool fork test, 
 
 Release builds keep overflow checks on and optimise for size (`opt-level = "z"`, [`Cargo.toml`](../../../Cargo.toml)); the off-chain composers set explicit compute-unit limits for it ([Compute units](../../technical-resources/compute-units.md)). The verified build runs in [`release.yml`](../../../.github/workflows/release.yml) with `solana-verify`.
 
-Test results at `9bdc985`, a commit of the #187 branch, as recorded by the layout-pass log and not re-run for this package: Rust 658 passed; SDK 1,199 passed; scripts 468 passed. They are re-run at the freeze commit. The suites are described in [Reviews and audits](../reviews-and-audits.md#test-suites).
+The last recorded test results are from `9bdc985`, a commit on the branch of #187 and not on `main`: Rust 658 passed; SDK 1,199 passed; scripts 468 passed. They were not re-run at `c02bc72` for this page, and tests were added after that commit. They are re-run at the freeze commit. The suites are described in [Reviews and audits](../reviews-and-audits.md#test-suites).
 
 ## Deployment model
 
-| Where | What runs | Status |
-|---|---|---|
-| Devnet (L0) | A disposable test deploy of the **pilot layout**, commit `833c114`, tag `v1.0.0-devnet`, program `GhPkq95…`, built with `anchor build` under a throwaway ID ([`deployments/devnet.json`](../../../deployments/devnet.json)). Squads 2-of-2 with test time locks (60 s and 120 s). | Live, but **not** the audit target: it predates the layout pass. |
-| Devnet, layout pass | The frozen commit redeployed under a new throwaway program ID, reclaim off, followed by an indexer smoke test (layout-pass plan step 4.7). | Not done yet. |
-| Declared program ID | `8scC79jk…` in `lib.rs`, kept for the verified release build ([#91](https://github.com/mutav-finance/mutav-protocol-solana/issues/91)). | Not deployed. |
-| Mainnet, phase 1 | **A Squads vault holding BRS, without this program.** Guarantees, coverage and claims are recorded in mutav-app; a merkle-sum posting of the book is planned ([ADR 0036 §11](../../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md#11-phased-path-and-what-to-freeze-now)). The rules of this program are enforced by the app and by the Squads members, not on-chain. | Planned for the pilot. |
-| Mainnet, with the program (L1) | The audited program under the declared ID, from a verified build, with the time locks and custody of the [baseline](../baseline.md#l1-capped-pilot-on-mainnet). The phase 1 book is registered in one batch. | After this audit. Mainnet deploys stay gated. |
+The audit target is not deployed anywhere. Devnet runs an older program that is **not** the target, and a redeploy of the current program to devnet is pending.
+The plan for mainnet is in two steps ([ADR 0036 §11](../../decisions/0036-lean-generic-guarantee-record-and-lifecycle.md#11-phased-path-and-what-to-freeze-now)): first a Squads vault holding BRS without this program, then the audited program under its declared ID at level L1 of the [baseline](../baseline.md#l1-capped-pilot-on-mainnet).
+
+What runs where, and the path to mainnet, are in [Status](../../status.md#what-runs-where).
 
 ## What we want the auditor to focus on
 
-1. **Coverage gate arithmetic.** `coverage_required`, the stress term, `c_eff` and `cap_eff` across protocol and reserve bounds, free capital, and the gate on `register_guarantee`, `adjust_cover`, both fills and the request paths ([`coverage.rs`](../../../programs/mutav/src/coverage.rs), [`math.rs`](../../../programs/mutav/src/math.rs), [`pricing.rs`](../../../programs/mutav/src/pricing.rs)). Also the ADR 0038 limits on the same paths: the 31-day new-cover budget, the per-agency `exposure_limit` and `max_open_provisions`. Rounding must favour the reserve; `u128` intermediates must not truncate silently. #140, #141 and #142 are fixed in the layout pass.
-2. **The claim path is never gated.** Within the caps, `pay_claim` must succeed whatever the coverage, mode, pause or NAV guard; the agency-book sums are written saturating with an `AgencyBookDrift` event, never as an error ([`pay_claim.rs`](../../../programs/mutav/src/instructions/operator/pay_claim.rs)). We want an independent attempt to make it fail, and to pay more than the caps allow (per call, the 31-day window, the post-adjustment approval rule 4b). Known gap: #107; #143 is fixed in the layout pass (registration starts the cooldown).
-3. **Queue fills.** FIFO order, the 8-fill batches, `nav_bounds`, the NAV-move guard, the underwater refusal, parked requests, `advance_queue_head`, the TVL cap, the 10 BRS of locked shares and the inflow refusal at or below them (`share_mint.supply + unclaimed_shares`, `BACKSTOP` exempt, [`state/state.rs`](https://github.com/mutav-finance/mutav-protocol-solana/blob/d30b1e85a2fcbbe882a3787bf0029878063c2a15/programs/mutav/src/state/state.rs)) ([`instructions/capital/`](../../../programs/mutav/src/instructions/capital/)). #150 is fixed in #168 and #139 in the layout pass.
-4. **Role handovers.** Two-step handovers with 72 h expiry, the 24 h delay before `accept_admin`, role distinctness (`validate_role_key` and the permanent operator-key marker PDA `["operator_key", key]`, `refuse_operator_keys`), guardians, revocation, the destination delay with veto and expiry (including the protocol-level `DEST_COMPLIANCE` account, the only place `return_unsolicited` pays), the config delay with veto on loosening changes and on product activation, and vetoer removal (guardian or pauser) under that delay, where the removed key cannot veto (`CannotVetoOwnRemoval`) and the change stands alone (`VetoerChangeMustStandAlone`) ([`roles.rs`](https://github.com/mutav-finance/mutav-protocol-solana/blob/d30b1e85a2fcbbe882a3787bf0029878063c2a15/programs/mutav/src/instructions/admin/roles.rs), [`destinations.rs`](https://github.com/mutav-finance/mutav-protocol-solana/blob/d30b1e85a2fcbbe882a3787bf0029878063c2a15/programs/mutav/src/instructions/admin/destinations.rs), [`config_change.rs`](https://github.com/mutav-finance/mutav-protocol-solana/blob/d30b1e85a2fcbbe882a3787bf0029878063c2a15/programs/mutav/src/instructions/admin/config_change.rs), [`instructions/admin/mod.rs`](https://github.com/mutav-finance/mutav-protocol-solana/blob/d30b1e85a2fcbbe882a3787bf0029878063c2a15/programs/mutav/src/instructions/admin/mod.rs)). See the [threat model](threat-model.md#open-questions-on-authority). #108 is fixed (#187).
+1. **Coverage gate arithmetic.** `coverage_required`, the stress term, `c_eff` and `cap_eff` across protocol and reserve bounds, free capital, and the gate on `register_guarantee`, `adjust_cover`, both fills and the request paths ([`coverage.rs`](../../../programs/mutav/src/coverage.rs), [`math.rs`](../../../programs/mutav/src/math.rs), [`pricing.rs`](../../../programs/mutav/src/pricing.rs)). Also the ADR 0038 limits on the same paths: the 31-day new-cover budget, the per-agency `exposure_limit` and `max_open_provisions`. Rounding must favour the reserve; `u128` intermediates must not truncate silently. #140, #141 and #142 are fixed in #187.
+2. **The claim path is never gated.** Within the caps, `pay_claim` must succeed whatever the coverage, mode, pause or NAV guard; the agency-book sums are written saturating with an `AgencyBookDrift` event, never as an error ([`pay_claim.rs`](../../../programs/mutav/src/instructions/operator/pay_claim.rs)). We want an independent attempt to make it fail, and to pay more than the caps allow (per call, the 31-day window, the post-adjustment approval rule 4b). #107 is fixed by ADR 0039 and #143 in #187 (registration starts the cooldown). ADR 0039 was built in #202, after internal audit #5: an approved payment skips the 31-day cap, and one that would not fit the window pays only after the config delay from `approved_at`, unless the pauser or a guardian clears the approval with `veto_approval` ([`veto_approval.rs`](../../../programs/mutav/src/instructions/admin/veto_approval.rs)). We want an attempt to pay over the cap without an approval, before the delay, or after a veto.
+3. **Queue fills.** FIFO order, the 8-fill batches, `nav_bounds`, the NAV-move guard, the underwater refusal, parked requests, `advance_queue_head`, the TVL cap, the 10 BRS of locked shares and the inflow refusal at or below them (`share_mint.supply + unclaimed_shares`, `BACKSTOP` exempt, [`state/state.rs`](../../../programs/mutav/src/state/state.rs)) ([`instructions/capital/`](../../../programs/mutav/src/instructions/capital/)). #150 is fixed in #168 and #139 in #187.
+4. **Role handovers.** Two-step handovers with 72 h expiry, the 24 h delay before `accept_admin`, the config delay before `accept_operator` and its cancel by the protocol admin or a guardian (`cancel_pending_operator`, ADR 0040, built in #202, after internal audit #5), role distinctness (`validate_role_key` and the permanent operator-key marker PDA `["operator_key", key]`, `refuse_operator_keys`), guardians, revocation, the destination delay with veto and expiry (including the protocol-level `DEST_COMPLIANCE` account, the only place `return_unsolicited` pays), the config delay with veto on loosening changes and on product activation, and vetoer removal (guardian or pauser) under that delay, where the removed key cannot veto (`CannotVetoOwnRemoval`) and the change stands alone (`VetoerChangeMustStandAlone`) ([`roles.rs`](../../../programs/mutav/src/instructions/admin/roles.rs), [`destinations.rs`](../../../programs/mutav/src/instructions/admin/destinations.rs), [`config_change.rs`](../../../programs/mutav/src/instructions/admin/config_change.rs), [`instructions/admin/mod.rs`](../../../programs/mutav/src/instructions/admin/mod.rs)). The delays and vetoes are in one table in [Governance and keys](../governance-and-keys.md#delayed-changes-and-who-can-veto-them). See also the [threat model](threat-model.md#open-questions-on-authority). #108 is fixed (#187).
 5. **Layout and upgrade safety.** Fixed sizes, zeroed `_reserved` tails, version guards, carve rules R1 to R9, the event sequence and hash on `VaultState`, record reclaim (off by default), and the `idl-compat` rule ([Upgrades and layout](../../architecture/upgrades-and-layout.md), [`tests/tests/layout/`](../../../tests/tests/layout/)). After this freeze, any shape change needs a migration.
-6. **`verify-proposal`.** Can a Squads proposal pass the member-side check and still do something other than its intent: another program ID, a loader `Write` beside an `Upgrade`, an instruction the decoder misreads? #145 and #146 are fixed in #170: the program ID and time-lock floor come from `governance/expected-state.<cluster>.json`, and an upgrade transaction is an allowlist.
+6. **Asset slots fail closed (ADR 0041).** A reserve has one settlement asset and room for asset slots. No instruction can enable a slot, and a reserve whose slot count is not zero must be refused by `refresh` and both fills (`FeatureNotSupported`). It merged in #205, after the fixes of the last internal audit (#203). We want a check that no path reads a slot, a price or a second asset.
+7. **`verify-proposal`.** Can a Squads proposal pass the member-side check and still do something other than its intent: another program ID, a loader `Write` beside an `Upgrade`, an instruction the decoder misreads? #145 and #146 are fixed in #170: the program ID and time-lock floor come from `governance/expected-state.<cluster>.json`, and an upgrade transaction is an allowlist.
 
 Also in scope but lower priority: the durable-nonce refusal on protocol-admin instructions (`refuse_advance_nonce`), the Token-2022 mint guard ([`token_guard.rs`](../../../programs/mutav/src/token_guard.rs)), the allowlist proofs, `decodeMutavEvents` and `verifyAgencyBook` in the SDK, and the governance watch's blind spots (#147 items 2 and 3; item 1 fixed in #169).
 
 ## Not asked of the auditor
 
-Economic design choices recorded as accepted ADRs (the coverage ratio below 1.0 with a 0.10 floor, the BRS-only pilot reserve, the claim caps) and the features deferred in [Known limitations](../known-limitations.md). Findings against them are welcome, but they are known.
+Economic design choices recorded as accepted ADRs (the coverage ratio below 1.0 with a 0.10 floor, the BRS-only pilot reserve, the claim caps) and the features deferred in [Known limitations](../known-limitations.md#deferred-features). Three instructions are deferred, with none planned: `amend_claim`, `refile_claim` and `reinstate_guarantee`. A filing is corrected by the protocol admin's `withdraw_filing` and a new filing under a new notice reference, and a close is final. Findings against these choices are welcome, but they are known.
