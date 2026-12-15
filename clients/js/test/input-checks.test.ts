@@ -34,7 +34,10 @@ import {
   unsolicitedReceiptPda,
   verifyAgencyBook,
   verifyAllowlistProof,
+  externalSlotPda,
+  withExternalSlot,
   withOperatorKeyMarkers,
+  withPendingExternalSlot,
 } from '../src';
 
 const REQUIRED = /programAddress is required/;
@@ -58,6 +61,9 @@ describe('programAddress is required (#151)', () => {
     ['reservePda', () => reservePda(0, none)],
     ['operatorKeyPda', () => operatorKeyPda(K, none)],
     ['withOperatorKeyMarkers (no keys)', () => withOperatorKeyMarkers({ programAddress: K }, [], none)],
+    ['externalSlotPda', () => externalSlotPda(K, none)],
+    ['withExternalSlot (no slot)', () => withExternalSlot({ programAddress: K }, { address: K, adapterCount: 0 }, none)],
+    ['withPendingExternalSlot (no param)', () => withPendingExternalSlot({ programAddress: K }, K, [], none)],
     ['productPda', () => productPda(1, 1, none)],
     ['bookPda', () => bookPda(K, key16, none)],
     ['guaranteePda', () => guaranteePda(K, key16, 0, none)],

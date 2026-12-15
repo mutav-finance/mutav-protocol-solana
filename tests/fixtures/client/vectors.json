@@ -14700,6 +14700,1158 @@
         }
       }
     ],
+    "externalCounted": [
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "0"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "9000000000",
+          "par": "10000000001"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "9000000000",
+          "par": "10000000001"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "3999999999",
+          "par": "4444444444"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "3999999999",
+          "par": "4444444444"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 1000,
+        "haircutBps": 1000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "6666333300",
+          "par": "9999000000"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "6666333300",
+          "par": "9999000000"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 3000,
+        "haircutBps": 3333,
+        "markdownBps": 1,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 0,
+        "markdownBps": 10000,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 0,
+        "haircutBps": 0,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "10000000001"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "18446744073709551615"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "18446744073709551615"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "18446744073709551615"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "fresh": true,
+          "haircut": "0",
+          "par": "18446744073709551615"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "0",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      },
+      {
+        "brsBalance": "40000000000",
+        "capBps": 10000,
+        "haircutBps": 10000,
+        "markdownBps": 0,
+        "maxAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "fresh": false,
+          "haircut": "0",
+          "par": "0"
+        },
+        "postedAt": "1000",
+        "value": "18446744073709551615"
+      }
+    ],
+    "heldTotals": [
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "0",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "999",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "1000",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "1001",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "1060",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "1061",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 0,
+        "now": "8589934592",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "0",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "999",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "1000",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "1001",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "1060",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "1061",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 1,
+        "now": "8589934592",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "0",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "999",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "1000",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "1001",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "1060",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "1061",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 60,
+        "now": "8589934592",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "0",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "999",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "1000",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "1001",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "1060",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "1061",
+        "out": {
+          "haircut": "18000",
+          "par": "20000"
+        }
+      },
+      {
+        "heldParTotal": "20000",
+        "heldValueTotal": "18000",
+        "heldValuedAt": "1000",
+        "maxValueAgeSecs": 4294967295,
+        "now": "8589934592",
+        "out": {
+          "haircut": "0",
+          "par": "0"
+        }
+      }
+    ],
     "settlementFloor": [
       {
         "maxClaimPerPeriod": "0",

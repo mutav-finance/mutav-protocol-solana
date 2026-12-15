@@ -4,6 +4,8 @@ import {
   assetsFor,
   computeCoverage,
   countedPar,
+  externalCounted,
+  heldTotals,
   settlementFloor,
   conversionNav,
   coverageRequired,
@@ -135,6 +137,21 @@ describe('the valuation seam and the external slot (ADR 0041, ADR 0043)', () => 
     expect(seam.countedPar.some((v: any) => v.out !== '0' && v.out !== v.value)).toBe(true);
     for (const v of seam.countedPar) {
       expect(countedPar(BigInt(v.value), v.markdownBps, v.capBps, BigInt(v.brsBalance)).toString()).toBe(v.out);
+    }
+  });
+  test('the cached totals count only while young enough, parity', () => {
+    expect(new Set(seam.heldTotals.map((v: any) => v.out.par)).size).toBe(2);
+    for (const v of seam.heldTotals) {
+      const state = { heldParTotal: BigInt(v.heldParTotal), heldValueTotal: BigInt(v.heldValueTotal), heldValuedAt: BigInt(v.heldValuedAt) };
+      const out = heldTotals({ maxValueAgeSecs: v.maxValueAgeSecs }, state, BigInt(v.now));
+      expect({ par: out.par.toString(), haircut: out.haircut.toString() }).toEqual(v.out);
+    }
+  });
+  test('the external slot valued now, parity', () => {
+    expect(seam.externalCounted.some((v: any) => v.out.fresh && v.out.par !== '0' && v.out.par !== v.value)).toBe(true);
+    for (const v of seam.externalCounted) {
+      const out = externalCounted({ ...v, value: BigInt(v.value), postedAt: BigInt(v.postedAt) }, BigInt(v.brsBalance), BigInt(v.now));
+      expect({ fresh: out.fresh, par: out.par.toString(), haircut: out.haircut.toString() }).toEqual(v.out);
     }
   });
   test('the settlement floor, parity', () => {

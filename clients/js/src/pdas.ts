@@ -20,11 +20,13 @@ import {
 } from '@solana/kit';
 import { findBookPda } from './generated/pdas/book';
 import { findClaimFilingPda } from './generated/pdas/claimFiling';
+import { findExternalPda } from './generated/pdas/external';
 import { findGuaranteePda } from './generated/pdas/guarantee';
 import { findPendingPda } from './generated/pdas/pending';
 import { findProductPda } from './generated/pdas/product';
 import { findProtocolPda } from './generated/pdas/protocol';
 import { findReceiptPda } from './generated/pdas/receipt';
+import type { PendingParam } from './generated/types/pendingParam';
 import { U64_MAX } from './math';
 
 /** The MUTAV program to derive under. Required (#151): there is no default deployment. */
@@ -103,6 +105,33 @@ export async function withOperatorKeyMarkers<T extends Instruction>(ix: T, keys:
   programOf(o);
   const markers = await Promise.all(keys.filter((k) => k !== DEFAULT_KEY).map((k) => operatorKeyPda(k, o)));
   return { ...ix, accounts: [...(ix.accounts ?? []), ...markers.map((address) => ({ address, role: AccountRole.READONLY }))] };
+}
+
+/** `ExternalSlot` of a reserve: `["asset_state", reserve_config, "external"]` (ADR 0043). */
+export const externalSlotPda = (reserveConfig: Address, o: ProgramOpt) =>
+  Promise.resolve().then(() => first(findExternalPda({ reserveConfig }, { programAddress: programOf(o) })));
+
+const append = <T extends Instruction>(ix: T, address: Address, role: AccountRole): T => ({ ...ix, accounts: [...(ix.accounts ?? []), { address, role }] });
+
+/**
+ * Appends the reserve's external slot to a gate (`refresh`, `fulfil_deposits`,
+ * `fulfil_redeems`) when the reserve has one: its first remaining account, so
+ * call it before the queue requests are appended (spec §5.8).
+ */
+export async function withExternalSlot<T extends Instruction>(ix: T, reserve: { address: Address; adapterCount: number }, o: ProgramOpt): Promise<T> {
+  programOf(o);
+  return reserve.adapterCount > 0 ? append(ix, await externalSlotPda(reserve.address, o), AccountRole.READONLY) : ix;
+}
+
+/**
+ * Appends the external slot, writable, to `propose_config_change`,
+ * `activate_config_change` or `cancel_config_change` when `params` holds one
+ * for it (ADR 0043).
+ */
+export async function withPendingExternalSlot<T extends Instruction>(ix: T, reserveConfig: Address, params: readonly PendingParam[], o: ProgramOpt): Promise<T> {
+  programOf(o);
+  const external = params.some((p) => p.__kind === 'ExternalGain' || p.__kind === 'ExternalBounds' || p.__kind === 'ExternalMarkdown');
+  return external ? append(ix, await externalSlotPda(reserveConfig, o), AccountRole.WRITABLE) : ix;
 }
 
 /** `Product`: `["product", id u16 LE, version u16 LE]`. */
