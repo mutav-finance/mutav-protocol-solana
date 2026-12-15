@@ -27,6 +27,10 @@ describe('normaliseRpcUrl', () => {
     expect(() => normaliseRpcUrl(v)).toThrow('http');
   });
 
+  test.each(['m?api-key=TOKEN', 'https://[bad?k=TOKEN', 'ftp://u:TOKEN@h/k?api-key=TOKEN'])('never echoes the URL (it can hold an API key): %p', (v) => {
+    expect(() => normaliseRpcUrl(v)).toThrow(/^(?![\s\S]*TOKEN)/);
+  });
+
   test('returns the normalised href', () => {
     expect(normaliseRpcUrl('HTTPS://API.Devnet.Solana.com').href).toBe('https://api.devnet.solana.com/');
     expect(normaliseRpcUrl(' http://127.0.0.1:8899 ').href).toBe('http://127.0.0.1:8899/');
