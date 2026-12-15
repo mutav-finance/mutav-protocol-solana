@@ -831,6 +831,8 @@ pub fn all_params(c: &ReserveConfig) -> Vec<ReserveParam> {
         DisabledOps(c.disabled_ops),
         MaxNewCoverPerPeriod(k.max_new_cover_per_period),
         MaxOpenProvisions(k.max_open_provisions),
+        MaxHeldBps(c.max_held_bps),
+        MaxValueAgeSecs(c.max_value_age_secs),
     ]
 }
 

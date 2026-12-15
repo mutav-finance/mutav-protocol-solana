@@ -205,6 +205,7 @@ fn coverage_vectors(rng: &mut Rng) -> Value {
         coverage_ratio_bps: 10_000,
         provisions: 2_000,
         stress_buffer: 0,
+        ..Default::default()
     };
     let mut cases = vec![
         base,
@@ -286,6 +287,7 @@ fn coverage_vectors(rng: &mut Rng) -> Value {
             coverage_ratio_bps: c,
             provisions: prov,
             stress_buffer: stress,
+            ..Default::default()
         });
     }
     Value::Array(cases.iter().map(coverage_case).collect())

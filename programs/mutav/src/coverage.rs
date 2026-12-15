@@ -1,19 +1,26 @@
 //! Coverage quantities (spec §4).
 //!
 //! Pure functions over plain numbers, no accounts: instructions read their
-//! accounts, call these and act on the result. The pilot reserve holds BRS
-//! only (ADR 0018), so its stable assets are the tracked BRS balance; adapter
-//! positions are valued here when they are built (ADR 0019).
+//! accounts, call these and act on the result. The settlement asset
+//! (`brs_balance`) counts at par. The asset slots (ADR 0041) add two stored
+//! totals: `held_par` for NAV and `held_haircut` for the coverage gate
+//! (decision 6). Both are `0` with no slot, and every figure then equals the
+//! settlement-only one.
 //!
 //! ```text
-//! stable_assets     = brs_balance
+//! total_assets      = brs_balance + held_par
+//! stable_assets     = brs_balance + held_haircut
 //! unprovisioned     = max(0, remaining_cover_total − provisions)
 //! coverage_required = max(ceil(c × remaining_cover_total / 10_000),
 //!                         provisions + min(stress_buffer, unprovisioned))
 //! surplus           = max(0, stable_assets − coverage_required)
 //! free_capital      = surplus
-//! liquid_budget     = max(0, brs_balance − provisions)
-//! net_assets        = max(0, stable_assets − provisions)
+//! settlement_floor  = max(ceil(min_settlement_bps × total_assets / 10_000),
+//!                         provisions + max_claim_per_period)
+//! liquid_budget     = max(0, brs_balance − provisions), or
+//!                     max(0, brs_balance − settlement_floor) while a slot
+//!                     holds value
+//! net_assets        = max(0, total_assets − provisions)
 //! nav_per_share     = floor(net_assets × NAV_SCALE / shares_outstanding)
 //! NAV_SCALE = 10^9 (spec §8)
 //! ```
@@ -22,7 +29,7 @@ use anchor_lang::prelude::*;
 
 use crate::{
     constants::{BPS_DENOMINATOR, NAV_SCALE},
-    math::{mul_div, Rounding},
+    math::{mul_div, mul_div_u128, Rounding},
 };
 
 /// `max(ceil(c × remaining_cover_total / 10_000), provisions +
@@ -90,6 +97,52 @@ pub fn liquid_budget(brs_balance: u64, provisions: u64) -> u64 {
     brs_balance.saturating_sub(provisions)
 }
 
+/// `value × (10_000 − cut_bps) / 10_000`, rounded down: a value after a
+/// markdown or a haircut (ADR 0041 d6). A cut of 100% or more leaves `0`.
+pub fn after_cut(value: u64, cut_bps: u16) -> u64 {
+    let keep = BPS_DENOMINATOR.saturating_sub(cut_bps) as u128;
+    // `keep ≤ 10_000`, so the result is at most `value`.
+    (value as u128 * keep / BPS_DENOMINATOR as u128) as u64
+}
+
+/// What a slot's value counts at par (ADR 0043 d3, d4): the value after the
+/// emergency markdown, at most `cap_bps` of total assets at par. Total
+/// assets include the counted value itself, so the limit is the largest `x`
+/// with `x ≤ cap × (brs_balance + x)`: `floor(brs_balance × cap / (10_000 −
+/// cap))`. A cap of `0` counts nothing; a cap of 100% sets no limit. Rounded
+/// down, in the reserve's favour.
+pub fn counted_par(value: u64, markdown_bps: u16, cap_bps: u16, brs_balance: u64) -> u64 {
+    let marked = after_cut(value, markdown_bps);
+    if cap_bps >= BPS_DENOMINATOR {
+        return marked;
+    }
+    let limit = mul_div_u128(
+        brs_balance as u128,
+        cap_bps as u128,
+        (BPS_DENOMINATOR - cap_bps) as u128,
+        Rounding::Down,
+    )
+    .map_or(u64::MAX, |x| u64::try_from(x).unwrap_or(u64::MAX));
+    marked.min(limit)
+}
+
+/// The settlement floor (ADR 0041 d5; founders, 2026-12-15): the least
+/// settlement asset the reserve keeps while a slot holds value,
+/// `max(ceil(min_settlement_bps × total_assets / 10_000), provisions +
+/// max_claim_per_period)`, on total assets at par. The share is rounded up
+/// and the sum saturates. Never read by `pay_claim`.
+pub fn settlement_floor(
+    min_settlement_bps: u16,
+    total_assets: u64,
+    provisions: u64,
+    max_claim_per_period: u64,
+) -> u64 {
+    let share = min_settlement_bps.min(BPS_DENOMINATOR) as u128;
+    // `share ≤ 10_000`, so the result is at most `total_assets`.
+    let by_share = (total_assets as u128 * share).div_ceil(BPS_DENOMINATOR as u128) as u64;
+    by_share.max(provisions.saturating_add(max_claim_per_period))
+}
+
 /// `max(0, stable_assets − provisions)`.
 pub fn net_assets(stable_assets: u64, provisions: u64) -> u64 {
     stable_assets.saturating_sub(provisions)
@@ -124,6 +177,13 @@ pub fn is_underwater(net_assets: u64, shares_outstanding: u64) -> bool {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CoverageInputs {
     pub brs_balance: u64,
+    /// The asset slots at par, for NAV (ADR 0041 d6). `0` with no slot.
+    pub held_par: u64,
+    /// The asset slots at their haircut, for the coverage gate.
+    pub held_haircut: u64,
+    /// The settlement floor ([`settlement_floor`]) while a slot holds value,
+    /// else `0`: redemption fills then keep back only the provisions.
+    pub settlement_floor: u64,
     pub remaining_cover_total: u64,
     pub coverage_ratio_bps: u16,
     pub provisions: u64,
@@ -134,6 +194,9 @@ pub struct CoverageInputs {
 /// The §4 quantities for one snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Coverage {
+    /// Every asset at par: the base of NAV, the floor and `max_tvl`.
+    pub total_assets: u64,
+    /// Every asset at its haircut: what the coverage gate counts.
     pub stable_assets: u64,
     pub coverage_required: u64,
     pub surplus: u64,
@@ -144,7 +207,10 @@ pub struct Coverage {
 
 impl Coverage {
     pub fn compute(i: &CoverageInputs) -> Result<Self> {
-        let stable_assets = i.brs_balance;
+        // Saturating: a slot's value never makes a valuation revert
+        // (ADR 0041 d6, isolation).
+        let total_assets = i.brs_balance.saturating_add(i.held_par);
+        let stable_assets = i.brs_balance.saturating_add(i.held_haircut);
         let coverage_required = coverage_required(
             i.remaining_cover_total,
             i.coverage_ratio_bps,
@@ -153,12 +219,14 @@ impl Coverage {
         )?;
         let surplus = surplus(stable_assets, coverage_required);
         Ok(Self {
+            total_assets,
             stable_assets,
             coverage_required,
             surplus,
             free_capital: surplus,
-            liquid_budget: liquid_budget(i.brs_balance, i.provisions),
-            net_assets: net_assets(stable_assets, i.provisions),
+            // The floor is never below the provisions when it applies.
+            liquid_budget: liquid_budget(i.brs_balance, i.provisions.max(i.settlement_floor)),
+            net_assets: net_assets(total_assets, i.provisions),
         })
     }
 
@@ -307,6 +375,7 @@ mod tests {
             coverage_ratio_bps: 1_000,
             provisions: 2_000,
             stress_buffer: 0,
+            ..Default::default()
         };
         let s = Coverage::compute(&i).unwrap();
         assert_eq!(s.coverage_required, 10_000);
@@ -379,6 +448,7 @@ mod tests {
             coverage_ratio_bps: 10_000,
             provisions: 2_000,
             stress_buffer: 0,
+            ..Default::default()
         };
         let s = Coverage::compute(&i).unwrap();
         assert_eq!(s.stable_assets, 100_200);
@@ -407,6 +477,7 @@ mod tests {
             coverage_ratio_bps: 10_000,
             provisions: u64::MAX,
             stress_buffer: 0,
+            ..Default::default()
         };
         let s = Coverage::compute(&i).unwrap();
         assert_eq!(s.stable_assets, u64::MAX);
@@ -417,6 +488,120 @@ mod tests {
             ..i
         })
         .is_err());
+    }
+
+    #[test]
+    fn slots_count_at_par_for_nav_and_at_haircut_for_the_gate() {
+        // ADR 0041 d6. 100,000 settlement, a slot worth 20,000 at par and
+        // 18,000 after its haircut.
+        let i = CoverageInputs {
+            brs_balance: 100_000,
+            held_par: 20_000,
+            held_haircut: 18_000,
+            remaining_cover_total: 110_000,
+            coverage_ratio_bps: 10_000,
+            provisions: 5_000,
+            ..Default::default()
+        };
+        let s = Coverage::compute(&i).unwrap();
+        assert_eq!((s.total_assets, s.stable_assets), (120_000, 118_000));
+        assert_eq!(s.net_assets, 115_000, "NAV at par");
+        assert_eq!(s.surplus, 8_000, "the gate at the haircut");
+        assert_eq!(s.liquid_budget, 95_000, "settlement asset only");
+        assert!(!s.under_covered());
+        // Settlement alone would be under-covered: the gate counts the slot.
+        assert!(Coverage::compute(&CoverageInputs {
+            held_par: 0,
+            held_haircut: 0,
+            ..i
+        })
+        .unwrap()
+        .under_covered());
+        // With no slot the two totals are the settlement balance.
+        let none = Coverage::compute(&CoverageInputs {
+            brs_balance: 7,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!((none.total_assets, none.stable_assets), (7, 7));
+        // A total that does not fit saturates, never reverts (isolation).
+        let huge = Coverage::compute(&CoverageInputs {
+            held_par: u64::MAX,
+            held_haircut: u64::MAX,
+            ..i
+        })
+        .unwrap();
+        assert_eq!(
+            (huge.total_assets, huge.stable_assets),
+            (u64::MAX, u64::MAX)
+        );
+    }
+
+    #[test]
+    fn the_floor_keeps_settlement_back_from_redemptions() {
+        // Founders, 2026-12-15: on total assets at par, rounded up.
+        assert_eq!(settlement_floor(7_500, 120_000, 5_000, 10_000), 90_000);
+        assert_eq!(settlement_floor(7_500, 3, 0, 0), 3, "2.25 rounds up");
+        // The claim term binds on a small share.
+        assert_eq!(settlement_floor(1_000, 120_000, 5_000, 10_000), 15_000);
+        // A zeroed `max_held_bps` is a 100% floor.
+        assert_eq!(settlement_floor(10_000, 120_000, 0, 0), 120_000);
+        assert_eq!(settlement_floor(u16::MAX, 120_000, 0, 0), 120_000);
+        assert_eq!(settlement_floor(0, u64::MAX, u64::MAX, 1), u64::MAX);
+
+        let i = CoverageInputs {
+            brs_balance: 100_000,
+            held_par: 20_000,
+            held_haircut: 18_000,
+            settlement_floor: 90_000,
+            provisions: 5_000,
+            ..Default::default()
+        };
+        assert_eq!(Coverage::compute(&i).unwrap().liquid_budget, 10_000);
+        // A floor above the balance leaves nothing; no floor leaves today's.
+        let over = CoverageInputs {
+            settlement_floor: 100_001,
+            ..i
+        };
+        assert_eq!(Coverage::compute(&over).unwrap().liquid_budget, 0);
+        let off = CoverageInputs {
+            settlement_floor: 0,
+            ..i
+        };
+        assert_eq!(Coverage::compute(&off).unwrap().liquid_budget, 95_000);
+    }
+
+    #[test]
+    fn a_cut_rounds_down() {
+        assert_eq!(after_cut(1_000, 0), 1_000);
+        assert_eq!(after_cut(1_000, 1_000), 900);
+        assert_eq!(after_cut(3, 3_333), 2, "2.0001 rounds down");
+        assert_eq!(after_cut(1, 1), 0);
+        assert_eq!(after_cut(1_000, 10_000), 0);
+        assert_eq!(after_cut(1_000, u16::MAX), 0);
+        assert_eq!(after_cut(u64::MAX, 0), u64::MAX);
+    }
+
+    #[test]
+    fn the_cap_clamps_the_counted_value() {
+        // Cap 20% with 80,000 settlement: at most 20,000, which is 20% of
+        // the 100,000 total.
+        assert_eq!(counted_par(15_000, 0, 2_000, 80_000), 15_000);
+        assert_eq!(counted_par(20_000, 0, 2_000, 80_000), 20_000);
+        assert_eq!(counted_par(50_000, 0, 2_000, 80_000), 20_000);
+        assert_eq!(counted_par(u64::MAX, 0, 2_000, 80_000), 20_000);
+        // Inert at cap 0; no limit at 100%.
+        assert_eq!(counted_par(50_000, 0, 0, 80_000), 0);
+        assert_eq!(counted_par(50_000, 0, 10_000, 0), 50_000);
+        assert_eq!(counted_par(50_000, 0, u16::MAX, 0), 50_000);
+        // Nothing in the settlement asset: nothing counts below 100%.
+        assert_eq!(counted_par(50_000, 0, 9_999, 0), 0);
+        // The markdown applies before the cap.
+        assert_eq!(counted_par(50_000, 5_000, 10_000, 0), 25_000);
+        assert_eq!(counted_par(30_000, 5_000, 2_000, 80_000), 15_000);
+        assert_eq!(counted_par(30_000, 10_000, 2_000, 80_000), 0);
+        // The limit saturates instead of failing.
+        assert_eq!(counted_par(u64::MAX, 0, 9_999, u64::MAX), u64::MAX);
     }
 
     // -- property tests ---------------------------------------------------
@@ -435,6 +620,7 @@ mod tests {
                 coverage_ratio_bps: c,
                 provisions: prov,
                 stress_buffer: stress,
+                ..Default::default()
             })
     }
 
@@ -454,6 +640,57 @@ mod tests {
 
     proptest! {
         #![proptest_config(cfg())]
+
+        /// The counted value is never above the value, and within the cap
+        /// share of total assets (settlement plus itself); one unit more
+        /// would break the cap whenever the cap, not the value, binds.
+        #[test]
+        fn the_counted_value_is_within_its_cap(
+            value in prop_oneof![0u64..=1u64 << 50, Just(u64::MAX)],
+            markdown in 0u16..=10_000,
+            cap in 0u16..=10_000,
+            brs in 0u64..=1u64 << 50,
+        ) {
+            let x = counted_par(value, markdown, cap, brs);
+            let marked = after_cut(value, markdown);
+            prop_assert!(x <= marked && marked <= value);
+            let within = |x: u64| {
+                x as u128 * 10_000 <= cap as u128 * (brs as u128 + x as u128)
+            };
+            prop_assert!(within(x));
+            if x < marked {
+                prop_assert!(!within(x + 1));
+            }
+        }
+
+        /// A cut is the exact floor and the floor's share term the exact
+        /// ceiling, against a `u128` oracle; the floor is never below its
+        /// claim term (ADR 0041 d5, d6).
+        #[test]
+        fn a_cut_and_the_floor_match_an_exact_oracle(
+            value in prop_oneof![0u64..=1u64 << 50, Just(u64::MAX)],
+            bps in 0u16..=10_000,
+            provisions in 0u64..=1u64 << 50,
+            per_period in 0u64..=1u64 << 50,
+        ) {
+            let kept = value as u128 * (10_000 - bps as u128);
+            prop_assert_eq!(after_cut(value, bps) as u128, kept / 10_000);
+            let share = (value as u128 * bps as u128).div_ceil(10_000);
+            let floor = settlement_floor(bps, value, provisions, per_period) as u128;
+            prop_assert_eq!(floor, share.max(provisions as u128 + per_period as u128));
+            prop_assert!(floor * 10_000 >= value as u128 * bps as u128);
+        }
+
+        /// With no slot (`held = 0`, no floor) every figure is the
+        /// settlement-only one of ADR 0018.
+        #[test]
+        fn no_slot_is_the_settlement_only_reserve(i in inputs()) {
+            let s = Coverage::compute(&i).unwrap();
+            prop_assert_eq!(s.total_assets, i.brs_balance);
+            prop_assert_eq!(s.stable_assets, i.brs_balance);
+            prop_assert_eq!(s.net_assets, i.brs_balance.saturating_sub(i.provisions));
+            prop_assert_eq!(s.liquid_budget, i.brs_balance.saturating_sub(i.provisions));
+        }
 
         /// BRS only: `free_capital == surplus` and the liquid budget is
         /// never below it (`fulfil_redeems` relies on it).
@@ -498,6 +735,7 @@ mod tests {
                 coverage_ratio_bps: c,
                 provisions: other + a,
                 stress_buffer: 0,
+                ..Default::default()
             };
             let after_i = CoverageInputs {
                 brs_balance: brs - a,

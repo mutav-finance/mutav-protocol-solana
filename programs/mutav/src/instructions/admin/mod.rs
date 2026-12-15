@@ -280,6 +280,11 @@ pub(crate) fn validate_reserve_config(
         c.disabled_ops & !KNOWN_DISABLED_OPS == 0,
         MutavError::InvalidParameter
     );
+    // The settlement floor's complement is a share (ADR 0041 d5).
+    require!(
+        c.max_held_bps <= BPS_DENOMINATOR,
+        MutavError::InvalidParameter
+    );
     Ok(())
 }
 

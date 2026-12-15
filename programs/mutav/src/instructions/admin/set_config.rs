@@ -66,6 +66,12 @@ pub enum ReserveParam {
     MaxNewCoverPerPeriod(u64),
     /// ADR 0038 d5: open provisions, base units; `0` = off.
     MaxOpenProvisions(u64),
+    /// ADR 0041 d5: the settlement floor as its complement, in bps of total
+    /// assets at par; `0` = everything in the settlement asset.
+    MaxHeldBps(u16),
+    /// ADR 0041 d8: the age after which the cached slot totals count `0`;
+    /// `0` = they never count.
+    MaxValueAgeSecs(u32),
 }
 
 /// `old → new` loosens a cap whose `0` means off: it turns it off, or raises
@@ -101,6 +107,8 @@ impl ReserveParam {
             DisabledOps(_) => field::DISABLED_OPS,
             MaxNewCoverPerPeriod(_) => field::CAPS_MAX_NEW_COVER_PER_PERIOD,
             MaxOpenProvisions(_) => field::CAPS_MAX_OPEN_PROVISIONS,
+            MaxHeldBps(_) => field::MAX_HELD_BPS,
+            MaxValueAgeSecs(_) => field::MAX_VALUE_AGE_SECS,
         }
     }
 
@@ -140,6 +148,9 @@ impl ReserveParam {
             }
             MaxNewCoverPerPeriod(v) => off_cap_loosens(k.max_new_cover_per_period, v),
             MaxOpenProvisions(v) => off_cap_loosens(k.max_open_provisions, v),
+            // A lower floor, or an older cached value that still counts.
+            MaxHeldBps(v) => v > c.max_held_bps,
+            MaxValueAgeSecs(v) => v > c.max_value_age_secs,
         }
     }
 
@@ -171,6 +182,8 @@ impl ReserveParam {
             DisabledOps(v) => ch.set(id, &mut c.disabled_ops, v),
             MaxNewCoverPerPeriod(v) => ch.set(id, &mut k.max_new_cover_per_period, v),
             MaxOpenProvisions(v) => ch.set(id, &mut k.max_open_provisions, v),
+            MaxHeldBps(v) => ch.set(id, &mut c.max_held_bps, v),
+            MaxValueAgeSecs(v) => ch.set(id, &mut c.max_value_age_secs, v),
         }
     }
 }
@@ -323,11 +336,13 @@ pub struct SetReserveConfig<'info> {
 }
 
 /// Fields whose change moves the coverage figures or the NAV-move guard: a
-/// `refresh` in the same slot must come first.
-const NEEDS_REFRESH: [u16; 3] = [
+/// `refresh` in the same slot must come first. `max_value_age_secs` decides
+/// whether the cached slot totals count (ADR 0041 d8).
+const NEEDS_REFRESH: [u16; 4] = [
     field::COVERAGE_RATIO_BPS,
     field::MAX_NAV_MOVE_BPS,
     field::CAPS_STRESS_BUFFER,
+    field::MAX_VALUE_AGE_SECS,
 ];
 
 /// Applies `params` to the protocol, then validates the whole result.
@@ -465,6 +480,10 @@ mod tests {
             CloseDelaySecs(20),
             SettleGraceSecs(21),
             DisabledOps(22),
+            MaxNewCoverPerPeriod(23),
+            MaxOpenProvisions(24),
+            MaxHeldBps(25),
+            MaxValueAgeSecs(26),
         ]
     }
 
@@ -494,6 +513,10 @@ mod tests {
             field::CLOSE_DELAY_SECS,
             field::SETTLE_GRACE_SECS,
             field::DISABLED_OPS,
+            field::CAPS_MAX_NEW_COVER_PER_PERIOD,
+            field::CAPS_MAX_OPEN_PROVISIONS,
+            field::MAX_HELD_BPS,
+            field::MAX_VALUE_AGE_SECS,
         ];
         let vs = every_variant();
         assert_eq!(vs.len(), expect.len());
@@ -520,6 +543,30 @@ mod tests {
             assert_eq!(bytes[0] as usize, tag, "{p:?}");
             assert_eq!(p.field(), *id, "{p:?}");
         }
+    }
+
+    #[test]
+    fn the_floor_and_the_value_age_loosen_when_raised() {
+        // ADR 0041 d9: lowering the floor (a higher `max_held_bps`) and
+        // counting an older value add risk; the reverse removes it.
+        let mut c = ReserveConfig::deserialize(&mut &[0u8; 2048][..]).unwrap();
+        (c.max_held_bps, c.max_value_age_secs) = (2_000, 3_600);
+        use ReserveParam::*;
+        assert!(MaxHeldBps(2_001).loosens(&c) && MaxValueAgeSecs(3_601).loosens(&c));
+        for p in [
+            MaxHeldBps(2_000),
+            MaxHeldBps(0),
+            MaxValueAgeSecs(3_600),
+            MaxValueAgeSecs(0),
+        ] {
+            assert!(!p.loosens(&c), "{p:?}");
+        }
+        let mut ch = ConfigChanges::default();
+        MaxHeldBps(0).apply(&mut c, &mut ch);
+        MaxValueAgeSecs(60).apply(&mut c, &mut ch);
+        assert_eq!((c.max_held_bps, c.max_value_age_secs), (0, 60));
+        assert_eq!(c._reserved, [0; 490]);
+        assert_eq!(ch.0.len(), 2);
     }
 
     #[test]

@@ -163,8 +163,8 @@ pub const COVER_ADJUST_CLAIM_COOLDOWN_SECS: i64 = 60 * 86_400;
 pub const MAX_COVER_ADJUST_VALIDITY_SECS: i64 = 45 * 86_400;
 
 /// Most `ReserveParam`s one `set_reserve_config` call may carry (ADR 0033):
-/// 23 variants today, append-only.
-pub const MAX_CONFIG_PARAMS: usize = 24;
+/// 25 variants today, append-only.
+pub const MAX_CONFIG_PARAMS: usize = 26;
 
 /// How long a proposed role or admin key may be accepted, from the proposal
 /// (ADR 0020): 72 hours. After that `accept_role` / `accept_admin` fail and the
@@ -541,6 +541,10 @@ pub mod field {
     /// ADR 0038 d2 and d5 carves in `Caps`.
     pub const CAPS_MAX_NEW_COVER_PER_PERIOD: u16 = 124;
     pub const CAPS_MAX_OPEN_PROVISIONS: u16 = 125;
+    /// ADR 0041 carves: the settlement floor as its complement, and the
+    /// maximum age of the cached slot totals.
+    pub const MAX_HELD_BPS: u16 = 126;
+    pub const MAX_VALUE_AGE_SECS: u16 = 127;
 
     /// `caps.max_nav_move_bps`. Keeps the id it had as
     /// `price.max_nav_move_bps` before the price parameters were retired
@@ -655,6 +659,8 @@ pub const CONFIG_FIELDS: &[ConfigField] = &[
     f(field::CAPS_MAX_OPEN_PROVISIONS, "caps.max_open_provisions"),
     f(field::COMPLIANCE_ACCOUNT, "compliance_account"),
     f(field::PENDING_COMPLIANCE, "pending_compliance_account"),
+    f(field::MAX_HELD_BPS, "max_held_bps"),
+    f(field::MAX_VALUE_AGE_SECS, "max_value_age_secs"),
 ];
 
 #[cfg(test)]
@@ -829,7 +835,7 @@ mod tests {
             END_RETURNS_ASSET | END_BY_GUARANTOR_NOTICE | END_DEFINED
         );
         assert_eq!(MAX_PRODUCTS, 64, "one bit of a u64 product_mask each");
-        assert!(MAX_CONFIG_PARAMS >= 23);
+        assert!(MAX_CONFIG_PARAMS >= 25);
         assert!(MIN_CONFIG_DELAY_SECS <= DEFAULT_CONFIG_DELAY_SECS);
         assert!(DEFAULT_CONFIG_DELAY_SECS <= MAX_CONFIG_DELAY_SECS);
     }

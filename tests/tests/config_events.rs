@@ -97,6 +97,8 @@ fn value_bytes(p: &ProtocolConfig, c: &ReserveConfig, id: u16) -> [u8; 32] {
         CONFIG_DELAY_SECS => p.config_delay_secs.field_bytes(),
         CAPS_MAX_NEW_COVER_PER_PERIOD => c.caps.max_new_cover_per_period.field_bytes(),
         CAPS_MAX_OPEN_PROVISIONS => c.caps.max_open_provisions.field_bytes(),
+        MAX_HELD_BPS => c.max_held_bps.field_bytes(),
+        MAX_VALUE_AGE_SECS => c.max_value_age_secs.field_bytes(),
         other => panic!("field id {other} has no value mapping in this test"),
     }
 }
@@ -134,6 +136,8 @@ fn change_in_set_config(c: &ReserveConfig, id: u16) -> Option<ReserveParam> {
         DISABLED_OPS => DisabledOps(c.disabled_ops ^ 1),
         CAPS_MAX_NEW_COVER_PER_PERIOD => MaxNewCoverPerPeriod(k.max_new_cover_per_period + 1),
         CAPS_MAX_OPEN_PROVISIONS => MaxOpenProvisions(k.max_open_provisions + 1),
+        MAX_HELD_BPS => MaxHeldBps(c.max_held_bps + 1),
+        MAX_VALUE_AGE_SECS => MaxValueAgeSecs(c.max_value_age_secs + 1),
         _ => return None,
     })
 }

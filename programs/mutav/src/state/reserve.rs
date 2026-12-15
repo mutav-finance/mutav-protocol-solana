@@ -4,7 +4,9 @@
 use anchor_lang::prelude::*;
 
 use crate::{
-    constants::{field, PROGRAM_LAYOUT_VERSION, RESERVE_CONFIG_SIZE, RESERVE_SANDBOX},
+    constants::{
+        field, BPS_DENOMINATOR, PROGRAM_LAYOUT_VERSION, RESERVE_CONFIG_SIZE, RESERVE_SANDBOX,
+    },
     events::ConfigChanges,
     state::{Caps, CapsInput, ProtocolConfig},
 };
@@ -82,10 +84,18 @@ pub struct ReserveConfig {
     /// new proposal may replace the pending key. `0` = none.
     pub pending_payments_expires_at: i64,
     pub pending_treasury_expires_at: i64,
+    /// The settlement floor, stored as its complement (ADR 0041 d5): the
+    /// most of total assets at par that may sit outside the settlement
+    /// asset. `0` = everything in the settlement asset. Carved from
+    /// `_reserved`.
+    pub max_held_bps: u16,
+    /// A cached slot total older than this counts `0` (ADR 0041 d8). `0` =
+    /// it never counts. Carved from `_reserved`.
+    pub max_value_age_secs: u32,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `ExitParams` 275, the backstop amount and commitment 40, ADR 0034 d2
     /// per-reserve pause 33. (The d4 new-cover budget lives in `Caps`.)
-    pub _reserved: [u8; 496],
+    pub _reserved: [u8; 490],
 }
 
 const _: () = assert!(8 + ReserveConfig::INIT_SPACE == RESERVE_CONFIG_SIZE);
@@ -119,6 +129,12 @@ impl ReserveConfig {
             || self.adapter_bitmap != 0
             || *mint == self.reserve_mint
             || *mint == self.share_mint
+    }
+
+    /// The floor's first term as a share of total assets at par
+    /// (ADR 0041 d5): `10_000 − max_held_bps`.
+    pub fn min_settlement_bps(&self) -> u16 {
+        BPS_DENOMINATOR.saturating_sub(self.max_held_bps)
     }
 
     /// The effective coverage ratio (ADR 0033 §5): the reserve's own, never
@@ -232,7 +248,7 @@ mod tests {
     fn apply_never_touches_padding() {
         let mut c = zeroed();
         c.caps._reserved = [7; 14];
-        c._reserved = [9; 496];
+        c._reserved = [9; 490];
         c.pending_operator = Pubkey::new_unique();
         let carved = c.pending_operator;
         let mut ch = ConfigChanges::default();
@@ -245,9 +261,19 @@ mod tests {
             &mut ch,
         );
         assert_eq!(c.caps._reserved, [7; 14]);
-        assert_eq!(c._reserved, [9; 496]);
+        assert_eq!(c._reserved, [9; 490]);
         assert_eq!(c.pending_operator, carved);
         assert_eq!(ch.0.len(), 2);
+    }
+
+    #[test]
+    fn a_zeroed_floor_keeps_everything_in_the_settlement_asset() {
+        let mut c = zeroed();
+        assert_eq!(c.min_settlement_bps(), 10_000);
+        c.max_held_bps = 2_500;
+        assert_eq!(c.min_settlement_bps(), 7_500);
+        c.max_held_bps = u16::MAX;
+        assert_eq!(c.min_settlement_bps(), 0);
     }
 
     #[test]

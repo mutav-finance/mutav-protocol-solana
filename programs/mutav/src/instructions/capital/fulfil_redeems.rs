@@ -133,9 +133,15 @@ pub fn handle_fulfil_redeems(
     require!(state.mode == MODE_NORMAL, MutavError::UnderCovered);
     require!(!state.fulfil_halted, MutavError::FulfilHalted);
 
+    // The asset slots' totals hold for the whole batch (ADR 0041 d6).
+    let now = Clock::get()?.unix_timestamp;
+    let (held_par, held_haircut) = state.held(now, reserve_config.max_value_age_secs);
     let snapshot = |brs_balance: u64| {
         Coverage::compute(&CoverageInputs {
             brs_balance,
+            held_par,
+            held_haircut,
+            settlement_floor: 0,
             remaining_cover_total: state.remaining_cover_total,
             coverage_ratio_bps: reserve_config.c_eff(&ctx.accounts.protocol),
             provisions: state.provisions,
@@ -152,7 +158,6 @@ pub fn handle_fulfil_redeems(
     )?;
 
     let config_key = reserve_config.key();
-    let now = Clock::get()?.unix_timestamp;
     let next_seq = state.next_redeem_seq;
     let mut seq = state.redeem_head;
     let mut brs_balance = state.brs_balance;
@@ -299,6 +304,9 @@ pub fn handle_fulfil_redeems(
     // leave, so the supply never reaches zero (ADR 0038 d1).
     let net_after = Coverage::compute(&CoverageInputs {
         brs_balance,
+        held_par,
+        held_haircut,
+        settlement_floor: 0,
         remaining_cover_total: state.remaining_cover_total,
         coverage_ratio_bps: ctx.accounts.reserve_config.c_eff(&ctx.accounts.protocol),
         provisions: state.provisions,

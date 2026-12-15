@@ -210,8 +210,8 @@ pub fn handle_fulfil_deposits(
         }
     }
 
-    // TVL cap on the whole batch.
-    let tvl_after = (before.stable_assets as u128) + (total_assets as u128);
+    // TVL cap on the whole batch, on total assets at par (ADR 0041 d6).
+    let tvl_after = (before.total_assets as u128) + (total_assets as u128);
     require!(
         tvl_after <= reserve_config.caps.max_tvl as u128,
         MutavError::TvlCapExceeded

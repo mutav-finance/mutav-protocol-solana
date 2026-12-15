@@ -89,10 +89,15 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
         }
     }
 
-    // 2. The spec §4 quantities.
+    // 2. The spec §4 quantities, with the asset slots' totals (ADR 0041
+    // d6): at par in NAV, at their haircut in the coverage gate.
     let state = &ctx.accounts.state;
+    let (held_par, held_haircut) = state.held(now, reserve_config.max_value_age_secs);
     let sol = Coverage::compute(&CoverageInputs {
         brs_balance: if reserve_frozen { 0 } else { state.brs_balance },
+        held_par,
+        held_haircut,
+        settlement_floor: 0,
         remaining_cover_total: state.remaining_cover_total,
         coverage_ratio_bps: reserve_config.c_eff(&ctx.accounts.protocol),
         provisions: state.provisions,

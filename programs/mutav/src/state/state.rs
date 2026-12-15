@@ -108,10 +108,20 @@ pub struct VaultState {
     /// `supply + unclaimed_shares ≤ shares_outstanding` (invariant 5), the
     /// difference being shares holders burned. Carved from `_reserved`.
     pub unclaimed_shares: u64,
+    /// The asset slots' value at their haircut, as last valued (ADR 0041
+    /// d6, d8): what the coverage gate counts beside `brs_balance`. `0`
+    /// with no slot. Read through [`VaultState::held`], never directly.
+    /// Carved from `_reserved`.
+    pub held_value_total: u64,
+    /// The asset slots' value at par, as last valued: what NAV and the
+    /// settlement floor count. Carved from `_reserved`.
+    pub held_par_total: u64,
+    /// When both totals were last valued. Carved from `_reserved`.
+    pub held_valued_at: i64,
     /// Zeroed. Never read or written by logic. Planned: phase-2
     /// `InstantExitState` 88 and the buffer earmark 8, the notice counter 4,
     /// the ADR 0012 counters 16, the registry tree and root 64.
-    pub _reserved: [u8; 396],
+    pub _reserved: [u8; 372],
     /// Per-reserve event sequence (ADR 0036 decision 14a): `+= 1` per event
     /// of this reserve, in emission order; each reserve event carries it.
     /// Appended after `_reserved` so its earmarks and the R9 floor stay.
@@ -140,6 +150,18 @@ impl VaultState {
 }
 
 impl VaultState {
+    /// The asset slots' cached totals, `(par, haircut)` (ADR 0041 d6, d8):
+    /// both `0` once they are older than `max_age_secs`, or while it is `0`
+    /// (fail closed). With no slot both are always `0`.
+    pub fn held(&self, now: i64, max_age_secs: u32) -> (u64, u64) {
+        let age = now.saturating_sub(self.held_valued_at).max(0);
+        if max_age_secs != 0 && age <= i64::from(max_age_secs) {
+            (self.held_par_total, self.held_value_total)
+        } else {
+            (0, 0)
+        }
+    }
+
     /// Version guard (spec §14.2 R1b): a layout version this binary
     /// understands and a known `mode`. Instructions that read `VaultState`
     /// refuse anything else with `UnsupportedVersion`.
@@ -276,6 +298,23 @@ mod tests {
                 oracle.push((e, amount));
             }
         }
+    }
+
+    #[test]
+    fn stale_slot_totals_count_zero() {
+        let mut s = zeroed();
+        // No slot: zero at any age and any limit.
+        assert_eq!(s.held(1_000, 0), (0, 0));
+        assert_eq!(s.held(1_000, u32::MAX), (0, 0));
+        (s.held_par_total, s.held_value_total, s.held_valued_at) = (100, 90, 1_000);
+        // A zero limit never counts, even in the second of the valuation.
+        assert_eq!(s.held(1_000, 0), (0, 0));
+        assert_eq!(s.held(1_000, 60), (100, 90));
+        assert_eq!(s.held(1_060, 60), (100, 90));
+        assert_eq!(s.held(1_061, 60), (0, 0));
+        // A clock step back reads as age 0.
+        assert_eq!(s.held(999, 60), (100, 90));
+        assert_eq!(s.held(i64::MAX, 60), (0, 0));
     }
 
     #[test]
