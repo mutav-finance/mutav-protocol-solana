@@ -29,7 +29,6 @@ What lives where in this repo, and why it lives there. The split follows two rul
 | [`instructions/operator/`](../../programs/mutav/src/instructions/operator/) | The guarantee and claim cycle, guarantee fees and issuer income |
 | [`instructions/capital/`](../../programs/mutav/src/instructions/capital/) | Deposit and redemption requests, fills, cancels and claims |
 | [`instructions/public/`](../../programs/mutav/src/instructions/public/) | Permissionless cranks: `refresh`, `advance_queue_head`, `skim` |
-| [`instructions/reserve/`](../../programs/mutav/src/instructions/reserve/) | Reserved for the adapter instructions of the first adapter upgrade (`allocate`, `deallocate` and the emergency actions, [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)). Empty in the devnet release |
 | [`state/`](../../programs/mutav/src/state/) | Account structs, one file per account family, each with a compile-time size assertion |
 | [`coverage.rs`](../../programs/mutav/src/coverage.rs) | Pure functions for coverage required (with the saturating stress term), surplus, liquid budget, net assets, NAV per share and the underwater check |
 | [`math.rs`](../../programs/mutav/src/math.rs) | Fixed-point math in `u128`, checked, rounded in the reserve's favour |

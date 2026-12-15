@@ -396,7 +396,7 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <tr><td><code>IncomeReceipt.kind</code></td><td><code>ISSUER_STATEMENT = 0</code>, <code>FEE = 1</code>, <code>UNSOLICITED = 2</code>, <code>BACKSTOP = 3</code> (the last two written by <code>book_unsolicited</code>, built in the layout pass).</td></tr>
 <tr><td>Roles</td><td><code>ROLE_OPERATOR = 1</code>, <code>ROLE_PAUSER = 2</code>, <code>ROLE_ADMIN = 3</code> (<code>cancel_pending</code> only)</td></tr>
 <tr><td><code>advance_queue_head</code> queue</td><td><code>QUEUE_DEPOSIT = 1</code>, <code>QUEUE_REDEEM = 2</code></td></tr>
-<tr><td><code>FulfilHaltRaised.source</code></td><td><code>HALT_SOURCE_REFRESH = 1</code>; <code>HALT_SOURCE_FULFIL_DEPOSITS = 2</code> and <code>HALT_SOURCE_FULFIL_REDEEMS = 3</code> reserved</td></tr>
+<tr><td><code>FulfilHaltRaised.source</code></td><td><code>HALT_SOURCE_REFRESH = 1</code>; 2 and 3 reserved for the inline fill guard (no constant yet)</td></tr>
 </tbody></table></div>
 <p>Argument enums are Borsh enums, append-only: <code>ConfigParam</code> (one variant per settable field) and <code>Eligibility</code> (<code>Merkle { proof }</code> only; an attestation variant is appended when built).</p>
 </section>

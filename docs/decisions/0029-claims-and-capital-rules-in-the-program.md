@@ -35,7 +35,7 @@ ADR 0022 and ADR 0023 decided the economics; the v1 layout (ADR 0019) and the fr
 ### 4. The fills' inline NAV-move guard (ADR 0023 decision 1)
 
 - Both fills evaluate the `refresh` rule before any fill: the published NAV now, net of `inflow_nav`, against the baseline `nav_per_share`. A move beyond `max_nav_move_bps` refuses with `FulfilHalted`.
-- **The refusal does not latch the halt.** A failed instruction cannot write state, and a fill that returned success without filling would read as an executed proposal. The next `refresh`, which anyone can send, measures the same move and sets `fulfil_halted` (with `FulfilHaltRaised`, source `HALT_SOURCE_REFRESH`). The fill sources `HALT_SOURCE_FULFIL_DEPOSITS` and `HALT_SOURCE_FULFIL_REDEEMS` stay reserved.
+- **The refusal does not latch the halt.** A failed instruction cannot write state, and a fill that returned success without filling would read as an executed proposal. The next `refresh`, which anyone can send, measures the same move and sets `fulfil_halted` (with `FulfilHaltRaised`, source `HALT_SOURCE_REFRESH`). Source values 2 and 3 are reserved for the inline guard in the fills; no constant yet (dead constants removed 2026-12-14, audit).
 - The check runs once, at the start of the batch: fills convert at the live NAV, which keeps NAV per share up to rounding in the reserve's favour.
 
 ### 5. The guard's baseline across an empty supply
