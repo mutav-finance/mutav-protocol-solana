@@ -57,6 +57,8 @@ describe('check-no-keys.sh: one hit per pattern fails', () => {
     "readFileSync('/x')",
     "await readFile('/x')",
     "await Bun.file('/x').json()",
+    "run(['solana', 'transfer', to, '1'])",
+    'p.run([ "spl-token", "transfer", m, "1"])',
   ])('flags %s', (line) => {
     const r = run([fixture(`export const x = ${line};`)]);
     expect(r.code).toBe(1);

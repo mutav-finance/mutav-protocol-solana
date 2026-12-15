@@ -34,7 +34,7 @@ This page lists the documents, code and external references the MUTAV documentat
 | Mint and token-account guards | [`programs/mutav/src/token_guard.rs`](../../programs/mutav/src/token_guard.rs) |
 | Allowlist proofs | [`programs/mutav/src/allowlist.rs`](../../programs/mutav/src/allowlist.rs) |
 | Constants, events and errors | [`constants.rs`](../../programs/mutav/src/constants.rs), [`events.rs`](../../programs/mutav/src/events.rs), [`errors.rs`](../../programs/mutav/src/errors.rs) |
-| Adapter interface and devnet mock | [`programs/mutav-adapter-interface/`](../../programs/mutav-adapter-interface/), [`programs/mutav-adapter-mock/`](../../programs/mutav-adapter-mock/) |
+| Devnet mock adapter (the shared adapter interface will be defined with the first real adapter, ADR 0027) | [`programs/mutav-adapter-mock/`](../../programs/mutav-adapter-mock/) |
 | Generated TypeScript client | `clients/js` (published as `@mutav-finance/mutav-protocol-solana`) |
 
 The program code reflects the build at the time of writing. Where it differs from the devnet release design, the design described in these docs is the target.

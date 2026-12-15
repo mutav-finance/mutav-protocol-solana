@@ -126,8 +126,8 @@ flowchart LR
   D --> E["5. Resume: admin unpauses and signs redemption fills again"]
 ```
 
-1. **Freeze.** The pauser runs `revoke_operator` at once, and `pause` if needed. `revoke_operator` also clears the pending operator key (not the pending pauser key). Operator instructions fail from the next slot. If the pauser key itself is suspect, the admin runs `revoke_pauser`, which removes it at once.
-2. **Appoint.** The admin proposes a new operator with `propose_role(OPERATOR, key)`, and the new key accepts with `accept_role`. If the pauser key is also suspect, a new pauser is proposed in the same proposal with `propose_role(PAUSER, key)`.
+1. **Freeze.** The pauser runs `revoke_operator` at once, and `pause` if needed. `revoke_operator` also clears the pending operator key (not the pending pauser key). Operator instructions fail from the next slot. If the pauser key itself is suspect, the admin removes it first with a lone `RevokePauser` config change, which waits the config delay ([Pauser compromise](../security/incident-response.md#pauser-compromise)).
+2. **Appoint.** The admin proposes a new operator with `propose_operator(key)`, and the new key accepts with `accept_operator` after the config delay (ADR 0040). If the pauser key is also suspect, this waits until its removal has taken effect, since `revoke_operator` clears a pending operator.
 3. **Reconcile.** The new operator compares the platform's contract registry and audit trail with on-chain events since the compromise. The operator-activity feed in the app (registrations, closes, filings and payments in the last 24 hours) helps spot it early.
 4. **Correct.** Fake registrations are closed with `close_guarantee(VOID)`. Once Wave 2 ships, wrongful closes are undone with `reinstate_guarantee`, fake filings are withdrawn with `amend_claim` to 0, and wrong amounts are amended. Until then a fake filing stays provisioned and is never paid.
 5. **Accept the bounded loss.** Claim payments made with the compromised key stay paid. They are bounded by the caps and sit in MUTAV's payments account.

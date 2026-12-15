@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-01
+- **Amended 2026-12-15 (audit, founder):** the `mutav-adapter-interface` crate was removed before the external audit; it held only instruction names and predated ADR 0027's adapter design. The shared interface is defined with the first real adapter.
 
 ## Context
 

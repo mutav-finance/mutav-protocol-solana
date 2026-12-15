@@ -75,8 +75,6 @@ export type ReserveSnapshot = {
   config: Account<ReserveConfig>;
   state: Account<VaultState>;
   coverage: Coverage;
-  /** @deprecated Renamed to `coverage` (the same object); kept for existing consumers. */
-  solvency: Coverage;
 };
 
 export async function fetchReserve(rpc: ReadRpc, reserveIndex: number, o: ProgramOpt): Promise<ReserveSnapshot> {
@@ -86,7 +84,7 @@ export async function fetchReserve(rpc: ReadRpc, reserveIndex: number, o: Progra
     fetchVaultState(rpc, addresses.state),
   ]);
   const coverage = coverageFromAccounts(config.data, state.data);
-  return { addresses, config, state, coverage, solvency: coverage };
+  return { addresses, config, state, coverage };
 }
 
 /** Program accounts of one type matching `bytes` at `offset` after the discriminator. */

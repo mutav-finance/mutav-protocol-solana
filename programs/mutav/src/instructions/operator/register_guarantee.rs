@@ -9,9 +9,8 @@ use crate::{
     constants::*,
     coverage::coverage_required,
     errors::MutavError,
-    events::{GuaranteeRegistered, GuaranteeState},
-    hashing::{state_hash, GUARANTEE_RECORD_LEN},
-    instructions::operator::coverage_snapshot,
+    events::GuaranteeRegistered,
+    instructions::operator::{bump_mutation_seq, coverage_snapshot, guarantee_state},
     state::{AgencyBook, Guarantee, Leg, Product, ProtocolConfig, ReserveConfig, VaultState},
 };
 
@@ -223,10 +222,7 @@ pub fn handle_register_guarantee(
     state.guarantees_created = creation_index
         .checked_add(1)
         .ok_or(MutavError::MathOverflow)?;
-    state.mutation_seq = state
-        .mutation_seq
-        .checked_add(1)
-        .ok_or(MutavError::MathOverflow)?;
+    bump_mutation_seq(state)?;
 
     let g = &mut ctx.accounts.guarantee;
     g.version = PROGRAM_LAYOUT_VERSION;
@@ -247,8 +243,6 @@ pub fn handle_register_guarantee(
     // with a higher cover cannot skip `approve_claim`.
     g.cover_adjusted_at = u32::try_from(now).map_err(|_| MutavError::MathOverflow)?;
 
-    let mut record = [0u8; GUARANTEE_RECORD_LEN];
-    g.serialize(&mut record.as_mut_slice())?;
     let reserve = reserve_config.key();
 
     emit_event!(
@@ -272,17 +266,14 @@ pub fn handle_register_guarantee(
     );
     emit_event!(
         ctx,
-        GuaranteeState {
+        guarantee_state(
             reserve,
-            agency_key: args.agency_key,
-            agency_seq: args.agency_seq,
-            record,
-            state_hash: state_hash(&reserve, &args.agency_key, args.agency_seq, &record),
-            mutation_seq: ctx.accounts.state.mutation_seq,
-            remaining_cover_sum: ctx.accounts.book.remaining_cover_sum,
-            provisions_sum: ctx.accounts.book.provisions_sum,
-            guarantee_count: ctx.accounts.book.guarantee_count,
-        }
+            args.agency_key,
+            args.agency_seq,
+            &ctx.accounts.guarantee,
+            &ctx.accounts.book,
+            ctx.accounts.state.mutation_seq,
+        )?
     );
     Ok(())
 }

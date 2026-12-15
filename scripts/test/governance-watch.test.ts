@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { address, getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
@@ -44,6 +44,7 @@ import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
   checkBeneficiaryChanges,
+  checkBeneficiaryChangesOnChain,
   checkLimits,
   checkUnsolicited,
   checkUnsolicitedMoves,
@@ -65,7 +66,7 @@ import {
   squadsTransactionAddress,
 } from '../governance/lib/checks';
 import { intentPath, parseExpectedState, type ExpectedState } from '../governance/lib/expected';
-import type { SignatureInfo, TxBalances, WatchSource } from '../governance/lib/source';
+import { kitSource, type SignatureInfo, type TxBalances, type WatchSource } from '../governance/lib/source';
 import { exitCode, formatReport, runChecks } from '../governance/watch';
 import { A, B, blankProtocol, C, multisigBytes } from './fixtures';
 import { proposalBytes } from './squads-tx-fixtures';
@@ -366,6 +367,19 @@ describe('runChecks', () => {
     );
     expect(report).toContain('COULD NOT COMPLETE');
     expect(report).not.toContain('TOKEN123');
+  });
+
+  test('a transaction the RPC listed but does not serve fails the event scans (exit 2)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = [{ signature: 'gone', blockTime: NOW - 60, err: null }];
+    const src = source(f);
+    src.mutavEvents = async (s) => {
+      throw new Error(`transaction ${s} not found`);
+    };
+    const r = await runChecks(src, e, { nowSecs: NOW, intentExists: noIntents });
+    expect(exitCode(r)).toBe(2);
+    expect(r.errors.map((x) => x.check)).toEqual(expect.arrayContaining(['unsolicited moves', 'immediate loosenings', 'beneficiary changes']));
   });
 
   test('findings without errors exit 1', async () => {
@@ -884,6 +898,103 @@ describe('checkBeneficiaryChanges (ADR 0036 decision 15c)', () => {
     expect(checkBeneficiaryChanges(events, now, cfg)).toEqual([]);
     // A missing block time counts inside the window.
     expect(checkBeneficiaryChanges([...events, ev(1, 9, 3, null)], now, cfg)).toHaveLength(1);
+  });
+});
+
+describe('checkBeneficiaryChangesOnChain (ADR 0036 decision 15c)', () => {
+  const agency = new Uint8Array(16).fill(7);
+  const amended = (reason: number) => (i: number) => [{ name: 'RefsAmended', event: { agencyKey: agency, agencySeq: i, reason } }];
+  const sigs = (n: number) => Array.from({ length: n }, (_, i) => ({ signature: `s${i}`, blockTime: NOW - 86_400 * (i + 1), err: null }));
+
+  test('runChecks reports more than 3 beneficiary changes for one agency in 7 d as CRITICAL', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // One a day: older than the 7 h outflow window, inside the 7 d rule.
+    f.sigs = sigs(4);
+    f.events = Object.fromEntries(f.sigs.map((x, i) => [x.signature, amended(3)(i)]));
+    const r = await runChecks(source(f), e, { nowSecs: NOW, intentExists: noIntents });
+    expect(r.ran).toContain('beneficiary changes');
+    const hits = r.findings.filter((x) => x.check === 'beneficiary changes');
+    expect(hits.map((x) => x.severity)).toEqual(['CRITICAL']);
+  });
+
+  test('other reasons stay quiet', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = sigs(4);
+    f.events = Object.fromEntries(f.sigs.map((x, i) => [x.signature, amended(1)(i)]));
+    expect(await checkBeneficiaryChangesOnChain(source(f), e, NOW)).toEqual([]);
+  });
+
+  test('a scan stopped at its bound is HIGH', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out.map((x) => [x.severity, x.message.includes('stopped at the bound')])).toEqual([['HIGH', true]]);
+  });
+
+  test('many unrelated state writes newer than the changes do not hide them (re-audit: refresh blinding)', async () => {
+    const e = expected();
+    const f = await matching(e);
+    // 2 000 event-less state writes (a refresh crank) in the last hour, then 4 changes one a day.
+    const noise = Array.from({ length: 2000 }, (_, i) => ({ signature: `n${i}`, blockTime: NOW - 60, err: null }));
+    f.sigs = [...noise, ...sigs(4)];
+    f.events = Object.fromEntries(sigs(4).map((x, i) => [x.signature, amended(3)(i)]));
+    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW);
+    expect(out.map((x) => x.severity)).toEqual(['CRITICAL']);
+  });
+
+  test('the safety cap is a HIGH "scan incomplete", never silence', async () => {
+    const e = expected();
+    const f = await matching(e);
+    f.sigs = Array.from({ length: 3 }, (_, i) => ({ signature: `s${i}`, blockTime: NOW, err: null }));
+    const out = await checkBeneficiaryChangesOnChain(source(f), e, NOW, { pageSize: 1, maxPages: 2 });
+    expect(out).toHaveLength(1);
+    expect(out[0]!.severity).toBe('HIGH');
+    expect(out[0]!.message).toContain('scan incomplete: 2 signatures read, window not covered');
+  });
+});
+
+describe('kitSource.mutavEvents', () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('a transaction the RPC listed but does not serve is an error, not "no events"', async () => {
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      const { id } = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: null }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    await expect(kitSource('http://127.0.0.1:1').mutavEvents('sig', expected().program.id)).rejects.toThrow('not found');
+  });
+
+  test('an HTTP 429 (public-RPC rate limit) is retried with backoff, then the call succeeds', async () => {
+    let calls = 0;
+    globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => {
+      calls++;
+      if (calls === 1) return new Response('rate limited', { status: 429, statusText: 'Too Many Requests' });
+      const { id } = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: [] }), { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    expect(await kitSource('http://127.0.0.1:1', [0]).signatures(expected().program.id, { limit: 10 })).toEqual([]);
+    expect(calls).toBe(2);
+  });
+
+  test('429 retries are bounded and other HTTP errors are not retried', async () => {
+    let calls = 0;
+    let status = 429;
+    globalThis.fetch = (async () => {
+      calls++;
+      return new Response('no', { status, statusText: 'no' });
+    }) as unknown as typeof fetch;
+    await expect(kitSource('http://127.0.0.1:1', [0, 0]).signatures(expected().program.id, { limit: 10 })).rejects.toThrow();
+    expect(calls).toBe(3);
+    calls = 0;
+    status = 500;
+    await expect(kitSource('http://127.0.0.1:1', [0, 0]).signatures(expected().program.id, { limit: 10 })).rejects.toThrow();
+    expect(calls).toBe(1);
   });
 });
 

@@ -154,11 +154,12 @@ export function navPerShare(netAssets: bigint, sharesOutstanding: bigint): bigin
 
 /**
  * The NAV `refresh` publishes and `clear_fulfil_halt` checks against its
- * `nav_bounds` (`pricing::published_nav`): `0` with no shares outstanding,
- * otherwise `navPerShare` floored at `1`. Fills check `conversionNav` instead.
+ * `nav_bounds` (`pricing::published_nav`): `navPerShare` floored at `1`. Throws
+ * with no shares outstanding, as the program fails (`NoSharesOutstanding`).
+ * Fills check `conversionNav` instead.
  */
 export function publishedNav(netAssets: bigint, sharesOutstanding: bigint): bigint {
-  if (u64(sharesOutstanding) === 0n) return 0n;
+  if (u64(sharesOutstanding) === 0n) throw new RangeError('no shares outstanding');
   // Saturates at u64::MAX (ADR 0038 d1), as the program publishes.
   const raw = (u64(netAssets) * NAV_SCALE) / u64(sharesOutstanding);
   const nav = raw > U64_MAX ? U64_MAX : raw;
@@ -211,13 +212,6 @@ export function computeCoverage(i: CoverageInputs): Coverage {
     deficit: satSub(required, stable),
   };
 }
-
-/** @deprecated Renamed to {@link CoverageInputs}; kept for existing consumers. */
-export type SolvencyInputs = CoverageInputs;
-/** @deprecated Renamed to {@link Coverage}; kept for existing consumers. */
-export type Solvency = Coverage;
-/** @deprecated Renamed to {@link computeCoverage}; kept for existing consumers. */
-export const computeSolvency = computeCoverage;
 
 /**
  * An underwater reserve (`coverage::is_underwater`, ADR 0022, ADR 0029):

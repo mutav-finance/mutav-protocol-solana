@@ -1830,10 +1830,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mutav-adapter-interface"
-version = "0.1.0"
-
-[[package]]
 name = "mutav-adapter-mock"
 version = "0.1.0"
 dependencies = [

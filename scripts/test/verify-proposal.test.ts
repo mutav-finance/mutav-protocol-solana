@@ -512,6 +512,7 @@ describe('upgrades (S9, S14)', () => {
     const r = await run(intent, chain);
     expect(r.code).toBe(1);
     expect(r.out).toContain('solana-verify build');
+    expect(r.out).toContain('-- --features short-delays');
   });
 
   test('a local build with other bytes fails', async () => {

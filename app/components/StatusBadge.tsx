@@ -1,7 +1,7 @@
 /**
  * StatusBadge — the brand status atom: a 6×6px square + JetBrains Mono label,
- * colored by status (see STYLE.md §3.5). Shared by CoverageChip and the
- * operator cockpit's coverage status so the badge styling lives in one place.
+ * colored by status (see STYLE.md §3.5). Used by the operator cockpit's
+ * coverage status so the badge styling lives in one place.
  *
  * `bordered` wraps it in a surface box with a status-colored border (standalone
  * chip); without it, just the square + label (for embedding in a larger chip).

@@ -36,9 +36,6 @@ export function coverageFromAccounts(
   });
 }
 
-/** @deprecated Renamed to {@link coverageFromAccounts}; kept for existing consumers. */
-export const solvencyFromAccounts = coverageFromAccounts;
-
 export type DepositFill = { assets: bigint; shares: bigint; nav: bigint };
 /** A pending deposit: its BRS and the owner's price limit (`0n` or omitted = none). */
 export type DepositHead = { assets: bigint; minSharesOut?: bigint };

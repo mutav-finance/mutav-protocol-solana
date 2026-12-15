@@ -261,11 +261,9 @@ pub const ROLE_PAUSER: u8 = 2;
 pub const ROLE_ADMIN: u8 = 3;
 
 /// `FulfilHaltRaised.source`: the instruction that measured the move.
-/// `refresh` today; the inline guard in the fills (a later change) adds
-/// its own values.
+/// `refresh` today; values 2 and 3 are reserved for the inline guard in the
+/// fills (a later change), with no constant yet.
 pub const HALT_SOURCE_REFRESH: u8 = 1;
-pub const HALT_SOURCE_FULFIL_DEPOSITS: u8 = 2;
-pub const HALT_SOURCE_FULFIL_REDEEMS: u8 = 3;
 
 /// Queues of `advance_queue_head` (spec §5.8).
 pub const QUEUE_DEPOSIT: u8 = 1;

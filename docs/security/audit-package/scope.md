@@ -9,7 +9,6 @@ This page sets what the external audit covers, how big it is, how to build and t
 | Component | Path | What it is |
 |---|---|---|
 | The `mutav` program | [`programs/mutav/src/`](../../../programs/mutav/src/) | The Anchor program that holds the reserve, records guarantees in per-agency books, pays claims and runs the capital queues. The main target. |
-| The adapter interface | [`programs/mutav-adapter-interface/`](../../../programs/mutav-adapter-interface/) | The CPI interface an adapter will implement ([ADR 0027](../../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), Proposed). Small; no adapter is live. |
 | The TypeScript SDK | [`clients/js/`](../../../clients/js/) | `@mutav-finance/mutav-protocol-solana` 0.4.0: the Codama-generated client plus hand-written PDA, math, read, preview, record-hash, event-decode and agency-book verifier helpers. It composes instructions; it holds no keys. |
 | Proposal check | [`scripts/release/verify-proposal.ts`](../../../scripts/release/verify-proposal.ts) and [`scripts/release/lib/`](../../../scripts/release/lib/) | The member-side check a Squads member runs before approving a proposal ([Verify a proposal](../verify-proposal.md)). |
 | Upgrade and veto tooling | [`scripts/release/upgrade-proposal.ts`](../../../scripts/release/upgrade-proposal.ts), [`cancel-cover-adjustment.ts`](../../../scripts/release/cancel-cover-adjustment.ts), [`guard-rpc.ts`](../../../scripts/release/guard-rpc.ts) | Builds the upgrade proposal from a verified buffer; composes the pauser or guardian veto of a pending cover adjustment. |
@@ -34,7 +33,6 @@ How we counted: `git ls-tree -r --name-only d30b1e8 -- <path>`, then for each fi
 | Item | Count at `d30b1e8` |
 |---|---|
 | `programs/mutav/src` | 66 Rust files, 15,548 non-blank lines, of which 2,629 are comment-only lines. 21 files also carry in-file `#[cfg(test)]` modules, counted in that total. |
-| `programs/mutav-adapter-interface/src` | 1 file, 35 lines |
 | Instructions | 63 |
 | Program-owned account types | 13: `ProtocolConfig` (624 B), `ReserveConfig` (1,256 B), `VaultState` (1,184 B), `Product` (353 B), `AgencyBook` (256 B), `Guarantee` (192 B), `ClaimFiling` (160 B), `PendingAdjustment` (142 B), `PendingConfigChange` (622 B, transient), `IncomeReceipt` (143 B), `DepositRequest` and `RedeemRequest` (187 B), `OperatorKey` (70 B, the permanent operator-key marker) |
 | Events | 75 |

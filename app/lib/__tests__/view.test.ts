@@ -172,15 +172,15 @@ describe("money flows and queue", () => {
     data: { owner: "W", seq, shares, assetsOut: status ? 7n : 0n, requestedAt: 5n, status } as unknown as RedeemRequest,
   });
 
-  it("takes totals from VaultState and fills from events, and lists each flow", () => {
+  it("takes every total from VaultState (capital too: the event page is only the last 100 transactions), and lists each flow", () => {
     const fee = { address: "F", blockTime: 40n, data: { kind: 1, gross: 1_000n, take: 200n, net: 800n, slot: 9n } as unknown as IncomeReceipt };
     const income = { address: "I", blockTime: 50n, data: { period: 202_610, gross: 1_500n, take: 0n, net: 1_500n, slot: 11n } as unknown as IncomeReceipt };
     const ev = (side: "deposit" | "redemption", ts: bigint, assets: bigint) => ({ side, signature: `S${ts}`, ts, fromSeq: 0n, toSeq: 0n, assets, shares: 1_000_000n, nav: 1_000_000_000n });
     const { totals, rows } = moneyFlows(
-      { feesInTotal: 800n, feeTakeTotal: 200n, claimsPaidTotal: 0n, incomeTotal: 1_500n },
+      { feesInTotal: 800n, feeTakeTotal: 200n, claimsPaidTotal: 0n, incomeTotal: 1_500n, depositedAssetsTotal: 9_000n, redeemedAssetsTotal: 700n },
       { fees: [fee], income: [income], claimPayments: [], capitalEvents: [ev("redemption", 30n, 300n), ev("deposit", 20n, 5_000n)] },
     );
-    expect(totals).toEqual({ feesNetToReserve: 800n, feeTakeToTreasury: 200n, incomeNetToReserve: 1_500n, claimsPaid: 0n, depositsIn: 5_000n, redemptionsOut: 300n });
+    expect(totals).toEqual({ feesNetToReserve: 800n, feeTakeToTreasury: 200n, incomeNetToReserve: 1_500n, claimsPaid: 0n, depositsIn: 9_000n, redemptionsOut: 700n });
     expect(rows.map((r) => [r.kind, r.reserveDelta])).toEqual([["income", 1_500n], ["fee", 800n], ["redemption", -300n], ["deposit", 5_000n]]);
     expect(rows[0]).toMatchObject({ account: "I", treasury: 0n, detail: "statement 2026-10" });
     expect(rows[3]).toMatchObject({ isTx: true, account: "S20", detail: "1 request · 1.00 shares" });

@@ -1,5 +1,5 @@
 //! Mock reserve adapter. Devnet and tests only; never deploy to mainnet.
-//! Will implement `mutav-adapter-interface` once the interface is final.
+//! The shared adapter interface is defined with the first real adapter (ADR 0027).
 
 use anchor_lang::{
     prelude::*,
@@ -11,11 +11,6 @@ declare_id!("HnDdop5PFqvVKZNujsuakwm2K5GskAUk1GxzbDSdGuMo");
 #[program]
 pub mod mutav_adapter_mock {
     use super::*;
-
-    /// No-op placeholder.
-    pub fn noop(_ctx: Context<Noop>) -> Result<()> {
-        Ok(())
-    }
 
     /// Test only: a Squads-style caller. Invokes the first remaining account
     /// as a program with `data` and the other remaining accounts, keeping

@@ -9,7 +9,7 @@ use crate::{
     coverage::coverage_required_saturating,
     errors::MutavError,
     events::ClaimFiled,
-    instructions::operator::guarantee_state,
+    instructions::operator::{bump_mutation_seq, guarantee_state},
     state::{
         AgencyBook, ClaimFiling, Guarantee, Product, ProtocolConfig, ReserveConfig, VaultState,
     },
@@ -230,10 +230,7 @@ pub fn handle_file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result
         state.provisions,
         ctx.accounts.reserve_config.caps.stress_buffer,
     );
-    state.mutation_seq = state
-        .mutation_seq
-        .checked_add(1)
-        .ok_or(MutavError::MathOverflow)?;
+    bump_mutation_seq(state)?;
 
     let x = &mut ctx.accounts.claim_filing;
     x.version = PROGRAM_LAYOUT_VERSION;

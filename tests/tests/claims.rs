@@ -1014,7 +1014,9 @@ proptest! {
         book_drift_pct in 0u64..=100,
     ) {
         let cover = cover * BRL;
-        let (mut f, k) = book(cover, cover, 0);
+        // A reserve always holds its locked minimum (ADR 0038 d1), so covers
+        // below it still get a reserve of at least that.
+        let (mut f, k) = book(cover.max(LOCKED_MIN_SHARES), cover, 0);
         let filed = (cover * filed_frac / 100).max(1);
         // `pay_claim` pays exactly the provision (ADR 0021).
         let amount = filed;

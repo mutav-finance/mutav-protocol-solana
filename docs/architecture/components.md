@@ -9,8 +9,7 @@ What lives where in this repo, and why it lives there. The split follows two rul
 | Path | Component | Cadence |
 |---|---|---|
 | [`programs/mutav/`](../../programs/mutav/) | The core `mutav` program (Anchor) | Slow. Audit-gated, upgraded only through the upgrade multisig |
-| [`programs/mutav-adapter-interface/`](../../programs/mutav-adapter-interface/) | Crate fixing the discriminators and layouts every reserve-asset adapter implements | Slow |
-| [`programs/mutav-adapter-mock/`](../../programs/mutav-adapter-mock/) | Mock adapter for tests and devnet experiments. The devnet reserve holds no adapter | Test only |
+| [`programs/mutav-adapter-mock/`](../../programs/mutav-adapter-mock/) | Mock adapter for tests and devnet experiments. The devnet reserve holds no adapter. The shared adapter interface will be defined with the first real adapter ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | Test only |
 | [`clients/js/`](../../clients/js/) | TypeScript client, `@mutav-finance/mutav-protocol-solana` | Follows the IDL. Minor version per appended instruction, account, event or error |
 | [`app/`](../../app/) | Pilot web app (Next.js 16, Bun) at [reserve.mutav.finance](https://reserve.mutav.finance) | Fast |
 | [`scripts/`](../../scripts/) | Devnet deploy, initialize and verification; release tooling; CI checks | Medium |
@@ -29,7 +28,6 @@ What lives where in this repo, and why it lives there. The split follows two rul
 | [`instructions/operator/`](../../programs/mutav/src/instructions/operator/) | The guarantee and claim cycle, guarantee fees and issuer income |
 | [`instructions/capital/`](../../programs/mutav/src/instructions/capital/) | Deposit and redemption requests, fills, cancels and claims |
 | [`instructions/public/`](../../programs/mutav/src/instructions/public/) | Permissionless cranks: `refresh`, `advance_queue_head`, `skim` |
-| [`instructions/reserve/`](../../programs/mutav/src/instructions/reserve/) | Reserved for the adapter instructions of the first adapter upgrade (`allocate`, `deallocate` and the emergency actions, [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)). Empty in the devnet release |
 | [`state/`](../../programs/mutav/src/state/) | Account structs, one file per account family, each with a compile-time size assertion |
 | [`coverage.rs`](../../programs/mutav/src/coverage.rs) | Pure functions for coverage required (with the saturating stress term), surplus, liquid budget, net assets, NAV per share and the underwater check |
 | [`math.rs`](../../programs/mutav/src/math.rs) | Fixed-point math in `u128`, checked, rounded in the reserve's favour |

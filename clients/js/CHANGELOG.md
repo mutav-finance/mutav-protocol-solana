@@ -5,6 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `publishedNav` throws with no shares outstanding, as the program refuses (`NoSharesOutstanding`); it returned `0n`.
+
+### Removed
+
+- **Breaking:** the deprecated solvency aliases `SolvencyInputs`, `Solvency`, `computeSolvency`, `solvencyFromAccounts` and `ReserveSnapshot.solvency`. Use `CoverageInputs`, `Coverage`, `computeCoverage`, `coverageFromAccounts` and `ReserveSnapshot.coverage`.
+
 ## [0.4.0] - 2026-12-11
 
 The first version shipped as a GitHub Release asset (`sdk-v0.4.0`); 0.1.0 to 0.3.0 were never tagged. The rest of #151, in [#195](https://github.com/mutav-finance/mutav-protocol-solana/pull/195).

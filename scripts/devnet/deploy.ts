@@ -32,8 +32,10 @@
  * `solana program show` first, since the handover itself succeeded. The keypair
  * *paths* go to the CLI; this script never opens them.
  *
- * For the real devnet deploy, build with `solana-verify build` first (see
- * .github/workflows/release.yml) so the deployed hash is reproducible.
+ * For the real devnet deploy, build with
+ * `solana-verify build -- --features short-delays` first (devnet runs the
+ * short-delays build; see .github/workflows/release.yml) so the deployed hash
+ * is reproducible and matches expected-state.devnet.json.
  */
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';

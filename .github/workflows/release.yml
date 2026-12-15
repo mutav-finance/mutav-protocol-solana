@@ -244,15 +244,21 @@ jobs:
             --multisig "$MULTISIG" --vault-index "$VAULT_INDEX" \
             --expected-hash "${{ needs.build.outputs.hash }}" --out upgrade-proposal.json
 
-      # 5. Verify-PDA write, exported for the same vault transaction.
+      # 5. Verify-PDA write, exported for a follow-up vault transaction
+      # (verify-proposal refuses anything beside the Upgrade). It records the
+      # same cargo features as the build, so the PDA reproduces the hash.
       - name: Verify-PDA transaction
         if: env.HAS_SECRETS == 'true'
+        env:
+          FEATURES: ${{ inputs.features }}
         run: |
+          args=()
+          if [ "$FEATURES" != "default" ]; then args=(-- --features "$FEATURES"); fi
           solana-verify export-pda-tx "https://github.com/${{ github.repository }}" \
             --program-id "$PROGRAM_ID" --uploader "${{ steps.vault.outputs.vault }}" \
             --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" \
             --commit-hash "$(git rev-parse HEAD)" --encoding base58 \
-            --url "$RELEASE_RPC" > verify-pda-tx.b58
+            --url "$RELEASE_RPC" "${args[@]}" > verify-pda-tx.b58
 
       - name: Remove the payer key
         if: always() && env.HAS_SECRETS == 'true'
@@ -268,14 +274,20 @@ jobs:
 
       - name: Summary
         if: env.HAS_SECRETS == 'true'
+        env:
+          FEATURES: ${{ inputs.features }}
         run: |
           {
             echo "### Upgrade proposal (unsigned)"
             echo "- executable hash: \`${{ needs.build.outputs.hash }}\`"
             echo "- buffer: \`${{ steps.buffer.outputs.buffer }}\` (authority: vault \`${{ steps.vault.outputs.vault }}\`)"
             echo "- ref: \`${{ inputs.ref }}\`, commit \`$(git rev-parse HEAD)\`"
+            echo "- features: \`$FEATURES\` (not default: reproduce with \`solana-verify build ... -- --features $FEATURES\`)"
             echo
-            echo "Next (spec §14.5 steps 6–10): a member bundles upgrade-proposal.json, the Program Metadata IDL write"
-            echo "(\`program-metadata write idl\` exported for the vault) and verify-pda-tx.b58 into one vault transaction;"
-            echo "every signer reproduces the hash from the tag and decodes each instruction before approving."
+            echo "Next (spec §14.5 steps 6–10): the Upgrade proposal holds upgrade-proposal.json only (plus one"
+            echo "ExtendProgramChecked if the program grows); verify-proposal refuses anything else beside an Upgrade."
+            echo "After it executes, a second vault transaction carries the Program Metadata IDL write"
+            echo "(\`program-metadata write idl\` exported for the vault) and verify-pda-tx.b58, with its own intent"
+            echo "listing both as raw entries pinned by dataSha256. Every signer reproduces the hash from the tag"
+            echo "and decodes each instruction before approving."
           } >> "$GITHUB_STEP_SUMMARY"

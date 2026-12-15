@@ -16,7 +16,7 @@ import { previewRegisterGuarantee, REFUSAL_TEXT } from "@/lib/gate";
 import { fmtBrs, fmtPct, fmtTime, parseBrs, parseDay, parseHundredths } from "@/lib/format";
 import { agencyIdFor, agencyNames, knownLeases, refsSaltFor } from "@/lib/client/operator-refs";
 import { refusalReason } from "@/lib/tx-error";
-import { nextRef, REF } from "@/lib/refs";
+import { demoRefsRoot, nextRef, REF } from "@/lib/refs";
 import { claimCap } from "@/lib/operator";
 import { bytesToHex } from "@/lib/serde";
 import { claimsTimeline, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTEE_ENDED, GUARANTEE_ENDING, GUARANTEE_STATUS_LABEL, guaranteeName, isUnpaid, withPause, type GuaranteeRow } from "@/lib/view";
@@ -128,7 +128,7 @@ export function RegisterForm({ onRefusedPreview, p = "", aside }: { onRefusedPre
       id: await REF.guaranteeId(lease.trim()),
       // Opaque random id per agency and a refs-hash salt per lease, both kept by the operator.
       agencyId: agencyIdFor(agency.trim()),
-      refsHash: await REF.refsHash(lease.trim(), refsSaltFor(lease.trim())),
+      refsHash: await demoRefsRoot(lease.trim(), refsSaltFor(lease.trim())),
       defaultCover,
       exitCover,
     };

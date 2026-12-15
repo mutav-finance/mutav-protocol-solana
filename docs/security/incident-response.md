@@ -45,8 +45,8 @@ Only the operator knows the contracts, so every registry action is an operator a
 
 | Step | Who | Action |
 |---|---|---|
-| 1. Freeze | Pauser (or admin) | `revoke_operator` at once. Operator instructions fail from the next slot, and the pending operator key is cleared (the pending pauser key is not). `pause` as well if capital flows or new guarantees must stop. If the pauser key is suspect, the admin runs `revoke_pauser`. |
-| 2. Appoint | Admin, then the new key | `propose_role(OPERATOR, key)`; the new key signs `accept_role(OPERATOR)` within 72 hours. If the pauser key is also suspect, propose a new pauser with `propose_role(PAUSER, key)` in the same Squads proposal. |
+| 1. Freeze | Pauser (or admin) | `revoke_operator` at once. Operator instructions fail from the next slot, and the pending operator key is cleared (the pending pauser key is not). `pause` as well if capital flows or new guarantees must stop. If the pauser key is suspect, remove it first ([Pauser compromise](#pauser-compromise)): a rogue pauser can revoke every new operator. |
+| 2. Appoint | Admin, then the new key | `propose_operator(key)`; the new key signs `accept_operator` after the config delay and within the 72 hours that follow (ADR 0040). Only the admin or a guardian can cancel it during the delay. If the pauser key is also suspect, propose the operator only after the pauser's removal has taken effect. |
 | 3. Reconcile | New operator | Compare the MUTAV platform's contract registry and audit trail (kept where the operator key cannot write) with on-chain events and `refs_hash` values since the compromise. |
 | 4. Correct | New operator | Use ordinary operator actions. Fake registrations: `close_guarantee(VOID)`. Until Wave 2 ships, a fake filing stays provisioned and is never paid. *Later:* wrongful closes, `reinstate_guarantee` within `max_reinstate_age`; fake filings, `amend_claim(0)`, which sets the filing to `WITHDRAWN`; wrong amounts, `amend_claim`; a withdrawn notice that turns out to be real, `refile_claim`, which starts it from scratch with no approval. |
 | 5. Accept the bounded loss | MUTAV | Claim payments made with the compromised key are irreversible. They are bounded by the claim caps and landed in MUTAV's own payments account. |
@@ -55,7 +55,7 @@ Only the operator knows the contracts, so every registry action is an operator a
 ```mermaid
 flowchart LR
     D["Detect<br/>(operator-activity feed)"] --> F["Freeze<br/>revoke_operator, pause"]
-    F --> A["Appoint<br/>propose_role / accept_role"]
+    F --> A["Appoint<br/>propose_operator / accept_operator"]
     A --> R["Reconcile<br/>registry vs on-chain events"]
     R --> C["Correct<br/>close VOID; later reinstate,<br/>amend (0 withdraws)"]
     C --> S["Resume<br/>unpause, fills"]
@@ -67,10 +67,21 @@ flowchart LR
 
 ## Pauser compromise
 
-The pauser can revoke the operator, which pauses operator actions, claim payments included, until the admin's time lock lets a new `propose_role` through and the new operator accepts. If the pauser key is ever lost to someone else, recovery follows the same path.
+The pauser can revoke the operator, which pauses operator actions, claim payments included, until the pauser is removed and a new operator accepts. If the pauser key is ever lost to someone else, recovery follows the same path. Order matters: `revoke_operator` also clears a pending operator, so an operator proposed while the rogue pauser is still set gets revoked again.
 
-- The admin removes the pauser through `propose_config_change` with a lone `RevokePauser` param, after the config delay (audit #5 NEW-P2-1; `revoke_pauser` only clears a pending pauser), and proposes a new one with `propose_role(PAUSER, key)` once the seat is empty. A doubtful pauser cannot veto its own removal. Appoint another guardian first if the removal would leave fewer than two vetoers besides the admin ([Rotating a vetoer](#rotating-a-vetoer)).
-- Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+1. Remove the pauser first: `propose_config_change` with a lone `RevokePauser` param, applied after the config delay (audit #5 NEW-P2-1). `revoke_pauser` only clears a pending pauser, and `propose_role(PAUSER, key)` is refused while a pauser is set (`LooseningNeedsDelay`).
+2. Then appoint the operator: `propose_operator(key)`, and the new key signs `accept_operator` after one more config delay (ADR 0040). The outage lasts about 2 x the config delay plus the Squads time locks.
+3. Propose a new pauser with `propose_role(PAUSER, key)` once the seat is empty.
+
+A doubtful pauser cannot veto its own removal. Appoint another guardian before step 1 if the removal would leave fewer than two vetoers besides the admin ([Rotating a vetoer](#rotating-a-vetoer)). Bank-first payment covers the gap: MUTAV pays the agency by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+
+### Rogue pauser revoking operators
+
+A pauser that calls `revoke_operator` on every new operator stops on-chain claim payments; it cannot be outrun, only removed (PD-AV-5, accepted by the founder on 2026-12-15).
+
+1. Rotate the pauser through the protocol admin: the steps above, in that order. Do not propose an operator while the pauser is set; it would be revoked again.
+2. Pay bank-first meanwhile: MUTAV pays each landlord's claim by Pix from its own bank account, and the reserve reimburses the payments account once `pay_claim` runs again.
+3. Expect at least 2 × the config delay (96 h at the 48 h default) plus the Squads time locks. If a guardian cancels the `RevokePauser` proposal as well, treat it as a pauser-plus-guardian compromise: only a program upgrade ends it ([Known limitations](known-limitations.md)).
 
 ### Rotating a vetoer
 

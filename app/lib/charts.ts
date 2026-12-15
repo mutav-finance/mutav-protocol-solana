@@ -6,8 +6,7 @@
  * turned into a fraction for layout only.
  */
 import { BPS_DENOMINATOR, MODE_NORMAL, U64_MAX, type Coverage } from "@mutav-finance/mutav-protocol-solana";
-import type { AgencyRow, ClaimRow, CoverageRow, FlowTotals, ReserveView } from "./view";
-import { FLOW_ROLES, type Role } from "./roles";
+import type { AgencyRow, ClaimRow, CoverageRow, ReserveView } from "./view";
 import { fmtPctOf } from "./format";
 
 /** `part / whole` as a layout fraction in [0, 1]. Zero when `whole` is zero. */
@@ -269,33 +268,3 @@ export function claimSpeed(rows: ClaimRow[], now: bigint): { claims: ClaimSpeed[
   return { claims, payAxis, settleAxis: settled };
 }
 
-// ── Money flows ─────────────────────────────────────────────────────────────
-
-export type FlowBar = {
-  key: "deposits" | "fees" | "income" | "claims" | "redemptions" | "take";
-  label: string;
-  /** Into the reserve (+) or out of it (−); the treasury take never touches the reserve. */
-  amount: bigint;
-  direction: "in" | "out" | "outside";
-  by: Role;
-  requestedBy?: Role;
-  /** Where the total comes from. */
-  source: "state" | "events";
-};
-
-/**
- * Totals by kind. Fee, issuer income and claim totals are `VaultState` counters (complete);
- * deposit and redemption totals sum the fill events found in recent escrow
- * history (see `readCapitalEvents`), so the chart says so.
- */
-export function flowBars(t: FlowTotals): { bars: FlowBar[]; axis: bigint } {
-  const bars: FlowBar[] = [
-    { key: "deposits", label: "Deposits in", amount: t.depositsIn, direction: "in", ...FLOW_ROLES.deposit, source: "events" },
-    { key: "fees", label: "Guarantee fees, net", amount: t.feesNetToReserve, direction: "in", ...FLOW_ROLES.fee, source: "state" },
-    { key: "income", label: "Issuer income, net", amount: t.incomeNetToReserve, direction: "in", ...FLOW_ROLES.income, source: "state" },
-    { key: "claims", label: "Claim payments", amount: t.claimsPaid, direction: "out", ...FLOW_ROLES.claim, source: "state" },
-    { key: "redemptions", label: "Redemptions out", amount: t.redemptionsOut, direction: "out", ...FLOW_ROLES.redemption, source: "events" },
-    { key: "take", label: "Fee take → treasury", amount: t.feeTakeToTreasury, direction: "outside", ...FLOW_ROLES.fee, source: "state" },
-  ];
-  return { bars, axis: max(bars.map((b) => b.amount)) };
-}

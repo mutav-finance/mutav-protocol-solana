@@ -39,7 +39,8 @@ export function loadAlertConfig(env: Env): AlertConfig {
 }
 
 export function subjectFor(exitCode: string, cluster: string): string {
-  const what = exitCode === '1' ? 'findings' : exitCode === '2' ? 'watcher could not complete' : `watcher did not run (exit ${exitCode || 'unknown'})`;
+  // Exit 0 is mailed only by the Monday heartbeat run.
+  const what = exitCode === '0' ? 'alive, no findings' : exitCode === '1' ? 'findings' : exitCode === '2' ? 'watcher could not complete' : `watcher did not run (exit ${exitCode || 'unknown'})`;
   return `[MUTAV governance] ${cluster}: ${what}`;
 }
 

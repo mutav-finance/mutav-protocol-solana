@@ -38,13 +38,13 @@ import {
   identifyMutavInstruction,
   MutavInstruction,
   type NavBounds,
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
 import { configChangeNote, configChangeRisk, configFieldValues, PROTOCOL_FIELD, RESERVE_FIELD, setConfigValues, setConfigWrites, type ConfigSnapshot } from "./config-diff";
 import { BRS_DECIMALS, fmtBrs, fmtDuration, fmtNav, fmtTime, fmtUnits } from "./format";
 import { bytesToHex } from "./serde";
 
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
-const ASSOCIATED_TOKEN_PROGRAM = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 
 /** One fact an approver reads; `warn` ones are shown as red flags. */
 export type ProposalDetail = { label: string; value: string; warn?: boolean };
@@ -571,7 +571,7 @@ export function decodeInstruction(ix: RawInstruction, ctx: DecodeContext): Decod
     return { program: "compute-budget", programId: ix.programId, name, details };
   }
   // CreateIdempotent ahead of a token return_unsolicited (the compliance account's ATA): payer, ata, owner, mint.
-  if (ix.programId === ASSOCIATED_TOKEN_PROGRAM && ix.data.length === 1 && ix.data[0] === 1) {
+  if (ix.programId === ASSOCIATED_TOKEN_PROGRAM_ADDRESS && ix.data.length === 1 && ix.data[0] === 1) {
     const [payer, ata, owner, mint] = ix.accounts;
     return { program: "foreign", programId: ix.programId, name: "create associated token account (idempotent)", details: [{ label: "owner", value: owner ?? "not resolvable" }, { label: "mint", value: mint ?? "not resolvable" }, { label: "account", value: ata ?? "not resolvable" }, { label: "payer", value: payer ?? "not resolvable" }] };
   }

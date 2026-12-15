@@ -87,7 +87,7 @@ export function Overview() {
         <aside className="flex min-w-0 flex-col gap-10">
           <Needs panel="overview.activity">
             <RecentActivity r={r} rows={flows} />
-            <HistoryChart rows={flows} stableAssets={r.coverage.stableAssets} now={r.now} />
+            <HistoryChart rows={flows} stableAssets={r.coverage.stableAssets} now={r.now} windowStart={d.ledger.windowStart ?? null} />
           </Needs>
         </aside>
       </div>

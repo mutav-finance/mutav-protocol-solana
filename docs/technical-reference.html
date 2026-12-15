@@ -250,7 +250,7 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <tr><td>Program ID</td><td><code class="addr">GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV</code></td><td><a href="https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet">view</a></td><td>The live devnet deploy (<code>Anchor.toml</code> <code>[programs.devnet]</code>). Declared ID in <code>lib.rs</code>: <code>8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9</code>, for the verified release.</td></tr>
 <tr><td>Loader</td><td><code class="addr">BPFLoaderUpgradeab1e11111111111111111111111</code></td><td></td><td>BPF Loader Upgradeable. ProgramData is derived by the loader from the program ID.</td></tr>
 <tr><td>Upgrade authority</td><td><code class="addr">AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n</code></td><td><a href="https://explorer.solana.com/address/AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n?cluster=devnet">view</a></td><td>The vault of the upgrade multisig (Squads v4, long time lock).</td></tr>
-<tr><td>IDL</td><td>Set at deploy</td><td></td><td>Program Metadata account, written by the upgrade authority in the same Squads proposal as each upgrade.</td></tr>
+<tr><td>IDL</td><td>Set at deploy</td><td></td><td>Program Metadata account, written by the upgrade authority in a follow-up proposal of the upgrade multisig after each upgrade executes (spec §14.5 step 6).</td></tr>
 <tr><td>Event authority</td><td><code class="addr">HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky</code></td><td><a href="https://explorer.solana.com/address/HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky?cluster=devnet">view</a></td><td>PDA <code>["__event_authority"]</code>, used by Anchor <code>emit_cpi!</code>.</td></tr>
 </tbody></table></div>
 
@@ -396,7 +396,7 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <tr><td><code>IncomeReceipt.kind</code></td><td><code>ISSUER_STATEMENT = 0</code>, <code>FEE = 1</code>, <code>UNSOLICITED = 2</code>, <code>BACKSTOP = 3</code> (the last two written by <code>book_unsolicited</code>, built in the layout pass).</td></tr>
 <tr><td>Roles</td><td><code>ROLE_OPERATOR = 1</code>, <code>ROLE_PAUSER = 2</code>, <code>ROLE_ADMIN = 3</code> (<code>cancel_pending</code> only)</td></tr>
 <tr><td><code>advance_queue_head</code> queue</td><td><code>QUEUE_DEPOSIT = 1</code>, <code>QUEUE_REDEEM = 2</code></td></tr>
-<tr><td><code>FulfilHaltRaised.source</code></td><td><code>HALT_SOURCE_REFRESH = 1</code>; <code>HALT_SOURCE_FULFIL_DEPOSITS = 2</code> and <code>HALT_SOURCE_FULFIL_REDEEMS = 3</code> reserved</td></tr>
+<tr><td><code>FulfilHaltRaised.source</code></td><td><code>HALT_SOURCE_REFRESH = 1</code>; 2 and 3 reserved for the inline fill guard (no constant yet)</td></tr>
 </tbody></table></div>
 <p>Argument enums are Borsh enums, append-only: <code>ConfigParam</code> (one variant per settable field) and <code>Eligibility</code> (<code>Merkle { proof }</code> only; an attestation variant is appended when built).</p>
 </section>
@@ -974,14 +974,14 @@ window:       day    = max(floor(now / 86,400), claim_day_anchor)
 
 <h3 id="operator-compromise">9.4 Operator-compromise runbook<a class="anchor" href="#operator-compromise">#</a></h3>
 <ol>
-<li><strong>Freeze.</strong> The pauser runs <code>revoke_operator</code> at once (it also clears the pending operator key), and <code>pause</code> if needed. If the pauser key is suspect, the admin runs <code>revoke_pauser</code>.</li>
-<li><strong>Appoint.</strong> The admin proposes a new operator with <code>propose_role(OPERATOR, key)</code>; the new key accepts with <code>accept_role</code> within 72 hours. A new pauser can be proposed in the same Squads proposal.</li>
+<li><strong>Freeze.</strong> The pauser runs <code>revoke_operator</code> at once (it also clears the pending operator key), and <code>pause</code> if needed. If the pauser key is suspect, the admin removes it first with a lone <code>RevokePauser</code> config change, which waits the config delay.</li>
+<li><strong>Appoint.</strong> The admin proposes a new operator with <code>propose_operator(key)</code>; the new key accepts with <code>accept_operator</code> after the config delay and within the 72 hours that follow. If the pauser key is suspect, propose the operator only after its removal has taken effect.</li>
 <li><strong>Reconcile.</strong> The new operator compares the platform's contract registry and audit trail with on-chain events and <code>refs_hash</code> values since the compromise.</li>
 <li><strong>Correct with ordinary operator actions.</strong> Fake registrations: <code>close_guarantee(VOID)</code>. Until the later claim instructions ship, a fake filing stays provisioned and is never paid; later, <code>amend_claim(0)</code> withdraws it and <code>reinstate_guarantee</code> undoes a wrongful close. No admin rollback instruction exists.</li>
 <li><strong>Accept the bounded loss.</strong> Claim payments made with the compromised key are irreversible, bounded by the caps, and landed in MUTAV's own payments account.</li>
 <li><strong>Resume.</strong> The admin signs no redemption fill until reconciliation is done.</li>
 </ol>
-<p><strong>Pauser compromise.</strong> A stolen pauser key can stop claim payments by revoking the operator until a new operator accepts. The admin removes it with <code>revoke_pauser</code> and proposes a replacement; bank-first payment covers the gap. <strong>Admin key compromise.</strong> One member key cannot act alone: the multisig needs the threshold and the time lock, during which members can reject and the pauser can pause. <strong>Detection.</strong> The app shows an operator-activity feed (registrations, closes, filings and payments in the last 24 hours), and a monitor alerts when the owner of the payments account changes.</p>
+<p><strong>Pauser compromise.</strong> A stolen pauser key can stop claim payments by revoking the operator until a new operator accepts. Order matters, since <code>revoke_operator</code> also clears a pending operator: first remove the pauser with <code>propose_config_change</code> and a lone <code>RevokePauser</code> param, applied after the config delay (<code>revoke_pauser</code> only clears a pending pauser, and <code>propose_role(PAUSER)</code> is refused while a pauser is set); then <code>propose_operator</code>; then <code>propose_role(PAUSER, key)</code> once the seat is empty. Bank-first payment covers the gap. <strong>Admin key compromise.</strong> One member key cannot act alone: the multisig needs the threshold and the time lock, during which members can reject and the pauser can pause. <strong>Detection.</strong> The app shows an operator-activity feed (registrations, closes, filings and payments in the last 24 hours), and a monitor alerts when the owner of the payments account changes.</p>
 </section>
 
 <!-- ============================================================ 10 -->
@@ -1135,7 +1135,7 @@ window:       day    = max(floor(now / 86,400), claim_day_anchor)
 <li><strong>Before merge.</strong> ADR and spec update in the same PR; new fields carved from <code>_reserved</code>; no diff in the <code>pay_claim</code> path; layout, padding-preservation, <code>idl-compat</code>, Codama and full LiteSVM suites green.</li>
 <li><strong>Rehearse</strong> on a Surfpool fork of the live cluster against real accounts, then on devnet with the same threshold and time lock.</li>
 <li><strong>Build and buffer.</strong> <code>release.yml</code> (manual) runs a verifiable build, records the hash, writes the buffer and sets its authority to the upgrade vault.</li>
-<li><strong>Propose</strong> one Squads vault transaction: <code>ExtendProgramChecked</code> first if needed, then <code>Upgrade</code>, the IDL write and the verify record.</li>
+<li><strong>Propose</strong> one Squads vault transaction: <code>ExtendProgramChecked</code> first if needed, then <code>Upgrade</code>, nothing else. The IDL write and the verify record follow in their own proposal after the upgrade executes.</li>
 <li><strong>Review.</strong> Each signer reproduces the hash and decodes every instruction; any <code>SetAuthority</code> is a reason to reject.</li>
 <li><strong>Execute</strong> after the time lock; verify the on-chain hash; smoke-check that carved fields read zero.</li>
 <li><strong>Enable features later</strong> in a separate time-locked <code>set_config</code>.</li>

@@ -285,8 +285,8 @@ export function Flows({ r, l }: { r: ReserveView; l: Ledger }) {
         </summary>
         <ul className="font-body text-(--color-text-2) m-0 mt-4 flex flex-col gap-2 pl-6 text-sm leading-relaxed">
           <li>Net from guarantees = guarantee fees net + issuer income net − claim payments. Capital net = capital in − capital out. A deposit is not income.</li>
-          <li>Guarantee fees, issuer income, the MUTAV fee and claim payments are lifetime totals from the reserve&apos;s state account.</li>
-          <li>Capital sums the fills in the last 100 transactions of each queue account (deposits waiting in line, redemptions waiting in line).</li>
+          <li>Every total here is a lifetime total from the reserve&apos;s state account.</li>
+          <li>Capital in includes the 10 BRS of locked minimum shares MUTAV deposited at launch (ADR 0038).</li>
           <li>Each side has its own scale. Totals are since launch; the period filter applies to the ledger only.</li>
         </ul>
       </details>

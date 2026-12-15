@@ -14,8 +14,9 @@ import type { TxKind } from "./tx-kinds";
 /**
  * - `admin`: the Reserve Admin, a Squads v4 multisig vault (`config.admin`).
  *   The pauser key (`config.pauser`) and the guardians sit on this side: the
- *   pauser may `pause`, `revoke_operator` and `cancel_cover_adjustment` (the
- *   veto, ADR 0032), nothing else.
+ *   pauser may `pause`, `revoke_operator` and veto (`cancel_cover_adjustment`,
+ *   `veto_approval`, the admin and destination hand-overs); only a guardian
+ *   vetoes an operator hand-over (ADR 0040).
  * - `operator`: MUTAV's operator key (`config.operator`).
  * - `investor`: the capital provider, an allowlisted wallet that owns its
  *   requests. In the pilot it is MUTAV's capital wallet (`config.mutav_capital_wallet`).

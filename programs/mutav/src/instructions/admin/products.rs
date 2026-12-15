@@ -186,8 +186,9 @@ pub fn validate_product_args(a: &CreateProductArgs) -> Result<()> {
         _ => return err!(MutavError::InvalidParameter),
     }
     // 7: the timing ceilings; none is negative.
+    // A zero tail would leave an ended guarantee unreleasable (finding 2).
     require!(
-        (0..=MAX_CLAIMS_TAIL_SECS).contains(&a.claims_tail_secs),
+        (1..=MAX_CLAIMS_TAIL_SECS).contains(&a.claims_tail_secs),
         MutavError::InvalidParameter
     );
     require!(
@@ -215,6 +216,11 @@ pub fn validate_product_args(a: &CreateProductArgs) -> Result<()> {
             MutavError::InvalidParameter
         );
     }
+    // At least one reason can end a liability (finding 2).
+    require!(
+        a.end_reason_rules.iter().any(|r| r & END_DEFINED != 0),
+        MutavError::InvalidParameter
+    );
     // ADR 0036 decision 15b: a leaf format this program knows.
     require!(a.ref_schema == REF_SCHEMA_V1, MutavError::InvalidParameter);
     Ok(())
