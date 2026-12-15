@@ -218,6 +218,28 @@ impl ExternalSlot {
         state.held_valued_at = now;
     }
 
+    /// Refuses unless NAV counts the whole booked value (ADR 0043): fresh,
+    /// not marked down and within the cap. `state` holds the totals
+    /// `value_into` just wrote. An empty slot passes: nothing is left out.
+    pub fn require_fully_counted(
+        &self,
+        state: &VaultState,
+        max_value_age_secs: u32,
+        now: i64,
+    ) -> Result<()> {
+        if self.value == 0 {
+            return Ok(());
+        }
+        require!(
+            self.is_fresh(now) && max_value_age_secs != 0,
+            MutavError::ExternalValueStale
+        );
+        require!(self.markdown_bps == 0, MutavError::ExternalMarkedDown);
+        let (held_par, _) = state.held(now, max_value_age_secs);
+        require!(held_par == self.value, MutavError::ExternalCapExceeded);
+        Ok(())
+    }
+
     /// Lowers the posted value by `loss` (floored at 0) on a new
     /// attestation (ADR 0043 d2): applies at once. `loss = 0` confirms the
     /// value and restarts its age.

@@ -18,7 +18,7 @@ use mutav::{
         ExternalMoved, ExternalSlotAdded, ExternalValuePosted,
     },
     state::ExternalBounds,
-    PendingParam,
+    PendingParam, ReserveParam,
 };
 use mutav_tests::helpers::*;
 use solana_keypair::Keypair;
@@ -940,6 +940,255 @@ fn deposit_fills_run_again_after_a_veto() {
     cancel(&mut f);
     f.fulfil_deposits(1, &[d]).expect("after the veto");
     assert_eq!(f.deposit_request(d).unwrap().nav_at_fulfil, NAV_SCALE);
+}
+
+/// Publishes the NAV as it is now and clears the halt a large move raises,
+/// so only the external slot's own rule is left to refuse a fill.
+fn accept_nav(f: &mut Fixture) {
+    f.refresh().expect("refresh");
+    if f.state().fulfil_halted {
+        f.clear_fulfil_halt().expect("clear_fulfil_halt");
+    }
+}
+
+/// `live`, with 10,000 of the 50,000 in custody, an investor holding 5,000
+/// shares and its pending deposit request of 2,000.
+fn with_a_deposit() -> (Fixture, Keypair, Investor, Allowlist, u64) {
+    let (mut f, owner) = live(bounds(3_000, 0), 4_000);
+    f.move_to_custody(10_000 * BRL).unwrap();
+    let inv = f.investor(20_000 * BRL);
+    let list = f.allowlist(&[inv.pubkey()]);
+    f.deposit(&inv, &list, 5_000 * BRL);
+    let (r, d) = f.request_deposit(&inv, &list, 2_000 * BRL);
+    r.unwrap();
+    (f, owner, inv, list, d)
+}
+
+/// The deposit fill is refused with `e` and changes nothing.
+fn assert_fill_refused(f: &mut Fixture, d: u64, e: MutavError) {
+    let before = f.raw_state_but_events();
+    assert_mutav_err(f.fulfil_deposits(1, &[d]), e);
+    assert_eq!(f.raw_state_but_events(), before);
+    assert_eq!(f.deposit_request(d).unwrap().status, DEPOSIT_PENDING);
+}
+
+#[test]
+fn deposit_fills_wait_for_a_stale_external_value() {
+    let (mut f, _, inv, list, d) = with_a_deposit();
+    let t = now(&f) + 40 * DAY + 1;
+    set_time(&mut f.svm, t);
+    // The protocol admin accepts the lower NAV: the value counts 0, and a
+    // post that loses nothing would bring all of it back at once.
+    accept_nav(&mut f);
+    assert!(f.state().nav_per_share < NAV_SCALE);
+    assert_fill_refused(&mut f, d, MutavError::ExternalValueStale);
+
+    // Requests, cancels and redemption fills still run.
+    let (r, d2) = f.request_deposit(&inv, &list, 1_000 * BRL);
+    r.expect("a request");
+    f.cancel_deposit(&inv, d2).expect("a cancel");
+    let (r, redeem) = f.request_redeem(&inv, &list, 2_000 * BRL);
+    r.unwrap();
+    f.fulfil_redeems(1, u64::MAX, &[redeem])
+        .expect("a redemption fill");
+
+    // A post that confirms the value: it counts again, and so do fills.
+    f.post_external_value(0, H1).unwrap();
+    accept_nav(&mut f);
+    f.fulfil_deposits(1, &[d]).expect("after a post");
+    assert!(f.deposit_request(d).unwrap().nav_at_fulfil >= NAV_SCALE);
+}
+
+#[test]
+fn deposit_fills_wait_while_the_reserve_counts_no_external_value() {
+    // The post is fresh, but the reserve's own maximum age is 0: the cached
+    // totals never count, whatever the slot says.
+    let (mut f, _, _, _, d) = with_a_deposit();
+    f.set_config(vec![ReserveParam::MaxValueAgeSecs(0)])
+        .expect("tighten");
+    accept_nav(&mut f);
+    assert!(f.external().is_fresh(now(&f)));
+    assert_fill_refused(&mut f, d, MutavError::ExternalValueStale);
+}
+
+#[test]
+fn deposit_fills_wait_while_the_external_value_is_marked_down() {
+    let (mut f, _, _, _, d) = with_a_deposit();
+    // One basis point moves NAV by less than its guard (no halt), and is
+    // refused all the same.
+    let pauser = f.pauser.insecure_clone();
+    f.mark_down_external(&pauser, 1).unwrap();
+    f.refresh().unwrap();
+    assert!(!f.state().fulfil_halted);
+    assert_fill_refused(&mut f, d, MutavError::ExternalMarkedDown);
+
+    // A post that writes the whole value off leaves nothing that could come
+    // back: fills run, with the markdown still in place.
+    f.post_external_value(u64::MAX, H1).unwrap();
+    accept_nav(&mut f);
+    assert_eq!((f.external().value, f.external().markdown_bps), (0, 1));
+    f.fulfil_deposits(1, &[d]).expect("an empty slot");
+}
+
+#[test]
+fn deposit_fills_wait_while_the_external_value_is_capped() {
+    let (mut f, owner, _, _, d) = with_a_deposit();
+    f.set_external_bounds(ExternalBounds {
+        cap_bps: 1_000,
+        ..bounds(3_000, 0)
+    })
+    .expect("tighten");
+    accept_nav(&mut f);
+    assert!(f.state().held_par_total < f.external().value);
+    assert_fill_refused(&mut f, d, MutavError::ExternalCapExceeded);
+
+    // Back within the cap, the whole value counts and fills run.
+    f.return_from_custody(&owner, 6_000 * BRL).unwrap();
+    accept_nav(&mut f);
+    assert_eq!(f.state().held_par_total, 4_000 * BRL);
+    f.fulfil_deposits(1, &[d]).expect("within the cap");
+}
+
+/// Each kind of pending change that can raise the value NAV counts, and the
+/// refusal left once it is dropped: none, or the markdown still in place.
+fn raising_changes() -> [(PendingParam, Option<MutavError>); 4] {
+    let b = bounds(3_000, 0);
+    let wider = ExternalBounds {
+        cap_bps: b.cap_bps + 1,
+        ..b
+    };
+    let older = ExternalBounds {
+        max_age_secs: b.max_age_secs + 1,
+        ..b
+    };
+    [
+        (gain(30 * BRL, H2), None),
+        (PendingParam::ExternalBounds(wider), None),
+        (PendingParam::ExternalBounds(older), None),
+        (
+            PendingParam::ExternalMarkdown { from: 10, to: 0 },
+            Some(MutavError::ExternalMarkedDown),
+        ),
+    ]
+}
+
+/// `with_a_deposit` with `change` pending: the flag is set, and deposit
+/// fills are refused for it.
+fn with_a_pending_raise(change: PendingParam) -> (Fixture, u64) {
+    let (mut f, _, _, _, d) = with_a_deposit();
+    if let PendingParam::ExternalMarkdown { from, .. } = change {
+        let pauser = f.pauser.insecure_clone();
+        f.mark_down_external(&pauser, from).unwrap();
+    }
+    propose(&mut f, vec![change]).expect("propose");
+    assert!(f.external().raise_pending(), "{change:?}");
+    assert_fill_refused(&mut f, d, MutavError::ExternalRaisePending);
+    (f, d)
+}
+
+/// The flag is clear; a fill runs, unless the slot itself still refuses it.
+fn assert_raise_dropped(f: &mut Fixture, d: u64, left: Option<MutavError>) {
+    assert!(!f.external().raise_pending());
+    match left {
+        Some(e) => assert_fill_refused(f, d, e),
+        None => {
+            f.fulfil_deposits(1, &[d]).expect("a fill");
+        }
+    }
+}
+
+#[test]
+fn a_vetoed_raise_of_any_kind_is_no_longer_pending() {
+    for (change, left) in raising_changes() {
+        let (mut f, d) = with_a_pending_raise(change);
+        let pauser = f.pauser.insecure_clone();
+        let ix = f.cancel_config_change_ix(&pauser.pubkey(), f.pdas.config);
+        // Never without the slot, so the flag cannot stay behind.
+        let mut without = ix.clone();
+        without.accounts.pop();
+        assert_mutav_err(f.send(without, &pauser), MutavError::AssetSlotMismatch);
+        assert!(f.external().raise_pending());
+        f.send(ix, &pauser).expect("veto");
+        assert_raise_dropped(&mut f, d, left);
+    }
+}
+
+#[test]
+fn an_activated_raise_of_any_kind_is_no_longer_pending() {
+    for (change, _) in raising_changes() {
+        let (mut f, d) = with_a_pending_raise(change);
+        activate(&mut f).expect("activate");
+        // The whole value counts now, the raise included.
+        assert_eq!(f.state().held_par_total, f.external().value);
+        assert_raise_dropped(&mut f, d, None);
+    }
+}
+
+#[test]
+fn an_expired_raise_of_any_kind_waits_for_anyone_to_clear_it() {
+    for (change, left) in raising_changes() {
+        let (mut f, d) = with_a_pending_raise(change);
+        let at = now(&f) + f.protocol().config_delay_secs + HANDOVER_WINDOW_SECS;
+        set_time(&mut f.svm, at);
+        // It can no longer be activated; the flag stands until it is cleared.
+        let payer = f.payer.insecure_clone();
+        let ix = f.activate_config_change_ix(f.pdas.config, None);
+        assert_mutav_err(f.send(ix, &payer), MutavError::HandoverExpired);
+        assert_fill_refused(&mut f, d, MutavError::ExternalRaisePending);
+        let stranger = funded(&mut f);
+        let ix = f.cancel_config_change_ix(&stranger.pubkey(), f.pdas.config);
+        f.send(ix, &stranger).expect("anyone clears it");
+        assert_raise_dropped(&mut f, d, left);
+    }
+}
+
+#[test]
+fn a_change_that_cannot_raise_the_counted_value_is_no_raise() {
+    // The raise limit is read by a later raise only, and the haircut by the
+    // coverage gate only: NAV counts the same value.
+    let (mut f, _, _, _, d) = with_a_deposit();
+    let b = f.external().bounds();
+    f.set_external_bounds(ExternalBounds {
+        haircut_bps: 1_000,
+        ..b
+    })
+    .unwrap();
+    let looser = ExternalBounds {
+        max_raise_per_period: b.max_raise_per_period + 1,
+        raise_period_secs: b.raise_period_secs - 1,
+        ..b
+    };
+    propose(&mut f, vec![PendingParam::ExternalBounds(looser)]).unwrap();
+    assert_raise_dropped(&mut f, d, None);
+}
+
+#[test]
+fn the_pending_raise_flag_stands_for_the_reserves_one_pending_change() {
+    let (mut f, _, _, _, d) = with_a_deposit();
+    let wider = ExternalBounds {
+        cap_bps: 3_500,
+        ..bounds(3_000, 0)
+    };
+    // A gain and wider bounds in one proposal: one veto drops both.
+    let both = vec![gain(30 * BRL, H2), PendingParam::ExternalBounds(wider)];
+    propose(&mut f, both.clone()).unwrap();
+    // No second change can wait beside it, so nothing else stands when the
+    // flag is cleared.
+    assert_already_in_use(propose(&mut f, vec![PendingParam::ExternalBounds(wider)]));
+    assert!(f.external().raise_pending());
+    cancel(&mut f);
+    let x = f.external();
+    assert!(!x.raise_pending());
+    assert_eq!((x.value, x.bounds()), (10_000 * BRL, bounds(3_000, 0)));
+
+    // One activation applies both.
+    propose(&mut f, both).unwrap();
+    activate(&mut f).expect("activate");
+    let x = f.external();
+    assert!(!x.raise_pending());
+    assert_eq!((x.value, x.bounds()), (10_030 * BRL, wider));
+    accept_nav(&mut f);
+    f.fulfil_deposits(1, &[d]).expect("after both");
 }
 
 #[test]

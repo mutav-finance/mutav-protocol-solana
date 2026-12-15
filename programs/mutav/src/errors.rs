@@ -219,15 +219,15 @@ pub enum MutavError {
     // -- ADR 0041, ADR 0043 (asset slots; the external slot). --
     #[msg("The reserve's asset slot account is missing or is not the expected one")]
     AssetSlotMismatch,
-    #[msg("The external portion would exceed its cap")]
+    #[msg("The external portion is above its cap")]
     ExternalCapExceeded,
     #[msg("The settlement balance would fall below the settlement floor")]
     SettlementFloorBreached,
     #[msg("The posted external value is older than its maximum age")]
     ExternalValueStale,
-    #[msg("The external slot is marked down: nothing more may be sent to custody")]
+    #[msg("The external slot is marked down: nothing is sent to custody and no deposit is filled")]
     ExternalMarkedDown,
-    #[msg("A raise of the external value is pending: deposit fills wait for it")]
+    #[msg("A change that can raise the external value is pending: deposit fills wait for it")]
     ExternalRaisePending,
     #[msg("The raise would exceed the external slot's limit for the period")]
     ExternalRaiseLimitExceeded,

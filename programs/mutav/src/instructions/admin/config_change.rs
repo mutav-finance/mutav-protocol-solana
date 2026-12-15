@@ -27,9 +27,11 @@
 //!   (`ExternalGain`), new bounds (`ExternalBounds`) and a lower markdown
 //!   (`ExternalMarkdown`) of the target reserve's external slot. A proposal
 //!   that carries one takes the slot as its one remaining account, writable,
-//!   in all three instructions. A pending gain sets the slot's
-//!   `EXTERNAL_RAISE_PENDING` flag, which stops deposit fills until the gain
-//!   is activated or cancelled.
+//!   in all three instructions. A change that can raise the value NAV
+//!   counts (`PendingParam::raises_external`) sets the slot's
+//!   `EXTERNAL_RAISE_PENDING` flag, which stops deposit fills until the
+//!   change is activated or cancelled. One change per reserve is pending at a
+//!   time (the PDA), so clearing the flag never drops another's.
 //!
 //! `set_reserve_config` / `set_protocol_config` apply tightening params at
 //! once and refuse loosening ones (`LooseningNeedsDelay`). One slot per
@@ -290,11 +292,11 @@ pub fn handle_propose_config_change(
         }
         validate_reserve_config(&r, &a.protocol, now)?;
     }
-    // External-slot params: a dry run on a copy, as above. A pending gain
+    // External-slot params: a dry run on a copy, as above. A pending raise
     // is flagged on the slot, so deposit fills wait for it (ADR 0043).
     if let Some(mut x) = external_slot(&s.external, &target, ctx.remaining_accounts)? {
         apply_external_params(&mut x.clone(), &s.external, now)?;
-        if has_gain(&s.external) {
+        if s.external.iter().any(|p| p.raises_external(&x)) {
             x.set_raise_pending(true);
             x.store(&ctx.remaining_accounts[0])?;
         }
@@ -621,7 +623,7 @@ pub fn handle_cancel_config_change(ctx: Context<CancelConfigChange>) -> Result<(
     let target = a.pending_config.target;
     // A cancelled raise of the external value is no longer pending: the
     // slot's flag is cleared, so deposit fills may run again (ADR 0043).
-    if has_gain(&a.pending_config.params) {
+    if a.pending_config.params.iter().any(|p| p.is_external()) {
         let info = ctx
             .remaining_accounts
             .first()

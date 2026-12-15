@@ -177,16 +177,10 @@ pub fn handle_move_to_custody(ctx: Context<MoveToCustody>, amount: u64) -> Resul
     // is stale or marked down, and the whole booked value must count, so
     // the move leaves NAV where it was.
     let rc = &ctx.accounts.reserve_config;
-    require!(
-        x.is_fresh(now) && rc.max_value_age_secs != 0,
-        MutavError::ExternalValueStale
-    );
-    require!(x.markdown_bps == 0, MutavError::ExternalMarkedDown);
-    let (held_par, _) = state.held(now, rc.max_value_age_secs);
-    require!(held_par == x.value, MutavError::ExternalCapExceeded);
+    x.require_fully_counted(state, rc.max_value_age_secs, now)?;
     let floor = settlement_floor(
         rc.min_settlement_bps(),
-        state.brs_balance.saturating_add(held_par),
+        state.brs_balance.saturating_add(x.value),
         state.provisions,
         rc.caps.max_claim_per_period,
     );

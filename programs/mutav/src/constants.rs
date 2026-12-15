@@ -137,8 +137,8 @@ pub const MAX_ADAPTERS: u8 = 8;
 /// `ExternalSlot.kind` (ADR 0041 d4): `0` names no kind. `HELD = 1` and
 /// `ADAPTER = 2` are not built.
 pub const ASSET_KIND_EXTERNAL: u8 = 3;
-/// `ExternalSlot.flags` bit 0: a raise of the posted value is pending
-/// (ADR 0043). Deposit fills are refused while it is set.
+/// `ExternalSlot.flags` bit 0: a change that can raise the value NAV counts is
+/// pending (ADR 0043). Deposit fills are refused while it is set.
 pub const EXTERNAL_RAISE_PENDING: u8 = 1 << 0;
 /// `ExternalMoved.direction` (ADR 0043 d5).
 pub const EXTERNAL_OUT: u8 = 1;

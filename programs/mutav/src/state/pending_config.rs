@@ -6,7 +6,7 @@ use anchor_lang::prelude::*;
 use crate::{
     constants::{MAX_PENDING_PARAMS, PENDING_CONFIG_SIZE, PROGRAM_LAYOUT_VERSION},
     instructions::admin::set_config::{ProtocolParam, ReserveParam},
-    state::ExternalBounds,
+    state::{ExternalBounds, ExternalSlot},
 };
 
 /// One param of a pending change. Append-only: the Borsh tag is the
@@ -63,6 +63,19 @@ impl PendingParam {
                 | PendingParam::ExternalBounds(_)
                 | PendingParam::ExternalMarkdown { .. }
         )
+    }
+
+    /// Can raise what `x` counts in NAV once it is activated (ADR 0043): a
+    /// gain, a lower markdown, or a higher cap or maximum age. The haircut
+    /// and the raise limit are not read by NAV.
+    pub fn raises_external(&self, x: &ExternalSlot) -> bool {
+        match self {
+            PendingParam::ExternalGain { .. } | PendingParam::ExternalMarkdown { .. } => true,
+            PendingParam::ExternalBounds(b) => {
+                b.cap_bps > x.cap_bps || b.max_age_secs > x.max_age_secs
+            }
+            _ => false,
+        }
     }
 
     /// Takes the vetoer `k` away, so `k` may not cancel it (audit #5 NEW-P2-1).

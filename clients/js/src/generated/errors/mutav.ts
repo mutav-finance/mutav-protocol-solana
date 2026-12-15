@@ -210,15 +210,15 @@ export const MUTAV_ERROR__APPROVAL_NOT_READY = 0x17cf; // 6095
 export const MUTAV_ERROR__CLAIM_NOT_APPROVED = 0x17d0; // 6096
 /** AssetSlotMismatch: The reserve's asset slot account is missing or is not the expected one */
 export const MUTAV_ERROR__ASSET_SLOT_MISMATCH = 0x17d1; // 6097
-/** ExternalCapExceeded: The external portion would exceed its cap */
+/** ExternalCapExceeded: The external portion is above its cap */
 export const MUTAV_ERROR__EXTERNAL_CAP_EXCEEDED = 0x17d2; // 6098
 /** SettlementFloorBreached: The settlement balance would fall below the settlement floor */
 export const MUTAV_ERROR__SETTLEMENT_FLOOR_BREACHED = 0x17d3; // 6099
 /** ExternalValueStale: The posted external value is older than its maximum age */
 export const MUTAV_ERROR__EXTERNAL_VALUE_STALE = 0x17d4; // 6100
-/** ExternalMarkedDown: The external slot is marked down: nothing more may be sent to custody */
+/** ExternalMarkedDown: The external slot is marked down: nothing is sent to custody and no deposit is filled */
 export const MUTAV_ERROR__EXTERNAL_MARKED_DOWN = 0x17d5; // 6101
-/** ExternalRaisePending: A raise of the external value is pending: deposit fills wait for it */
+/** ExternalRaisePending: A change that can raise the external value is pending: deposit fills wait for it */
 export const MUTAV_ERROR__EXTERNAL_RAISE_PENDING = 0x17d6; // 6102
 /** ExternalRaiseLimitExceeded: The raise would exceed the external slot's limit for the period */
 export const MUTAV_ERROR__EXTERNAL_RAISE_LIMIT_EXCEEDED = 0x17d7; // 6103
@@ -374,11 +374,11 @@ if (process.env["NODE_ENV"] !== "production") {
     [MUTAV_ERROR__END_BEFORE_REGISTRATION]: `Unused (was: liability end before registration)`,
     [MUTAV_ERROR__EXCEEDS_REMAINING_COVER]: `Amount exceeds the remaining cover`,
     [MUTAV_ERROR__EXPECTED_AMOUNT_MISMATCH]: `Expected amount does not match the claim's provision`,
-    [MUTAV_ERROR__EXTERNAL_CAP_EXCEEDED]: `The external portion would exceed its cap`,
+    [MUTAV_ERROR__EXTERNAL_CAP_EXCEEDED]: `The external portion is above its cap`,
     [MUTAV_ERROR__EXTERNAL_MARKDOWN_CHANGED]: `The markdown changed since this lowering was proposed`,
-    [MUTAV_ERROR__EXTERNAL_MARKED_DOWN]: `The external slot is marked down: nothing more may be sent to custody`,
+    [MUTAV_ERROR__EXTERNAL_MARKED_DOWN]: `The external slot is marked down: nothing is sent to custody and no deposit is filled`,
     [MUTAV_ERROR__EXTERNAL_RAISE_LIMIT_EXCEEDED]: `The raise would exceed the external slot's limit for the period`,
-    [MUTAV_ERROR__EXTERNAL_RAISE_PENDING]: `A raise of the external value is pending: deposit fills wait for it`,
+    [MUTAV_ERROR__EXTERNAL_RAISE_PENDING]: `A change that can raise the external value is pending: deposit fills wait for it`,
     [MUTAV_ERROR__EXTERNAL_VALUE_STALE]: `The posted external value is older than its maximum age`,
     [MUTAV_ERROR__FEATURE_NOT_SUPPORTED]: `Feature not supported by this program version`,
     [MUTAV_ERROR__FILING_NOT_CLOSABLE]: `The claim filing is not settled, or its settle grace has not passed`,

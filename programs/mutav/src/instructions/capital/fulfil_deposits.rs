@@ -3,8 +3,10 @@
 //! is the recapitalization path (ADR 0008). Refused while the reserve is
 //! underwater (`ReserveUnderwater`, ADR 0022) and across a NAV move the guard
 //! would halt (inline guard, ADR 0023), and while a raise of the external
-//! slot's value is pending (`ExternalRaisePending`, ADR 0043). The first
-//! shares seed the guard's baseline.
+//! slot's value is pending (`ExternalRaisePending`) or the slot's booked
+//! value does not fully count (`ExternalValueStale`, `ExternalMarkedDown`,
+//! `ExternalCapExceeded`; ADR 0043). The first shares seed the guard's
+//! baseline.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
@@ -95,10 +97,16 @@ pub fn handle_fulfil_deposits(
     )?;
     // No deposit is filled while a raise of the external value is pending
     // (ADR 0043): a known raise is not sold at the price before it.
-    require!(
-        !slot.is_some_and(|x| x.raise_pending()),
-        MutavError::ExternalRaisePending
-    );
+    // Nor while part of the booked value does not count: it can come back,
+    // at once when a post confirms it, and the new shares would take part.
+    if let Some(x) = &slot {
+        require!(!x.raise_pending(), MutavError::ExternalRaisePending);
+        x.require_fully_counted(
+            &ctx.accounts.state,
+            ctx.accounts.reserve_config.max_value_age_secs,
+            now,
+        )?;
+    }
     let reserve_config = &ctx.accounts.reserve_config;
     let state = &ctx.accounts.state;
     nav_bounds.validate()?;
