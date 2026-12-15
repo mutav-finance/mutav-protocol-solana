@@ -7,8 +7,9 @@
  * all is fine. The chain stores no "since" for a pause, so none is shown.
  *
  * `composes`: the page builds transactions (/operator, /admin, /capital).
- * There the strip shows only while a read is behind, and says the figures may
- * be out of date; those pages show the stop states themselves.
+ * The strip shows there too, stop states included (a frozen account makes
+ * pay_claim fail whatever the cap preview says), and a read that is behind
+ * says the figures may be out of date.
  */
 import { fmtTime } from "@/lib/format";
 import type { Behind } from "@/lib/client/use-poll";
@@ -16,7 +17,7 @@ import { reserveStatus, type ReserveView } from "@/lib/view";
 
 export function StateBanner({ r, read, composes }: { r: Pick<ReserveView, "protocol" | "state" | "token" | "payments" | "now">; read?: Behind | null; composes?: boolean }) {
   const s = reserveStatus(r);
-  const stopped = !s.fine && !composes;
+  const stopped = !s.fine;
   if (!stopped && !read) return null;
   const cause = read === "busy" ? "The chain is busy" : "The last read failed";
   return (

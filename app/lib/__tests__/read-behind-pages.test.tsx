@@ -74,7 +74,17 @@ describe("the pages that build transactions say when a read is behind", () => {
       expect(t).toContain("The last read failed: showing the last good read (reserve snapshot of 2026-12-15 14:03:20 UTC), retrying.");
       expect(t).toContain(OUT_OF_DATE);
     });
+    it(`${route}: a frozen reserve token account is shown, read current or not`, () => {
+      const frozen = { ...reserve, token: { ...reserve.token, reserveFrozen: true } };
+      h.by[url] = h.poll(url === "/api/ledger" ? { ...ledger, reserve: frozen } : frozen);
+      expect(text(page)).toContain("Nothing can leave the frozen reserve token account, claim payments included.");
+    });
   }
+  it("/operator: an activity read that is behind shows the strip too", () => {
+    h.by["/api/ledger"] = h.poll(ledger);
+    h.by["/api/operator"] = h.poll({ activity: [], rolesChanged: null, rolesScanned: 0 }, "busy");
+    expect(text(<OperatorPage />)).toContain(`The chain is busy: showing the last good read (reserve snapshot of 2026-12-15 14:03:20 UTC), retrying. ${OUT_OF_DATE}`);
+  });
   it("/admin: a Squads read that is behind shows the strip too", () => {
     h.by["/api/ledger"] = h.poll(ledger);
     h.by["/api/squads"] = h.poll({ configured: false }, "busy");

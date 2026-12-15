@@ -48,11 +48,13 @@ describe("<StateBanner>", () => {
     expect(text(<StateBanner r={r()} read="failed" />)).toContain("The last read failed: showing the snapshot of 2026-12-15 14:03:20 UTC, retrying.");
     expect(text(<StateBanner r={r()} read="busy" />)).toContain("The chain is busy: showing the snapshot of");
   });
-  it("on a page that builds transactions, shows only a read that is behind and says the figures may be out of date", () => {
-    expect(renderToStaticMarkup(<StateBanner r={r({ paused: 1 })} composes />)).toBe("");
-    const t = text(<StateBanner r={r({ paused: 1 })} read="failed" composes />);
+  it("on a page that builds transactions, shows what is stopped too, and says the figures may be out of date when a read is behind", () => {
+    expect(renderToStaticMarkup(<StateBanner r={r()} composes />)).toBe("");
+    expect(text(<StateBanner r={r({ paused: 1 })} composes />)).toContain("Stopped: new guarantees, deposits, redemptions (paused).");
+    expect(text(<StateBanner r={r({ frozen: true })} composes />)).toContain("Nothing can leave the frozen reserve token account, claim payments included.");
+    const t = text(<StateBanner r={r({ paymentsFrozen: true })} read="failed" composes />);
+    expect(t).toContain("Claim payments are stopped: the payments account is frozen and cannot receive them.");
     expect(t).toContain("The last read failed: showing the last good read (reserve snapshot of 2026-12-15 14:03:20 UTC), retrying.");
     expect(t).toContain("Figures on this page may be out of date: wait for a current read before you sign or export.");
-    expect(t).not.toContain("Stopped:");
   });
 });
