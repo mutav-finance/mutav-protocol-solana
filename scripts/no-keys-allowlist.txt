@@ -60,6 +60,10 @@ scripts/devnet/deploy.ts import \{ readFileSync, statSync \} from 'node:fs'|read
 scripts/release/cancel-cover-adjustment.ts import \{ readFileSync, writeFileSync \} from 'node:fs'|readFileSync\(resolve\(opt\(args, 'expected'\) \?\? 'governance/expected-state\.devnet\.json'\), 'utf8'\)
 scripts/release/verify-proposal.ts import \{ readFileSync \} from 'node:fs'|const readLocal = \(p: string\) => new Uint8Array\(readFileSync\(p\)\)
 
+# Devnet deploy: the Solana CLI signs with the deployer key file outside the
+# repo (L0 exception, docs/security/baseline.md).
+scripts/devnet/deploy.ts \['solana', 'program', '(deploy|set-upgrade-authority)'
+
 # The program keypair path handed to the Solana CLI; never opened.
 scripts/devnet/deploy.ts -keypair\.json
 scripts/devnet/lib/cli.ts -keypair\.json

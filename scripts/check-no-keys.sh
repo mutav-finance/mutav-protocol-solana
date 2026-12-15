@@ -56,6 +56,9 @@ patterns=(
   'signAndSendTransaction[A-Za-z]*'
   '\bsignBytes\b'
   '\bsignMessages?\b'
+  # The Solana CLI signs with a key file: an argv array that starts with it.
+  # shortcut: line-based, so execFileSync('solana', [...]) or an array split across lines slips through; widen it when one appears.
+  "\\[[[:space:]]*['\"](solana|spl-token)['\"]"
   # Seeds, mnemonics, key files and secrets from the environment.
   'mnemonic'
   'bip39'
