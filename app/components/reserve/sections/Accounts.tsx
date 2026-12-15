@@ -105,14 +105,15 @@ export function Accounts({ r }: { r: ReserveView }) {
         { name: "Issuer income account", address: r.incomeInbox.address, a: ACCOUNT_ROLES.incomeInbox },
         { name: "MUTAV fee account", address: r.config.treasuryAccount, a: ACCOUNT_ROLES.treasury },
         { name: "Payments account", address: r.config.paymentsAccount, a: ACCOUNT_ROLES.payments },
-        ...(r.protocol.complianceAccount !== UNSET_ADDRESS ? [{ name: "Compliance account (unsolicited money returns)", address: r.protocol.complianceAccount, a: ACCOUNT_ROLES.config }] : []),
+        ...(r.protocol.complianceAccount !== UNSET_ADDRESS ? [{ name: "Compliance account (unsolicited money returns)", address: r.protocol.complianceAccount, a: NO_ROLE }] : []),
       ],
     },
     {
       id: "state",
       title: "Reserve state",
       rows: [
-        { name: "Protocol settings", address: r.addresses.protocol, a: ACCOUNT_ROLES.config },
+        // The same tag as the reserve settings, without their note.
+        { name: "Protocol settings", address: r.addresses.protocol, a: { role: "admin", note: "" } },
         { name: "Reserve settings", address: r.addresses.config, a: ACCOUNT_ROLES.config },
         { name: "Reserve state", address: r.addresses.state, a: P },
         { name: "Reserve authority", address: r.addresses.vaultAuthority, a: P },
