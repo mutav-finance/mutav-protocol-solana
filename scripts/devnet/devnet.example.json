@@ -35,7 +35,7 @@
   "minCoverageRatioBps": 1000,
   "maxCoverAdjustBpsCeiling": 5000,
   "rentCollector": "<FILL: rent collector (plan D29), or 11111111111111111111111111111111 to leave reclaim off>",
-  "_complianceAccount": "ProtocolConfig.compliance_account (audit #5 R5T-2): MUTAV's account where every unsolicited return goes. Not an account of the program. destinations.ts proposes it (48 h delay, veto), verify.ts and the governance watch compare it.",
+  "_complianceAccount": "ProtocolConfig.compliance_account (audit #5 R5T-2): MUTAV's account where every unsolicited return goes. Not an account of the program. destinations.ts proposes it (destination delay with veto: 60 s on devnet's short-delays build, 48 h in the default build), verify.ts and the governance watch compare it.",
   "complianceAccount": "<FILL: MUTAV compliance account (audit #5 R5T-2)>",
   "_configDelaySecs": "ProtocolConfig.config_delay_secs (ADR 0038 d7): devnet runs the short-delays build (audit #5 S-R4-6), where initialize_protocol sets 60 s; the default build (pilot, mainnet) sets 48 h, and a mainnet deploy must hold at least 86,400 s (D-P2-1). verify.ts compares it.",
   "configDelaySecs": 60,
