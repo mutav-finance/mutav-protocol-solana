@@ -1,24 +1,30 @@
 # Risks
 
-Reserve shares absorb claim payments and receive net guarantee fees and issuer income. Their value can fall as well as rise. This page lists what can lower the share value or delay an exit, and how the design bounds each risk.
+Reserve shares absorb claim payments and receive net guarantee fees and issuer income. Their value can fall as well as rise. This page lists what can lower the share value or delay an exit, and how the design bounds each risk. It is for capital providers, partners and anyone assessing the reserve.
 
-During the pilot the reserve is not open to public investment.
+During the pilot the reserve is not open to public investment. Capital can take part only through a regulated vehicle, offered to eligible investors.
 
-The program is new, upgradeable and unaudited. An internal security audit comes before the devnet deploy; an independent audit comes before mainnet. Nothing here is legal, tax or investment advice, an offer of securities, or a promise of any return.
+> This page describes the program on `main`. Devnet still runs an older program. See [Status](../status.md).
+
+The program is new, upgradeable and unaudited. It has had internal reviews only, five internal security audits among them. An independent audit comes before the program reaches mainnet ([Reviews and audits](../security/reviews-and-audits.md), [Status](../status.md#path-to-mainnet)). Nothing here is legal, tax or investment advice, an offer of securities, or a promise of any return.
 
 ## Summary
 
 | Risk | What it does to a holder | How the design bounds it |
 |---|---|---|
-| Claims | Lowers NAV when a claim is filed | Cover caps per guarantee, claim caps per call and per sliding 31-day window (above the per-call cap: the admin's exact approval; bank-first while it waits), coverage gate on new guarantees and exits |
+| Claims | Lowers NAV (net asset value per share) when a claim is filed | A cover cap per guarantee; the coverage gate on new guarantees and exits; limits on what the operator key can pay with no approval |
 | BRS issuer freeze | Frozen balances count as 0; fills stop | Five separate token accounts; fail-closed accounting; bank-first claim payments |
-| BRS de-peg or redemption halt | BRL value of the reserve falls; the program cannot see it | BRS-only reserve disclosed; issuer trust disclosed; one asset to watch |
+| BRS de-peg or redemption halt | The BRL value of the reserve falls; the program cannot see it | A BRS-only reserve, disclosed; issuer trust disclosed; one asset to watch |
 | Issuer income changes or ends | Less inflow to the reserve | Shown as a separate line; never counted in coverage |
-| Reserve below target or underwater | Exits stop below target; deposit and redemption fills stop when NAV per share is below the smallest unit | Stress buffer; MUTAV recapitalizes without minting shares |
-| Exit delays | BRS returned later than requested | FIFO, cancel and claim always open, exit of the balance below the minimum. The admin can park a stuck deposit or redemption so the queue moves; the owner then collects it ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) |
-| Operator key misuse | Value leaves through claim payments | Loss bounded by the admin-set claim caps; registrations are reversible now, closes and filings with Wave 2 |
-| Admin or upgrade error | Rules or parameters change | Two multisigs with time locks; parameter bounds in the program; append-only layout |
-| Unsolicited money | None on NAV until booked | Untracked; `skim` moves it aside, then the admin books it or returns it through MUTAV's compliance account |
+| Reserve below target or underwater | Exits stop below target; deposit and redemption fills stop when NAV per share is below the smallest unit | Stress buffer; MUTAV recapitalises without minting shares |
+| Exit delays | BRS returned later than requested | First-in, first-out queues; cancel and collection always open; exit of the balance below the minimum. The protocol admin can park a stuck request so the queue moves; the owner then collects it ([ADR 0030](../decisions/0030-admin-cancel-parks-the-request.md)) |
+| Operator key misuse | Value leaves through claim payments | Loss bounded by the claim caps, paid only to MUTAV's payments account; a false filing is withdrawn by the protocol admin |
+| Protocol admin or upgrade error | Rules or parameters change | Two multisigs with time locks; a further delay with vetoes on any change that loosens a limit; parameter bounds in the program |
+| One pause for every reserve | An emergency in one reserve stops capital flows in all | Deposits can be stopped on one reserve alone; a pause never stops claims, cancels or collection |
+| Closed records | The account of an old guarantee or claim no longer exists | The full record is in events, and a running hash lets a reader prove the event history is complete |
+| Test build on devnet | The program delays are 60 seconds on that build | The build is for localnet and devnet only |
+| Unsolicited money | None on NAV until booked | Untracked; `skim` moves it aside, then the protocol admin books it or returns it through MUTAV's compliance account |
+| Other reserve assets | None: no asset but BRS can be held | Designs are accepted and not built; see [Other assets](#other-assets) |
 
 ## Claims
 
@@ -26,11 +32,14 @@ Claims are the reserve's purpose, so they are the main source of loss for holder
 
 - **Losses are booked early.** `file_claim` books a provision at once, and NAV falls by that amount. Nobody enters or leaves at a NAV that misses a filed claim.
 - **Each claim is one event.** A default claim is one month's rent; an exit claim is one payment at the end of the occupation. The sum on a guarantee can never exceed its cover.
-- **Cover is capped per guarantee.** The devnet and pilot cap is R$120,000 per lease ([ADR 0028](../decisions/0028-pilot-parameters.md)). Covers never change after registration.
-- **Claim payments are capped.** Within R$15,000 per call and R$20,000 per sliding 31-day window (devnet and pilot), `pay_claim` is never refused by the coverage gate or a pause. The window is 31 daily buckets: a payment goes through only if the payments of the last 31 days plus this one stay within the cap, so no 30-day span goes above it.
-- **Large claims need the admin.** Above the per-call cap, the reserve admin must call `approve_claim` with the exact amount, through its time lock. Approved payments count in the 31-day window but are not refused by its cap, so no cap raise is needed. If one would not fit, it pays only after the config delay from the approval, and the pauser or a guardian may veto it meanwhile (ADR 0039). While the approval waits, MUTAV may pay bank-first and the reserve reimburses later.
-- **Exact payment.** `pay_claim` pays exactly the filed provision, so a payment never releases more than it pays. Settling for less will mean amending the claim down first (`amend_claim`, Wave 2).
-- **Mistakes can be undone (Wave 2).** `amend_claim` to 0 withdraws a wrongful filing and releases its provision, and NAV goes back up. A withdrawn filing can be filed again only with `refile_claim`, which resets any approval.
+- **Cover is capped per guarantee.** The pilot cap is R$120,000 per lease ([ADR 0028](../decisions/0028-pilot-parameters.md)).
+- **A cover can rise once a year.** The yearly rent adjustment can raise a guarantee's cover (`adjust_cover`, [ADR 0032](../decisions/0032-yearly-rent-adjustment-raises-cover.md)): only upward, within a cap the protocol admin sets, through the coverage gate, and after a delay in which the pauser or a guardian can veto it. A higher cover raises what the reserve must hold. The feature is off while the reserve's `max_cover_adjust_bps` is 0, the value a reserve is created with.
+- **The operator key is limited; valid claims are not.** With no approval, the operator can pay at most the per-call cap on one claim and the automatic-claim budget over any 31 days (R$15,000 and R$20,000 in the pilot). A payment above the per-call cap needs the protocol admin's `approve_claim` for the exact amount. An approved payment is not refused by the 31-day budget: if it would not fit, it waits the config delay from its approval, and the pauser or a guardian can veto the approval during the wait ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)). These caps bound what a misused key can take. They do not bound what the reserve can pay for valid claims: that is bounded by the cover.
+- **New and raised cover needs a second approval.** A claim filed within 60 days of a guarantee's registration, or of a cover adjustment, is paid only with the protocol admin's approval, whatever its amount.
+- **Exact payment.** `pay_claim` pays exactly the filed provision, so a payment never releases more than it pays.
+- **Corrections.** `amend_claim`, `refile_claim` and `reinstate_guarantee` are deferred, with none planned. To correct a filing, the protocol admin withdraws it with `withdraw_filing` and the operator files again under a new notice reference. A close is final. A withdrawal releases the provision, and NAV goes back up.
+
+The whole claim flow is in [Claims](../for-agencies/claims.md).
 
 ### The coverage gate
 
@@ -39,146 +48,148 @@ coverage_required = max( ceil(c × remaining_cover_total / 10_000),
                          provisions + min(stress_buffer, unprovisioned_cover) )
 ```
 
-- `c` is 0.25 (2,500 bps) on devnet and the pilot ([ADR 0028](../decisions/0028-pilot-parameters.md)); the program floor is 0.10 and the cap 1.0. The reserve holds a share of total cover, not all of it.
-- The stress buffer (R$19,000 on devnet and the pilot) covers the claims that could be filed next. The admin sizes it from the book, for example the three largest rents plus one exit payment, and resizes it with `set_config`, never above `max_tvl`.
+- `c` is 0.25 (2,500 basis points) in the pilot ([ADR 0028](../decisions/0028-pilot-parameters.md)); the program floor is 0.10 and the maximum 1.0. The reserve holds a share of total cover, not all of it.
+- The stress buffer (R$19,000 in the pilot) covers the claims that could be filed next. The protocol admin sizes it from the book and changes it with `set_reserve_config`, never above `max_tvl`. Raising it applies at once. Lowering it, like lowering `c`, is a loosening: it waits the config delay and can be vetoed.
 - Filed claims are always held in full.
 
-New guarantees and redemption fills must fit in the free capital above `coverage_required`. Claim payments are never stopped by this gate: the gate protects the reserve from capital leaving, not from the claims it exists to pay. Below target, new guarantees and redemptions stop until capital comes in or guarantees run off.
+New guarantees, cover increases and redemption fills must fit in the free capital above `coverage_required`. Claim payments are never stopped by this gate: the gate protects the reserve from capital leaving, not from the claims it exists to pay. Below target, new guarantees and redemptions stop until capital comes in or guarantees run off. See [Coverage model](../reserve-framework/coverage-model.md).
 
 ### When claims exceed the reserve
 
 Claim payments continue below target and can draw liquid BRS down. Landlords are owed by MUTAV as fiador, not by the reserve alone, so MUTAV's own balance sheet carries what the reserve cannot. For holders:
 
-- if NAV per share falls below the smallest published unit with shares outstanding (the reserve is underwater), deposit and redemption fills are refused (`ReserveUnderwater`), so new money never pays for old losses and no exit is paid 0; cancels stay open;
-- MUTAV recapitalises with its own BRS. MUTAV sends it to `unsolicited`, and the admin books it with `book_unsolicited` as kind `BACKSTOP`. There is no fee take. No shares are minted, so it raises NAV for every holder. A backstop booking also works when no shares are outstanding.
+- if NAV per share falls below the smallest published unit (the reserve is underwater), deposit and redemption fills are refused (`ReserveUnderwater`), so new money never pays for old losses and no exit is paid 0; cancels stay open;
+- MUTAV recapitalises with its own BRS. MUTAV sends it to `unsolicited`, and the protocol admin books it with `book_unsolicited` as kind `BACKSTOP`. There is no fee take. No shares are minted, so it raises NAV for every holder. A backstop booking is accepted even when only the reserve's locked minimum shares exist.
 
-On public pages this state reads "reserve below target; MUTAV backstop active". The backstop amount is not yet set and is disclosed when it is (see [Open questions](../meta/open-questions.md#open-questions)).
+On public pages this state reads "reserve below target; MUTAV backstop active". The backstop amount is not set and is not on chain (see [Open questions](../meta/open-questions.md#open-questions)).
 
 ## The BRS issuer
 
-The reserve holds BRS only. Every real in it depends on one issuer, Nora.
+The pilot reserve holds BRS only. Every real in it depends on one issuer, Nora.
 
 ### Freeze
 
-The BRS freeze authority can freeze any BRS token account, the reserve's included. Today that authority is a single issuer key.
+The BRS freeze authority can freeze any BRS token account, the reserve's included. That authority is a single issuer key ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)).
 
 | Design response | Effect |
 |---|---|
 | Five separate token accounts (`reserve`, `pending_deposits`, `pending_redemptions`, `claims`, `unsolicited`) | One freeze does not trap every balance. |
 | A frozen `reserve` counts as 0 BRS | `refresh`, `register_guarantee` and `clear_fulfil_halt` read it as empty and fail closed. `refresh` emits `ReserveFrozenDetected`. |
 | Fills and new guarantees refuse with `ReserveFrozen` | No capital moves at a value that cannot be paid. |
-| Bank-first claim payments | A freeze also blocks `pay_claim`. MUTAV then pays the agency by Pix from its own bank and the reserve reimburses MUTAV later. |
+| Bank-first claim payments | A freeze also blocks `pay_claim`. MUTAV then pays the agency by Pix from its own bank and the reserve reimburses MUTAV when the freeze ends. |
 
-Before the reserve caps rise above the pilot's, MUTAV asks Nora to move the BRS freeze authority and its program upgrade authority to a multisig. Mainnet freeze rules are still to be confirmed with the issuer.
+MUTAV's stated mitigation is to ask Nora to move the BRS freeze authority and its program upgrade authority to a multisig ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)). Mainnet freeze rules are still to be confirmed with the issuer ([Open questions](../meta/open-questions.md#open-questions)).
 
 ### De-peg and redemption
 
-The program values BRS at par: 1 BRS = R$1. It reads no market price. If BRS lost its peg, or BRS could not be redeemed for BRL, the BRL value of the reserve would fall and NAV would not show it. Redemption of BRS into BRL runs off-chain through the issuer, and on-chain BRS liquidity is thin.
+The program values BRS at par: 1 BRS = R$1. It reads no market price. If BRS lost its peg, or BRS could not be redeemed for BRL, the BRL value of the reserve would fall and NAV would not show it. Redemption of BRS into BRL runs off chain through the issuer.
 
-This trust in the issuer is disclosed rather than hidden. More reserve assets can be added later through adapters, each with its own cap, price bounds and a BRS liquidity floor that keeps claims payable in BRS ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), proposed). None is live in the pilot, and the settlement floor stays at 100% BRS.
+This trust in the issuer is disclosed rather than hidden.
+
+### Other assets
+
+A share is backed by BRS only. The program reserves room for a reserve to hold other assets in up to 8 asset slots ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)), and **no slot is live**: no instruction can enable one, and enabling one needs a program upgrade. Three designs exist. None is built. Each would add risk a holder should know about before it is ever switched on.
+
+| Design | Status | What it would add for a holder |
+|---|---|---|
+| A second BRL stablecoin held directly ([ADR 0042](../decisions/0042-brl-stablecoins-held-directly.md)) | Accepted 2026-12-15, not built. The ADR finds no coin that qualifies | A second issuer's freeze and de-peg risk. It would spread issuer risk for NAV and coverage. It would not keep claims paying through a BRS freeze, because claims are paid only in the settlement asset |
+| A capped portion held outside the program ([ADR 0043](../decisions/0043-external-holdings-slot.md)) | Accepted 2026-12-15, not built. Its cap and other parameters are not set, and the slot is unusable until they are | **Custody risk:** the assets would sit in a custody multisig, and its signers could move them with no program check. **Valuation risk:** the value would be a number posted by the protocol admin and attested by a third party on a fixed cadence, not read by the program. A wrong post would overstate NAV and coverage. Between attestations, holders would enter and leave at a NAV that includes a number nobody outside can check that day |
+| Assets behind adapter programs ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) | Proposed, amended by ADR 0041. Not built | The risk of each asset, its venue and its price source |
+
+ADR 0043 states plainly that it is a bounded exception to the rule that NAV is computed only from amounts the program moved. Its bounds are a cap as a share of assets, raises that are delayed, rate-limited and open to veto, a posted value that expires, a haircut in the coverage gate, and no role in paying claims or redemptions. See [Assets and income](../reserve-framework/assets-and-income.md).
 
 ### Issuer income
 
-The income from the issuer partnership is set by a commercial agreement, off-chain. It can change or end. It is shown apart from guarantee fees and never counts in the coverage math, so losing it changes inflows, not the gate.
+The income from the issuer partnership is set by a commercial agreement, off chain. It can change or end. It is shown apart from guarantee fees and never counts in the coverage math, so losing it changes inflows, not the gate.
 
 ## Exit delays
 
 An exit is a queued request, filled only from surplus. Holders should expect waits when:
 
-- free capital or liquid BRS is short of the head request (the pilot fills whole requests, so a large head can stall the queue);
-- the reserve is below target, paused, frozen or halted by the NAV-move guard;
-- the admin multisig has not yet filled the queue.
+- free capital or liquid BRS is short of the head request (requests are filled whole, so a large head can stall the queue);
+- the reserve is below target, frozen or halted by the NAV-move guard, or the protocol is paused;
+- the protocol admin's multisig has not yet filled the queue.
 
-What stays open in every case: `cancel_deposit` and `cancel_redeem` (the owner collects; the admin can only park a pending request), `claim_shares` and `claim_assets`. A holder removed from the allowlist can still request an exit, and an exit of the whole balance is allowed below `min_request` if it is worth at least `min_request / 10` (R$100); a smaller balance waits, transferable and valued in NAV. See [Deposits and redemptions](deposits-and-redemptions.md#exit-rights).
+What stays open in every case: `cancel_deposit` and `cancel_redeem` (the owner collects; the protocol admin can only park a pending request), `claim_shares` and `claim_assets`. A holder removed from the allowlist can still request an exit, and an exit of the whole balance is allowed below `min_request` if it is worth at least `min_request / 10` (R$100 in the pilot); a smaller balance waits, transferable and valued in NAV. See [Deposits and redemptions](deposits-and-redemptions.md#exit-rights).
+
+Nothing in the program forces a fill. The exit fallback, which would let anyone fill a head request after a maximum wait, is not built.
 
 ## Operational risks
 
 ### The operator key
 
-The operator registers guarantees, books fees and income, and files and pays claims. The operator and the reserve admin are separate parties and may be separate companies.
+The operator registers guarantees, books fees and income, and files and pays claims. The operator and the protocol admin are separate keys and may be separate companies.
 
-- **Bounded loss.** The most a misused operator key can move out of the reserve is the admin-set claim caps, paid only to MUTAV's whitelisted payments account. It cannot fill queues, mint shares, change caps or send BRS anywhere else.
-- **Reversible actions.** A registration can be undone by a void close (`close_guarantee` with `CLOSE_VOID`). With Wave 2, a close is undone by `reinstate_guarantee` (within `max_reinstate_age`, planned 30 days) and a filing by `amend_claim` to 0.
-- **Recovery.** The pauser revokes the operator at once and pauses if needed. The admin appoints a new operator in two steps (`propose_role`, then `accept_role` by the new key, within 72 hours). The new operator reconciles the platform's records with on-chain events and corrects them with ordinary operator actions. The admin signs no redemption fill until reconciliation is done.
-- **Fill prices.** Every fill carries the `nav_bounds` the admin's proposal fixed, so a NAV change between proposal and execution cannot reach a holder's fill.
-- **Early detection.** The app shows an operator-activity feed: registrations, closes, filings and payments in the last 24 hours.
+- **Bounded loss.** The most a misused operator key can move out of the reserve is bounded by the claim caps, paid only to MUTAV's payments account. It cannot fill queues, mint shares, change caps or send BRS anywhere else.
+- **What can be undone.** A false registration is closed as `VOID` while nothing was paid on it. A false filing is withdrawn by the protocol admin with `withdraw_filing`. A wrong close is final, and a claim payment cannot be reversed on chain.
+- **Recovery.** The pauser or the protocol admin revokes the operator with `revoke_operator`, and pauses if needed. The protocol admin proposes a new operator, which can accept only after the config delay and within 72 hours of that; the protocol admin or a guardian can cancel the proposal meanwhile ([ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)). Until a new operator accepts, the reserve registers no guarantees and files and pays no claims on chain. The runbook is in [Incident response](../security/incident-response.md).
+- **Fill prices.** Every fill carries the `nav_bounds` the protocol admin's proposal fixed, so a NAV change between proposal and execution cannot reach a holder's fill.
 
-### Admin and upgrades
+### Protocol admin and upgrades
 
 | Control | Rule |
 |---|---|
-| Reserve admin | Squads v4 multisig. Devnet: 2-of-2 with two stand-in wallets; real keys before real money. |
-| Upgrade authority | A second Squads multisig with the same members and a longer time lock. |
-| Time locks | Devnet: admin 5 minutes, upgrade 1 hour. Real pilot: admin 24 hours, upgrade 7 days. Every admin action waits for the time lock, the admin's own `pause` included. The pauser and guardians pause without delay. |
-| Role changes | Two-step: the new key must accept. The admin itself rotates through `propose_admin` / `accept_admin`. Pending keys expire after 72 hours; the admin can clear one earlier with `cancel_pending(role)`, and `revoke_operator` also clears a pending operator. |
-| Parameter bounds | The program refuses out-of-range values, for example `c` below 0.10 or above 1.0, a fee take above 30%, a per-window claim cap below the per-call cap, or a stress buffer above `max_tvl`. |
-| Pause | Pauser, up to 3 guardians or the admin can pause. Only the admin unpauses. A pause never blocks claims, cancels or claims of shares and BRS. |
-| Layout | From the devnet deploy, account layouts are frozen. Changes are carves from reserved bytes or new accounts. |
+| Protocol admin | A Squads v4 multisig. Its members, threshold and time lock are readable on chain. The devnet threshold, 2-of-2, is recorded in [Status](../status.md#what-runs-where). |
+| Upgrade authority | A second Squads multisig with a longer time lock. |
+| Time locks | Squads settings. [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) sets 24 hours (protocol admin) and 7 days (upgrade) for the real pilot, with floors of 300 s and 3,600 s for devnet. Every protocol-admin action waits for the time lock, its own `pause` included. The pauser and guardians pause without delay. |
+| Config delay | On top of the time lock, a change that loosens a limit waits a delay in the program (`config_delay_secs`: default 48 hours, never below 24 hours) and is then applied by anyone. A tightening applies at once. |
+| Destination delay | A new payments, treasury, rent-collector or compliance account takes effect only 48 hours after it is proposed. |
+| Vetoes | The pauser or a guardian can cancel a pending config change, a pending destination, a pending protocol-admin handover, a claim approval and a cover adjustment, with no time lock. |
+| Role changes | Two-step: the new key must accept. A new protocol admin can accept only 24 hours after it is proposed. A new operator can accept only after the config delay. A pending key expires 72 hours after it can be accepted. |
+| Parameter bounds | The program refuses out-of-range values, for example `c` below 0.10 or above 1.0, a fee take above 30%, a 31-day claim budget below the per-call cap, or a stress buffer above `max_tvl`. |
+| Pause | The pauser, a guardian or the protocol admin can pause. Only the protocol admin unpauses. A pause never blocks claims, cancels or collection of shares and BRS. |
+| Layout | Account layouts, events and errors become append-only at the freeze tag the specification names ([Status](../status.md#what-runs-where)). |
 
-An upgrade can change any rule on these pages, including those that protect holders. The time lock gives notice, not a guarantee. The exit fallback is designed so the upgrade time lock is at least as long as the maximum queue wait.
+The full authority map is in [Governance and keys](../security/governance-and-keys.md).
+
+An upgrade can change any rule on these pages, including those that protect holders. The time lock gives notice, not a guarantee.
+
+### One pause for every reserve
+
+The pause is one flag for the whole protocol. An emergency in one reserve therefore stops new capital requests, queue fills, new guarantees and cover increases in every reserve. Exits that are already filled can still be collected, and requests can still be cancelled. Deposits can be stopped on one reserve alone, but there is no pause for a single reserve.
+
+### Closed records
+
+After a guarantee is closed and the reserve's close delay has passed, anyone can close its accounts. A holder who wants the history of old claims then reads it from events, not from accounts. The program emits the full record when it closes one, and keeps a running hash of every event of the reserve, so a reader can prove the history it holds is complete. That check needs an indexer that kept the events. Record close is off when a reserve is created. See [Transparency](../introduction/transparency.md#events-and-closed-records).
+
+### The test build on devnet
+
+The `short-delays` build is for localnet and devnet tests only. It sets the config delay, the destination delay and the protocol-admin handover delay to 60 seconds. On a deployment of that build, the delays and veto windows described on this page are too short to protect anything. What devnet runs is on the [Status](../status.md#what-runs-where) page.
 
 ### Smart-contract risk
 
-Bugs could lock or misdirect money. The design limits the damage with caps, a separate pauser, internal accounting, checked math, invariant tests after every instruction and verified builds. A simplification pass and an internal security audit come before the devnet deploy; an independent audit comes before mainnet.
+Bugs could lock or misdirect money. The design limits the damage with caps, a separate pauser, internal accounting, checked math and invariant tests. The program has had internal reviews only; an independent audit comes before it reaches mainnet ([Reviews and audits](../security/reviews-and-audits.md)). Open findings are listed in [Known issues](../security/audit-package/known-issues.md).
 
-## Known limitations and planned work
+## What is not built
 
-None of these is a feature of the devnet release.
+The one list of deferred and not-built features is [Known limitations](../security/known-limitations.md#deferred-features). The items that matter to a holder:
 
-| Item | Status |
+| Item | State |
 |---|---|
-| Partial fills at the queue head | First upgrade after the hackathon. Fields exist; no migration. |
-| Exit fallback (anyone fills the head after a maximum wait) | Adopted. Field reserved with value 0 (off); built before outside capital. |
-| Claim-notice gate (holds fills while a missed-rent notice is open) | Built before outside capital. Until then, MUTAV files a claim before any fill. |
-| Cumulative baseline for the NAV-move guard, and a real-pilot bound | First upgrade after the hackathon, carved from reserved bytes. |
-| Claim amendment and re-filing (`amend_claim`, `refile_claim`) and `reinstate_guarantee` | Wave 2. `approve_claim` is already in the program. |
-| Share transferability | Transfer-restricted shares before mainnet. Devnet uses classic SPL shares. |
-| Take on issuer income | None in v1; a take needs a commercial decision and a carve (spec §12 Q47). |
-| Backstop amount | Not yet set; disclosed when set. |
-| More reserve assets | Adapters, liquidity floor and rebalancing are proposed in ADR 0027; the TESOURO cap stays 0 until open items with Etherfuse are closed. |
+| Partial fills at the queue head | Not built. Requests are filled whole |
+| Exit fallback (anyone fills the head after a maximum wait) | Not built. Its parameter is 0, which means off |
+| Claim-notice gate (holds fills while a known missed rent is not yet filed) | Not built. MUTAV's runbook is to file the claim before any fill |
+| Claim amendment, re-filing and guarantee reinstatement | Deferred, with none planned. Corrections go through `withdraw_filing` |
+| Share transfer restriction | Not built. Reserve shares are classic SPL tokens and transfer freely |
+| Take on issuer income | None. The program has no field for one |
+| Backstop amount | Not set and not on chain |
+| Other reserve assets | None live. See [Other assets](#other-assets) |
 
-## Planned protections before outside capital
+## Protections that must exist before outside capital
 
-During the pilot the reserve is not open to public investment. Before any outside capital provider joins, MUTAV:
+During the pilot the reserve is not open to public investment. Before any outside capital provider joins:
 
-1. builds the claim-notice gate;
-2. builds the exit fallback;
-3. sets transfer-restricted shares before mainnet `initialize`;
-4. replaces the devnet stand-in signers with real keys and the real-pilot time locks;
-5. lowers `max_nav_move_bps` to a real bound.
+1. the claim-notice gate is built;
+2. the exit fallback is built;
+3. share transfers are restricted, decided before the program is initialised on mainnet;
+4. governance meets security level L1 of the [baseline](../security/baseline.md#l1-capped-pilot-on-mainnet), with the real-pilot time locks;
+5. `max_nav_move_bps` is set to a real bound;
+6. the program passes an independent audit.
 
 The items still to decide are tracked in [Open questions](../meta/open-questions.md).
 
 ## Sources
 
-- [Spec §1, principles](../spec.md#1-principles)
-- [Spec §4, invariants and formulas](../spec.md#4-invariants-and-formulas)
-- [Spec §6, under-coverage mode](../spec.md#6-under-coverage-mode)
-- [Spec §8, caps](../spec.md#8-caps)
-- [Spec §12, open questions](../spec.md#12-open-questions)
-- [Litepaper §11, risks and limits](../litepaper.md#11-risks-and-limits)
-- Program: [`programs/mutav/src/coverage.rs`](../../programs/mutav/src/coverage.rs), [`programs/mutav/src/token_guard.rs`](../../programs/mutav/src/token_guard.rs), [`programs/mutav/src/instructions/operator/pay_claim.rs`](../../programs/mutav/src/instructions/operator/pay_claim.rs), [`programs/mutav/src/instructions/public/refresh.rs`](../../programs/mutav/src/instructions/public/refresh.rs)
-- [Squads v4](https://github.com/Squads-Protocol/v4)
-- [BRS token, Nora](https://www.nora.finance/docs/integrate/core-concepts/brs-token)
-
-## Decisions
-
-- [ADR 0004: on-chain NAV with internal accounting](../decisions/0004-onchain-nav-internal-accounting.md)
-- [ADR 0005: Coverage gate scope](../decisions/0005-solvency-gate-scope.md)
-- [ADR 0008: one capital flow; pause scope](../decisions/0008-uniform-capital-flow-and-pause-scope.md)
-- [ADR 0010: partial fills at the queue head](../decisions/0010-partial-fills-at-queue-head.md)
-- [ADR 0015: admin clear for the NAV-move halt](../decisions/0015-admin-clear-fulfil-halt.md)
-- [ADR 0016: coverage ratio below one](../decisions/0016-coverage-ratio-below-one.md)
-- [ADR 0017: BRS income intake](../decisions/0017-brs-income-intake.md)
-- [ADR 0018: BRS-only pilot reserve](../decisions/0018-brs-only-pilot-reserve.md)
-- [ADR 0020: Operator/admin separation and operator-compromise recovery](../decisions/0020-operator-admin-separation-and-recovery.md)
-- [ADR 0021: Claims: approval, amendment and exact payment](../decisions/0021-claims-approval-amendment-exact-payment.md)
-- [ADR 0022: Coverage: stress buffer and underwater reserve](../decisions/0022-coverage-stress-buffer-underwater-reserve.md) (amends 0016)
-- [ADR 0023: Capital flows and exit rights](../decisions/0023-capital-flows-and-exit-rights.md)
-- [ADR 0024: Unsolicited money and backstop contributions](../decisions/0024-unsolicited-money-and-backstop.md)
-- [ADR 0025: Exit fallback: a cooldown exit after `max_queue_wait_secs`](../decisions/0025-exit-fallback-cooldown-exit.md)
-- [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (proposed)
-- [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md)
-- [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md)
-- [ADR 0030: The admin's cancel parks the request](../decisions/0030-admin-cancel-parks-the-request.md)
-- ADR 0019: v1 layout for the devnet release
+- [Specification](../spec.md): [1 Principles](../spec.md#1-principles), [4 Invariants and formulas](../spec.md#4-invariants-and-formulas), [6 Under-coverage mode](../spec.md#6-under-coverage-mode), [8 Caps](../spec.md#8-caps), [12 Open questions](../spec.md#12-open-questions)
+- Program: [`coverage.rs`](../../programs/mutav/src/coverage.rs), [`token_guard.rs`](../../programs/mutav/src/token_guard.rs), [`instructions/operator/pay_claim.rs`](../../programs/mutav/src/instructions/operator/pay_claim.rs), [`instructions/admin/`](../../programs/mutav/src/instructions/admin/), [`constants.rs`](../../programs/mutav/src/constants.rs)
+- ADRs [0041](../decisions/0041-multi-asset-reserves-by-default.md), [0042](../decisions/0042-brl-stablecoins-held-directly.md) and [0043](../decisions/0043-external-holdings-slot.md) for the asset designs
