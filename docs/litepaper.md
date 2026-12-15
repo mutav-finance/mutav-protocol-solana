@@ -6,6 +6,8 @@
 
 This is a draft published for feedback, not an offer of any security or investment. It describes a program running on Solana devnet that has had internal review only and no independent audit. Read the [Important notice](#important-notice); to comment, see [How to comment](#how-to-comment).
 
+> **Status of this paper (2026-12-15).** This is a dated paper, corrected for errors only. Section 8 and Table 3 describe the v1 devnet program (34 instructions, one `VaultConfig` account), which devnet still runs. The program on `main` differs: it has segmented reserves, products, agency books and a guarantee lifecycle with a claims tail. See [Status](status.md).
+
 *A guarantee is a promise to pay if someone else doesn't. MUTAV puts that promise on a public chain, so that anyone can check what a guarantor owes, what backs it, and that the money backing it cannot leave while claims need it.*
 
 ---
@@ -14,7 +16,7 @@ This is a draft published for feedback, not an offer of any security or investme
 
 Guarantees carry a large share of everyday economic trust: rent, trade credit, contract performance, payment on delivery. Each one is a promise by a guarantor to pay a beneficiary if an obligor does not. Today almost no one outside the guarantor can check whether those promises are backed. Exposure sits in private books, capital is reported in aggregate and late, and failures tend to surface only when claims go unpaid.
 
-This paper gives a general model for running guarantees on a public chain, and shows that MUTAV's Solana program implements it. In the model, every exposure is registered as its own on-chain record with a fixed ceiling. The capital backing them sits in a program-controlled reserve whose balances anyone can read. A **coverage gate** refuses any new exposure or capital exit that would leave the reserve below **required coverage**: a governed share `c` of the remaining cover, never less than the open claim provisions plus a stress buffer. Claim payments are never refused by that gate or by a pause. They follow a fixed state machine: filed, optionally approved, paid exactly, settled against a hash of the off-chain payment. Only financial facts go on-chain; identity, underwriting and the legal contract stay off-chain, under the local law that decides what form the guarantee takes. Authority is split between an operator who runs the book, an admin who sets the reserve's ceilings behind a time lock, and pause-only keys for emergencies.
+This paper gives a general model for running guarantees on a public chain, and shows that MUTAV's Solana program implements it. In the model, every exposure is registered as its own on-chain record with a fixed ceiling. The capital backing them sits in a program-controlled reserve whose balances anyone can read. A **coverage gate** refuses any new exposure or capital exit that would leave the reserve below **required coverage**: a governed share `c` of the remaining cover, never less than the open claim provisions plus a stress buffer. Claim payments are never refused by that gate or by a pause. They follow a fixed state machine: filed, optionally approved, paid exactly, settled against a hash of the off-chain payment. Only financial facts go on-chain; identity, credit assessment and the legal contract stay off-chain, under the local law that decides what form the guarantee takes. Authority is split between an operator who runs the book, a protocol admin who sets the reserve's ceilings behind a time lock, and pause-only keys for emergencies.
 
 The implementation is the `mutav` Solana program: MIT-licensed, 34 instructions, a frozen v1 account layout, live on devnet as release `v1.0.0-devnet`, with internal review only. Its first deployment is rental guarantees in Brazil. The reserve is not open to public investment, and nothing here promises a return.
 
@@ -65,13 +67,13 @@ The model separates the legal parties to a guarantee from the keys that act on t
 |---|---|---|
 | Beneficiary | Is owed the obligation and receives claim payments | No; reads its own guarantee record |
 | Obligor | Owes the obligation and usually pays the guarantee fee | No |
-| Guarantor | Is legally liable to the beneficiary up to the ceiling; underwrites and approves claims | Through the operator role |
+| Guarantor | Is legally liable to the beneficiary up to the ceiling; assesses the risk and approves claims | Through the operator role |
 | Capital provider | Supplies reserve capital and holds reserve shares that absorb claims and receive net fees | Requests deposits and redemptions |
-| Admin | Sets the reserve's ceilings and parameters; approves large claim payments by amount | Through a time-locked multisig |
+| Protocol admin | Sets the reserve's ceilings and parameters; approves large claim payments by amount | Through a time-locked multisig |
 
 **The beneficiary's claim is against the guarantor, not against the reserve.** The reserve is capital set aside, on-chain, to back the guarantor's obligations. If the reserve runs short, the guarantor still owes the difference. This keeps the legal promise where local law puts it and makes the reserve a visible floor, not the limit of liability.
 
-On the program, those parties act through roles ([ADR 0020](decisions/0020-operator-admin-separation-and-recovery.md); Table 3 in §6). The **operator**, a capped hot key, runs the book and the claim cycle. The **admin**, a time-locked multisig, owns the reserve's financial health through ceilings and never judges the merits of one contract. The **pauser** and up to three **guardians** can stop capital flows at once but cannot move money. **Capital providers** deposit and redeem through an allowlisted, first-in-first-out (FIFO) queue, and **anyone** can recompute the reserve's state. Operator and admin may be one organisation at first and separate companies later; no rule assumes either. What matters is that the key that writes the book cannot release capital, and the key that releases capital cannot write the book.
+On the program, those parties act through roles ([ADR 0020](decisions/0020-operator-admin-separation-and-recovery.md); Table 3 in §6). The **operator**, a capped hot key, runs the book and the claim cycle. The **protocol admin**, a time-locked multisig, owns the reserve's financial health through ceilings and never judges the merits of one contract. The **pauser** and up to three **guardians** can stop capital flows at once but cannot move money. **Capital providers** deposit and redeem through an allowlisted, first-in-first-out (FIFO) queue, and **anyone** can recompute the reserve's state. Operator and protocol admin may be one organisation at first and separate companies later; no rule assumes either. What matters is that the key that writes the book cannot release capital, and the key that releases capital cannot write the book.
 
 ```figure id="fig-1-model" title="Figure 1. The model: parties, roles and the trust boundary"
 Two horizontal bands. Top band "OFF-CHAIN · LEGAL AND OPERATIONAL", bottom band "ON-CHAIN · PUBLIC PROGRAM".
@@ -110,11 +112,11 @@ Each claim is its own on-chain record, keyed by the guarantee and an opaque noti
 ```text
 FILED ──pay──▶ PAID ──settle──▶ SETTLED
   │
-  └─amend to 0──▶ WITHDRAWN ──refile──▶ FILED          (amend and refile: first upgrade)
+  └─withdraw (protocol admin)──▶ WITHDRAWN          (a correction is a new filing under a new notice reference)
 ```
 
 - **Filed.** The guarantor has approved the claim off-chain; the operator books it as a provision on one leg, at most that leg's free cover.
-- **Approved (above the per-call cap).** The admin approves the exact amount, bound to the claim's revision number. Any later amendment bumps the revision and voids the approval.
+- **Approved (above the per-call cap).** The protocol admin approves the exact amount, bound to the claim's revision number. Any later amendment bumps the revision and voids the approval.
 - **Paid.** The program sends exactly the provision, once, to a fixed payments account.
 - **Settled.** The operator records a hash of the off-chain payment proof that reached the beneficiary, and its time.
 
@@ -127,7 +129,7 @@ FILED ──pay──▶ PAID ──settle──▶ SETTLED
 | Off-chain (guarantor, operator, local law) | On-chain (public program) |
 |---|---|
 | Identity of obligor, beneficiary and intermediaries; KYC | Opaque ids for guarantees and distributors; a Merkle root for the capital-provider allowlist |
-| Underwriting and credit assessment; pricing | Each guarantee's cover per leg, paid and provisioned amounts, status, timestamps |
+| Risk and credit assessment; pricing | Each guarantee's cover per leg, paid and provisioned amounts, status, timestamps |
 | The legal contract and its evidence | A hash of the references (`refs_hash`); later, a hash of the signed cap schedule |
 | Claim review and its documents | Each claim's amount, leg, revision, approval and timestamps; an opaque notice reference |
 | The off-chain payment to the beneficiary | A hash of the payment proof and its time |
@@ -153,7 +155,7 @@ A conforming implementation keeps these properties after every instruction. MUTA
 4. **Unblocked claims.** The coverage gate, the pause and price checks never refuse a claim payment. Only the claim's own checks, the operator caps, liquid assets or a frozen reserve account can stop it.
 5. **Exact payment.** A claim payment equals its provision, goes only to the configured payments account, and happens at most once.
 6. **Early loss.** A provision lowers NAV, never the reserve's assets, so nothing is counted twice against coverage; and no capital fill lowers NAV per share.
-7. **Separation.** The operator cannot fill capital requests or change ceilings; the admin cannot register guarantees or file claims.
+7. **Separation.** The operator cannot fill capital requests or change ceilings; the protocol admin cannot register guarantees or file claims.
 
 ---
 
@@ -174,9 +176,9 @@ net_assets         = max(0, stable_assets − provisions)
 NAV per share      = net_assets / shares_outstanding
 ```
 
-`c` is the share of remaining cover the reserve must hold in stable assets. It is a governed parameter that only the time-locked admin changes, within a program floor of 0.10 ([ADR 0016](decisions/0016-coverage-ratio-below-one.md)) and a ceiling of 1.0 ([ADR 0022](decisions/0022-coverage-stress-buffer-underwater-reserve.md)).
+`c` is the share of remaining cover the reserve must hold in stable assets. It is a governed parameter that only the time-locked protocol admin changes, within a program floor of 0.10 ([ADR 0016](decisions/0016-coverage-ratio-below-one.md)) and a ceiling of 1.0 ([ADR 0022](decisions/0022-coverage-stress-buffer-underwater-reserve.md)).
 
-The **stress buffer** reflects how claims arrive. Under most guarantees they come one event at a time (a missed payment, an unpaid invoice, an exit bill), so the near-term demand on the reserve is the claims that could be filed next, not the whole book at once. Required coverage therefore never falls below open provisions plus `stress_buffer`, an amount the admin sizes from the book (for example the largest few claims it could face next), capped by what remains unprovisioned. Filed claims stay fully covered at any `c`; on a small book the buffer dominates, and on a large one `c` × cover does.
+The **stress buffer** reflects how claims arrive. Under most guarantees they come one event at a time (a missed payment, an unpaid invoice, an exit bill), so the near-term demand on the reserve is the claims that could be filed next, not the whole book at once. Required coverage therefore never falls below open provisions plus `stress_buffer`, an amount the protocol admin sizes from the book (for example the largest few claims it could face next), capped by what remains unprovisioned. Filed claims stay fully covered at any `c`; on a small book the buffer dominates, and on a large one `c` × cover does.
 
 ```figure id="fig-2-coverage" title="Figure 2. Balance sheet and the coverage gate"
 Two vertical stacked bars on a common baseline.
@@ -203,17 +205,17 @@ The value of `c` is therefore a disclosure as much as a parameter. A reader who 
 
 ### 4.3 NAV and exits gated by coverage
 
-Reserve capital is recorded as shares of a program-owned SPL mint. NAV is computed by the program from tracked balances, never pushed by an admin ([ADR 0004](decisions/0004-onchain-nav-internal-accounting.md)), and excludes pending deposits, assets owed to exiting providers and the operator's fee take. A virtual share offset blocks first-depositor inflation.
+Reserve capital is recorded as shares of a program-owned SPL mint. NAV is computed by the program from tracked balances, never pushed by a protocol admin ([ADR 0004](decisions/0004-onchain-nav-internal-accounting.md)), and excludes pending deposits, assets owed to exiting providers and the operator's fee take. A virtual share offset blocks first-depositor inflation.
 
-Deposits and redemptions are asynchronous ([ADR 0023](decisions/0023-capital-flows-and-exit-rights.md)). A capital provider escrows its stable asset or its shares with `request_deposit` or `request_redeem`, optionally with a price limit, and the admin fills requests in strict FIFO order, at most 8 per call, at the NAV of each fill and inside a NAV range it reviewed when proposing the fill. A redemption batch recomputes its budget before every fill:
+Deposits and redemptions are asynchronous ([ADR 0023](decisions/0023-capital-flows-and-exit-rights.md)). A capital provider escrows its stable asset or its shares with `request_deposit` or `request_redeem`, optionally with a price limit, and the protocol admin fills requests in strict FIFO order, at most 8 per call, at the NAV of each fill and inside a NAV range it reviewed when proposing the fill. A redemption batch recomputes its budget before every fill:
 
 ```text
 budget = min(max_assets − assets_paid_in_this_call, free_capital, liquid_budget)
 ```
 
-So no exit can spend capital that required coverage needs, nor the liquid assets that filed claims need; when there is no surplus, exits wait. In v1 a batch fills whole requests and stops at the first that does not fit; partial fills at the queue head return in the first upgrade ([ADR 0010](decisions/0010-partial-fills-at-queue-head.md)). Exit is a right: a wallet that holds shares can redeem even after it leaves the allowlist. No request can block the queue: its owner can cancel it, and the admin can **park** a head that cannot fill, leaving the funds owed to the owner ([ADR 0030](decisions/0030-admin-cancel-parks-the-request.md)).
+So no exit can spend capital that required coverage needs, nor the liquid assets that filed claims need; when there is no surplus, exits wait. In v1 a batch fills whole requests and stops at the first that does not fit; partial fills at the queue head return in the first upgrade ([ADR 0010](decisions/0010-partial-fills-at-queue-head.md)). Exit is a right: a wallet that holds shares can redeem even after it leaves the allowlist. No request can block the queue: its owner can cancel it, and the protocol admin can **park** a head that cannot fill, leaving the funds owed to the owner ([ADR 0030](decisions/0030-admin-cancel-parks-the-request.md)).
 
-If NAV per share falls below the smallest published unit while shares are outstanding, the reserve is **underwater** and both fills refuse, so new capital never pays for old losses ([ADR 0029](decisions/0029-claims-and-capital-rules-in-the-program.md)). In under-coverage mode, deposits still fill, as recapitalisation at a NAV that already reflects the loss. A NAV-move guard halts fills after an outsized move until the admin clears it ([ADR 0015](decisions/0015-admin-clear-fulfil-halt.md)).
+If NAV per share falls below the smallest published unit while shares are outstanding, the reserve is **underwater** and both fills refuse, so new capital never pays for old losses ([ADR 0029](decisions/0029-claims-and-capital-rules-in-the-program.md)). In under-coverage mode, deposits still fill, as recapitalisation at a NAV that already reflects the loss. A NAV-move guard halts fills after an outsized move until the protocol admin clears it ([ADR 0015](decisions/0015-admin-clear-fulfil-halt.md)).
 
 ### 4.4 A reserve that grows by revenue
 
@@ -224,7 +226,7 @@ Two kinds of revenue enter the reserve without minting shares, so they raise NAV
 
 The mechanism is a flywheel in capacity, not a promise to anyone: revenue retained in the reserve raises the surplus, and a larger surplus can back more cover. Reserve shares also absorb every claim payment, so their value can fall as well as rise. MUTAV sets no return target and makes no return projection.
 
-Money sent outside these paths moves nothing: tracked accounting ignores it, and it is held apart for the admin to book or return ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); built since the devnet release). Every unit in the reserve traces to a fee or income receipt or a deposit request.
+Money sent outside these paths moves nothing: tracked accounting ignores it, and it is held apart for the protocol admin to book or return ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); built since the devnet release). Every unit in the reserve traces to a fee or income receipt or a deposit request.
 
 ---
 
@@ -246,17 +248,17 @@ Bracket over steps 6–9: "on-chain record: pay_claim -> settle_payout". Every o
 
 **File.** The guarantor reviews the claim and its evidence off-chain. On approval, the operator calls `file_claim(leg, amount, notice_ref_hash)`, which creates the claim record and books a provision on one leg, at most that leg's cover not yet paid or provisioned. Several claims can be open on one guarantee at once; together they still cannot exceed the leg's remaining cover ([ADR 0014](decisions/0014-pay-claim-bound-with-concurrent-filings.md)). NAV drops at filing; required coverage does not change.
 
-**Approve, with separate roles.** A claim at or below the per-call cap (`max_claim_per_call`) needs no further approval. Above it, the admin multisig calls `approve_claim` for the exact amount, bound to the claim's current revision ([ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md)). The admin approves an amount, never the merits: the merits are the guarantor's judgement, recorded off-chain. Because the approval names a revision, an amendment after approval voids it, so an approval can never be reused for a different claim or amount. While the approval waits on the time lock, the guarantor may pay the beneficiary from its own funds and be reimbursed by the reserve once the approval exists.
+**Approve, with separate roles.** A claim at or below the per-call cap (`max_claim_per_call`) needs no further approval. Above it, the protocol admin multisig calls `approve_claim` for the exact amount, bound to the claim's current revision ([ADR 0021](decisions/0021-claims-approval-amendment-exact-payment.md)). The protocol admin approves an amount, never the merits: the merits are the guarantor's judgement, recorded off-chain. Because the approval names a revision, an amendment after approval voids it, so an approval can never be reused for a different claim or amount. While the approval waits on the time lock, the guarantor may pay the beneficiary from its own funds and be reimbursed by the reserve once the approval exists.
 
-**Pay exactly the provision.** `pay_claim(notice_ref_hash, expected_amount)` sends exactly the claim's provision from the reserve to the configured payments account, which the operator cannot own. The caller states the amount it expects, and the program refuses any mismatch. It applies no coverage, mode, pause or price check. It refuses only when there is no filed claim for that notice, the expected amount differs, the leg's remaining cover is short, the amount is above the per-call cap without a matching approval, the sliding window would be exceeded, liquid assets are short, or the reserve account is frozen. To pay less, the filing is withdrawn and filed again under a new notice reference (`amend_claim` is deferred to a later upgrade, none planned soon); a payment never silently differs from what was filed.
+**Pay exactly the provision.** `pay_claim(notice_ref_hash, expected_amount)` sends exactly the claim's provision from the reserve to the configured payments account, which the operator cannot own. The caller states the amount it expects, and the program refuses any mismatch. It applies no coverage, mode, pause or price check. It refuses only when there is no filed claim for that notice, the expected amount differs, the leg's remaining cover is short, the amount is above the per-call cap without a matching approval, the sliding window would be exceeded, liquid assets are short, or the reserve account is frozen. To pay less, the filing is withdrawn and filed again under a new notice reference (`amend_claim` is deferred, with none planned); a payment never silently differs from what was filed.
 
 **Settle.** The payments account converts and pays the beneficiary off-chain, on whatever rail the market uses. The operator then calls `settle_payout`, which records a hash of the payment proof (in v1 the argument is `pix_e2e_hash`, named for the first deployment's rail) and the time on the same claim record. The counterparties, who hold the preimage, can verify it; the public sees that a payment was claimed and when. The program sets no payout deadline ([ADR 0019](decisions/0019-v1-layout-for-the-devnet-release.md)); the service level is measured from the `ClaimPaid` and `PayoutSettled` event timestamps.
 
 **Sliding window caps.** Besides the per-call cap, the program caps the total paid over any 31 consecutive days (`max_claim_per_period`), counted in 31 daily buckets, approved payments included. Approved payments are not checked against the cap, so an unusually large approved claim needs no cap raise; when it would not fit the window it pays only after the config delay, during which the pauser or a guardian may veto the approval ([ADR 0039](decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)).
 
-**The operator's worst case.** The only irreversible operator action is `pay_claim`. So the most a stolen or misused operator key can take from the reserve is a number the admin sets in advance: the period cap, paid only into the guarantor's own payments account. Five controls bound it: that fixed destination, the per-call cap with the admin's approval above it, the sliding window, the per-guarantee cover cap, and immediate revocation by the pauser. Every other operator action can be corrected: a false registration by closing it as `VOID`, and a false filing by the admin's `withdraw_filing`. A wrong close is final: `reinstate_guarantee` is deferred to a later upgrade (none planned soon). **The caps limit the rate of loss, not what the guarantor owes.**
+**The operator's worst case.** The only irreversible operator action is `pay_claim`. So the most a stolen or misused operator key can take from the reserve is a number the protocol admin sets in advance: the period cap, paid only into the guarantor's own payments account. Five controls bound it: that fixed destination, the per-call cap with the protocol admin's approval above it, the sliding window, the per-guarantee cover cap, and immediate revocation by the pauser. Every other operator action can be corrected: a false registration by closing it as `VOID`, and a false filing by the protocol admin's `withdraw_filing`. A wrong close is final: `reinstate_guarantee` is deferred, with none planned. **The caps limit the rate of loss, not what the guarantor owes.**
 
-**Ending a guarantee.** `close_guarantee` takes a reason: `RELEASED` once no claim is open, or `VOID` for a guarantee that never took effect, with nothing paid. A close releases the cover from required coverage; the record stays on-chain as public history. A designed lifecycle with an end-of-obligation record and a claims tail, during which cover stays counted, is carved for a later upgrade ([ADR 0012](decisions/0012-fianca-aligned-guarantee-lifecycle.md)).
+**Ending a guarantee.** `close_guarantee` takes a reason: `RELEASED` once no claim is open, or `VOID` for a guarantee that never took effect, with nothing paid. A close releases the cover from required coverage; the record stays on-chain as public history. A lifecycle with an end-of-obligation record and a claims tail, during which cover stays counted, is not in the v1 devnet program. It is built in the program on `main` ([ADR 0036](decisions/0036-lean-generic-guarantee-record-and-lifecycle.md); see [Status](status.md)).
 
 **Claim-notice gate (designed).** The operator will flag a notice at the first missed obligation, and while any notice is open both capital queues stay closed, so nobody enters or leaves at a NAV that misses a known loss. v1 does not have it; it is built before any outside capital.
 
@@ -268,21 +270,21 @@ Bracket over steps 6–9: "on-chain record: pay_claim -> settle_payout". Every o
 
 | Role | Key custody | Powers | Time-locked? |
 |---|---|---|---|
-| Admin | Squads v4 multisig, short time lock | `set_config` (caps, `c`, stress buffer, take), role proposals, guardians, money accounts, allowlist root, `approve_claim`, `fulfil_deposits`, `fulfil_redeems`, parking requests, clearing the fill halt, `pause`, `unpause`, `revoke_operator` | Yes, every action |
+| Protocol admin | Squads v4 multisig, short time lock | `set_config` (caps, `c`, stress buffer, take), role proposals, guardians, money accounts, allowlist root, `approve_claim`, `fulfil_deposits`, `fulfil_redeems`, parking requests, clearing the fill halt, `pause`, `unpause`, `revoke_operator` | Yes, every action |
 | Upgrade authority | A second Squads v4 multisig, same members, long time lock | Program upgrades, `initialize` | Yes |
-| Operator | Hot key run by the guarantor's platform | `register_guarantee`, `close_guarantee`, `contribute_fees`, `sweep_income`, `file_claim`, `pay_claim`, `settle_payout` | No; bounded by caps |
+| Operator | A single hot key | `register_guarantee`, `close_guarantee`, `contribute_fees`, `sweep_income`, `file_claim`, `pay_claim`, `settle_payout` | No; bounded by caps |
 | Pauser | Separate key | `pause`, `revoke_operator` | No |
-| Guardians | Up to 3 keys appointed by the admin | `pause` only | No |
+| Guardians | Up to 3 keys appointed by the protocol admin | `pause` only | No |
 | Capital provider | Own wallet, allowlisted by Merkle root (KYC off-chain) | Request, cancel and claim deposits and redemptions | No |
 | Anyone | — | `refresh`, `advance_queue_head` | No |
 
-**Two multisigs, two clocks.** The admin multisig holds the reserve's parameters with a short time lock, so redemption fills and large claim approvals do not wait as long as code changes. The upgrade multisig holds the program's upgrade authority with a long time lock, so code can only change after public notice. The first deployment plans 24 hours and 7 days; on devnet the floors are 5 minutes and 1 hour, and the current test deploy runs 60 and 120 seconds as a stated test exception. Deploy scripts check each multisig's members, threshold, time-lock floor and configuration authority.
+**Two multisigs, two clocks.** The protocol admin multisig holds the reserve's parameters with a short time lock, so redemption fills and large claim approvals do not wait as long as code changes. The upgrade multisig holds the program's upgrade authority with a long time lock, so code can only change after public notice. The first deployment plans 24 hours and 7 days; on devnet the floors are 5 minutes and 1 hour, and the current test deploy runs 60 and 120 seconds as a stated test exception. Deploy scripts check each multisig's members, threshold, time-lock floor and configuration authority.
 
-**Pause without blocking claims.** A pause stops capital flows and new guarantees only. The claim path (filing, approval, payment, settlement), fees, closes, cancels, role changes and `refresh` stay open, so beneficiaries are paid and records can be corrected during an incident. The pauser revokes the operator at once; appointing a replacement is a time-locked admin proposal, and the pauser never appoints.
+**Pause without blocking claims.** A pause stops capital flows and new guarantees only. The claim path (filing, approval, payment, settlement), fees, closes, cancels, role changes and `refresh` stay open, so beneficiaries are paid and records can be corrected during an incident. The pauser revokes the operator at once; appointing a replacement is a time-locked protocol admin proposal, and the pauser never appoints.
 
-**Two-step handover.** Every role changes hands in two steps: the admin proposes a key, and that key must accept within 72 hours, so a mistyped key never takes a role. Governance can move to independent parties (for example an independent pauser) by rotating keys, without new code. Distinct keys are not independent parties, though: in the first deployment one organisation holds every key, and the public, time-locked record, not the keys, is what lets outsiders check it.
+**Two-step handover.** Every role changes hands in two steps: the protocol admin proposes a key, and that key must accept within 72 hours, so a mistyped key never takes a role. Governance can move to independent parties (for example an independent pauser) by rotating keys, without new code. Distinct keys are not independent parties, though: the public, time-locked record, not the keys, is what lets outsiders check it.
 
-**The Drift lesson.** A multisig is only as strong as what its signers agree to sign. In April 2026 Drift, a Solana perpetuals exchange, lost about $280–285M after attackers obtained pre-signed durable-nonce transactions from its admin multisig signers and used them to take over admin control ([BlockSec](https://blocksec.com/blog/drift-protocol-incident-multisig-governance-compromise-via-durable-nonce-exploitation); [Halborn](https://www.halborn.com/blog/post/explained-the-drift-hack-april-2026)). A durable nonce lets a signed transaction stay valid indefinitely, so a signature collected for one purpose can be replayed later. MUTAV's signers decode every instruction before approving and never pre-sign with durable nonces; admins sign from their own wallets, with hardware keys before real money. The time lock adds a second line: any admin action, however it was signed, is public before it executes.
+**The Drift lesson.** A multisig is only as strong as what its signers agree to sign. In April 2026 Drift, a Solana perpetuals exchange, lost about $280–285M after attackers obtained pre-signed durable-nonce transactions from its admin multisig signers and used them to take over admin control ([BlockSec](https://blocksec.com/blog/drift-protocol-incident-multisig-governance-compromise-via-durable-nonce-exploitation); [Halborn](https://www.halborn.com/blog/post/explained-the-drift-hack-april-2026)). A durable nonce lets a signed transaction stay valid indefinitely, so a signature collected for one purpose can be replayed later. MUTAV's signers decode every instruction before approving and never pre-sign with durable nonces. The time lock adds a second line: any protocol admin action, however it was signed, is public before it executes.
 
 ```figure id="fig-4-governance" title="Figure 4. Governance and upgrade path"
 Upgrade path: [Verified build (solana-verify)] -> [Buffer account (hash = build hash)] -> [Squads proposal: upgrade only (+ extend if needed)] -> [Time lock, announced on the transparency page] -> [Execute] -> [Smoke checks]; then a follow-up proposal writes the IDL and the verify PDA.
@@ -314,7 +316,7 @@ The point of the protocol is that outsiders can check it. Five things make that 
 | Each guarantee's cover, and the amounts paid and provisioned per leg | That a claim was correctly approved |
 | Required coverage, surplus and NAV, recomputable by anyone | That every guarantee the guarantor wrote is registered |
 | Every fee split between reserve and treasury, one receipt per paid bill | Fees billed but not yet recorded |
-| That each claim payment equalled its provision, went only to the payments account, and stayed within the caps or had the admin's approval of the exact amount | That the off-chain payment reached the beneficiary (only a hash its counterparties can check) |
+| That each claim payment equalled its provision, went only to the payments account, and stayed within the caps or had the protocol admin's approval of the exact amount | That the off-chain payment reached the beneficiary (only a hash its counterparties can check) |
 | Filing, payment and settlement times | When the beneficiary actually made its claim |
 | FIFO order, every fill price, every parked request, every configuration and role change | That stable-asset issuers hold the assets behind their tokens; that the guarantor's backstop is funded |
 
@@ -349,7 +351,7 @@ Reserve balances are split across separate token accounts, so a freeze of one do
 
 **Instruction set.** The v1 program has 34 instructions:
 
-- *Admin and roles (17):* `initialize`, `set_config`, `propose_role`, `accept_role`, `propose_admin`, `accept_admin`, `cancel_pending`, `set_guardians`, `revoke_pauser`, `set_payments_account`, `set_treasury_account`, `set_allowlist_root`, `clear_fulfil_halt`, `pause`, `unpause`, `revoke_operator`, `approve_claim`.
+- *Protocol admin and roles (17):* `initialize`, `set_config`, `propose_role`, `accept_role`, `propose_admin`, `accept_admin`, `cancel_pending`, `set_guardians`, `revoke_pauser`, `set_payments_account`, `set_treasury_account`, `set_allowlist_root`, `clear_fulfil_halt`, `pause`, `unpause`, `revoke_operator`, `approve_claim`.
 - *Book and claims, operator (7):* `register_guarantee`, `close_guarantee`, `contribute_fees`, `sweep_income`, `file_claim`, `pay_claim`, `settle_payout`.
 - *Capital (8):* `request_deposit`, `cancel_deposit`, `fulfil_deposits`, `claim_shares`, `request_redeem`, `cancel_redeem`, `fulfil_redeems`, `claim_assets`.
 - *Public (2):* `advance_queue_head`, `refresh`.
@@ -380,7 +382,7 @@ The first deployment of the protocol is rental guarantees in Brazil. This sectio
 | Cover per guarantee (`max_cover_per_guarantee`) | R$120k |
 | Operator claim caps | R$15k per call; R$20k over any 31 days (about 2% of the reserve cap) |
 | Operator take on fees (`fee_take_bps`) | 20% to start (program maximum 30%) |
-| Time locks (admin / upgrade) | 24 hours / 7 days |
+| Time locks (protocol admin / upgrade) | 24 hours / 7 days |
 
 **Traction, as counts.** 19 agencies have signed non-binding letters of intent after seeing the platform. None is a customer yet, and no live guarantee has been issued. The reserve is not open to public investment.
 
@@ -397,13 +399,13 @@ The protocol separates what is universal about a guarantee from what is local.
 | The exposure registry: one record per guarantee, with a fixed cover and legs | The legal wrapper: the form of the guarantee, who may give it, what the ceiling includes, how it ends |
 | The coverage gate and the required-coverage formula | The stable asset the reserve holds, and its issuer |
 | The claim state machine: file, approve by amount, pay exactly, settle against a proof hash | The payment rail, and therefore what the settlement hash is a hash of |
-| Separation of powers: operator, time-locked admin, pauser, guardians, two-step handover | The parameters: `c`, stress buffer, caps, take, time locks |
+| Separation of powers: operator, time-locked protocol admin, pauser, guardians, two-step handover | The parameters: `c`, stress buffer, caps, take, time locks |
 | Data minimisation: financial facts on-chain, people and documents off-chain | The local operator, its licences and its data-protection duties |
 | Verifiability: open source, verified builds, events, recomputable state | The meaning of the legs, and which debts each covers |
 
 **One reserve per currency.** Because `VaultConfig` is seeded by the reserve mint, one deployment of the program can run one reserve per stable asset, each with its own coverage and NAV. A guarantee always matches its reserve's currency, so required coverage carries no exchange-rate risk. A USD reserve, for example, could serve markets where USD-denominated obligations are legal. Where local law requires obligations in the local currency, the reserve must hold a stablecoin in that currency, and its availability, issuer and freeze policy become part of the market's risk.
 
-**What v1 does not do yet.** In v1 each reserve holds exactly one stable asset, valued at par, and the program reads no price. Holding other assets, such as tokenized government bonds, needs capped adapter programs, a bounded price read, a liquidity floor in the stable asset so claims never wait on a sale, and admin-executed rebalancing. That design is [ADR 0027](decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), which is **proposed**, not decided, and none of it is in the v1 binary.
+**What v1 does not do yet.** In v1 each reserve holds exactly one stable asset, valued at par, and the program reads no price. Holding other assets, such as tokenized government bonds, needs capped adapter programs, a bounded price read, a liquidity floor in the stable asset so claims never wait on a sale, and rebalancing executed by the protocol admin. That design is [ADR 0027](decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md), which is **proposed**, not decided, and none of it is in the v1 binary.
 
 **What a new market needs.** A local operator able to act as guarantor under local law; a legal opinion on the form of the guarantee and on whether the reserve's capital structure keeps it outside insurance or collective-investment rules; a stable asset that passes the token guard, with on- and off-ramps deep enough for claim payments; a payment rail with a verifiable proof of payment; and parameters set from local loss data, published before the first guarantee.
 
@@ -415,13 +417,13 @@ The protocol is new, upgradeable software that has had internal reviews but **no
 
 **Software risk.** The program runs on devnet only. Before the layout froze it went through five parallel adversarial reviews, a review against the published audits of a comparable Solana program, an OWASP Smart Contract Top 10 (2026) pass and a simplification review ([ADR 0026](decisions/0026-program-simplification-for-the-freeze.md)). A first internal security audit of the fixed code followed on 2026-10-11, and every confirmed finding is fixed, among them a High (a holder able to wedge the redemption queue by breaking its own token account, fixed by parking, [ADR 0030](decisions/0030-admin-cancel-parks-the-request.md)) ([reviews and audits](security/reviews-and-audits.md)). No independent audit has been done. Bugs could lock or misdirect funds; caps, the pause, the tests and the reviews limit the damage. An upgrade can change any rule in this paper, including those that protect capital providers; the time lock gives notice, not a guarantee.
 
-**Stable-asset issuer and freeze risk.** A reserve valued at par inherits its issuer's backing and redemption risk. Many stablecoin mints have a freeze authority: an issuer that freezes the reserve's token account stops claim payments from it, and `refresh` then counts it as zero, but the guarantor's obligation stands and the backstop carries it. A frozen payments account stops `pay_claim` until the admin replaces it. A thin on-chain market for the stable asset means no venue could absorb a forced sale, which is why exits are asynchronous and gated.
+**Stable-asset issuer and freeze risk.** A reserve valued at par inherits its issuer's backing and redemption risk. Many stablecoin mints have a freeze authority: an issuer that freezes the reserve's token account stops claim payments from it, and `refresh` then counts it as zero, but the guarantor's obligation stands and the backstop carries it. A frozen payments account stops `pay_claim` until the protocol admin replaces it. A thin on-chain market for the stable asset means no venue could absorb a forced sale, which is why exits are asynchronous and gated.
 
 **The limits of an oracle-free design.** v1 reads no price and no off-chain feed. That removes oracle manipulation, and it also means the program cannot know that a default happened, that a beneficiary was paid, or what an asset is worth beyond par. Every such fact enters as an operator assertion, a hash, or not at all. When adapters add priced assets, prices will be bounded by an accrual ceiling, staleness and deviation limits, and `pay_claim` will never read a price.
 
-**Operator trust.** Beyond the capped payments of §5, a misused operator key can register fictitious guarantees within the caps, close guarantees early (understating required coverage) or file provisions. Each is public, and until the first upgrade a wrong close is final. Recovery follows a runbook: freeze, appoint a new operator, reconcile against off-chain records, and fill no redemptions until that is done ([incident response](security/incident-response.md)). Because the guarantor today holds both the operator key and the admin seats, the claim-notice gate is the program-level control against it exiting ahead of a loss it knows about; until it ships, the runbook files every known claim before any fill.
+**Operator trust.** Beyond the capped payments of §5, a misused operator key can register fictitious guarantees within the caps, close guarantees early (understating required coverage) or file provisions. Each is public, and a wrong close is final. Recovery follows a runbook: freeze, appoint a new operator, reconcile against off-chain records, and fill no redemptions until that is done ([incident response](security/incident-response.md)). The claim-notice gate is the program-level control against the guarantor exiting ahead of a loss it knows about; until it is built, the runbook files every known claim before any fill.
 
-**Off-chain verification and first loss.** An on-chain ledger is only as true as what is written to it. Credit protocols have learned this the hard way: Goldfinch's write-down of its Stratos pool showed that when the facts about a borrower are verified off-chain by a party other than the capital at risk, transparency on-chain does not stop the loss. The model's answer is alignment rather than more data. The party that underwrites and approves claims is the guarantor itself, it is liable to the beneficiary beyond the reserve, and in the first deployment its own capital is the reserve, so it bears the first loss of its own judgement. Outside capital, if it ever comes, would weaken that alignment, and should come only with the controls below.
+**Off-chain verification and first loss.** An on-chain ledger is only as true as what is written to it. Credit protocols have learned this the hard way: Goldfinch's write-down of its Stratos pool showed that when the facts about a borrower are verified off-chain by a party other than the capital at risk, transparency on-chain does not stop the loss. The model's answer is alignment rather than more data. The party that assesses the risk and approves claims is the guarantor itself, it is liable to the beneficiary beyond the reserve, and in the first deployment its own capital is the reserve, so it bears the first loss of its own judgement. Outside capital, if it ever comes, would weaken that alignment, and should come only with the controls below.
 
 **Legal recharacterisation.** Law looks at substance, not labels. A pool of capital from many providers that absorbs many obligors' default risk can be regulated as insurance, or as a collective investment scheme, whatever its contracts call it. The model keeps the guarantor as the only party liable, the fee as the price of the guarantee, and the reserve as the guarantor's own capital; whether that holds in a given market is a question for local counsel before launch, not for the protocol. Regulatory change may force design changes or end a deployment.
 
@@ -431,13 +433,13 @@ The protocol is new, upgradeable software that has had internal reviews but **no
 
 ## 12. Status and roadmap
 
-**Status (15 October 2026).** The v1 program is live on Solana devnet as release `v1.0.0-devnet`, with its upgrade authority and reserve admin held by Squads v4 multisigs and the pilot app at [reserve.mutav.finance](https://reserve.mutav.finance) reading it. The devnet program [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet) is a test deploy of commit `833c114` under its own program ID; its on-chain hash matches that build. The ID declared in the code, `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`, is reserved for the `solana-verify` release build and is not deployed yet. The spec and ADRs 0001–0030 are written (there is no ADR 0013); ADR 0027 is proposed and the rest are accepted. Program IDs and build hashes are in the [README](../README.md#devnet-addresses).
+**Status (15 October 2026).** The v1 program is live on Solana devnet as release `v1.0.0-devnet`, with its upgrade authority and protocol admin held by Squads v4 multisigs and the pilot app at [reserve.mutav.finance](https://reserve.mutav.finance) reading it. The devnet program [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet) is a test deploy of commit `833c114` under its own program ID; its on-chain hash matches that build. The ID declared in the code, `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`, is reserved for the `solana-verify` release build and is not deployed yet. The spec and ADRs 0001–0030 are written (there is no ADR 0013); ADR 0027 is proposed and the rest are accepted. Program IDs and build hashes are in the [README](../README.md#devnet-addresses).
 
-**First upgrade.** Partial fills at the queue head and a cumulative NAV-guard baseline. The layout already holds every field these need. `amend_claim`, `refile_claim` and `reinstate_guarantee` are deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference.
+**First upgrade.** Partial fills at the queue head and a cumulative NAV-guard baseline. The layout already holds every field these need. `amend_claim`, `refile_claim` and `reinstate_guarantee` are deferred, with none planned. To correct a filing, the protocol admin withdraws it with `withdraw_filing` and the operator files again under a new notice reference. A close is final.
 
 **Before outside capital.** The claim-notice gate and the exit fallback, built together ([ADR 0025](decisions/0025-exit-fallback-cooldown-exit.md)); transfer-restricted shares; and an **independent security audit**, auditor and date not yet chosen.
 
-**Later.** The guarantor's disclosed backstop amount ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); the backstop booking and the other unsolicited-money instructions are built since the devnet release); adapters and a second reserve asset (ADR 0027, proposed); the full guarantee lifecycle with an end-of-obligation record and claims tail (ADR 0012); and an external completeness attestation. Caps rise only through the time-locked multisig, after an external audit.
+**Later.** The guarantor's disclosed backstop amount ([ADR 0024](decisions/0024-unsolicited-money-and-backstop.md); the backstop booking, the other unsolicited-money instructions and the full guarantee lifecycle with an end-of-obligation record and a claims tail are built in the program on `main`); adapters and a second reserve asset (ADR 0027, proposed); and an external completeness attestation. Caps rise only through the time-locked multisig, after an external audit.
 
 ---
 
@@ -453,14 +455,14 @@ The protocol is new, upgradeable software that has had internal reviews but **no
 | Remaining cover | Cover minus amounts already paid, per leg |
 | Provision | An approved claim not yet paid; lowers NAV at filing |
 | `c` | The governed share of remaining cover the reserve must hold (0.10 to 1.0) |
-| Stress buffer | An admin-set amount for the next claims, held on top of open provisions |
+| Stress buffer | An amount set by the protocol admin for the next claims, held on top of open provisions |
 | Required coverage | `max(c × remaining cover, provisions + stress buffer)`, the buffer capped by unprovisioned cover |
 | Surplus / free capital | Reserve assets above required coverage; the only money that can back new cover or leave |
 | Coverage gate | The rule that new exposure and capital exits must fit in surplus |
 | Under-coverage mode | Reserve assets below required coverage; new exposure and redemptions freeze, claims continue |
 | Underwater | NAV per share below the smallest published unit while shares are outstanding; both fills refuse |
-| Operator / admin / pauser / guardian | Hot key running the book / time-locked multisig setting ceilings / key that can pause and revoke the operator / pause-only key |
-| Parked request | A queued request the admin removed from the head; its funds stay owed to its owner |
+| Operator / protocol admin / pauser / guardian | Hot key running the book / time-locked multisig setting ceilings / key that can pause and revoke the operator / pause-only key |
+| Parked request | A queued request the protocol admin removed from the head; its funds stay owed to its owner |
 | Legal wrapper | The local contract and entity that give a guarantee its legal form |
 | PDA / CPI / mint | Program-derived address / cross-program invocation / the account that defines a token |
 
@@ -470,15 +472,15 @@ The protocol is new, upgradeable software that has had internal reviews but **no
 |---|---|---|---|
 | `c` (`coverage_ratio_bps`) | Every gate | 0.10–1.0 | 0.25 |
 | `stress_buffer` | Required coverage | At most `max_tvl` | R$19k |
-| `max_tvl` | `fulfil_deposits` | Admin-set | R$1M |
-| `max_cover_per_guarantee` | `register_guarantee` | Admin-set | R$120k |
-| `max_claim_per_call` | `pay_claim`; above it only with `approve_claim` | Admin-set | R$15k |
-| `max_claim_per_period` | `pay_claim`, any 31 consecutive days | Admin-set | R$20k |
+| `max_tvl` | `fulfil_deposits` | Set by the protocol admin | R$1M |
+| `max_cover_per_guarantee` | `register_guarantee` | Set by the protocol admin | R$120k |
+| `max_claim_per_call` | `pay_claim`; above it only with `approve_claim` | Set by the protocol admin | R$15k |
+| `max_claim_per_period` | `pay_claim`, any 31 consecutive days | Set by the protocol admin | R$20k |
 | `fee_take_bps` | `contribute_fees` | At most 30% | 20% |
-| `min_request` / `max_request` | `request_*` | Admin-set; a full exit below the minimum allowed down to a tenth of it | R$1,000 / R$100,000 |
+| `min_request` / `max_request` | `request_*` | Set by the protocol admin; a full exit below the minimum allowed down to a tenth of it | R$1,000 / R$100,000 |
 | Fill batch | Both fills | At most 8 requests | — |
 | Role handover window | `accept_role`, `accept_admin` | 72 hours | — |
-| Admin / upgrade time locks | Squads | Devnet floors 5 min / 1 h | 24 h / 7 days |
+| Protocol admin / upgrade time locks | Squads | Devnet floors 5 min / 1 h | 24 h / 7 days |
 
 ### C. Worked example
 
@@ -526,8 +528,9 @@ Combined chart, days 0–30. Paired bars stable_assets vs coverage_required on e
 | v0.3 | 2026-10-02 | Draft | The first public version: a technical litepaper for the Colosseum pilot of a BRL rental-guarantee reserve on Solana |
 | v0.4 | 2026-10-15 | Internal, unpublished | A Brazil-focused revision aligned with the v1 devnet program and ADRs 0014–0030. Kept in git history; its Brazil-specific content (legal analysis, capacity, economics, regulatory perimeter, start conditions) moved into the [Brazil pilot paper](pilot/brazil-pilot.md) |
 | v0.5 | 2026-10-15 | Draft for comment | Reframed as a global protocol paper: a general model of on-chain guarantees (parties, exposure, required coverage, the coverage gate, the claim state machine, data minimisation, the legal wrapper), with MUTAV's Solana program as its implementation and Brazil's rental market as its first deployment |
+| v0.5, corrected | 2026-12-15 | Corrections only | No design change. A status box under the title; "protocol admin" as the role name; key-custody detail removed; the deferred instructions (`amend_claim`, `refile_claim`, `reinstate_guarantee`) no longer tied to an upgrade; the guarantee lifecycle marked as built in the program on `main`; the comment window closed |
 
-Every cap and parameter can be changed only by the time-locked admin multisig. Each future version is published with a git tag `litepaper-v0.x` and a GitHub release carrying the Markdown and the self-contained HTML, and every change is listed here.
+Every cap and parameter can be changed only by the time-locked protocol admin multisig. Each future version is published with a git tag `litepaper-v0.x` and a GitHub release carrying the Markdown and the self-contained HTML, and every change is listed here.
 
 ---
 
@@ -543,8 +546,8 @@ Every cap and parameter can be changed only by the time-locked admin multisig. E
 
 ## How to comment
 
-Open an issue in [github.com/mutav-finance/mutav-protocol-solana](https://github.com/mutav-finance/mutav-protocol-solana/issues) with the label `litepaper`. The comment window is open until 2026-11-15; the next version will then incorporate the feedback, and Appendix E will list what changed.
+Open an issue in [github.com/mutav-finance/mutav-protocol-solana](https://github.com/mutav-finance/mutav-protocol-solana/issues) with the label `litepaper`. The comment window closed on 2026-11-15. Appendix E lists every change to this paper.
 
 ---
 
-*Draft for comment · v0.5 · 2026-10-15 · not an offer · devnet program, internal review only, no independent audit.*
+*Draft for comment · v0.5 · 2026-10-15 · corrections 2026-12-15 · not an offer · devnet program, internal review only, no independent audit.*
