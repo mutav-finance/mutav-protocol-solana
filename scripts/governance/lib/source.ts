@@ -3,7 +3,18 @@
  * tests pass fixture data and no test touches the network. `kitSource` is the
  * live implementation over `@solana/kit`; every call is a read.
  */
-import { address, getBase58Decoder, getBase64Encoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
+import {
+  address,
+  createDefaultRpcTransport,
+  createSolanaRpcFromTransport,
+  getBase58Decoder,
+  getBase64Encoder,
+  isSolanaError,
+  SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR,
+  type Address,
+  type ReadonlyUint8Array,
+  type RpcTransport,
+} from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
   decodeMutavEvents,
@@ -16,7 +27,7 @@ import {
   type AgencyBook,
   type PendingAdjustment,
 } from '../../../clients/js/src';
-import { accountInfo, rpcFor } from '../../devnet/lib/rpc';
+import { accountInfo } from '../../devnet/lib/rpc';
 
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
 
@@ -55,7 +66,13 @@ export interface WatchSource {
   /** Newest first, as `getSignaturesForAddress` returns them. */
   signatures(a: Address, o: { before?: string; limit: number }): Promise<SignatureInfo[]>;
   transaction(signature: string): Promise<TxBalances | null>;
-  /** The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies. */
+  /**
+   * The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies.
+   * TODO(indexer): the 7-day beneficiary-change scan reads these from every
+   * reserve state transaction back to the window start, up to 10 000 (then
+   * HIGH, scan incomplete). Feed `RefsAmended` from the platform event
+   * indexer before the reserve nears 10 000 state transactions a week.
+   */
   mutavEvents(signature: string, programId: Address): Promise<{ name: string; event: Record<string, unknown> }[]>;
   /**
    * Every `PendingAdjustment` of the program: one `getProgramAccounts` read
@@ -89,8 +106,27 @@ type RawTx = {
 const balances = (xs: RawBalance[] | null | undefined) =>
   (xs ?? []).map((b) => ({ accountIndex: Number(b.accountIndex), amount: String(b.uiTokenAmount.amount) }));
 
-export function kitSource(url: string): WatchSource {
-  const rpc = rpcFor(url);
+/**
+ * Retries HTTP 429 after each delay in turn; any other error, or a 429 past the
+ * last delay, is thrown. The 7-day beneficiary scan can burst past a public
+ * RPC's per-method cap, and one rate limit must not turn the run into an error.
+ */
+function retrying429(transport: RpcTransport, delaysMs: readonly number[]): RpcTransport {
+  return (async (config: Parameters<RpcTransport>[0]) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await transport(config);
+      } catch (e) {
+        const limited = isSolanaError(e, SOLANA_ERROR__RPC__TRANSPORT_HTTP_ERROR) && e.context.statusCode === 429;
+        if (!limited || i >= delaysMs.length) throw e;
+        await new Promise((r) => setTimeout(r, delaysMs[i]));
+      }
+    }
+  }) as RpcTransport;
+}
+
+export function kitSource(url: string, retryDelaysMs: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000]): WatchSource {
+  const rpc = createSolanaRpcFromTransport(retrying429(createDefaultRpcTransport({ url }), retryDelaysMs));
   /** Every program account of one type: `getProgramAccounts` by data size and discriminator. */
   async function byDiscriminator<T>(programId: Address, size: number, disc: ReadonlyUint8Array, decoder: { decode(b: Uint8Array): T }) {
     const rows = (await rpc
@@ -150,7 +186,9 @@ export function kitSource(url: string): WatchSource {
       const tx = (await rpc
         .getTransaction(signature as never, { encoding: 'json', maxSupportedTransactionVersion: 0 } as never)
         .send()) as unknown as JsonTransactionResult | null;
-      return tx ? decodeMutavEvents(tx, { programAddress: programId }) : [];
+      // The scan only asks for listed, successful signatures: a null is a lagging or pruned RPC, never "no events".
+      if (!tx) throw new Error(`transaction ${signature} not found (the RPC listed it but does not serve it)`);
+      return decodeMutavEvents(tx, { programAddress: programId });
     },
     pendingAdjustments: (programId) => byDiscriminator(programId, getPendingAdjustmentSize(), PENDING_ADJUSTMENT_DISCRIMINATOR, getPendingAdjustmentDecoder()),
     agencyBooks: (programId) => byDiscriminator(programId, getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, getAgencyBookDecoder()),

@@ -15,7 +15,7 @@ Explorer links follow the pattern `https://explorer.solana.com/address/<address>
 | Program ID | [`GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV`](https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet) | The live devnet deploy (`Anchor.toml` `[programs.devnet]`). Declared ID in `lib.rs`: `8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9`, for the verified release. |
 | Loader | `BPFLoaderUpgradeab1e11111111111111111111111` | BPF Loader Upgradeable. ProgramData is derived by the loader from the program ID. |
 | Upgrade authority | `AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n` | The vault of the upgrade multisig (Squads v4, long time lock). |
-| IDL | Release [`v1.0.0-devnet`](https://github.com/mutav-finance/mutav-protocol-solana/releases/tag/v1.0.0-devnet) (`mutav.json`) | On-chain: Program Metadata account, written by the upgrade authority in the same Squads proposal as each upgrade. |
+| IDL | Release [`v1.0.0-devnet`](https://github.com/mutav-finance/mutav-protocol-solana/releases/tag/v1.0.0-devnet) (`mutav.json`) | On-chain: Program Metadata account, written by the upgrade authority in a follow-up proposal of the upgrade multisig after each upgrade executes (spec §14.5 step 6). |
 | Event authority | `HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky` | PDA `["__event_authority"]`, used by Anchor `emit_cpi!`. |
 
 ## Mints and token programs

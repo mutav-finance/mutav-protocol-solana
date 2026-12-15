@@ -26,6 +26,7 @@ import {
   checkUnsolicited,
   checkUnsolicitedMoves,
   checkImmediateLoosenings,
+  checkBeneficiaryChangesOnChain,
   checkPendingAdjustments,
   checkProduct,
   checkProgram,
@@ -75,6 +76,7 @@ export async function runChecks(
   await run('unsolicited', () => checkUnsolicited(src, e, o.nowSecs));
   await run('unsolicited moves', () => checkUnsolicitedMoves(src, e, o.nowSecs));
   await run('immediate loosenings', () => checkImmediateLoosenings(src, e, o.nowSecs));
+  await run('beneficiary changes', () => checkBeneficiaryChangesOnChain(src, e, o.nowSecs));
   const members = [...e.multisigs.admin.members, ...e.multisigs.upgrade.members].map((x) => x.key);
   await run('nonces', () => checkNonces(src, members));
   let summary = '';

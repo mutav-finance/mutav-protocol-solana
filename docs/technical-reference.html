@@ -250,7 +250,7 @@ footer{border-top:1px solid var(--line);margin-top:40px;padding:22px 0 40px;colo
 <tr><td>Program ID</td><td><code class="addr">GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV</code></td><td><a href="https://explorer.solana.com/address/GhPkq95RkY7PrJLsv74X73s6ozcwf6JqJtjFouqQeZbV?cluster=devnet">view</a></td><td>The live devnet deploy (<code>Anchor.toml</code> <code>[programs.devnet]</code>). Declared ID in <code>lib.rs</code>: <code>8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9</code>, for the verified release.</td></tr>
 <tr><td>Loader</td><td><code class="addr">BPFLoaderUpgradeab1e11111111111111111111111</code></td><td></td><td>BPF Loader Upgradeable. ProgramData is derived by the loader from the program ID.</td></tr>
 <tr><td>Upgrade authority</td><td><code class="addr">AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n</code></td><td><a href="https://explorer.solana.com/address/AyKDdFrYQABjpkn29Sdj5hEGVymyEXzEHrGhzqPqvb1n?cluster=devnet">view</a></td><td>The vault of the upgrade multisig (Squads v4, long time lock).</td></tr>
-<tr><td>IDL</td><td>Set at deploy</td><td></td><td>Program Metadata account, written by the upgrade authority in the same Squads proposal as each upgrade.</td></tr>
+<tr><td>IDL</td><td>Set at deploy</td><td></td><td>Program Metadata account, written by the upgrade authority in a follow-up proposal of the upgrade multisig after each upgrade executes (spec §14.5 step 6).</td></tr>
 <tr><td>Event authority</td><td><code class="addr">HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky</code></td><td><a href="https://explorer.solana.com/address/HN24uhMvb7ij6wneSbaHCaackCtPQvzCqvtGCqc9BPky?cluster=devnet">view</a></td><td>PDA <code>["__event_authority"]</code>, used by Anchor <code>emit_cpi!</code>.</td></tr>
 </tbody></table></div>
 
@@ -1135,7 +1135,7 @@ window:       day    = max(floor(now / 86,400), claim_day_anchor)
 <li><strong>Before merge.</strong> ADR and spec update in the same PR; new fields carved from <code>_reserved</code>; no diff in the <code>pay_claim</code> path; layout, padding-preservation, <code>idl-compat</code>, Codama and full LiteSVM suites green.</li>
 <li><strong>Rehearse</strong> on a Surfpool fork of the live cluster against real accounts, then on devnet with the same threshold and time lock.</li>
 <li><strong>Build and buffer.</strong> <code>release.yml</code> (manual) runs a verifiable build, records the hash, writes the buffer and sets its authority to the upgrade vault.</li>
-<li><strong>Propose</strong> one Squads vault transaction: <code>ExtendProgramChecked</code> first if needed, then <code>Upgrade</code>, the IDL write and the verify record.</li>
+<li><strong>Propose</strong> one Squads vault transaction: <code>ExtendProgramChecked</code> first if needed, then <code>Upgrade</code>, nothing else. The IDL write and the verify record follow in their own proposal after the upgrade executes.</li>
 <li><strong>Review.</strong> Each signer reproduces the hash and decodes every instruction; any <code>SetAuthority</code> is a reason to reject.</li>
 <li><strong>Execute</strong> after the time lock; verify the on-chain hash; smoke-check that carved fields read zero.</li>
 <li><strong>Enable features later</strong> in a separate time-locked <code>set_config</code>.</li>

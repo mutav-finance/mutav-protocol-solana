@@ -21,7 +21,7 @@ env:
   NO_DNA: "1"
 
 jobs:
-  # Audit #5 S-R4-8: the tree scanned with this repo's .gitleaks.toml (Solana keypair and base58 secret
+  # Audit #5 S-R4-8: the full history scanned with this repo's .gitleaks.toml (Solana keypair and base58 secret
   # rules). Light: one pinned binary, no toolchain. A hit means a key reached the repo: rotate it, do not
   # only delete it.
   secrets:
@@ -31,13 +31,15 @@ jobs:
       GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: gitleaks
         run: |
           curl -sSfL -o gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
           echo "${GITLEAKS_SHA256}  gitleaks.tgz" | sha256sum -c -
           tar -xzf gitleaks.tgz gitleaks
           rm gitleaks.tgz
-          ./gitleaks dir --no-banner --redact --config .gitleaks.toml .
+          ./gitleaks git --no-banner --redact --config .gitleaks.toml .
 
   build-test:
     runs-on: ubuntu-24.04
@@ -197,7 +199,8 @@ jobs:
       - name: Last release tag
         id: tag
         run: |
-          tag="$(git tag --list 'v[2-9]*' --sort=-v:refname | head -n1)"
+          # v2 and up, v10+ included; grep exits 1 on no match, which pipefail would turn into a failure.
+          tag="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v([2-9]|[1-9][0-9]+)\.' | head -n1 || true)"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           if [ -z "$tag" ]; then
             echo "::notice::idl-compat inactive: no v2+ release tag yet (spec §14.4, layout reset)"

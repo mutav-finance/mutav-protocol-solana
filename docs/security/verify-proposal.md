@@ -69,7 +69,7 @@ solana-verify build --library-name mutav --base-image <VERIFY_BASE_IMAGE from re
 solana-verify get-executable-hash target/deploy/mutav.so
 ```
 
-then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
+For a devnet release built with the `short-delays` features (the release summary's `features` line), append `-- --features short-delays` to the build command, as the workflow does; without it the hash never matches. Then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
 For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The program pays only the compliance account (design B), so this is a record check: the tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the transfer brought at least the amount into the reserve, and it is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
 

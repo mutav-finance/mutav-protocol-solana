@@ -27,20 +27,20 @@ export const rpcGenesis: GenesisSource = {
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-/** Parses an RPC URL: http(s) only, no monikers, no empty value. */
+/** Parses an RPC URL: http(s) only, no monikers, no empty value. Errors never echo the value: it can hold an API key. */
 export function normaliseRpcUrl(raw: string | undefined): URL {
   const v = (raw ?? '').trim();
   if (!v) throw new Error('an RPC URL is required (an empty --url falls back to the Solana CLI config)');
   if (!v.includes('://')) {
-    throw new Error(`"${v}" is not a URL: pass a full http(s) RPC URL (cluster monikers such as m, d or mainnet-beta are refused)`);
+    throw new Error(`the RPC URL is not a URL: pass a full http(s) RPC URL (cluster monikers such as m, d or mainnet-beta are refused)`);
   }
   let u: URL;
   try {
     u = new URL(v);
   } catch {
-    throw new Error(`"${v}" is not a valid http(s) URL`);
+    throw new Error('the RPC URL is not a valid http(s) URL');
   }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error(`"${v}" must be an http(s) URL`);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('the RPC URL must be an http(s) URL');
   return u;
 }
 
