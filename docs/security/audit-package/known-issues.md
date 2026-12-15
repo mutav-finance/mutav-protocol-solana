@@ -10,6 +10,7 @@ What was re-checked, and when:
 
 - 2026-12-14: the pre-audit triage re-checked thirteen rows against the code and corrected their Status: PD-C2, PD-NEW-C, A1-#55, A2-A-R3-2, A2-A-R3-3, A2-S11, A2-S15, OR-147, A4-F-2, A4-NEW-3, BM-165, A5-NEW-P2-2 and A5-AV-P2-4. #202 then updated A2-F-R1-2, A2-NEW-R1-1, A2-NEW-R1-3, BM-164 and BM-166.
 - 2026-12-15: this update corrected PD-F1, PD-F3, PD-NEW-E and A1-#56 and reworded the rows that cited a second fix wave. The other rows were not re-checked and stand as of 2026-12-14.
+- 2026-12-15, against `main` at `658554e`: A2-AV-R1-4 is accepted, and so is the receipts part of A4-F-4, whose other part stays open (founder decisions).
 
 **Not in this table:** the findings of the whole-repo internal audit whose fixes merged in [#203](https://github.com/mutav-finance/mutav-protocol-solana/pull/203). No report of that audit is published in this repository, so its findings cannot be listed row by row here; the PR is their record. [#205](https://github.com/mutav-finance/mutav-protocol-solana/pull/205) (ADR 0041) and [#206](https://github.com/mutav-finance/mutav-protocol-solana/pull/206) merged after it and have no review rows.
 
@@ -19,7 +20,7 @@ What was re-checked, and when:
 |---|---|---|---|---|---|---|
 | Pre-devnet review (2026-10-10, `f30664a`) | 40 | 3 | 3 | 8 | 1 | 55 |
 | Internal audit #1 (2026-10-11, `46ca747`), summary row and follow-ups | 2 | 0 | 0 | 1 | 0 | 3 |
-| Internal audit #2 (2026-10-29) | 8 | 2 | 15 | 2 | 3 | 30 |
+| Internal audit #2 (2026-10-29) | 8 | 2 | 14 | 3 | 3 | 30 |
 | Design review of `adjust_cover` (2026-11-28, `8b418e4`) | 9 | 0 | 1 | 1 | 0 | 11 |
 | Internal audit #3 (2026-12-01, `23d9ce4`) | 17 | 0 | 0 | 0 | 0 | 17 |
 | Outside review of `d196e12` (#139 to #155, index #156) | 11 | 3 | 3 | 0 | 0 | 17 |
@@ -29,7 +30,7 @@ What was re-checked, and when:
 | Internal audit #5, layout pass (2026-12-09, `41c854d`) | 26 | 2 | 2 | 0 | 0 | 30 |
 | Audit #5 follow-up review (2026-12-09, `41c854d..5ce2bcf`) | 14 | 0 | 0 | 0 | 0 | 14 |
 | Audit #5 delta re-review (2026-12-10, `..79de31a`) | 4 | 0 | 0 | 0 | 0 | 4 |
-| **Total** | **155** | **14** | **43** | **14** | **4** | **230** |
+| **Total** | **155** | **14** | **42** | **15** | **4** | **230** |
 
 The "Accepted" column includes the three rows whose status is "Deferred, none planned" (PD-F1, PD-NEW-E, A1-#56).
 
@@ -112,7 +113,7 @@ No Critical finding is known. One High is not fully closed: PD-F1, where exact p
 | A2-S9 | No signer-side check of an upgrade proposal against a locally reproduced build | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Medium | Fixed | [#109](https://github.com/mutav-finance/mutav-protocol-solana/issues/109), [#114](https://github.com/mutav-finance/mutav-protocol-solana/pull/114) |
 | A2-NEW-R3-1 | Members can only read a proposal through the origin that builds the bytes they sign | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Medium | Fixed | [#110](https://github.com/mutav-finance/mutav-protocol-solana/issues/110), [#113](https://github.com/mutav-finance/mutav-protocol-solana/pull/113), [#114](https://github.com/mutav-finance/mutav-protocol-solana/pull/114) |
 | A2-NEW-R3-2 | Squads config changes offered for Approve and Execute without their arguments | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Medium | Fixed | [#111](https://github.com/mutav-finance/mutav-protocol-solana/issues/111), [#113](https://github.com/mutav-finance/mutav-protocol-solana/pull/113) |
-| A2-AV-R1-4 | Payments-account rules checked only at install; `pay_claim` checks the address only | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Not tracked in an issue |
+| A2-AV-R1-4 | Payments-account rules checked only at install; `pay_claim` checks the address only | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Accepted (founder decision, 2026-12-15): no on-chain re-check in `pay_claim` | Redirecting payments this way needs the payments account owner's own key, whose holder can already move the money once it lands, and a re-check would add a reason to refuse a claim payment. Mitigation, planned and not built: an off-chain alert when the account's owner, delegate or close authority changes ([known limitations](../known-limitations.md#accepted-constraints)) |
 | A2-NEW-R1-5 | Guardians and `pause` cannot contain an operator compromise | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Guardians still cannot revoke ([threat model](threat-model.md#guardians-up-to-three-keys)) |
 | A2-F-R1-6 | No booking path returns a mistaken or fraudulent claim payment | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Not tracked in an issue |
 | A2-E-R1-7 | A compromised operator can stamp false settlement hashes for good | [audit #2](../../reviews/2026-10-internal-audit-2.md) ([#105](https://github.com/mutav-finance/mutav-protocol-solana/pull/105)) | Low | Open | Not tracked in an issue |
@@ -191,7 +192,7 @@ No Critical finding is known. One High is not fully closed: PD-F1, where exact p
 | A4-F-1 | Claim caps absolute and sized for the pilot | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open |  |
 | A4-F-2 | 60-day cooldown sends about 16% of claims to approval | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Fixed | [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187); founder decision 2026-12-08 (ADR 0038, decision 6 checklist): keep the 60-day cooldown and batch `approve_claim` daily, four per proposal (`scripts/devnet/approve-claims.ts`) |
 | A4-F-3 | Squads proposal accounts never closed | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open |  |
-| A4-F-4 | Rent-payer float only flows out; payer rule misses fee and income receipts | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open |  |
+| A4-F-4 | Rent-payer float only flows out; payer rule misses fee and income receipts | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open; the receipts part is accepted (founder decision, 2026-12-15) | Accepted: `contribute_fees` and `sweep_income` do not refuse the operator as payer, so it may pay the receipt rent. Open: topping up the rent payer's SOL float, operations work outside this repository |
 | A4-L-2 | Record reclaim ships off, so rent is locked until enabled | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Accepted | Reclaim off by default; dated gate in the mainnet checklist |
 | A4-NEW-1 | Strict `agency_seq` serializes registrations; a blind retry registers twice | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Partly fixed | Step 2.4 [`69f048b`](https://github.com/mutav-finance/mutav-protocol-solana/commit/69f048b) (seq is the first constraint); outbox in mutav-app open |
 | A4-NEW-2 | No marker proves a multi-call read saw one state | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Fixed | [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187); Step 2.9 [`1f646a8`](https://github.com/mutav-finance/mutav-protocol-solana/commit/1f646a8) `event_seq`; `verifyAgencyBook` re-reads on a moved seq, step 4.3 [`80819d1`](https://github.com/mutav-finance/mutav-protocol-solana/commit/80819d1) |
