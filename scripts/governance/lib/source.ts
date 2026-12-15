@@ -55,7 +55,13 @@ export interface WatchSource {
   /** Newest first, as `getSignaturesForAddress` returns them. */
   signatures(a: Address, o: { before?: string; limit: number }): Promise<SignatureInfo[]>;
   transaction(signature: string): Promise<TxBalances | null>;
-  /** The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies. */
+  /**
+   * The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies.
+   * TODO(indexer): the 7-day beneficiary-change scan reads these from the
+   * reserve state's last 500 transactions and goes blind past them. Feed
+   * `RefsAmended` from the platform event indexer before the reserve passes
+   * about 500 state transactions a week (~2k leases with monthly fees).
+   */
   mutavEvents(signature: string, programId: Address): Promise<{ name: string; event: Record<string, unknown> }[]>;
   /**
    * Every `PendingAdjustment` of the program: one `getProgramAccounts` read

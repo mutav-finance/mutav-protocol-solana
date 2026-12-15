@@ -69,6 +69,7 @@ The workflow ([`.github/workflows/governance-watch.yml`](../../.github/workflows
 
 - **Only time locks longer than about 6 hours are covered.** A proposal approved right after a run can execute before the next one if its time lock is shorter than the interval. GitHub can also delay scheduled runs, sometimes by an hour or more under load. The real pilot's 24 h (admin) and 7 d (upgrade) locks are covered. The devnet test deploy's 60 s and 120 s locks are not: on devnet the watcher reports what already happened.
 - The outflow check samples a 7-hour window per run, so a run that is skipped or delayed past the margin leaves a gap.
+- The beneficiary-change check reads the reserve state's last 500 transactions over 7 days. Past about **500 state transactions a week** (around 2k leases with monthly fees, plus any `refresh` crank) every run raises the bound as HIGH and older redirects in the week go uncounted. Before the reserve reaches that rate, feed `RefsAmended` from the platform event indexer (TODO(indexer) in `scripts/governance/lib/source.ts`).
 - It is one channel run by the founders. The second, independent channel recommended in the signing research (SEAL: at least one alert path through a party outside the core team) is still open.
 - It does not decode proposals. A proposal with an intent file is still HIGH until it executes and the expected state is updated; the members check it with `verify-proposal`.
 
