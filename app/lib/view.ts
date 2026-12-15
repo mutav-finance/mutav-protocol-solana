@@ -568,23 +568,8 @@ export type FlowRow = {
   detail: string;
 };
 
-export type FlowTotals = {
-  feesNetToReserve: bigint;
-  feeTakeToTreasury: bigint;
-  /** Issuer income swept into the reserve (ADR 0017); there is no take on it (ADR 0019). */
-  incomeNetToReserve: bigint;
-  claimsPaid: bigint;
-  depositsIn: bigint;
-  redemptionsOut: bigint;
-};
-
-export function moneyFlows(
-  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal" | "depositedAssetsTotal" | "redeemedAssetsTotal">,
-  ledger: Pick<Ledger, "fees" | "income" | "claimPayments" | "capitalEvents">,
-): {
-  totals: FlowTotals;
-  rows: FlowRow[];
-} {
+/** Each dated movement of the reserve, newest first. The lifetime totals are VaultState's own counters, read directly. */
+export function moneyFlows(ledger: Pick<Ledger, "fees" | "income" | "claimPayments" | "capitalEvents">): FlowRow[] {
   const rows: FlowRow[] = [];
   for (const f of ledger.fees) {
     rows.push({ kind: "fee", account: f.address, at: f.blockTime, reserveDelta: f.data.net, treasury: f.data.take, detail: `slot ${f.data.slot}` });
@@ -608,19 +593,7 @@ export function moneyFlows(
       detail: `${requests} · ${fmtShares(e.shares)} shares`,
     });
   }
-  rows.sort((a, b) => Number((b.at ?? 0n) - (a.at ?? 0n)));
-  return {
-    totals: {
-      feesNetToReserve: state.feesInTotal,
-      feeTakeToTreasury: state.feeTakeTotal,
-      incomeNetToReserve: state.incomeTotal,
-      claimsPaid: state.claimsPaidTotal,
-      // Lifetime totals; the deposit total includes the 10 BRS of locked minimum shares seeded at init (ADR 0038 d1).
-      depositsIn: state.depositedAssetsTotal,
-      redemptionsOut: state.redeemedAssetsTotal,
-    },
-    rows,
-  };
+  return rows.sort((a, b) => Number((b.at ?? 0n) - (a.at ?? 0n)));
 }
 
 /** A statement month `YYYYMM` as `YYYY-MM`. */

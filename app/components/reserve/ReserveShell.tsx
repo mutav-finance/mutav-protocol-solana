@@ -135,14 +135,13 @@ export function ReserveShell({ children }: { children: ReactNode }) {
   const introOpen = d !== null && (intro ?? !introSeen());
 
   const published = d?.reserve.state.lastRefreshTs;
-  // The server's last good value (stale) or a failed read: the page shows a snapshot, not the chain now.
-  const readState = poll.busy ? "busy" : poll.error ? "failed" : undefined;
-  const live = d ? liveLine(d.reserve.now, published ?? 0n, readState) : null;
+  // poll.behind: the page shows a snapshot, not the chain now.
+  const live = d ? liveLine(d.reserve.now, published ?? 0n, poll.behind) : null;
   const liveTitle = [
     "This page reads the chain every 10 seconds.",
     poll.updatedAt ? `Last read ${new Date(poll.updatedAt).toISOString().slice(11, 19)} UTC.` : "",
     published ? `The share price, coverage and mode were last published on-chain at ${fmtTime(published)}.` : "",
-    poll.busy ? "The RPC is busy: showing the last good read and retrying." : poll.error ? "The last read failed: showing the last good read and retrying." : "",
+    poll.behind === "busy" ? "The RPC is busy: showing the last good read and retrying." : poll.behind === "failed" ? "The last read failed: showing the last good read and retrying." : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -212,7 +211,7 @@ export function ReserveShell({ children }: { children: ReactNode }) {
           {d && (
             <ReserveCtx.Provider value={{ d, refresh, reads, polls: { reserve: poll, accounts, history } as Record<ReadPart, Poll<unknown>> }}>
               <div className="flex flex-col gap-4">
-                <StateBanner r={d.reserve} read={readState} />
+                <StateBanner r={d.reserve} read={poll.behind} />
                 <UsdSource />
                 {/* Keyed by route so each view fades up on entry (globals.css: .mutav-view). */}
                 <div key={pathname} className="mutav-view flex flex-col gap-14">

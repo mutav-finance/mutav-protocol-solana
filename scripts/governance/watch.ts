@@ -67,7 +67,7 @@ export async function runChecks(
     if (at === null) r.errors.push({ check: `proposals ${label}`, message: 'skipped: the multisig account could not be read' });
     else await run(`proposals ${label}`, () => checkProposals(src, e.cluster, label, m, at, o.intentExists));
   }
-  await run('program', () => checkProgram(src, e.program));
+  await run('program', () => checkProgram(src, e.program, e.cluster));
   await run('protocol', () => checkProtocol(src, e, o.nowSecs));
   await run('reserve config', () => checkReserveConfig(src, e, o.nowSecs));
   await run('product', () => checkProduct(src, e));

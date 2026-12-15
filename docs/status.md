@@ -47,6 +47,7 @@ The current program differs from the v1 devnet program through these pull reques
 - **#203**: fixes from a whole-repo audit of the program, the client, the app and the governance tooling.
 - **#205** (ADR 0041): every reserve has a settlement asset plus asset slots. Only the settlement asset is live.
 - **#206**: the `short-delays` test build also shortens the destination and protocol-admin handover delays.
+- **#207**: a `short-delays` build embeds the marker `MUTAV_BUILD_FLAVOUR=short-delays`, and the deploy, upgrade, release and watch tooling refuse a build that holds it outside localnet and devnet.
 - ADR 0042 and ADR 0043 are accepted and not built.
 
 Deferred and not-built features are listed in [Known limitations](security/known-limitations.md#deferred-features).

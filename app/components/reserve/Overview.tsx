@@ -69,7 +69,7 @@ const Dot = ({ color, size = 6 }: { color: string; size?: number }) => <span ari
 export function Overview() {
   const { d, reads } = useReserve();
   const r = d.reserve;
-  const flows = moneyFlows(r.state, d.ledger).rows;
+  const flows = moneyFlows(d.ledger);
   // The hero and the capital split render from the reserve; their counts fill in with the accounts read.
   const l = reads.accounts === "ready" ? d.ledger : null;
   return (

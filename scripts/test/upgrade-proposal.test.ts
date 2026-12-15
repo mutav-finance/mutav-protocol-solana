@@ -7,7 +7,7 @@ import { checkUpgradeSources, composeUpgrade, main, PROGRAM_DATA_HEADER, type Up
 import { parseVaultIndex, squadsVaultAddress } from '../devnet/lib/squads';
 import { programDataAddress, BPF_LOADER_UPGRADEABLE } from '../devnet/lib/compose';
 import { DEVNET_GENESIS } from '../devnet/lib/cluster';
-import { BUFFER_HEADER, executableHash } from '../devnet/lib/hash';
+import { BUFFER_HEADER, executableHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
 import { programData } from './fixtures';
 
 const PROGRAM: Address = address('8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9');
@@ -86,10 +86,20 @@ describe('checkUpgradeSources', () => {
     programData: { owner: BPF_LOADER_UPGRADEABLE, data: programData(VAULT) },
     vault: VAULT,
     expectedHash: HASH,
+    cluster: 'devnet',
   });
 
   test('a vault-held buffer of the verified build passes (trailing zeros trimmed)', () => {
     expect(checkUpgradeSources(ok())).toEqual([]);
+  });
+
+  test('a short-delays buffer is refused off localnet and devnet, even when its hash is the expected one (#188)', () => {
+    const marked = new Uint8Array([...ELF, ...new TextEncoder().encode(SHORT_DELAYS_MARKER)]);
+    const p = { ...ok(), buffer: { owner: BPF_LOADER_UPGRADEABLE, data: bufferBytes(VAULT, marked) }, expectedHash: executableHash(marked) };
+    expect(checkUpgradeSources({ ...p, cluster: 'mainnet' })).toEqual([expect.stringContaining(`the buffer holds the build-flavour marker ${SHORT_DELAYS_MARKER}`)]);
+    expect(checkUpgradeSources({ ...p, cluster: 'devnet' })).toEqual([]);
+    expect(checkUpgradeSources({ ...p, cluster: 'local' })).toEqual([]);
+    expect(checkUpgradeSources({ ...ok(), cluster: 'mainnet' })).toEqual([]);
   });
 
   test('a buffer with other bytes is refused', () => {

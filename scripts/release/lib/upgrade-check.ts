@@ -11,6 +11,8 @@
  * - the buffer's program bytes hash (solana-verify style, trailing zeros
  *   trimmed) to the intent's `expectedHash` AND to the member's own
  *   reproducible build (`--so`);
+ * - the buffer is not a `short-delays` build, unless the cluster is localnet
+ *   or devnet (#188): a check of its own, beside the hashes;
  * - every BPF Loader Upgradeable instruction (selected by program id, not by
  *   decoded family) decoded cleanly: a padded or otherwise malformed one is
  *   refused, so it cannot slip past these checks as a raw instruction;
@@ -83,9 +85,9 @@ export async function checkUpgradeInstructions(ixs: DecodedInstruction[], u: Upg
 }
 
 /** The account-level checks: the buffer, ProgramData and the member's own build. */
-export function checkUpgradeBuffer(p: { upgrade: Upgrade; vault: Address; buffer: Account; programData: Account; so: Uint8Array | undefined }): { failures: string[]; facts: string[] } {
+export function checkUpgradeBuffer(p: { upgrade: Upgrade; vault: Address; buffer: Account; programData: Account; so: Uint8Array | undefined; cluster: string }): { failures: string[]; facts: string[] } {
   const { upgrade: u, vault } = p;
-  const failures = checkUpgradeSources({ buffer: p.buffer, programData: p.programData, vault, expectedHash: u.expectedHash });
+  const failures = checkUpgradeSources({ buffer: p.buffer, programData: p.programData, vault, expectedHash: u.expectedHash, cluster: p.cluster });
   const facts: string[] = [];
   if (p.buffer && p.buffer.data.length >= BUFFER_HEADER) {
     const program = p.buffer.data.subarray(BUFFER_HEADER);

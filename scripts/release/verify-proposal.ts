@@ -243,7 +243,7 @@ export async function verify(p: {
       if (intent.upgrade) {
         const buffer = await p.read(intent.upgrade.buffer);
         const programData = await p.read(await programDataAddress(intent.upgrade.programId));
-        const r = checkUpgradeBuffer({ upgrade: intent.upgrade, vault, buffer, programData, so: p.so });
+        const r = checkUpgradeBuffer({ upgrade: intent.upgrade, vault, buffer, programData, so: p.so, cluster: intent.cluster });
         out.push('upgrade:');
         for (const f of r.facts) out.push(`  ${f}`);
         out.push(`  intent expectedHash ${intent.upgrade.expectedHash}`);
