@@ -7,8 +7,10 @@ import {
   configParamsNeedRefresh,
   getCapsInputEncoder,
   getReserveParamEncoder,
+  HANDOVER_WINDOW_SECS,
   navBoundsAround,
   offCapLoosens,
+  operatorReadyAt,
   protocolParamLoosens,
   reserveParamLoosens,
   type Caps,
@@ -264,4 +266,9 @@ describe('loosens vectors', () => {
     const cfg = getProtocolConfigDecoder().decode(unhex(v.config));
     for (const x of v.cases) expect([x.param, protocolParamLoosens(getProtocolParamDecoder().decode(unhex(x.param)), cfg)]).toEqual([x.param, x.loosens]);
   });
+});
+
+test('the operator may accept 72 h before the stored expiry (ADR 0040)', () => {
+  expect(HANDOVER_WINDOW_SECS).toBe(72n * 3_600n);
+  expect(operatorReadyAt(1_800_000_000n + 72n * 3_600n)).toBe(1_800_000_000n);
 });

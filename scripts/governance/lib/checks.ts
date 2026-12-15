@@ -25,8 +25,8 @@ import {
   type AgencyBook,
   type Guarantee,
   type Product,
+  programDataUpgradeAuthority,
 } from '../../../clients/js/src';
-import { programDataUpgradeAuthority } from '../../devnet/lib/checks';
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, checkBuildFlavour, programDataHash } from '../../devnet/lib/hash';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';

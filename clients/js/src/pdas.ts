@@ -8,6 +8,7 @@
  */
 import {
   AccountRole,
+  getAddressDecoder,
   getAddressEncoder,
   getProgramDerivedAddress,
   getU32Encoder,
@@ -259,6 +260,19 @@ export async function findProgramDataAddress(o: ProgramOpt): Promise<Address> {
     seeds: [addr.encode(programOf(o))],
   });
   return pda;
+}
+
+/**
+ * Upgrade authority from a BPF Loader Upgradeable `ProgramData` account:
+ * `u32 tag (3) | u64 slot | Option<Pubkey>`. `null` means immutable.
+ */
+export function programDataUpgradeAuthority(data: Uint8Array): Address | null {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data.length < 45 || dv.getUint32(0, true) !== 3) throw new Error('not a ProgramData account');
+  const tag = data[12];
+  if (tag === 0) return null;
+  if (tag !== 1) throw new Error('bad Option tag in ProgramData');
+  return getAddressDecoder().decode(data.subarray(13, 45));
 }
 
 /**

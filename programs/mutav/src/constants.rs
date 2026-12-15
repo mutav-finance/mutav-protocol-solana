@@ -1,10 +1,10 @@
 //! PDA seeds, program constants and the `ConfigUpdated` field-id table.
 //!
-//! Every value here is part of the frozen pilot layout (spec §14.2). Seeds and
-//! field ids are append-only: never renumber or reuse one.
+//! Seeds and field ids are append-only (spec §14.2): never renumber or reuse
+//! one.
 
 // ---------------------------------------------------------------------------
-// PDA seeds (spec §3). Every PDA except `VaultConfig` includes the config key.
+// PDA seeds (spec §3). Every per-reserve PDA includes the `ReserveConfig` key.
 // ---------------------------------------------------------------------------
 
 /// `ProtocolConfig`: `["protocol"]` (ADR 0033).
@@ -209,9 +209,10 @@ pub const LOCKED_MIN_SHARES: u64 = 10_000_000;
 /// unit, times `10^9`, so `NAV_SCALE` is NAV 1.0 (spec §8, decided 2026-10-06).
 pub const NAV_SCALE: u64 = 1_000_000_000;
 
-/// Length of the claim-payment window in days (ADR 0019): `pay_claim` keeps
-/// the payments of the last `CLAIM_WINDOW_DAYS` UTC days, one bucket per day,
-/// within `caps.max_claim_per_period`.
+/// Length of the claim-payment window in days (ADR 0019): `pay_claim` sums
+/// the payments of the last `CLAIM_WINDOW_DAYS` UTC days, one bucket per day.
+/// A payment that takes the sum over `caps.max_claim_per_period` needs the
+/// protocol admin's approval and waits the config delay (ADR 0039).
 pub const CLAIM_WINDOW_DAYS: usize = 31;
 /// Seconds per day of the claim window.
 pub const SECONDS_PER_DAY: i64 = 86_400;
@@ -556,7 +557,7 @@ pub mod field {
     pub const CAPS_MAX_REINSTATE_AGE: u16 = 112;
     /// ADR 0032 carve.
     pub const CAPS_MAX_COVER_ADJUST_BPS: u16 = 113;
-    /// ADR 0032 decision C. A `VaultConfig` field, not in `Caps`; the id
+    /// ADR 0032 decision C. A `ReserveConfig` field, not in `Caps`; the id
     /// follows 113 so the two cover-adjustment fields sit together.
     pub const MAX_COVER_ADJUST_UNTIL: u16 = 114;
     // `ReserveConfig` fields of the layout pass (ADR 0033 to 0036).

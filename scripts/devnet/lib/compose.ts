@@ -560,7 +560,7 @@ export async function composeProposeAdmin(cfg: DeployConfig, key: Address, admin
 /** Why `accept_admin` by `key` cannot go through now, or `null` when it can. */
 export function acceptAdminRefusal(p: ProtocolConfig, key: Address, nowSecs: bigint): string | null {
   if (p.pendingAdmin !== key) return `the pending admin is ${p.pendingAdmin}, not ${key}`;
-  if (nowSecs < p.pendingAdminReadyAt) return `accept_admin opens at ${p.pendingAdminReadyAt} (24 h after propose_admin); now ${nowSecs}`;
+  if (nowSecs < p.pendingAdminReadyAt) return `accept_admin opens at ${p.pendingAdminReadyAt} (the admin handover delay after propose_admin); now ${nowSecs}`;
   if (nowSecs > p.pendingAdminExpiresAt) return `the admin handover expired at ${p.pendingAdminExpiresAt}`;
   return null;
 }

@@ -3,12 +3,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { address, type Address } from '@solana/kit';
 import { programData } from './fixtures';
-import { checkDestinationKey, checkProgramHash, postDeployChecks, programDataUpgradeAuthority } from '../devnet/lib/checks';
+import { checkDestinationKey, checkProgramHash, postDeployChecks } from '../devnet/lib/checks';
 import { checkBuildFlavour, executableHash, isShortDelaysBuild, programDataHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
 import { chainNow, requireShortDelaysBuild, waitUntil, type LocalRpc } from '../devnet/lib/local';
 import { blankConfig } from '../../clients/js/test/fakes';
 import { blankProtocol } from './fixtures';
-import type { ProtocolConfig, ReserveConfig } from '../../clients/js/src';
+import { programDataUpgradeAuthority, type ProtocolConfig, type ReserveConfig } from '../../clients/js/src';
 
 const VAULT: Address = address('9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM');
 const OTHER: Address = address('2JgjeWXmFMtYhbqFrBy4xR4yLTeRKt9Qs5MvVr9ZJmKz');

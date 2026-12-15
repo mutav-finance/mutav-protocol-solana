@@ -22,12 +22,6 @@ use solana_message::{Message, VersionedMessage};
 use solana_signer::Signer;
 use solana_transaction::versioned::VersionedTransaction;
 
-fn funded(f: &mut Fixture) -> Keypair {
-    let k = Keypair::new();
-    f.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
-    k
-}
-
 fn fields(meta: &litesvm::types::TransactionMetadata) -> Vec<u16> {
     // A transaction writes either the reserve's config or the protocol's.
     let reserve = events::<ConfigUpdated>(meta).into_iter().map(|e| e.field);
@@ -54,7 +48,7 @@ fn revoke_pauser(f: &mut Fixture) {
 /// Accepts `role`; an operator first waits out the config delay (ADR 0040).
 fn accept(f: &mut Fixture, role: u8, key: &Keypair) -> litesvm::types::TransactionResult {
     if role == ROLE_OPERATOR {
-        f.wait_operator_handover();
+        f.pilot_ready("accept_operator");
     }
     let ix = f.accept_role_ix(&key.pubkey(), role);
     f.send(ix, key)
@@ -164,7 +158,7 @@ fn pause_by_pauser_admin_or_guardian() {
     let mut f = Fixture::new();
     let pauser = f.pauser.insecure_clone();
     let admin = f.admin.insecure_clone();
-    let guardian = funded(&mut f);
+    let guardian = f.funded();
     let ix = f.set_guardians_ix(
         &admin.pubkey(),
         [Pubkey::default(), Pubkey::default(), guardian.pubkey()],
@@ -214,7 +208,7 @@ fn unpause_admin_only() {
     let mut f = Fixture::new();
     let pauser = f.pauser.insecure_clone();
     let admin = f.admin.insecure_clone();
-    let guardian = funded(&mut f);
+    let guardian = f.funded();
     let ix = f.set_guardians_ix(
         &admin.pubkey(),
         [guardian.pubkey(), Pubkey::default(), Pubkey::default()],
@@ -247,7 +241,7 @@ fn unpause_admin_only() {
 fn set_guardians_sets_and_empties_slots() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let (g0, g1) = (funded(&mut f), funded(&mut f));
+    let (g0, g1) = (f.funded(), f.funded());
     let d = Pubkey::default();
 
     let ix = f.set_guardians_ix(&admin.pubkey(), [g0.pubkey(), d, g1.pubkey()]);
@@ -299,7 +293,7 @@ fn revoke(old: Pubkey) -> mutav::PendingParam {
 fn replacing_a_guardian_waits_the_delay_and_only_others_veto() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let (g0, g1, g2) = (funded(&mut f), funded(&mut f), funded(&mut f));
+    let (g0, g1, g2) = (f.funded(), f.funded(), f.funded());
     let d = Pubkey::default();
     let target = f.pdas.protocol;
     f.send(
@@ -401,8 +395,8 @@ fn replacing_a_guardian_waits_the_delay_and_only_others_veto() {
 fn activating_a_guardian_change_rechecks_role_distinctness() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let g0 = funded(&mut f);
-    let (k, p) = (funded(&mut f), funded(&mut f));
+    let g0 = f.funded();
+    let (k, p) = (f.funded(), f.funded());
     let d = Pubkey::default();
     let target = f.pdas.protocol;
     f.send(
@@ -477,7 +471,7 @@ fn a_guardian_is_never_proposed_or_accepted_as_operator() {
     assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
     assert_eq!(f.protocol().guardians, [d; 3]);
 
-    let g = funded(&mut f);
+    let g = f.funded();
     let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
     f.send(ix, &admin).unwrap();
     assert_mutav_err(
@@ -485,7 +479,7 @@ fn a_guardian_is_never_proposed_or_accepted_as_operator() {
         MutavError::RolesNotDistinct,
     );
     // A pending operator cannot be made a guardian (plan 2.11c).
-    let k = funded(&mut f);
+    let k = f.funded();
     propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
     let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), k.pubkey(), d]);
     assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
@@ -498,7 +492,7 @@ fn the_protocol_role_instructions_refuse_the_operator_role() {
     // `accept_operator` and `cancel_pending_operator` (ADR 0033 §6).
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let k = funded(&mut f);
+    let k = f.funded();
     // With an operator handover pending, so nothing is "missing".
     propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
     let ixs = raw_role_ixs(&f, &admin.pubkey(), &k.pubkey(), ROLE_OPERATOR);
@@ -518,7 +512,7 @@ fn the_protocol_role_instructions_refuse_the_operator_role() {
 fn operator_handover_in_two_steps() {
     let mut f = Fixture::new();
     let old = f.operator.pubkey();
-    let new = funded(&mut f);
+    let new = f.funded();
     let now = clock(&f.svm).unix_timestamp;
 
     let meta = propose(&mut f, ROLE_OPERATOR, new.pubkey()).expect("propose");
@@ -570,7 +564,7 @@ fn accept_operator_waits_the_config_delay_then_has_the_window() {
     // ADR 0040: the new operator accepts only after the config delay counted
     // at `propose_operator`, then within 72 h.
     let mut f = Fixture::new();
-    let new = funded(&mut f);
+    let new = f.funded();
     let now = clock(&f.svm).unix_timestamp;
     let delay = f.protocol().config_delay_secs;
     assert_eq!(delay, DEFAULT_CONFIG_DELAY_SECS);
@@ -594,7 +588,7 @@ fn accept_operator_waits_the_config_delay_then_has_the_window() {
     let mut p = f.protocol();
     p.config_delay_secs = MIN_CONFIG_DELAY_SECS + 7;
     f.write_protocol(&p);
-    let new = funded(&mut f);
+    let new = f.funded();
     let now = clock(&f.svm).unix_timestamp;
     propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
     assert_eq!(
@@ -609,16 +603,12 @@ fn only_a_guardian_vetoes_a_pending_operator() {
     // 2026-12-14): with `revoke_operator` it could otherwise keep the reserve
     // without an operator.
     let mut f = Fixture::new();
-    let admin = f.admin.insecure_clone();
-    let guardian = funded(&mut f);
-    let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&admin.pubkey(), [guardian.pubkey(), d, d]);
-    f.send(ix, &admin).unwrap();
+    let guardian = f.with_guardian();
     let pauser = f.pauser.insecure_clone();
     let op = f.operator.insecure_clone();
-    let stranger = funded(&mut f);
+    let stranger = f.funded();
 
-    let new = funded(&mut f);
+    let new = f.funded();
     propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
     // Nobody else cancels: not the pauser, the operator or a stranger.
     for k in [&pauser, &op, &stranger] {
@@ -641,17 +631,14 @@ fn only_a_guardian_vetoes_a_pending_operator() {
 #[test]
 fn a_removed_guardian_may_not_veto_a_pending_operator() {
     let mut f = Fixture::new();
-    let admin = f.admin.insecure_clone();
-    let g = funded(&mut f);
+    let g = f.with_guardian();
     let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
-    f.send(ix, &admin).unwrap();
     let target = f.pdas.protocol;
     let remove = guardian(&f, 0, d);
     f.loosen(target, vec![remove], None)
         .expect("remove the guardian");
     assert_eq!(f.protocol().guardians, [d; 3]);
-    let new = funded(&mut f);
+    let new = f.funded();
     propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
     let ix = f.cancel_pending_ix(&g.pubkey(), ROLE_OPERATOR);
     assert_mutav_err(f.send(ix, &g), MutavError::Unauthorized);
@@ -664,7 +651,7 @@ fn revoke_operator_stays_immediate_while_a_replacement_waits() {
     // drops the pending key (ADR 0020), so the replacement is proposed again
     // and waits its own delay (ADR 0040).
     let mut f = Fixture::new();
-    let new = funded(&mut f);
+    let new = f.funded();
     propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
     let pauser = f.pauser.insecure_clone();
     f.send(f.revoke_operator_ix(&pauser.pubkey()), &pauser)
@@ -685,7 +672,7 @@ fn revoke_operator_stays_immediate_while_a_replacement_waits() {
 fn pauser_handover_in_two_steps() {
     let mut f = Fixture::new();
     let old = f.pauser.insecure_clone();
-    let new = funded(&mut f);
+    let new = f.funded();
     revoke_pauser(&mut f);
     propose(&mut f, ROLE_PAUSER, new.pubkey()).unwrap();
     let meta = accept(&mut f, ROLE_PAUSER, &new).expect("accept");
@@ -701,8 +688,8 @@ fn pauser_handover_in_two_steps() {
 #[test]
 fn accept_rules() {
     let mut f = Fixture::new();
-    let new = funded(&mut f);
-    let other = funded(&mut f);
+    let new = f.funded();
+    let other = f.funded();
 
     // Nothing pending.
     assert_mutav_err(
@@ -772,7 +759,7 @@ fn propose_rules() {
 
     // While a handover waits, a new proposal is refused: the admin cancels
     // first (both can be in one proposal). An expired one is replaced.
-    let (a, b, c2) = (funded(&mut f), funded(&mut f), funded(&mut f));
+    let (a, b, c2) = (f.funded(), f.funded(), f.funded());
     propose(&mut f, ROLE_OPERATOR, a.pubkey()).unwrap();
     assert_mutav_err(
         propose(&mut f, ROLE_OPERATOR, b.pubkey()),
@@ -797,7 +784,7 @@ fn propose_rules() {
 fn accept_re_checks_the_roles_of_now() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let x = funded(&mut f);
+    let x = f.funded();
     // The same key proposed for both roles, the pauser first: once the key
     // has been proposed as an operator, the pauser acceptance is refused,
     // even after that proposal is cancelled (the marker is permanent, audit
@@ -817,7 +804,7 @@ fn accept_re_checks_the_roles_of_now() {
     );
     let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_PAUSER);
     f.send(ix, &admin).unwrap();
-    let w = funded(&mut f);
+    let w = f.funded();
     propose(&mut f, ROLE_PAUSER, w.pubkey()).unwrap();
     accept(&mut f, ROLE_PAUSER, &w).unwrap();
     assert_mutav_err(
@@ -826,7 +813,7 @@ fn accept_re_checks_the_roles_of_now() {
     );
     // Likewise the admin: proposed first, then as operator; the admin
     // acceptance is refused for good.
-    let z = funded(&mut f);
+    let z = f.funded();
     let ix = f.propose_admin_ix(&admin.pubkey(), z.pubkey());
     f.send(ix, &admin).unwrap();
     propose(&mut f, ROLE_OPERATOR, z.pubkey()).unwrap();
@@ -843,7 +830,7 @@ fn accept_re_checks_the_roles_of_now() {
     );
     let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_ADMIN);
     f.send(ix, &admin).unwrap();
-    let z = funded(&mut f);
+    let z = f.funded();
     let ix = f.propose_admin_ix(&admin.pubkey(), z.pubkey());
     f.send(ix, &admin).unwrap();
     f.wait_for_admin_delay();
@@ -852,7 +839,7 @@ fn accept_re_checks_the_roles_of_now() {
     let admin = z;
 
     // A key made a guardian after its proposal cannot accept.
-    let y = funded(&mut f);
+    let y = f.funded();
     revoke_pauser(&mut f);
     propose(&mut f, ROLE_PAUSER, y.pubkey()).unwrap();
     let ix = f.set_guardians_ix(
@@ -870,7 +857,7 @@ fn accept_re_checks_the_roles_of_now() {
 fn a_new_operator_may_not_own_a_money_account() {
     // The payments account's owner as the next operator.
     let mut f = Fixture::new();
-    let k = funded(&mut f);
+    let k = f.funded();
     let admin = f.admin.insecure_clone();
     let owned = f.token_account(&k.pubkey());
     f.install_destination(DEST_PAYMENTS, &owned).unwrap();
@@ -883,7 +870,7 @@ fn a_new_operator_may_not_own_a_money_account() {
     // proposed as an operator, so it is marked for good: another owner.)
     let ix = f.cancel_pending_ix(&admin.pubkey(), ROLE_OPERATOR);
     f.send(ix, &admin).unwrap();
-    let k2 = funded(&mut f);
+    let k2 = f.funded();
     let owned2 = f.token_account(&k2.pubkey());
     f.install_destination(DEST_PAYMENTS, &owned2).unwrap();
     revoke_pauser(&mut f);
@@ -892,7 +879,7 @@ fn a_new_operator_may_not_own_a_money_account() {
 
     // The treasury's owner likewise.
     let mut f = Fixture::new();
-    let k = funded(&mut f);
+    let k = f.funded();
     let owned = f.token_account(&k.pubkey());
     f.install_destination(DEST_TREASURY, &owned).unwrap();
     propose(&mut f, ROLE_OPERATOR, k.pubkey()).unwrap();
@@ -907,7 +894,7 @@ fn cancel_pending_clears_a_handover() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let a = admin.pubkey();
-    let x = funded(&mut f);
+    let x = f.funded();
 
     for role in [ROLE_OPERATOR, ROLE_PAUSER, ROLE_ADMIN] {
         assert_mutav_err(
@@ -945,7 +932,7 @@ fn cancel_pending_clears_a_handover() {
 
     revoke_pauser(&mut f);
     // `x` was proposed as an operator above (marked for good): another key.
-    let x = funded(&mut f);
+    let x = f.funded();
     propose(&mut f, ROLE_PAUSER, x.pubkey()).unwrap();
     let meta = f
         .send(f.cancel_pending_ix(&a, ROLE_PAUSER), &admin)
@@ -981,8 +968,8 @@ fn cancel_pending_clears_a_handover() {
 fn admin_handover_in_two_steps() {
     let mut f = Fixture::new();
     let old = f.admin.insecure_clone();
-    let new = funded(&mut f);
-    let stranger = funded(&mut f);
+    let new = f.funded();
+    let stranger = f.funded();
     let c = f.protocol();
     let guardian = Pubkey::new_unique();
     let d = Pubkey::default();
@@ -1074,7 +1061,7 @@ fn revoke_operator_until_a_new_operator_accepts() {
     let admin = f.admin.insecure_clone();
     let old_operator = f.operator.pubkey();
     // Pending keys proposed before the incident.
-    let stale_op = funded(&mut f);
+    let stale_op = f.funded();
     propose(&mut f, ROLE_OPERATOR, stale_op.pubkey()).unwrap();
     let new_admin = Pubkey::new_unique();
     let ix = f.propose_admin_ix(&admin.pubkey(), new_admin);
@@ -1118,11 +1105,11 @@ fn revoke_operator_until_a_new_operator_accepts() {
     assert_mutav_err(res, MutavError::Unauthorized);
 
     // A pauser can be handed over while the operator is revoked.
-    let next_pauser = funded(&mut f);
+    let next_pauser = f.funded();
     f.handover(ROLE_PAUSER, &next_pauser)
         .expect("pauser handover");
     // Only a new operator's acceptance restores operator instructions.
-    let new_operator = funded(&mut f);
+    let new_operator = f.funded();
     f.handover(ROLE_OPERATOR, &new_operator).expect("handover");
     assert!(f.config().is_operator(&new_operator.pubkey()));
     f.operator = new_operator;
@@ -1157,12 +1144,12 @@ fn each_guardian_slot_revokes_the_operator() {
         // Fees need shares outstanding (ADR 0023).
         f.inject_shares(1_000 * BRL);
         let admin = f.admin.insecure_clone();
-        let g = funded(&mut f);
+        let g = f.funded();
         let mut guardians = [Pubkey::default(); 3];
         guardians[slot] = g.pubkey();
         f.send(f.set_guardians_ix(&admin.pubkey(), guardians), &admin)
             .unwrap();
-        let pending = funded(&mut f);
+        let pending = f.funded();
         propose(&mut f, ROLE_OPERATOR, pending.pubkey()).unwrap();
 
         let meta = f
@@ -1192,7 +1179,7 @@ fn each_guardian_slot_revokes_the_operator() {
         );
 
         // A newly proposed operator waits the config delay, then works.
-        let new = funded(&mut f);
+        let new = f.funded();
         propose(&mut f, ROLE_OPERATOR, new.pubkey()).unwrap();
         let ix = f.accept_role_ix(&new.pubkey(), ROLE_OPERATOR);
         assert_mutav_err(f.send(ix, &new), MutavError::HandoverNotReady);
@@ -1208,7 +1195,7 @@ fn guardians_set_or_empty_do_not_let_others_revoke() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let operator = f.operator.insecure_clone();
-    let (g, stranger) = (funded(&mut f), funded(&mut f));
+    let (g, stranger) = (f.funded(), f.funded());
     let d = Pubkey::default();
     let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
     f.send(ix, &admin).unwrap();
@@ -1242,11 +1229,9 @@ fn guardians_set_or_empty_do_not_let_others_revoke() {
 fn a_guardian_revokes_only_until_its_removal_activates() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let g = funded(&mut f);
+    let g = f.with_guardian();
     let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&admin.pubkey(), [g.pubkey(), d, d]);
-    f.send(ix, &admin).unwrap();
-    let first = funded(&mut f);
+    let first = f.funded();
     propose(&mut f, ROLE_OPERATOR, first.pubkey()).unwrap();
     accept(&mut f, ROLE_OPERATOR, &first).unwrap();
 
@@ -1256,7 +1241,7 @@ fn a_guardian_revokes_only_until_its_removal_activates() {
     f.send(ix, &admin).unwrap();
     f.send(f.revoke_operator_ix(&g.pubkey()), &g)
         .expect("revokes the operator that has just accepted");
-    let next = funded(&mut f);
+    let next = f.funded();
     propose(&mut f, ROLE_OPERATOR, next.pubkey()).unwrap();
     f.send(f.revoke_operator_ix(&g.pubkey()), &g)
         .expect("clears the next pending operator");
@@ -1306,7 +1291,7 @@ fn a_doubtful_pauser_cannot_cancel_its_own_replacement() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let old = f.pauser.insecure_clone();
-    let new = funded(&mut f);
+    let new = f.funded();
     let target = f.pdas.protocol;
     let ix = f.propose_config_change_ix(&admin.pubkey(), target, vec![revoke(old.pubkey())]);
     f.send(ix, &admin).unwrap();
@@ -1339,8 +1324,8 @@ fn replacing_the_pauser_waits_the_delay_and_only_others_veto() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let old = f.pauser.insecure_clone();
-    let new = funded(&mut f);
-    let g = funded(&mut f);
+    let new = f.funded();
+    let g = f.funded();
     let d = Pubkey::default();
     let target = f.pdas.protocol;
     f.send(
@@ -1408,7 +1393,7 @@ fn replacing_the_pauser_waits_the_delay_and_only_others_veto() {
 
     // With no pauser set, `revoke_pauser` clears a pending one at once;
     // only the admin calls it.
-    let next = funded(&mut f);
+    let next = f.funded();
     let pauser = f.protocol().pauser;
     f.loosen(target, vec![revoke(pauser)], None).unwrap();
     propose(&mut f, ROLE_PAUSER, next.pubkey()).unwrap();
@@ -1438,7 +1423,7 @@ fn replacing_the_pauser_waits_the_delay_and_only_others_veto() {
 fn a_stale_role_target_is_refused_at_activation() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let (g0, g1) = (funded(&mut f), funded(&mut f));
+    let (g0, g1) = (f.funded(), f.funded());
     let d = Pubkey::default();
     let target = f.pdas.protocol;
     let ix =
@@ -1468,7 +1453,7 @@ fn the_last_vetoers_removal_activates_after_the_delay() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let old = f.pauser.insecure_clone();
-    let g = funded(&mut f);
+    let g = f.funded();
     let d = Pubkey::default();
     let target = f.pdas.protocol;
     // The pauser alone (no guardian): its revocation activates.
@@ -1513,7 +1498,7 @@ fn a_vetoer_change_must_stand_alone() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let pauser = f.pauser.insecure_clone();
-    let (g0, g1, g2) = (funded(&mut f), funded(&mut f), funded(&mut f));
+    let (g0, g1, g2) = (f.funded(), f.funded(), f.funded());
     let d = Pubkey::default();
     let target = f.pdas.protocol;
     f.send(
@@ -1565,7 +1550,7 @@ fn accept_admin_clears_the_old_admins_pending_pauser_only() {
     // reserve's pending operator stays until it expires or the new admin
     // cancels it (ADR 0033 §6: `accept_admin` touches the protocol only).
     let mut f = Fixture::new();
-    let (op, pa, new) = (funded(&mut f), funded(&mut f), funded(&mut f));
+    let (op, pa, new) = (f.funded(), f.funded(), f.funded());
     propose(&mut f, ROLE_OPERATOR, op.pubkey()).unwrap();
     revoke_pauser(&mut f);
     propose(&mut f, ROLE_PAUSER, pa.pubkey()).unwrap();
@@ -1608,7 +1593,7 @@ fn a_pauser_handover_does_not_need_the_money_accounts() {
     let (treasury, payments) = (f.config().treasury_account, f.config().payments_account);
     f.set_frozen(&treasury, true);
     f.set_frozen(&payments, true);
-    let pa = funded(&mut f);
+    let pa = f.funded();
     revoke_pauser(&mut f);
     propose(&mut f, ROLE_PAUSER, pa.pubkey()).unwrap();
     accept(&mut f, ROLE_PAUSER, &pa).expect("pauser accepts without the money accounts");
@@ -1616,7 +1601,7 @@ fn a_pauser_handover_does_not_need_the_money_accounts() {
 
     // The operator needs both, the configured ones, for the ownership check
     // (ADR 0020).
-    let op = funded(&mut f);
+    let op = f.funded();
     propose(&mut f, ROLE_OPERATOR, op.pubkey()).unwrap();
     let other = f.token_account(&Pubkey::new_unique());
     let ix = f.accept_operator_ix(&op.pubkey(), &other, &payments);
@@ -1682,7 +1667,7 @@ fn a_former_operator_key_can_never_take_a_protocol_role() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
     let old = f.operator.pubkey();
-    let new_op = funded(&mut f);
+    let new_op = f.funded();
     propose(&mut f, ROLE_OPERATOR, new_op.pubkey()).unwrap();
     accept(&mut f, ROLE_OPERATOR, &new_op).expect("rotated");
     assert_eq!(f.config().operator, new_op.pubkey());
@@ -1744,7 +1729,7 @@ fn protocol_roles_pass_exactly_the_new_keys_markers() {
     f.send(f.set_guardians_ix(&admin.pubkey(), [g0, d, g2]), &admin)
         .expect("both markers");
     // accept: the accepting key's marker.
-    let x = funded(&mut f);
+    let x = f.funded();
     revoke_pauser(&mut f);
     propose(&mut f, ROLE_PAUSER, x.pubkey()).unwrap();
     let mut ix = f.accept_role_ix(&x.pubkey(), ROLE_PAUSER);
@@ -1757,7 +1742,7 @@ fn protocol_roles_pass_exactly_the_new_keys_markers() {
 fn a_key_named_operator_between_propose_and_accept_is_caught_at_accept() {
     let mut f = Fixture::new();
     let admin = f.admin.insecure_clone();
-    let (p, a) = (funded(&mut f), funded(&mut f));
+    let (p, a) = (f.funded(), f.funded());
     revoke_pauser(&mut f);
     propose(&mut f, ROLE_PAUSER, p.pubkey()).unwrap();
     let ix = f.propose_admin_ix(&admin.pubkey(), a.pubkey());

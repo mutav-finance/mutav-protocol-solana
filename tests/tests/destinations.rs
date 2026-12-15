@@ -18,7 +18,6 @@ use mutav::{
     },
 };
 use mutav_tests::helpers::*;
-use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 const KINDS: [u8; 4] = [
@@ -31,12 +30,6 @@ const KINDS: [u8; 4] = [
 /// Kinds on `ProtocolConfig` (its log and `Protocol*` events).
 fn on_protocol(kind: u8) -> bool {
     matches!(kind, DEST_RENT_COLLECTOR | DEST_COMPLIANCE)
-}
-
-fn funded(f: &mut Fixture) -> Keypair {
-    let k = Keypair::new();
-    f.svm.airdrop(&k.pubkey(), 1_000_000_000).unwrap();
-    k
 }
 
 /// A valid new destination of `kind`.
@@ -358,7 +351,7 @@ fn activation_runs_the_checks_again() {
     // A treasury whose owner became the operator during the delay
     // (ADR 0020).
     let mut f = Fixture::new();
-    let k = funded(&mut f);
+    let k = f.funded();
     let owned = f.token_account(&k.pubkey());
     propose(&mut f, DEST_TREASURY, &owned).unwrap();
     f.handover(ROLE_OPERATOR, &k).expect("operator handover");
@@ -393,7 +386,7 @@ fn activation_runs_the_checks_again() {
 #[test]
 fn the_admin_the_pauser_and_each_guardian_may_veto() {
     let mut f = Fixture::new();
-    let gs = [funded(&mut f), funded(&mut f), funded(&mut f)];
+    let gs = [f.funded(), f.funded(), f.funded()];
     let admin = f.admin.insecure_clone();
     let ix = f.set_guardians_ix(
         &admin.pubkey(),
@@ -435,7 +428,7 @@ fn the_admin_the_pauser_and_each_guardian_may_veto() {
 #[test]
 fn a_stranger_or_the_operator_may_not_veto() {
     let mut f = Fixture::new();
-    let stranger = funded(&mut f);
+    let stranger = f.funded();
     let operator = f.operator.insecure_clone();
     for kind in KINDS {
         let new = fresh(&mut f, kind);
@@ -463,13 +456,13 @@ fn a_stranger_or_the_operator_may_not_veto() {
 #[test]
 fn the_pauser_and_each_guardian_may_veto_a_pending_admin() {
     let mut f = Fixture::new();
-    let gs = [funded(&mut f), funded(&mut f), funded(&mut f)];
+    let gs = [f.funded(), f.funded(), f.funded()];
     let admin = f.admin.insecure_clone();
     let a = admin.pubkey();
     let ix = f.set_guardians_ix(&a, [gs[0].pubkey(), gs[1].pubkey(), gs[2].pubkey()]);
     f.send(ix, &admin).unwrap();
     let pauser = f.pauser.insecure_clone();
-    let new = funded(&mut f);
+    let new = f.funded();
     for by in [&pauser, &gs[0], &gs[1], &gs[2], &admin] {
         let ix = f.propose_admin_ix(&a, new.pubkey());
         f.send(ix, &admin).unwrap();
@@ -502,14 +495,11 @@ fn the_pauser_and_each_guardian_may_veto_a_pending_admin() {
 #[test]
 fn only_the_admin_cancels_a_pending_pauser_and_strangers_veto_nothing() {
     let mut f = Fixture::new();
-    let g = funded(&mut f);
+    let g = f.with_guardian();
     let admin = f.admin.insecure_clone();
     let a = admin.pubkey();
-    let d = Pubkey::default();
-    let ix = f.set_guardians_ix(&a, [g.pubkey(), d, d]);
-    f.send(ix, &admin).unwrap();
     let pauser = f.pauser.insecure_clone();
-    let stranger = funded(&mut f);
+    let stranger = f.funded();
     let operator = f.operator.insecure_clone();
 
     // A pauser never cancels its own replacement; nor does a guardian. The
@@ -671,7 +661,7 @@ fn protocol_destination_rules() {
         }
         // A wallet (system account) is accepted; a token account only as
         // the rent collector.
-        let wallet = funded(&mut f);
+        let wallet = f.funded();
         f.install_destination(kind, &wallet.pubkey())
             .expect("wallet");
         assert_eq!(current(&f, kind), wallet.pubkey());
@@ -708,7 +698,7 @@ fn compliance_destination_rules() {
     let ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &op);
     assert_mutav_err(f.send(ix, &admin), MutavError::RolesNotDistinct);
     // The wrong marker address: refused.
-    let wallet = funded(&mut f).pubkey();
+    let wallet = f.funded().pubkey();
     let mut ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &wallet);
     let marker = operator_key_pda(&wallet);
     for m in ix.accounts.iter_mut().filter(|m| m.pubkey == marker) {
@@ -725,7 +715,7 @@ fn compliance_destination_rules() {
 
     // A wallet that becomes an operator during the delay is refused at
     // activation.
-    let k = funded(&mut f);
+    let k = f.funded();
     let ix = f.propose_destination_ix(&a, DEST_COMPLIANCE, &k.pubkey());
     f.send(ix, &admin).expect("propose");
     f.handover(ROLE_OPERATOR, &k).expect("operator handover");

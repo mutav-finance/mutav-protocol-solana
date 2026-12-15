@@ -13,13 +13,14 @@
  *
  *   bun scripts/devnet/roles.ts --config <deploy.json> --url <rpc> [--confirm-cluster devnet] [--cancel-admin] --out <proposal.json>
  *
- * The admin handover (24 h delay, ADR 0034 §7), with `nextAdmin` in the config:
+ * The admin handover (ADR 0034 §7; the delay is 24 h in the default build and
+ * 60 s in the short-delays build devnet runs), with `nextAdmin` in the config:
  *
  *   … roles.ts … --propose-admin --out <proposal.json>     # propose_admin(nextAdmin), current admin multisig
  *   … roles.ts … --accept-admin --multisig <new admin multisig> [--vault-index 0] --out <proposal.json>
  *
- * `--accept-admin` refuses before `ready_at` (24 h after the propose) and
- * after the 72 h window; the proposal is for the multisig whose vault is
+ * `--accept-admin` refuses before `ready_at` (that delay after the propose)
+ * and after the 72 h window; the proposal is for the multisig whose vault is
  * `nextAdmin`. Signs nothing.
  */
 import { address, createNoopSigner, type Instruction } from '@solana/kit';
@@ -57,7 +58,7 @@ export async function main(args: Args) {
       throw new Error(`${next} is already proposed; accept_admin opens at ${iso(chain.protocol.pendingAdminReadyAt)}`);
     }
     const ix = await composeProposeAdmin(cfg, next, createNoopSigner(cfg.admin));
-    console.log(`propose_admin(${next}): accept_admin opens 24 h after execution and closes 72 h later`);
+    console.log(`propose_admin(${next}): accept_admin opens once the admin handover delay has passed since execution and closes 72 h later`);
     writePayload(req(args, 'out'), toPayload(payload(`MUTAV: propose_admin ${next}`), [ix]));
     return;
   }

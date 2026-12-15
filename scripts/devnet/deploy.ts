@@ -42,10 +42,9 @@
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { address, type Address } from '@solana/kit';
-import { MUTAV_PROGRAM_ADDRESS } from '../../clients/js/src';
+import { MUTAV_PROGRAM_ADDRESS, programDataUpgradeAuthority } from '../../clients/js/src';
 import { assertOutsideRepo, opt, parseArgs, REPO_ROOT, req, type Args } from './lib/cli';
 import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } from './lib/cluster';
-import { programDataUpgradeAuthority } from './lib/checks';
 import { programDataAddress } from './lib/compose';
 import { checkBuildFlavour, executableHash, parseExpectedHash } from './lib/hash';
 import { loadConfig, type DeployConfig } from './lib/config';

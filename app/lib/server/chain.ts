@@ -39,6 +39,7 @@ import {
   findReserveAddresses,
   listGuaranteesByBook,
   productPda,
+  programDataUpgradeAuthority,
   coverageFromAccounts,
   type ClaimPaidEvent,
   type DepositsFulfilledEvent,
@@ -173,15 +174,17 @@ export async function mapLimit<A, B>(xs: readonly A[], fn: (x: A) => Promise<B>,
 }
 
 /**
- * The head of a `ProgramData` account (upgradeable loader): [0..4) variant 3,
- * [4..12) last deploy slot, [12] upgrade-authority option, [13..45) the
- * authority. Undefined when the account is missing, is not a ProgramData, or
- * its option tag is neither 0 (no authority) nor 1.
+ * Who can upgrade, from the head of a `ProgramData` account. Undefined when
+ * the account is missing, is not a ProgramData, or its option tag is neither
+ * 0 (no authority) nor 1.
  */
 export function programFacts(programData: string, d: Uint8Array | null): ProgramFacts | undefined {
-  if (!d || d.length < 45 || new DataView(d.buffer, d.byteOffset, d.byteLength).getUint32(0, true) !== 3) return undefined;
-  if (d[12] === 0) return { programData, upgradeAuthority: null };
-  return d[12] === 1 ? { programData, upgradeAuthority: getAddressDecoder().decode(d.subarray(13, 45)) } : undefined;
+  if (!d) return undefined;
+  try {
+    return { programData, upgradeAuthority: programDataUpgradeAuthority(d) };
+  } catch {
+    return undefined;
+  }
 }
 
 /** It changes only at an upgrade or a hand-over of the authority: read once a minute, not on every poll. */

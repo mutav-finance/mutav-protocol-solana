@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `afterCut`, `countedPar`, `settlementFloor`, `heldTotals` and `externalCounted` (the slot valued now); `Coverage.totalAssets`; the optional `heldPar`, `heldHaircut` and `settlementFloor` of `CoverageInputs`.
 
 - `externalDepositStop`, why the external slot stops deposit fills, with the type `ExternalDepositStop` and the constant `EXTERNAL_RAISE_PENDING`. `DepositStop` gains its four values: `ExternalRaisePending`, `ExternalValueStale`, `ExternalMarkedDown` and `ExternalCapExceeded`.
+- `HANDOVER_WINDOW_SECS`, `operatorReadyAt` (when a proposed operator may accept) and `programDataUpgradeAuthority` (the upgrade authority of a `ProgramData` account).
 - `externalSlotPda`, `withExternalSlot` (the slot for `refresh` and the two fills) and `withPendingExternalSlot` (the slot for a config change with an external-slot param).
 
 ### Changed

@@ -33,7 +33,7 @@ import {
 import { guardCluster, opt, parseArgs, req, type Args } from '../devnet/lib/cli';
 import { rpcGenesis, type GenesisSource } from '../devnet/lib/cluster';
 import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM } from '../devnet/lib/compose';
-import { programDataUpgradeAuthority } from '../devnet/lib/checks';
+import { programDataUpgradeAuthority } from '../../clients/js/src';
 import { BUFFER_HEADER, bufferAuthority, bufferHash, checkBuildFlavour, parseExpectedHash, PROGRAM_DATA_HEADER } from '../devnet/lib/hash';
 import { toPayload, writePayload } from '../devnet/lib/proposal';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';

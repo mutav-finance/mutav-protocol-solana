@@ -149,6 +149,8 @@ pub fn handle_pay_claim(
     );
     let amount = filing.provision;
     require!(amount > 0, MutavError::InvalidParameter);
+    // The protocol admin approved exactly this amount (ADR 0021).
+    let approved = filing.approved_amount == amount;
 
     // Rule 3 (ADR 0014): `amount ≤ filing.provision + (leg_cover − leg_paid −
     // leg_provision)`, so the other open filings' provisions still fit in the
@@ -174,10 +176,7 @@ pub fn handle_pay_claim(
     // admin approved (ADR 0021).
     let caps = &ctx.accounts.reserve_config.caps;
     if amount > caps.max_claim_per_call {
-        require!(
-            filing.approved_amount == amount,
-            MutavError::ClaimCallCapExceeded
-        );
+        require!(approved, MutavError::ClaimCallCapExceeded);
     }
     // Rule 4b (ADR 0032, audit #3 NEW-R1-1): a claim filed within the
     // cooldown after a cover adjustment's proposal needs the same approval at
@@ -189,10 +188,7 @@ pub fn handle_pay_claim(
         && u64::from(filing.filed_at)
             < u64::from(g.cover_adjusted_at) + COVER_ADJUST_CLAIM_COOLDOWN_SECS as u64
     {
-        require!(
-            filing.approved_amount == amount,
-            MutavError::ClaimNeedsApproval
-        );
+        require!(approved, MutavError::ClaimNeedsApproval);
     }
 
     // Rule 5: the sliding window (ADR 0019, ADR 0039). Every payment is
@@ -203,27 +199,20 @@ pub fn handle_pay_claim(
     // config delay has passed since `approved_at`, so the pauser or a
     // guardian can `veto_approval` first.
     let now = Clock::get()?.unix_timestamp;
-    let delay = ctx
-        .accounts
-        .protocol
-        .config_delay_secs
-        .max(MIN_CONFIG_DELAY_SECS);
     let state = &mut ctx.accounts.state;
     // The effective day: a clock step back keeps the anchor's day, and the
     // payment is booked there.
     let day = state.roll_claim_window(now.div_euclid(SECONDS_PER_DAY));
-    if state.claim_window_paid() + amount as u128 > caps.max_claim_per_period as u128 {
-        require!(
-            filing.approved_amount == amount,
-            MutavError::ClaimPeriodCapExceeded
-        );
+    let window_paid = state.claim_window_paid() + amount as u128;
+    if window_paid > caps.max_claim_per_period as u128 {
+        require!(approved, MutavError::ClaimPeriodCapExceeded);
         // An approval from the binary before ADR 0039 has no `approved_at`:
-        // it is re-approved before an over-cap payment, so it waits too.
-        require!(filing.approved_at != 0, MutavError::ApprovalNotReady);
-        // In i64 from a u32 and a delay bounded by MAX_CONFIG_DELAY_SECS: no
+        // it is re-approved before an over-cap payment, so it waits too. In
+        // i64 from a u32 and a delay bounded by MAX_CONFIG_DELAY_SECS: no
         // overflow.
+        let ready_at = i64::from(filing.approved_at) + ctx.accounts.protocol.config_delay();
         require!(
-            now >= i64::from(filing.approved_at) + delay,
+            filing.approved_at != 0 && now >= ready_at,
             MutavError::ApprovalNotReady
         );
     }
@@ -271,7 +260,7 @@ pub fn handle_pay_claim(
     // The payment, recorded on the filing in place (R6): the padding is
     // re-written from the decoded value. A paid filing is never paid again.
     filing.status = CLAIM_PAID;
-    if filing.approved_amount == amount {
+    if approved {
         filing.flags |= PAYOUT_ADMIN_PATH;
     }
     filing.try_serialize(&mut &mut filing_info.try_borrow_mut_data()?[..])?;
@@ -311,7 +300,7 @@ pub fn handle_pay_claim(
     book.provisions_sum = provisions_before.saturating_sub(released);
     book.claims_paid_sum = book.claims_paid_sum.saturating_add(amount);
 
-    let window_paid = u64::try_from(state.claim_window_paid()).unwrap_or(u64::MAX);
+    let window_paid = u64::try_from(window_paid).unwrap_or(u64::MAX);
     let (provisions_after, coverage_required_after, brs_balance_after, claims_paid_total) = (
         state.provisions,
         state.coverage_required,
