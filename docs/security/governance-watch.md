@@ -44,7 +44,7 @@ Exit codes and alerts:
 
 | Exit | Meaning | Alert |
 |---|---|---|
-| 0 | No findings. | None. |
+| 0 | No findings. | None, except the Monday heartbeat run, which mails "alive, no findings". |
 | 1 | One or more findings. | Email, run marked failed. |
 | 2 | The watcher could not complete: RPC error, malformed expected state, cluster refused. Findings from the checks that did run are still listed. | Email, run marked failed. |
 
@@ -63,7 +63,7 @@ bun run governance-watch -- --expected governance/expected-state.devnet.json \
 
 ## Schedule and its limits
 
-The workflow ([`.github/workflows/governance-watch.yml`](../../.github/workflows/governance-watch.yml)) runs at minute 17 of every sixth hour (`17 */6 * * *`) and on demand (`workflow_dispatch`). Proposals are rare, so the founders chose a sparse schedule (2026-11-01).
+The workflow ([`.github/workflows/governance-watch.yml`](../../.github/workflows/governance-watch.yml)) runs at minute 17 of every sixth hour (`17 */6 * * *`) and on demand (`workflow_dispatch`). Every Monday at 09:00 UTC (`0 9 * * 1`) a heartbeat run mails its result even when it is 0: no Monday mail means the watch itself is down. Both schedules are off until the devnet redeploy fills the expected state. Proposals are rare, so the founders chose a sparse schedule (2026-11-01).
 
 <a id="limits"></a>
 

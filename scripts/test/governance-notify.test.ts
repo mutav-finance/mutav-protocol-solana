@@ -42,6 +42,7 @@ describe('buildRequest', () => {
     expect(subjectFor('1', 'devnet')).toBe('[MUTAV governance] devnet: findings');
     expect(subjectFor('2', 'devnet')).toContain('could not complete');
     expect(subjectFor('', 'devnet')).toContain('did not run');
+    expect(subjectFor('0', 'devnet')).toBe('[MUTAV governance] devnet: alive, no findings');
   });
 });
 
