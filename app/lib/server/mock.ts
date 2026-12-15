@@ -21,6 +21,7 @@ import {
   type ReserveConfig,
   type VaultState,
   TOKEN_PROGRAM_ADDRESS,
+  LOCKED_MIN_SHARES,
 } from "@mutav-finance/mutav-protocol-solana";
 import { REF, refHex, sha256 } from "../refs";
 import { bytesToHex, fromHex } from "../serde";
@@ -196,7 +197,8 @@ async function build() {
   const feesNet = fees.reduce((s, f) => s + f.data.net, 0n);
   const incomeNet = income.reduce((s, r) => s + r.data.net, 0n);
   const claimsPaid = filings.filter((f) => f.data.status !== 0).reduce((s, f) => s + f.data.provision, 0n);
-  const sharesOutstanding = deposited + seedFill;
+  // ADR 0038 d1: init_reserve deposits LOCKED_MIN_SHARES at par before any fill.
+  const sharesOutstanding = deposited + seedFill + LOCKED_MIN_SHARES;
 
   const deposits = [
     {
@@ -270,7 +272,7 @@ async function build() {
     claimsTailSecs: 365n * DAY, paymentTermSecs: 0n, guarantorNoticeSecs: 120n * DAY, termsHash: zeros(32), endReasonRules, refSchema: 1, reserved: zeros(32),
   } as unknown as Product;
 
-  const brsBalance = deposited + seedFill + feesNet + incomeNet - claimsPaid;
+  const brsBalance = deposited + seedFill + LOCKED_MIN_SHARES + feesNet + incomeNet - claimsPaid;
   const state = {
     discriminator: disc,
     version: 1,
@@ -303,7 +305,7 @@ async function build() {
     // The one paid claim, in its UTC-day bucket (day % 31) of the 31-day window.
     claimDayBuckets: Array.from({ length: 31 }, (_, i) => (BigInt(i) === ((now - 19n * DAY) / DAY) % 31n ? claimsPaid : 0n)),
     claimDayAnchor: (now - 19n * DAY) / DAY,
-    depositedAssetsTotal: deposited + seedFill,
+    depositedAssetsTotal: deposited + seedFill + LOCKED_MIN_SHARES,
     mintedSharesTotal: sharesOutstanding,
     redeemedSharesTotal: 0n,
     redeemedAssetsTotal: 0n,

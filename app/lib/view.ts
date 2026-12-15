@@ -512,7 +512,7 @@ export type FlowTotals = {
 };
 
 export function moneyFlows(
-  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal">,
+  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal" | "depositedAssetsTotal" | "redeemedAssetsTotal">,
   ledger: Pick<Ledger, "fees" | "income" | "claimPayments" | "capitalEvents">,
 ): {
   totals: FlowTotals;
@@ -528,13 +528,9 @@ export function moneyFlows(
   for (const p of ledger.claimPayments) {
     rows.push({ kind: "claim", account: p.signature, isTx: true, at: p.ts, reserveDelta: -p.amount, treasury: 0n, detail: LEG_LABEL[legName(p.leg)] });
   }
-  let depositsIn = 0n;
-  let redemptionsOut = 0n;
   for (const e of ledger.capitalEvents) {
     const n = e.toSeq - e.fromSeq + 1n;
     const requests = `${n} request${n === 1n ? "" : "s"}`;
-    if (e.side === "deposit") depositsIn += e.assets;
-    else redemptionsOut += e.assets;
     rows.push({
       kind: e.side,
       account: e.signature,
@@ -552,8 +548,9 @@ export function moneyFlows(
       feeTakeToTreasury: state.feeTakeTotal,
       incomeNetToReserve: state.incomeTotal,
       claimsPaid: state.claimsPaidTotal,
-      depositsIn,
-      redemptionsOut,
+      // Lifetime totals; the deposit total includes the 10 BRS of locked minimum shares seeded at init (ADR 0038 d1).
+      depositsIn: state.depositedAssetsTotal,
+      redemptionsOut: state.redeemedAssetsTotal,
     },
     rows,
   };

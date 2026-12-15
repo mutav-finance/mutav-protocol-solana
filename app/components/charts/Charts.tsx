@@ -7,14 +7,14 @@
  * (aria-label + hover title); the table under each chart is its full text
  * alternative.
  */
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Mono } from "@/components/Mono";
 import { RoleTag } from "@/components/RoleTag";
-import { agencyCoverShare, claimSpeed, coverBars, flowBars, frac, navBasis, coverageMeter } from "@/lib/charts";
+import { agencyCoverShare, claimSpeed, coverBars, frac, navBasis, coverageMeter } from "@/lib/charts";
 import { fmtBps, fmtBrs, fmtDuration, fmtPct } from "@/lib/format";
 import type { ClaimCap } from "@/lib/operator";
 import type { Composition } from "@/lib/reserve-assets";
-import type { AgencyRow, ClaimRow, CoverageRow, FlowTotals } from "@/lib/view";
+import type { AgencyRow, ClaimRow, CoverageRow } from "@/lib/view";
 import type { Coverage } from "@mutav-finance/mutav-protocol-solana";
 
 const pct = (f: number) => `${(f * 100).toFixed(3)}%`;
@@ -265,56 +265,6 @@ export function ClaimSpeedChart({ rows, now }: { rows: ClaimRow[]; now: bigint }
             text: c.payToSettle === null ? "—" : `${fmtDuration(c.payToSettle)}${c.pending ? " so far" : ""}`,
           }),
         )}
-      </div>
-    </ChartFrame>
-  );
-}
-
-// ── Money flows ─────────────────────────────────────────────────────────────
-
-export function FlowChart({ totals }: { totals: FlowTotals }) {
-  const { bars, axis } = flowBars(totals);
-  const half: CSSProperties = { minWidth: 0 };
-  return (
-    <ChartFrame
-      title="Money in and out of the reserve, by who moved it"
-      legend={
-        <Legend>
-          <Swatch color={C.ink} label="into the reserve" />
-          <Swatch color={C.mid} label="out of the reserve" />
-          <Swatch color={C.mid} label="outside the reserve" outline />
-        </Legend>
-      }
-      caption={<>Guarantee fees, issuer income (swept from the income inbox), the fee take and claim payments are VaultState totals (complete). Deposits and redemptions sum the fill events in the last 100 transactions of each escrow. Totals since launch, not a time series: the chain keeps no balance history to plot.</>}
-    >
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-        {bars.map((b) => {
-          const f = frac(b.amount, axis);
-          const sign = b.direction === "in" ? "+" : b.direction === "out" ? "−" : "";
-          return (
-            <Row
-              key={b.key}
-              labelWidth={210}
-              label={
-                <RowLabel sub={<span style={{ display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>{b.requestedBy && <RoleTag role={b.requestedBy} prefix="req." />}<RoleTag role={b.by} prefix={b.requestedBy ? "fill" : "by"} /></span>}>
-                  {b.label}
-                </RowLabel>
-              }
-              value={`${sign}${fmtBrs(b.amount, 0)}`}
-              summary={`${b.label}: ${sign}${fmtBrs(b.amount)}${b.direction === "outside" ? ", paid to the treasury outside the reserve" : ""}.`}
-            >
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0, borderLeft: "none" }}>
-                <div style={{ ...half, borderRight: "1px solid var(--color-text-3)" }}>
-                  {b.direction === "out" && <Track align="right" segs={[{ f, color: C.mid }]} />}
-                </div>
-                <div style={half}>
-                  {b.direction === "in" && <Track segs={[{ f, color: C.ink }]} />}
-                  {b.direction === "outside" && <Track segs={[{ f, color: C.mid, outline: true }]} />}
-                </div>
-              </div>
-            </Row>
-          );
-        })}
       </div>
     </ChartFrame>
   );
