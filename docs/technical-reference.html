@@ -974,8 +974,8 @@ window:       day    = max(floor(now / 86,400), claim_day_anchor)
 
 <h3 id="operator-compromise">9.4 Operator-compromise runbook<a class="anchor" href="#operator-compromise">#</a></h3>
 <ol>
-<li><strong>Freeze.</strong> The pauser runs <code>revoke_operator</code> at once (it also clears the pending operator key), and <code>pause</code> if needed. If the pauser key is suspect, the admin runs <code>revoke_pauser</code>.</li>
-<li><strong>Appoint.</strong> The admin proposes a new operator with <code>propose_role(OPERATOR, key)</code>; the new key accepts with <code>accept_role</code> within 72 hours. A new pauser can be proposed in the same Squads proposal.</li>
+<li><strong>Freeze.</strong> The pauser runs <code>revoke_operator</code> at once (it also clears the pending operator key), and <code>pause</code> if needed. If the pauser key is suspect, the admin removes it first with a lone <code>RevokePauser</code> config change, which waits the config delay.</li>
+<li><strong>Appoint.</strong> The admin proposes a new operator with <code>propose_operator(key)</code>; the new key accepts with <code>accept_operator</code> after the config delay and within the 72 hours that follow. If the pauser key is suspect, propose the operator only after its removal has taken effect.</li>
 <li><strong>Reconcile.</strong> The new operator compares the platform's contract registry and audit trail with on-chain events and <code>refs_hash</code> values since the compromise.</li>
 <li><strong>Correct with ordinary operator actions.</strong> Fake registrations: <code>close_guarantee(VOID)</code>. Until the later claim instructions ship, a fake filing stays provisioned and is never paid; later, <code>amend_claim(0)</code> withdraws it and <code>reinstate_guarantee</code> undoes a wrongful close. No admin rollback instruction exists.</li>
 <li><strong>Accept the bounded loss.</strong> Claim payments made with the compromised key are irreversible, bounded by the caps, and landed in MUTAV's own payments account.</li>
