@@ -108,6 +108,7 @@ jobs:
       # step above). The default binary must hold none.
       - name: The default build holds no build-flavour marker
         run: |
+          test -s target/deploy/mutav.so
           if LC_ALL=C grep -aq 'MUTAV_BUILD_FLAVOUR' target/deploy/mutav.so; then
             echo "::error::the default build of target/deploy/mutav.so holds a build-flavour marker"
             exit 1
