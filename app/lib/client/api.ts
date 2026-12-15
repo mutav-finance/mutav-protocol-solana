@@ -18,12 +18,21 @@ export class ApiError extends Error {
 
 async function parse<T>(res: Response): Promise<T> {
   const text = await res.text();
-  const body = text ? decode<T & { error?: string; logs?: string[]; notConfigured?: boolean; busy?: boolean }>(text) : ({} as never);
   if (!res.ok) {
+    type Err = { error?: string; logs?: string[]; notConfigured?: boolean; busy?: boolean };
+    // A gateway or CDN error page (HTML 504, plain-text 429) is not our JSON.
+    let body: Err | null = {};
+    try {
+      if (text) body = decode<Err>(text);
+    } catch {
+      body = null;
+    }
+    // Busy: the route says so, a 429, or a non-JSON 5xx from in front of the app. The app's own JSON 5xx (503 notConfigured, 502 with logs) stay errors.
+    const busy = !!body?.busy || res.status === 429 || (body === null && res.status >= 500);
     const after = Number(res.headers.get("retry-after"));
-    throw new ApiError(body.error ?? `HTTP ${res.status}`, res.status, body.logs ?? null, !!body.notConfigured, !!body.busy || res.status === 429, Number.isFinite(after) && after > 0 ? after : null);
+    throw new ApiError(body?.error ?? `HTTP ${res.status}`, res.status, body?.logs ?? null, !!body?.notConfigured, busy, Number.isFinite(after) && after > 0 ? after : null);
   }
-  return body;
+  return text ? decode<T>(text) : ({} as T);
 }
 
 export const getJson = async <T>(url: string): Promise<T> => parse<T>(await fetch(url, { cache: "no-store" }));
