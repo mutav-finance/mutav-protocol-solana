@@ -12,9 +12,7 @@ import {
   createNoopSigner,
   createTransactionMessage,
   fetchEncodedAccount,
-  getAddressEncoder,
   getBase64EncodedWireTransaction,
-  getProgramDerivedAddress,
   isAddress,
   pipe,
   setTransactionMessageFeePayer,
@@ -120,6 +118,9 @@ import {
   getUnpauseInstruction,
   operatorKeyPda,
   withOperatorKeyMarkers,
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+  findOwnerTokenAddress,
+  TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
 import { ALLOWLIST_TEXT, checkAllowlist } from "../allowlist";
 import { allowlistedFillCount } from "../queue";
@@ -132,13 +133,11 @@ import { CLAIM_FILED, closeRefusal, GUARANTEE_ACTIVE, GUARANTEE_CLOSED, GUARANTE
 import type { ConfigTarget, GuaranteeKey, TxRequest } from "../tx-kinds";
 import { ADMIN_KINDS, EDITABLE_CAPS, MAX_APPROVALS_PER_PROPOSAL } from "../tx-kinds";
 import type { Ledger, ReserveView } from "../view";
-import { READ, rpcFor } from "./chain";
+import { READ, rpcFor, tokenAmount } from "./chain";
 import { serverEnv, type ServerEnv } from "./env";
 import { COMPUTE_BUDGET_PROGRAM } from "./relay";
 
 export const SYSTEM_PROGRAM = address("11111111111111111111111111111111");
-export const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
-export const ASSOCIATED_TOKEN_PROGRAM = address("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 
 /** `advance_queue_head` queue ids (`QUEUE_DEPOSIT`, `QUEUE_REDEEM`). */
 export const QUEUE_ID = { deposit: 1, redeem: 2 } as const;
@@ -162,30 +161,13 @@ const DEFAULT_KEY = SYSTEM_PROGRAM;
 /** Default NAV tolerance of a fill or halt-clear proposal: ±1%. */
 export const DEFAULT_NAV_TOLERANCE_BPS = 100;
 
-export async function associatedTokenAddress(owner: Address, mint: Address, tokenProgram: Address = TOKEN_PROGRAM) {
-  const e = getAddressEncoder();
-  const [ata] = await getProgramDerivedAddress({
-    programAddress: ASSOCIATED_TOKEN_PROGRAM,
-    seeds: [e.encode(owner), e.encode(tokenProgram), e.encode(mint)],
-  });
-  return ata;
-}
-
-/** SPL token account `amount`: u64 LE at [64..72); null when the account does not exist. */
-export async function tokenAmount(env: ServerEnv, account: Address): Promise<bigint | null> {
-  const a = await fetchEncodedAccount(rpcFor(env), account, READ);
-  if (!a.exists || (a.data as Uint8Array).length < 72) return null;
-  const d = a.data as Uint8Array;
-  return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(64, true);
-}
-
 /** Associated Token Account program `CreateIdempotent` (instruction 1). */
-export async function createAtaIdempotent(payer: Address, owner: Address, mint: Address, tokenProgram: Address = TOKEN_PROGRAM): Promise<Instruction> {
+export async function createAtaIdempotent(payer: Address, owner: Address, mint: Address, tokenProgram: Address): Promise<Instruction> {
   return {
-    programAddress: ASSOCIATED_TOKEN_PROGRAM,
+    programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
     accounts: [
       { address: payer, role: AccountRole.WRITABLE_SIGNER },
-      { address: await associatedTokenAddress(owner, mint, tokenProgram), role: AccountRole.WRITABLE },
+      { address: await findOwnerTokenAddress({ owner, mint, tokenProgram }), role: AccountRole.WRITABLE },
       { address: owner, role: AccountRole.READONLY },
       { address: mint, role: AccountRole.READONLY },
       { address: SYSTEM_PROGRAM, role: AccountRole.READONLY },
@@ -417,8 +399,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       };
       const sources = {
         unsolicited: () => ({ source: UnsolicitedSource.Unsolicited, from: a.unsolicited, mint, tokenProgram }),
-        pending_redemptions_surplus: () => ({ source: UnsolicitedSource.PendingRedemptionsSurplus, from: a.pendingRedemptions, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM }),
-        foreign: () => ({ source: UnsolicitedSource.Foreign, from: own(req.from, "from"), mint: own(req.mint, "mint"), tokenProgram: TOKEN_PROGRAM }),
+        pending_redemptions_surplus: () => ({ source: UnsolicitedSource.PendingRedemptionsSurplus, from: a.pendingRedemptions, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM_ADDRESS }),
+        foreign: () => ({ source: UnsolicitedSource.Foreign, from: own(req.from, "from"), mint: own(req.mint, "mint"), tokenProgram: TOKEN_PROGRAM_ADDRESS }),
         lamports: () => ({ source: UnsolicitedSource.Lamports, from: own(req.from, "from"), mint: undefined, tokenProgram: undefined }),
       };
       const src = Object.hasOwn(sources, req.source) ? sources[req.source]() : null;
@@ -426,7 +408,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       const tx = (await rpcFor(ctx.env ?? serverEnv())
         .getTransaction(req.transferSig as never, { encoding: "json", maxSupportedTransactionVersion: 0, ...READ } as never)
         .send()) as unknown as TransferTransaction | null;
-      const to = burn ? undefined : src.mint && src.tokenProgram ? await associatedTokenAddress(compliance, src.mint, src.tokenProgram) : compliance;
+      const to = burn ? undefined : src.mint && src.tokenProgram ? await findOwnerTokenAddress({ owner: compliance, mint: src.mint, tokenProgram: src.tokenProgram }) : compliance;
       const problems = returnTransferProblems(tx, {
         burn,
         amount: req.amount,
@@ -580,7 +562,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             // Audit #5 F-P2-1: the share supply gates inflows.
             shareMint: a.shareMint,
             feeReceipt,
-            source: await associatedTokenAddress(signerAddress, mint, tokenProgram),
+            source: await findOwnerTokenAddress({ owner: signerAddress, mint, tokenProgram }),
             reserve: a.reserve,
             treasuryAccount: r.config.treasuryAccount,
             reserveMint: mint,
@@ -709,7 +691,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             ...both,
             owner: signer,
             depositRequest: (await findDepositRequestPda({ config, seq }, o))[0],
-            source: await associatedTokenAddress(signerAddress, mint, tokenProgram),
+            source: await findOwnerTokenAddress({ owner: signerAddress, mint, tokenProgram }),
             pendingDeposits: a.pendingDeposits,
             reserveMint: mint,
             tokenProgram,
@@ -730,7 +712,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             signer,
             owner: signerAddress,
             depositRequest: (await findDepositRequestPda({ config, seq: req.seq }, o))[0],
-            destination: await associatedTokenAddress(signerAddress, mint, tokenProgram),
+            destination: await findOwnerTokenAddress({ owner: signerAddress, mint, tokenProgram }),
             pendingDeposits: a.pendingDeposits,
             vaultAuthority: a.vaultAuthority,
             reserveMint: mint,
@@ -745,8 +727,8 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
       // only when the owner's share account is empty (request_redeem.rs), so
       // a holder sends an empty proof, listed or not. The balance is read from
       // the same account the instruction passes as `owner_shares`.
-      const ownerShares = await associatedTokenAddress(signerAddress, a.shareMint);
-      const held = ctx.ownerShares !== undefined ? ctx.ownerShares : await tokenAmount(ctx.env ?? serverEnv(), ownerShares);
+      const ownerShares = await findOwnerTokenAddress({ owner: signerAddress, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM_ADDRESS });
+      const held = ctx.ownerShares !== undefined ? ctx.ownerShares : tokenAmount(await fetchEncodedAccount(rpcFor(ctx.env ?? serverEnv()), ownerShares, READ));
       const proof = (held ?? 0n) > 0n ? [] : await allowlistProof(ctx, signerAddress);
       const seq = r.state.nextRedeemSeq;
       return [
@@ -758,7 +740,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             ownerShares,
             pendingRedemptions: a.pendingRedemptions,
             shareMint: a.shareMint,
-            shareTokenProgram: TOKEN_PROGRAM,
+            shareTokenProgram: TOKEN_PROGRAM_ADDRESS,
             systemProgram: SYSTEM_PROGRAM,
             shares: req.shares,
             minAssetsOut: priceLimit(req.minAssetsOut),
@@ -777,11 +759,11 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             signer,
             owner: signerAddress,
             redeemRequest: (await findRedeemRequestPda({ config, seq: req.seq }, o))[0],
-            ownerShares: await associatedTokenAddress(signerAddress, a.shareMint),
+            ownerShares: await findOwnerTokenAddress({ owner: signerAddress, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM_ADDRESS }),
             pendingRedemptions: a.pendingRedemptions,
             vaultAuthority: a.vaultAuthority,
             shareMint: a.shareMint,
-            shareTokenProgram: TOKEN_PROGRAM,
+            shareTokenProgram: TOKEN_PROGRAM_ADDRESS,
           },
           o,
         ),
@@ -795,7 +777,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             ...reserveAcc,
             owner: signer,
             redeemRequest: (await findRedeemRequestPda({ config, seq: req.seq }, o))[0],
-            destination: await associatedTokenAddress(signerAddress, mint, tokenProgram),
+            destination: await findOwnerTokenAddress({ owner: signerAddress, mint, tokenProgram }),
             claims: a.claims,
             vaultAuthority: a.vaultAuthority,
             reserveMint: mint,
@@ -813,9 +795,9 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             owner: signer,
             depositRequest: (await findDepositRequestPda({ config, seq: req.seq }, o))[0],
             shareMint: a.shareMint,
-            ownerShares: await associatedTokenAddress(signerAddress, a.shareMint),
+            ownerShares: await findOwnerTokenAddress({ owner: signerAddress, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM_ADDRESS }),
             vaultAuthority: a.vaultAuthority,
-            shareTokenProgram: TOKEN_PROGRAM,
+            shareTokenProgram: TOKEN_PROGRAM_ADDRESS,
           },
           o,
         ),
@@ -849,7 +831,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
           vaultAuthority: a.vaultAuthority,
           reserveMint: mint,
           tokenProgram,
-          shareTokenProgram: TOKEN_PROGRAM,
+          shareTokenProgram: TOKEN_PROGRAM_ADDRESS,
           count: req.count,
           maxAssets: req.maxAssets,
           navBounds: navBounds(req.navBounds),
@@ -1047,7 +1029,7 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             signer,
             owner,
             depositRequest,
-            destination: await associatedTokenAddress(owner, mint, tokenProgram),
+            destination: await findOwnerTokenAddress({ owner, mint, tokenProgram }),
             pendingDeposits: a.pendingDeposits,
             vaultAuthority: a.vaultAuthority,
             reserveMint: mint,
@@ -1069,11 +1051,11 @@ export async function composeInstructions(req: TxRequest, signerAddress: Address
             signer,
             owner,
             redeemRequest,
-            ownerShares: await associatedTokenAddress(owner, a.shareMint),
+            ownerShares: await findOwnerTokenAddress({ owner, mint: a.shareMint, tokenProgram: TOKEN_PROGRAM_ADDRESS }),
             pendingRedemptions: a.pendingRedemptions,
             vaultAuthority: a.vaultAuthority,
             shareMint: a.shareMint,
-            shareTokenProgram: TOKEN_PROGRAM,
+            shareTokenProgram: TOKEN_PROGRAM_ADDRESS,
           },
           o,
         ),

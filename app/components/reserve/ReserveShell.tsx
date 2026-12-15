@@ -132,7 +132,7 @@ export function ReserveShell({ children }: { children: ReactNode }) {
     "This page reads the chain every 10 seconds.",
     poll.updatedAt ? `Last read ${new Date(poll.updatedAt).toISOString().slice(11, 19)} UTC.` : "",
     published ? `The share price, coverage and mode were last published on-chain at ${fmtTime(published)}.` : "",
-    poll.busy ? "The RPC is busy: showing the last good read and retrying." : "",
+    poll.busy ? "The RPC is busy: showing the last good read and retrying." : poll.error ? "The last read failed: showing the last good read and retrying." : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -161,9 +161,9 @@ export function ReserveShell({ children }: { children: ReactNode }) {
               {live && (
                 <span title={liveTitle} className="inline-flex cursor-default items-center gap-2 whitespace-nowrap">
                   {/* The pulse only while the on-chain figures are fresh: a stale refresh is not "live". */}
-                  {live.fresh && <span className="live-dot" aria-hidden="true" />}
+                  {live.fresh && !poll.error && <span className="live-dot" aria-hidden="true" />}
                   {live.text}
-                  {poll.busy ? " · chain busy, retrying" : ""}
+                  {poll.busy ? " · chain busy, retrying" : poll.error ? " · last read failed, retrying" : ""}
                 </span>
               )}
               <Button

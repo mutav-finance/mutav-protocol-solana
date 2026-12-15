@@ -4,7 +4,9 @@
  * issuer income, claim payment, queue fill) is undone in reverse order, which
  * gives the balance just after every movement. Undated rows (only a slot is
  * known) cannot be placed on a time axis: their effect stays in the opening
- * balance. Pure; no number is invented beyond these differences.
+ * balance, and so do rows older than `windowStart` (the oldest transaction
+ * the event read covered): fills and claim payments of that era are not in
+ * the ledger, so walking back through their fees alone would be wrong. Pure; no number is invented beyond these differences.
  */
 import type { FlowKind, FlowRow } from "./view";
 
@@ -27,9 +29,9 @@ export type History = {
   now: bigint;
 };
 
-export function stableAssetsHistory(rows: Pick<FlowRow, "at" | "reserveDelta" | "kind">[], current: bigint, now: bigint): History {
+export function stableAssetsHistory(rows: Pick<FlowRow, "at" | "reserveDelta" | "kind">[], current: bigint, now: bigint, windowStart: bigint | null = null): History {
   const dated = rows
-    .filter((r): r is typeof r & { at: bigint } => r.at !== null)
+    .filter((r): r is typeof r & { at: bigint } => r.at !== null && (windowStart === null || r.at >= windowStart))
     .map((r) => ({ at: r.at > now ? now : r.at, delta: r.reserveDelta, kind: r.kind }))
     // Newest first; a stable sort keeps same-second rows in ledger order.
     .sort((a, b) => (a.at === b.at ? 0 : a.at > b.at ? -1 : 1));

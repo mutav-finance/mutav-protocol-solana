@@ -28,9 +28,9 @@ import {
   parseMutavInstruction,
   publishedNav,
   coverageFromAccounts,
+  ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
 } from "@mutav-finance/mutav-protocol-solana";
 import type { ServerEnv } from "./env";
-import { ASSOCIATED_TOKEN_PROGRAM } from "./compose";
 import { isLiveProposal } from "../config-diff";
 import { contextForProposal, decodeInstruction, emptyVaultTransaction, exposureLimitKeys, foreignPrograms, newMoneyAccount, squadsConfigChange, tokenAccountFacts, unknownTransactionAccount, type DecodeContext, type DecodedInstruction, type MultisigNow, type RawInstruction, type SquadsConfigAction } from "../proposal-decode";
 import { bytesToHex, fromHex } from "../serde";
@@ -430,7 +430,7 @@ export function proposalIntent(env: ServerEnv, index: bigint, title: string, inn
   const instructions = inner.map((ix) => {
     const metas = ix.accounts ?? [];
     // A token return creates the compliance account's ATA first (verify-proposal decodes it as ata.CreateIdempotent).
-    if (ix.programAddress === ASSOCIATED_TOKEN_PROGRAM && ix.data?.length === 1 && ix.data[0] === 1 && metas.length === ATA_CREATE_ACCOUNTS.length) {
+    if (ix.programAddress === ASSOCIATED_TOKEN_PROGRAM_ADDRESS && ix.data?.length === 1 && ix.data[0] === 1 && metas.length === ATA_CREATE_ACCOUNTS.length) {
       return { program: "ata", name: "CreateIdempotent", args: {}, accounts: Object.fromEntries(ATA_CREATE_ACCOUNTS.map((n, i) => [n, acct(metas[i]!.address)])), remainingAccounts: [] };
     }
     if (ix.programAddress !== env.programId) throw new Error(`instruction for ${ix.programAddress}: only MUTAV instructions and an ATA create are exported`);

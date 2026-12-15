@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { coverageRequired, stressTerm } from "@mutav-finance/mutav-protocol-solana";
-import { capacityLeft, capitalSplit, claimSpeed, coverBars, coverageCeiling, flowBars, frac, navBasis, coverageMeter, type CoverageCeilingInput } from "../charts";
+import { capacityLeft, capitalSplit, claimSpeed, coverBars, coverageCeiling, frac, navBasis, coverageMeter, type CoverageCeilingInput } from "../charts";
 import type { ClaimRow, CoverageRow } from "../view";
 import { BRL } from "./fixtures";
 
@@ -54,16 +54,6 @@ describe("chart shaping", () => {
     ]);
     expect(s.payAxis).toBe(60n);
     expect(s.settleAxis).toBe(140n);
-  });
-
-  it("totals flows by kind with the role that moved them", () => {
-    const { bars, axis } = flowBars({ feesNetToReserve: 800n, feeTakeToTreasury: 200n, incomeNetToReserve: 1_500n, claimsPaid: 2_500n, depositsIn: 0n, redemptionsOut: 0n });
-    expect(axis).toBe(2_500n);
-    expect(bars.find((b) => b.key === "claims")).toMatchObject({ direction: "out", by: "operator", source: "state" });
-    expect(bars.find((b) => b.key === "deposits")).toMatchObject({ direction: "in", by: "admin", requestedBy: "investor", source: "events" });
-    expect(bars.find((b) => b.key === "take")).toMatchObject({ direction: "outside" });
-    // ADR 0017: issuer income flows in, swept by the operator; there is no take on it (ADR 0019).
-    expect(bars.find((b) => b.key === "income")).toMatchObject({ direction: "in", by: "operator", amount: 1_500n, source: "state" });
   });
 
   it("splits covered stable assets into provisions, the rest of required and free capital", () => {

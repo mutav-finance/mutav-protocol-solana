@@ -5,7 +5,7 @@ import { BRL, config as reserveConfig, state } from "./fixtures";
 /** The reserve config with the protocol's pause flag, as `withPause` gives it. */
 const config = (over: Record<string, unknown> = {}) => ({ paused: false, ...reserveConfig(), ...over }) as ReturnType<typeof reserveConfig> & { paused: boolean };
 
-const sol = { netAssets: 100_000n * BRL, stableAssets: 50_000n * BRL, freeCapital: 5_000n * BRL, liquidBudget: 50_000n * BRL };
+const sol = { netAssets: 100_000n * BRL, stableAssets: 50_000n * BRL, freeCapital: 5_000n * BRL, liquidBudget: 50_000n * BRL, underCovered: false };
 const st = state({ depositHead: 0n, redeemHead: 0n, sharesOutstanding: 100_000n * BRL, fulfilHalted: false, mode: 0 } as never);
 const dep = (seq: bigint, owner: string, assets: bigint, minSharesOut = 0n) => ({ address: `D${seq}`, data: { status: 0, seq, owner, assets, minSharesOut } });
 const red = (seq: bigint, owner: string, shares: bigint, minAssetsOut = 0n) => ({ address: `R${seq}`, data: { status: 0, seq, owner, shares, minAssetsOut } });
@@ -28,6 +28,15 @@ describe("queue heads (Q-2 / F10 explanation)", () => {
     expect(depositHead(config(), st, sol, L([dep(0n, "A", 1_000n * BRL, 2_000n * BRL)]), null)!.stuck.join()).toMatch(/price limit is not met/);
     expect(depositHead(config(), st, sol, L([dep(0n, "A", 1_000n * BRL)]), ["B"])!.stuck.join()).toMatch(/not on the current allowlist/);
     expect(depositHead(config({ caps: { ...config().caps, maxTvl: 50_500n * BRL } } as never), st, sol, L([dep(0n, "A", 1_000n * BRL)]), null)!.stuck.join()).toMatch(/max TVL/);
+  });
+  it("explains an underwater reserve on both sides, and live under-coverage on the redeem side", () => {
+    // 10 shares outstanding, nothing behind them: NAV per share is below its smallest unit (require_not_underwater).
+    const wet = { ...sol, netAssets: 0n };
+    const s0 = { ...st, sharesOutstanding: 10_000_000n };
+    expect(depositHead(config(), s0, wet, L([dep(0n, "A", 1_000n * BRL)]), null)!.stuck.join()).toMatch(/underwater/);
+    expect(redeemHead(config(), s0, wet, L([], [red(0n, "A", 1n)]))!.stuck.join()).toMatch(/underwater/);
+    // mode is still 0 (not refreshed), but coverage is short now: fulfil_redeems recomputes it.
+    expect(redeemHead(config(), st, { ...sol, underCovered: true }, L([], [red(0n, "A", 1n)]))!.stuck.join()).toMatch(/under-covered/);
   });
   it("sets a price limit a little under the preview", () => {
     expect(limitWithSlippage(10_000n, 100)).toBe(9_900n);

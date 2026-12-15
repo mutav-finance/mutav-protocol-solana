@@ -45,7 +45,7 @@ import {
 import { readReserve } from "../lib/server/chain";
 import { composeInstructions, withComputeUnitLimit } from "../lib/server/compose";
 import { serverEnv } from "../lib/server/env";
-import { randomRef, REF } from "../lib/refs";
+import { demoRefsRoot, randomRef, REF } from "../lib/refs";
 import { bytesToHex, fromHex } from "../lib/serde";
 import type { TxRequest } from "../lib/tx-kinds";
 import { assertLocal, defaultKeysDir, localKeys, protocolLib, signAndSend, type Role } from "./lib/local";
@@ -62,7 +62,7 @@ export type SeedResult = {
   keysDir: string;
   keys: Record<Role, { path: string; address: string }>;
   operator: string;
-  /** What the operator keeps off-chain: agency label → opaque id, lease → refs_hash salt. */
+  /** What the operator keeps off-chain: agency label → opaque id, lease → refs_root salt. */
   operatorRefs: { agencyIds: Record<string, string>; refsSalts: Record<string, string> };
 };
 
@@ -166,7 +166,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   await p.send(rpc, s("admin"), [await p.composePromoteReserve(cfg, s("admin"))]);
   const tree = await buildAllowlist(allowlist);
   await p.send(rpc, s("admin"), [await p.composeSetAllowlistRoot(cfg, tree.root, s("admin"))]);
-  const reserveAddrs = await findReserveAddresses(0);
+  const reserveAddrs = await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS });
   const config = reserveAddrs.config;
   log(`ProtocolConfig ${reserveAddrs.protocol}, reserve 0 ReserveConfig ${config}, product 1 v1 created`);
   const delay = (await fetchProtocolConfig(rpc, reserveAddrs.protocol)).data.configDelaySecs;
@@ -188,8 +188,8 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
 
   console.log("\n== seed: three guarantees");
   // Opaque random agency ids, held by the operator (here, this run).
-  // Opaque agency ids and refs-hash salts, kept by the operator (here, for
-  // this run, returned in the seed result) so each refs_hash can be re-checked.
+  // Opaque agency ids and refs_root salts, kept by the operator (here, for
+  // this run, returned in the seed result) so each refs_root can be re-checked.
   const agencyIds = new Map<string, string>();
   const agencyId = (agency: string) => agencyIds.get(agency) ?? (agencyIds.set(agency, randomRef()), agencyIds.get(agency)!);
   const refsSalts = new Map<string, string>();
@@ -201,7 +201,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
         kind: "register_guarantee",
         id: await REF.guaranteeId(leaseLabel),
         agencyId: agencyId(agency),
-        refsHash: await REF.refsHash(leaseLabel, refsSalt(leaseLabel)),
+        refsHash: await demoRefsRoot(leaseLabel, refsSalt(leaseLabel)),
         defaultCover: 3n * rent * BRL,
         exitCover: rent * BRL,
       },
@@ -230,7 +230,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
   const notice = await REF.notice("notice-sp-001-2026-09");
   await go("operator", { kind: "file_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice, debtCalcHash: await REF.debtCalc("calc-sp-001-2026-09", 2_500n * BRL), accruedUntilTs: Math.floor(Date.now() / 1000) - 86_400 }, "file_claim R$2,500 (default leg)");
   // Filed within 60 days of registration (ADR 0032 rule 4b, plan 2.12c): the admin approves the exact amount first.
-  const filing = await filingPda({ reserveConfig: config, agencyKey: fromHex(guarantee.agencyKey), agencySeq: guarantee.agencySeq, noticeRefHash: fromHex(notice) });
+  const filing = await filingPda({ reserveConfig: config, agencyKey: fromHex(guarantee.agencyKey), agencySeq: guarantee.agencySeq, noticeRefHash: fromHex(notice) }, { programAddress: MUTAV_PROGRAM_ADDRESS });
   await go("admin", { kind: "approve_claim", ...guarantee, filing }, "approve_claim R$2,500 (registration cooldown)");
   await go("operator", { kind: "pay_claim", ...guarantee, leg: 1, amount: 2_500n * BRL, noticeRefHash: notice }, "pay_claim R$2,500");
   await go("operator", { kind: "settle_payout", ...guarantee, noticeRefHash: notice, pixE2eHash: await REF.pixE2e("E1234567820261006120000demo0001") }, "settle_payout (PIX E2E hash)");
@@ -245,7 +245,7 @@ export async function seed(opts: { url: string; keysDir?: string; adminKeypair?:
     // Two-step handover (ADR 0020, ADR 0033): the admin proposes; the wallet
     // accepts with `accept_operator` within 72 hours (it holds its own key).
     await signAndSend(rpc, s("admin").address, [s("admin")], [
-      getProposeOperatorInstruction({ admin: s("admin"), payer: s("admin"), operatorKey: await operatorKeyPda(op), protocol: a.protocol, reserveConfig: config, state: a.state, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, key: op }),
+      getProposeOperatorInstruction({ admin: s("admin"), payer: s("admin"), operatorKey: await operatorKeyPda(op, { programAddress: MUTAV_PROGRAM_ADDRESS }), protocol: a.protocol, reserveConfig: config, state: a.state, eventAuthority: a.eventAuthority, program: MUTAV_PROGRAM_ADDRESS, key: op }),
     ]);
     log(`propose_operator: operator = ${op} (funded with 10 SOL and R$10,000 BRS); sign accept_operator from that wallet to take the role`);
   }
@@ -263,8 +263,8 @@ const SHORT_DELAY_SECS = 60n;
 export async function activatePending(url: string, target: Address, payer: KeyPairSigner) {
   const p = await protocolLib();
   const rpc = createSolanaRpc(url);
-  const reserve = (await fetchReserveConfig(rpc, (await findReserveAddresses(0)).config)).data;
-  const pending = await fetchPendingConfigChange(rpc, await pendingConfigPda(target));
+  const reserve = (await fetchReserveConfig(rpc, (await findReserveAddresses(0, { programAddress: MUTAV_PROGRAM_ADDRESS })).config)).data;
+  const pending = await fetchPendingConfigChange(rpc, await pendingConfigPda(target, { programAddress: MUTAV_PROGRAM_ADDRESS }));
   const readyAt = BigInt(pending.data.readyAt);
   log(`waiting for the pending config change to be ready at ${new Date(Number(readyAt) * 1000).toISOString()}`);
   const deadline = Date.now() + 180_000;

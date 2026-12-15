@@ -95,12 +95,18 @@ export type Ledger = {
    * read (audit #5 A-R3-4).
    */
   eventsUndecoded?: number;
+  /**
+   * Unix seconds of the oldest transaction the event read covered, when the
+   * page was full (older history exists); null or absent when it covered all
+   * of it. Fills and claim payments before it are not in the ledger.
+   */
+  windowStart?: bigint | null;
 };
 
 /** The ledger's account reads (/api/accounts): what coverage, claims and the queue need. */
 export type LedgerAccounts = Pick<Ledger, "books" | "guarantees" | "filings" | "deposits" | "redeems" | "listing">;
 /** The ledger's history (/api/history): receipts, capital-queue fills and claim payments, the heavy read. */
-export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing" | "eventsUndecoded">;
+export type LedgerHistory = Pick<Ledger, "fees" | "income" | "capitalEvents" | "claimPayments" | "registrations" | "fillsMissing" | "eventsUndecoded" | "windowStart">;
 
 export type ReserveAddressesView = {
   config: string;
@@ -512,7 +518,7 @@ export type FlowTotals = {
 };
 
 export function moneyFlows(
-  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal">,
+  state: Pick<VaultState, "feesInTotal" | "feeTakeTotal" | "claimsPaidTotal" | "incomeTotal" | "depositedAssetsTotal" | "redeemedAssetsTotal">,
   ledger: Pick<Ledger, "fees" | "income" | "claimPayments" | "capitalEvents">,
 ): {
   totals: FlowTotals;
@@ -528,13 +534,9 @@ export function moneyFlows(
   for (const p of ledger.claimPayments) {
     rows.push({ kind: "claim", account: p.signature, isTx: true, at: p.ts, reserveDelta: -p.amount, treasury: 0n, detail: LEG_LABEL[legName(p.leg)] });
   }
-  let depositsIn = 0n;
-  let redemptionsOut = 0n;
   for (const e of ledger.capitalEvents) {
     const n = e.toSeq - e.fromSeq + 1n;
     const requests = `${n} request${n === 1n ? "" : "s"}`;
-    if (e.side === "deposit") depositsIn += e.assets;
-    else redemptionsOut += e.assets;
     rows.push({
       kind: e.side,
       account: e.signature,
@@ -552,8 +554,9 @@ export function moneyFlows(
       feeTakeToTreasury: state.feeTakeTotal,
       incomeNetToReserve: state.incomeTotal,
       claimsPaid: state.claimsPaidTotal,
-      depositsIn,
-      redemptionsOut,
+      // Lifetime totals; the deposit total includes the 10 BRS of locked minimum shares seeded at init (ADR 0038 d1).
+      depositsIn: state.depositedAssetsTotal,
+      redemptionsOut: state.redeemedAssetsTotal,
     },
     rows,
   };

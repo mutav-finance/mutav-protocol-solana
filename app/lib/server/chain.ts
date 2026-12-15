@@ -169,7 +169,7 @@ export async function mapLimit<A, B>(xs: readonly A[], fn: (x: A) => Promise<B>,
   return out;
 }
 
-/** Product versions probed per product id the reserve accepts (one getMultipleAccounts). */
+/** Product versions probed per product id the reserve accepts (read in ACCOUNT_BATCH batches). */
 const MAX_PRODUCT_VERSIONS = 4;
 
 export async function readReserve(env = serverEnv()): Promise<ReserveView> {
@@ -193,12 +193,9 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   );
   // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
   const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
-  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc, ...productAccs], inbox] = await Promise.all([
-    fetchEncodedAccounts(
-      rpc,
-      [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited, ...productAddrs.slice(0, 92)],
-      READ,
-    ),
+  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], productAccs, inbox] = await Promise.all([
+    fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited], READ),
+    Promise.all(chunks(productAddrs).map((c) => fetchEncodedAccounts(rpc, c, READ))).then((x) => x.flat()),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
   ]);
@@ -220,8 +217,8 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
     incomeInbox: { address: inbox.address, exists: inbox.exists, amount: inbox.amount },
     // ADR 0024: money outside NAV until the protocol admin books or returns it.
     unsolicited: {
-      balance: tokenAmount(unsolicitedAcc!),
-      surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!), pendingDeposits: tokenAmount(pdAcc!), claims: tokenAmount(claimsAcc!) }),
+      balance: tokenAmount(unsolicitedAcc!) ?? 0n,
+      surplus: untrackedSurplus(state, { reserve: tokenAmount(reserveAcc!) ?? 0n, pendingDeposits: tokenAmount(pdAcc!) ?? 0n, claims: tokenAmount(claimsAcc!) ?? 0n }),
     },
     payments: paymentsFacts(env, paymentsAcc!),
     pendingConfigs: ([["protocol", protoPending!], ["reserve", reservePending!]] as const).flatMap(([scope, a]) =>
@@ -230,9 +227,9 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   };
 }
 
-/** A token account's amount ([64..72)); 0 when missing. */
-function tokenAmount(a: MaybeEncodedAccount): bigint {
-  if (!a.exists || (a.data as Uint8Array).length < 72) return 0n;
+/** SPL token account `amount`: u64 LE at [64..72); null when the account does not exist. */
+export function tokenAmount(a: MaybeEncodedAccount): bigint | null {
+  if (!a.exists || (a.data as Uint8Array).length < 72) return null;
   const d = a.data as Uint8Array;
   return new DataView(d.buffer, d.byteOffset, d.byteLength).getBigUint64(64, true);
 }
@@ -307,6 +304,9 @@ const seqRange = (next: bigint) => {
 /** Accounts per getMultipleAccounts call (the RPC limit is 100). */
 const ACCOUNT_BATCH = 100;
 
+/** `xs` split into getMultipleAccounts-sized batches. */
+const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
+
 /** The deposit seqs still in the queue, head first: [depositHead, nextDepositSeq), at most min(max, MAX_SEQS). */
 export function depositQueueSeqs(state: Pick<ReserveView["state"], "depositHead" | "nextDepositSeq">, max = Number(MAX_SEQS)): bigint[] {
   const { depositHead: head, nextDepositSeq: next } = state;
@@ -378,8 +378,6 @@ export async function readLedgerAccounts(env = serverEnv(), reserve?: ReserveVie
     Promise.all(depSeqs.map(async (seq) => (await findDepositRequestPda({ config, seq }, o))[0])),
     Promise.all(redSeqs.map(async (seq) => (await findRedeemRequestPda({ config, seq }, o))[0])),
   ]);
-  // getMultipleAccounts takes at most ACCOUNT_BATCH addresses per call.
-  const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
   const [depAccs, redAccs] = await Promise.all([
     Promise.all(chunks(depAddrs).map((c) => fetchLiveDepositRequests(rpc, c, { ...o, ...READ }))).then((x) => x.flat()),
     Promise.all(chunks(redAddrs).map((c) => fetchLiveRedeemRequests(rpc, c, { ...o, ...READ }))).then((x) => x.flat()),
@@ -526,7 +524,7 @@ export async function readLedgerHistory(env = serverEnv(), reserve?: ReserveView
   // Guarantee fees and issuer income share one receipt type, told apart by
   // `kind` (ADR 0019): 1 = FEE, 0 = ISSUER_STATEMENT.
   const [fees, income] = await Promise.all([timed(newest(1)), timed(newest(0))]);
-  const out: LedgerHistory = { capitalEvents: ev.capital, claimPayments: ev.claims, registrations: ev.registrations, fees, income };
+  const out: LedgerHistory = { capitalEvents: ev.capital, claimPayments: ev.claims, registrations: ev.registrations, fees, income, windowStart: ev.windowStart };
   return { ...out, ...(ev.missing > 0 ? { fillsMissing: ev.missing } : {}), ...(ev.undecoded > 0 ? { eventsUndecoded: ev.undecoded } : {}) };
 }
 
@@ -658,7 +656,7 @@ export const EVENT_PAGE = 100;
  * RPC is busy, the rest are left for the next read (decoded transactions are
  * cached) and counted in `missing`. Any other failure is not masked.
  */
-export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number; undecoded: number }> {
+export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetMs?: number; now?: () => number } = {}): Promise<{ capital: CapitalEvent[]; claims: ClaimPayment[]; registrations: Ledger["registrations"]; refTimes: Map<string, bigint>; missing: number; undecoded: number; windowStart: bigint | null }> {
   const rpc = rpcFor(env);
   const now = opts.now ?? Date.now;
   const rows = await rpc.getSignaturesForAddress(r.addresses.reserve as Address, { ...READ, limit: EVENT_PAGE }).send();
@@ -687,5 +685,7 @@ export async function readEvents(env: ServerEnv, r: ReserveView, opts: { budgetM
     refTimes: new Map(all.flatMap((x) => x.refTimes)),
     missing,
     undecoded: all.reduce((t, x) => t + x.undecoded, 0),
+    // A full page means older transactions exist; an unknown block time cuts nothing.
+    windowStart: rows.length === EVENT_PAGE && rows.at(-1)?.blockTime != null ? BigInt(rows.at(-1)!.blockTime as unknown as number) : null,
   };
 }

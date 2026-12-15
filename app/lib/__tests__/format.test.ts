@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { brsToUsd, elapsed, fmtAgeShort, fmtBps, fmtBrs, fmtFxDate, fmtUsd, fmtUsdHint, fxSourceLine, liveLine, toScaledRate, fmtDuration, fmtNav, fmtPct, fmtPctOf, fmtRatio, fmtShares, fmtStamp, fmtTime, fmtUnits, parseBrs, parseDay, shortAddr } from "../format";
+import { brsToUsd, elapsed, fmtAgeShort, fmtBps, fmtBrs, fmtFxDate, fmtUsd, fmtUsdHint, fxSourceLine, liveLine, toScaledRate, fmtDuration, fmtNav, fmtPct, fmtPctOf, fmtRatio, fmtShares, fmtStamp, fmtTime, fmtUnits, parseBrs, parseDay, parseUnitsOrZero, shortAddr } from "../format";
 import { capacityLeft } from "../charts";
 
 describe("format", () => {
@@ -41,6 +41,15 @@ describe("format", () => {
   });
   it("parses BRS input exactly", () => {
     expect(parseBrs("1,234.5")).toBe(1_234_500_000n);
+    // A comma is only a thousands separator: a decimal comma or a stray comma is invalid, not 10× the amount.
+    expect(parseBrs("1,5")).toBeNull();
+    expect(parseBrs("1,2,3")).toBeNull();
+    expect(parseBrs("1,000.50")).toBe(1_000_500_000n);
+    expect(parseBrs("1000")).toBe(1_000_000_000n);
+    // "." is the decimal point (en-US, as fmtBrs prints), so "1.000" is 1 BRS.
+    expect(parseBrs("1.000")).toBe(1_000_000n);
+    expect(parseUnitsOrZero("1,5")).toBeNull();
+    expect(parseUnitsOrZero("0")).toBe(0n);
     expect(parseBrs("0.000001")).toBe(1n);
     expect(parseBrs("0.0000001")).toBeNull();
     expect(parseBrs("0")).toBeNull();

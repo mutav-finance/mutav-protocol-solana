@@ -167,13 +167,20 @@ export function shortHex(b: Uint8Array, n = 4): string {
 
 export const isZeroBytes = (b: Uint8Array) => b.every((x) => x === 0);
 
+/** `input` trimmed, with commas removed only when they are thousands groups ("1,234.5"); null for any other comma ("1,5"). */
+function ungroup(input: string): string | null {
+  const t = input.trim();
+  if (t.includes(",") && !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(t)) return null;
+  return t.replace(/,/g, "");
+}
+
 /**
  * Parse a user-entered BRS amount (`"1,234.5"`) into base units, exactly, with
  * no float. Returns null for empty, invalid, zero or over-precise input.
  */
 export function parseBrs(input: string, decimals = BRS_DECIMALS): bigint | null {
-  const t = input.trim().replace(/,/g, "");
-  if (!/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
+  const t = ungroup(input);
+  if (t === null || !/^\d*\.?\d*$/.test(t) || t === "" || t === ".") return null;
   const [w = "", f = ""] = t.split(".");
   if (f.length > decimals) return null;
   const v = BigInt(w || "0") * 10n ** BigInt(decimals) + BigInt(f.padEnd(decimals, "0") || "0");
@@ -200,8 +207,8 @@ export function toInput(base: bigint, decimals = BRS_DECIMALS): string {
 
 /** Like parseBrs, but "0" is a valid amount (price limits: 0 = none). */
 export function parseUnitsOrZero(input: string, decimals = BRS_DECIMALS): bigint | null {
-  const t = input.trim().replace(/,/g, "");
-  if (/^0*\.?0*$/.test(t) && t !== "" && t !== ".") return 0n;
+  const t = ungroup(input);
+  if (t !== null && /^0*\.?0*$/.test(t) && t !== "" && t !== ".") return 0n;
   return parseBrs(input, decimals);
 }
 
