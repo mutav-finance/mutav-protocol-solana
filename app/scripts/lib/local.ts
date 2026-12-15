@@ -28,6 +28,7 @@ import {
   type Instruction,
   type KeyPairSigner,
 } from "@solana/kit";
+import type { PendingParam } from "@mutav-finance/mutav-protocol-solana";
 import { isLocalUrl } from "../../lib/cluster";
 
 export const APP_ROOT = resolve(import.meta.dir, "..", "..");
@@ -70,7 +71,7 @@ export async function protocolLib() {
     composePromoteReserve: compose.composePromoteReserve as (cfg: unknown, admin: KeyPairSigner) => Promise<Instruction>,
     INIT_RESERVE_COMPUTE_UNIT_LIMIT: compute.INIT_RESERVE_COMPUTE_UNIT_LIMIT as number,
     setComputeUnitLimitInstruction: compute.setComputeUnitLimitInstruction as (units: number) => Instruction,
-    composeActivateConfigChange: compose.composeActivateConfigChange as (cfg: unknown, chain: unknown, target: Address, payer: Address) => Promise<Instruction[]>,
+    composeActivateConfigChange: compose.composeActivateConfigChange as (cfg: unknown, chain: unknown, target: Address, payer: Address, params: readonly PendingParam[]) => Promise<Instruction[]>,
     composeSetAllowlistRoot: compose.composeSetAllowlistRoot as (cfg: unknown, root: Uint8Array, admin: KeyPairSigner) => Promise<Instruction>,
     associatedTokenAddress: compose.associatedTokenAddress as (owner: Address, mint: Address) => Promise<Address>,
     TOKEN_PROGRAM: compose.TOKEN_PROGRAM as Address,

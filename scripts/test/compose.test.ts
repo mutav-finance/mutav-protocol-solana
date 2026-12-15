@@ -22,6 +22,8 @@ import {
   externalSlotPda,
   operatorKeyPda,
   reservePda,
+  type ExternalSlot,
+  type PendingParam,
   type ProtocolConfig,
   type ReserveConfig,
 } from '../../clients/js/src';
@@ -37,8 +39,11 @@ import {
   composeSetGuardians,
   composeSetNewCoverBudget,
   acceptAdminRefusal,
+  composeActivateConfigChange,
   composeActivateDestinations,
+  composeCancelConfigChange,
   composeDestinationChanges,
+  DEST_CUSTODY,
   DEST_PAYMENTS,
   DEST_RENT_COLLECTOR,
   sandboxCaps,
@@ -456,6 +461,45 @@ describe('destinations (ADR 0034 §7)', () => {
     c.protocol = { ...c.protocol, pendingComplianceAccount: cfg.complianceAccount!, pendingComplianceAt: NOW, pendingComplianceExpiresAt: NOW + 5n };
     const [a] = await composeActivateDestinations(cfg, c, NOW);
     expect(a!.accounts!.slice(3, 5).map((m) => m.address)).toEqual([cfg.complianceAccount!, marker]);
+  });
+  test('the custody account (kind 5) is proposed, cancelled and activated with the external slot as the writable last account', async () => {
+    const f = { ...cfg, custodyAccount: testAddress(245) };
+    expect(composeDestinationChanges(f, at(), admin, NOW)).rejects.toThrow('no external slot');
+    const slot = (o: Partial<ExternalSlot>): Chain => ({ ...at(), external: { custodyAccount: DEFAULT, pendingCustodyAccount: DEFAULT, pendingCustodyAt: 0n, pendingCustodyExpiresAt: 0n, ...o } as ExternalSlot });
+    const last = { address: await slotOf(), role: AccountRole.WRITABLE };
+    const [p] = (await composeDestinationChanges(f, slot({}), admin, NOW)).instructions;
+    expect(getProposeDestinationInstructionDataDecoder().decode(p!.data!).kind).toBe(DEST_CUSTODY);
+    expect(p!.accounts!.at(-1)).toEqual(last);
+    const other = slot({ pendingCustodyAccount: testAddress(246), pendingCustodyAt: NOW, pendingCustodyExpiresAt: NOW + 5n });
+    const [cancel, again] = (await composeDestinationChanges(f, other, admin, NOW)).instructions;
+    expect([is(cancel!, CANCEL_PENDING_DESTINATION_DISCRIMINATOR), cancel!.accounts!.at(-1), again!.accounts!.at(-1)]).toEqual([true, last, last]);
+    const [a] = await composeActivateDestinations(f, slot({ pendingCustodyAccount: f.custodyAccount, pendingCustodyAt: NOW, pendingCustodyExpiresAt: NOW + 5n }), NOW);
+    expect(a!.accounts!.at(-1)).toEqual(last);
+  });
+});
+
+const slotOf = async () => {
+  const o = { programAddress: cfg.programId };
+  return externalSlotPda(await reservePda(cfg.reserveIndex, o), o);
+};
+
+describe('a pending config change is activated and cancelled with what its params need', () => {
+  const target = testAddress(247);
+  const gain: PendingParam = { __kind: 'ExternalGain', amount: 5n, attestationHash: new Uint8Array(32).fill(1) };
+  const plain: PendingParam = { __kind: 'Reserve', fields: [{ __kind: 'MaxTvl', fields: [1n] }] };
+  const ends = (ixs: readonly Instruction[]) => ixs.map((ix) => ix.accounts!.at(-1));
+
+  test('an external-slot param adds the slot, writable; another param adds nothing', async () => {
+    const slot = { address: await slotOf(), role: AccountRole.WRITABLE };
+    const activate = async (params: PendingParam[]) => (await composeActivateConfigChange(cfg, chain(), target, admin.address, params))[1]!;
+    const cancel = (params: PendingParam[]) => composeCancelConfigChange(cfg, target, admin, admin.address, params);
+    expect(ends([await activate([plain, gain]), await cancel([gain])])).toEqual([slot, slot]);
+    for (const ix of [await activate([plain]), await cancel([plain])]) expect(ix.accounts).not.toContainEqual(slot);
+  });
+
+  test('a guardian param adds the new key\'s operator marker', async () => {
+    const [, ix] = await composeActivateConfigChange(cfg, chain(), target, admin.address, [{ __kind: 'Guardian', slot: 0, key: testAddress(248), old: testAddress(249) }]);
+    expect(ix!.accounts!.at(-1)!.address).toBe(await operatorKeyPda(testAddress(248), { programAddress: cfg.programId }));
   });
 });
 
