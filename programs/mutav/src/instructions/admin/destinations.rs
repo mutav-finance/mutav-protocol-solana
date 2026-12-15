@@ -147,13 +147,14 @@ fn store_custody_slot(x: &Option<Box<ExternalSlot>>, remaining: &[AccountInfo]) 
 ///   not exist (`refuse_operator_keys`; audit #5 delta re-review).
 /// - Custody account: `check_custody` (ADR 0043 d5); `other` is not read.
 fn check_destination(
+    p: &ProtocolConfig,
     r: &Account<ReserveConfig>,
     kind: u8,
     new: &AccountInfo,
     other: &AccountInfo,
 ) -> Result<()> {
     let (side, err, other_key, other_err) = match kind {
-        DEST_CUSTODY => return check_custody(r, new),
+        DEST_CUSTODY => return check_custody(p, r, new),
         DEST_RENT_COLLECTOR | DEST_COMPLIANCE => {
             require_keys_neq!(new.key(), Pubkey::default(), MutavError::InvalidParameter);
             require_keys_neq!(*new.owner, crate::ID, MutavError::InvalidParameter);
@@ -284,7 +285,13 @@ pub fn handle_propose_destination(ctx: Context<ProposeDestination>, kind: u8) ->
     refuse_advance_nonce(&ctx.accounts.instructions_sysvar)?;
     let a = &mut *ctx.accounts;
     let mut ext = custody_slot(kind, &a.reserve_config, ctx.remaining_accounts)?;
-    check_destination(&a.reserve_config, kind, &a.new_account, &a.other_account)?;
+    check_destination(
+        &a.protocol,
+        &a.reserve_config,
+        kind,
+        &a.new_account,
+        &a.other_account,
+    )?;
     let ts = Clock::get()?.unix_timestamp;
     let effective_at = ts
         .checked_add(DESTINATION_DELAY_SECS)
@@ -408,7 +415,13 @@ pub fn handle_activate_pending_destination(
         require!(ts >= *s.at, MutavError::DestinationNotReady);
         require!(ts <= *s.expires_at, MutavError::HandoverExpired);
     }
-    check_destination(&a.reserve_config, kind, &a.new_account, &a.other_account)?;
+    check_destination(
+        &a.protocol,
+        &a.reserve_config,
+        kind,
+        &a.new_account,
+        &a.other_account,
+    )?;
     let mut ch = ConfigChanges::default();
     let old = {
         let s = slot(

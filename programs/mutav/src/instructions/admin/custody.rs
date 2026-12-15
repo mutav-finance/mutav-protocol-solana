@@ -40,10 +40,16 @@ use crate::{
 /// The custody account (ADR 0043 d5): a plain token account of the
 /// settlement asset, kept apart from the reserve's other money flows. Not
 /// owned by the vault authority (it would be one of the reserve's own
-/// accounts), the operator or the capital wallet, and neither the treasury
-/// nor the payments account. Checked when it is proposed, when it is
-/// activated and at every move out.
-pub(crate) fn check_custody(r: &Account<ReserveConfig>, custody: &AccountInfo) -> Result<()> {
+/// accounts), the operator, the capital wallet, the protocol admin, the
+/// pauser or a guardian, and neither the treasury nor the payments account.
+/// Checked when it is proposed, when it is activated and at every move out:
+/// a role handed to the owner later is not refused there, and stops the next
+/// move.
+pub(crate) fn check_custody(
+    p: &ProtocolConfig,
+    r: &Account<ReserveConfig>,
+    custody: &AccountInfo,
+) -> Result<()> {
     let err = MutavError::InvalidCustodyAccount;
     let a = load_money_account(custody, &r.reserve_token_program, err)?.ok_or(err)?;
     require_keys_eq!(a.mint, r.reserve_mint, MutavError::InvalidMint);
@@ -51,6 +57,8 @@ pub(crate) fn check_custody(r: &Account<ReserveConfig>, custody: &AccountInfo) -
     let vault_authority = vault_authority_key(&r.key(), r.authority_bump)?;
     require!(
         ![vault_authority, r.operator, r.mutav_capital_wallet].contains(&a.owner)
+            // The protocol admin, the pauser and the guardians.
+            && !p.can_pause(&a.owner)
             && ![r.treasury_account, r.payments_account].contains(custody.key),
         MutavError::InvalidCustodyAccount
     );
@@ -125,7 +133,11 @@ pub fn handle_move_to_custody(ctx: Context<MoveToCustody>, amount: u64) -> Resul
     // The mint and the pinned account are screened at every move
     // (ADR 0027 A2): either may have changed since it was pinned.
     check_reserve_mint(&a.reserve_mint.to_account_info())?;
-    check_custody(&a.reserve_config, &a.custody_account.to_account_info())?;
+    check_custody(
+        &a.protocol,
+        &a.reserve_config,
+        &a.custody_account.to_account_info(),
+    )?;
     require!(!a.reserve.is_frozen(), MutavError::ReserveFrozen);
     require!(
         a.state.brs_balance >= amount,

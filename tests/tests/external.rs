@@ -1397,6 +1397,51 @@ fn only_a_plain_outside_account_can_be_the_custody_account() {
     assert_mutav_err(f.move_to_custody(BRL), MutavError::InvalidCustodyAccount);
 }
 
+#[test]
+fn no_protocol_key_owns_the_custody_account() {
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, T0);
+    f.add_external_slot().unwrap();
+    let g = guardian(&mut f);
+    let (admin, pauser) = (f.admin.insecure_clone(), f.pauser.pubkey());
+    // Refused when it is proposed.
+    for key in [admin.pubkey(), pauser, g.pubkey()] {
+        let account = f.token_account(&key);
+        let ix = f.propose_destination_ix(&admin.pubkey(), DEST_CUSTODY, &account);
+        assert_mutav_err(f.send(ix, &admin), MutavError::InvalidCustodyAccount);
+    }
+    assert_eq!(f.external().pending_custody_account, Pubkey::default());
+
+    // And when it is activated: its owner became a guardian meanwhile.
+    let (owner, account) = f.custody();
+    let ix = f.propose_destination_ix(&admin.pubkey(), DEST_CUSTODY, &account);
+    f.send(ix, &admin).unwrap();
+    let guardians = [g.pubkey(), owner.pubkey(), Pubkey::default()];
+    let ix = f.set_guardians_ix(&admin.pubkey(), guardians);
+    f.send(ix, &admin).expect("a second guardian");
+    set_time(&mut f.svm, T0 + DESTINATION_DELAY_SECS);
+    let payer = f.payer.insecure_clone();
+    let ix = f.activate_destination_ix(DEST_CUSTODY, &account);
+    assert_mutav_err(f.send(ix, &payer), MutavError::InvalidCustodyAccount);
+    assert_eq!(f.external().custody_account, Pubkey::default());
+}
+
+#[test]
+fn a_custody_owner_that_takes_a_role_receives_nothing_more() {
+    let (mut f, owner) = live(bounds(3_000, 0), 4_000);
+    f.move_to_custody(5_000 * BRL).unwrap();
+    // Nothing stops the role change: the pinned account stays, the next
+    // move out is refused, and the money can still come back.
+    let admin = f.admin.insecure_clone();
+    let d = Pubkey::default();
+    let ix = f.set_guardians_ix(&admin.pubkey(), [owner.pubkey(), d, d]);
+    f.send(ix, &admin).expect("set_guardians");
+    assert_mutav_err(f.move_to_custody(BRL), MutavError::InvalidCustodyAccount);
+    f.return_from_custody(&owner, 5_000 * BRL)
+        .expect("a return");
+    assert_eq!(f.external().value, 0);
+}
+
 // ===========================================================================
 // Durable nonces (ADR 0034 §3)
 // ===========================================================================
