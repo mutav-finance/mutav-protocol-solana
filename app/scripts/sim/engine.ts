@@ -27,7 +27,7 @@ import { amounts, type Amounts } from "./amounts";
 import type { SigningSession } from "./guard";
 import { MATRIX, type InstructionName } from "./matrix";
 import type { Actor, KeyName, Run, Step } from "./run";
-import { advanceNonce } from "./token-ix";
+import { advanceNonce, transferSol } from "./token-ix";
 
 export type SimRpc = Rpc<SolanaRpcApi>;
 export type Keys = Record<KeyName, KeyPairSigner>;
@@ -202,6 +202,12 @@ export class Sim {
       return false;
     }
     throw new StepFailed(`${what}: ${r.got}\n${s.logs.slice(-12).join("\n")}`);
+  }
+
+  /** Sends `lamports` of `who`'s SOL: the sweep passes all but one signature's fee. */
+  async sweepSol(who: KeyName, to: Address, lamports: bigint) {
+    const r = await this.send(this.keys[who], [transferSol(this.keys[who], to, lamports)]);
+    this.say(`    · ${who} sends back ${Number(lamports) / 1e9} SOL${r.got === "ok" ? "" : `: not sent (${r.got})`}`);
   }
 
   // ------------------------------------------------------------ steps

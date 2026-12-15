@@ -46,7 +46,7 @@ function fake(o: { simulate?: unknown[]; land?: (unknown | "never")[]; nonce?: b
 }
 
 function setup(rpc: SimRpc, run = newRun()) {
-  const session = { cluster: "localnet", url: "http://127.0.0.1:8899", programId: MUTAV_PROGRAM_ADDRESS, keysDir: run.keysDir } as SigningSession;
+  const session = { cluster: "localnet", url: "http://127.0.0.1:8899", programId: MUTAV_PROGRAM_ADDRESS, keysDir: run.keysDir } as unknown as SigningSession;
   const sim = new Sim(session, run, keys, { commit: "c", exeHash: "h" }, { rpc, clock: { now: () => 0, sleep: async () => {} } });
   sim.phase = "P8";
   return { sim, run };
