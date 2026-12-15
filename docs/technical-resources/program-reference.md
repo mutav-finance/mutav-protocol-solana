@@ -48,6 +48,10 @@ These apply to every instruction.
 | `classify_unsolicited` | ● | | | | | | Runs | No |
 | `book_unsolicited` | ● | | | | | | Runs | No |
 | `return_unsolicited` | ● | | | | | | Runs | No |
+| `add_external_slot`, `set_external_bounds`, `post_external_value` | ● | | | | | | Runs | No |
+| `mark_down_external` | ● | | ● | ● | | | Runs | No |
+| `move_to_custody` | ● | | | | | | Refused | Yes (checked after the move) |
+| `return_from_custody` | The custody account's token authority only | | | | | | Runs | No |
 | `file_claim` | | ● | | | | | Runs | Never |
 | `pay_claim` | | ● | | | | | Runs | Never |
 | `settle_payout` | | ● | | | | | Runs | Never |
@@ -66,7 +70,7 @@ Note: `fulfil_deposits` is allowed while the reserve is under-covered, because i
 
 Pause stops only capital flows and new guarantees: `request_deposit`, `request_redeem`, `fulfil_deposits`, `fulfil_redeems` and `register_guarantee`. Every other instruction runs under pause. It never stops a claim and never traps a holder's money. Only the admin unpauses. The coverage gate (and the under-covered mode check) applies to `register_guarantee` and `fulfil_redeems` only ([ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md)).
 
-Planned for later upgrades, not in this binary: `amend_claim`, `refile_claim`, claim withdrawal, `reinstate_guarantee`, the adapter instructions and instant exit. The unsolicited-money instructions (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, `skim`, the surplus-share burn) are built in the layout pass, after the devnet binary. Their planned design is kept below, marked as a later upgrade.
+Planned for later upgrades, not in this binary: `amend_claim`, `refile_claim`, claim withdrawal, `reinstate_guarantee`, the adapter instructions and instant exit. The unsolicited-money instructions (`classify_unsolicited`, `book_unsolicited`, `return_unsolicited`, `skim`, the surplus-share burn) are built in the layout pass, after the devnet binary. Their planned design is kept below, marked as a later upgrade. The six instructions of the external holdings slot are built after the devnet binary too, inert until the slot's parameters are set; they are listed under [External holdings slot](#external-holdings-slot), and `move_to_custody` is also refused under pause.
 
 ## Upgrade authority
 
@@ -255,6 +259,91 @@ Unsolicited money is BRS, or another token, that arrived outside a booking path.
 | Event | `UnsolicitedReturned` |
 
 Surplus shares in `pending_redemptions` may instead be burned by the admin when they are not returned (counter `burned_surplus_shares_total`). Burning raises NAV per share for every holder, like a booking.
+
+### External holdings slot
+
+Built after the devnet binary ([ADR 0043](../decisions/0043-external-holdings-slot.md), with the valuation seam of [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md)). **The slot is built but inert until its parameters are set:** the bounds, `max_held_bps`, `max_value_age_secs` and the custody account, each through its delay. No value is decided, the pilot reserve has no slot, and the slot still needs an external audit before its cap leaves 0. The [specification](../spec.md#57-reserve-allocation-protocol-admin-through-adapters) has every rule in order.
+
+A reserve may have one external slot: assets in custody outside the program, counted at a value the protocol admin posts and a third party attests, within bounds. The program never holds those assets. Claim payments and redemptions use the settlement asset only: `pay_claim` reads none of this.
+
+**Account `ExternalSlot`.** Seeds `["asset_state", reserve_config, "external"]`, 384 bytes, one per reserve, never closed. Main fields: `kind` (`ASSET_KIND_EXTERNAL` = 3), `slot` (1), `flags` (bit 0 `EXTERNAL_RAISE_PENDING`), `value` (the booked value), `posted_at`, `attestation_hash`, the bounds (`cap_bps`, `haircut_bps`, `max_age_secs`, `raise_period_secs`, `max_raise_per_period`), `markdown_bps`, `raise_window_start`, `raised_in_window`, `custody_account` with its pending key and times, `sent_total`, `returned_total`. Offsets are in [spec §3.9](../spec.md#39-asset-slots). `VaultState` gains the cached totals `held_value_total`, `held_par_total` and `held_valued_at`.
+
+**Parameters and kinds.**
+
+| Kind | Name | Meaning |
+|---|---|---|
+| `ReserveParam` | `MaxHeldBps(u16)` | The settlement floor as its complement: the most of total assets at par that may sit outside the settlement asset. 0 = everything in the settlement asset. Raising it is a loosening. `ConfigUpdated` field 126. |
+| `ReserveParam` | `MaxValueAgeSecs(u32)` | Cached slot totals older than this count 0. 0 = they never count. Raising it is a loosening; a change needs a `refresh` in the same slot. Field 127. |
+| `PendingParam` | `ExternalGain { amount, attestation_hash }` | Raises the booked value after the config delay, within the raise limit for the period. Deposit fills are refused while it is pending. |
+| `PendingParam` | `ExternalBounds(ExternalBounds)` | Writes the five bounds whole after the config delay. |
+| `PendingParam` | `ExternalMarkdown { from, to }` | Lowers the markdown after the config delay, only while it is still `from`. |
+| Destination kind | `DEST_CUSTODY` (5) | The slot's custody account, under the 48 h destination delay with veto. Fields 128 and 129. |
+| Constant | `MAX_CONFIG_PARAMS` (26) | Was 24: the two new `ReserveParam` variants. |
+| Constant | `EXTERNAL_OUT` (1), `EXTERNAL_BACK` (2) | `ExternalMoved.direction`. |
+
+A proposal that carries an external-slot param, and the three destination instructions of kind 5, take the slot as their first remaining account. So do `refresh`, `fulfil_deposits` and `fulfil_redeems` on a reserve with a slot; a missing or wrong account is `AssetSlotMismatch`.
+
+#### `add_external_slot()`
+
+| | |
+|---|---|
+| Signer | Protocol admin, with a separate rent payer. |
+| Rules | The reserve has no slot yet (`FeatureNotSupported`; a second call fails on the existing account). Durable nonces are refused. |
+| Effects | Creates the slot account inert: every bound 0, value 0, no custody account. Sets `adapter_count` to 1 and bit 0 of `adapter_bitmap`. It moves nothing and counts nothing. |
+| Errors | `Unauthorized`, `UnsupportedVersion`, `FeatureNotSupported`, `DurableNonceRefused` |
+| Event | `ExternalSlotAdded { slot, slot_index }` |
+
+#### `set_external_bounds(bounds)`
+
+| | |
+|---|---|
+| Signer | Protocol admin. |
+| Args | `ExternalBounds { cap_bps, haircut_bps, max_age_secs, raise_period_secs, max_raise_per_period }`, written whole. |
+| Rules | Tightening only. A higher `cap_bps`, `max_age_secs` or `max_raise_per_period`, or a lower `haircut_bps` or `raise_period_secs`, is refused with `LooseningNeedsDelay` and goes through `propose_config_change`. `cap_bps` and `haircut_bps` at most 10,000; a raise limit needs a period (`InvalidParameter`). |
+| Effects | Writes the bounds and values the slot again, so a lower cap or a higher haircut counts at once. |
+| Errors | `Unauthorized`, `UnsupportedVersion`, `LooseningNeedsDelay`, `InvalidParameter`, `DurableNonceRefused` |
+| Event | `ExternalBoundsSet { old, new }` |
+
+#### `post_external_value(loss, attestation_hash)`
+
+| | |
+|---|---|
+| Signer | Protocol admin. |
+| Args | `loss`: how much to lower the booked value by. `attestation_hash`: the hash of the attestation document the post is based on. |
+| Rules | A lowering is never refused. A raise is never posted here: it is a pending `ExternalGain`. |
+| Effects | `value −= loss`, floored at 0. Restarts the post's age and stores the hash. `loss = 0` confirms the value. The program cannot check the document. |
+| Errors | `Unauthorized`, `UnsupportedVersion`, `DurableNonceRefused` |
+| Event | `ExternalValuePosted { value_before, value_after, attestation_hash }` |
+
+#### `mark_down_external(markdown_bps)`
+
+| | |
+|---|---|
+| Signer | Protocol admin, pauser or a guardian. No time lock for the pauser and the guardians. |
+| Rules | Strictly higher than the markdown in place, at most 10,000 (`InvalidParameter`). The markdown only rises here; lowering it is a pending `ExternalMarkdown`. |
+| Effects | Cuts the slot's value in NAV and in the coverage gate at once. While the markdown is not 0, nothing more can be sent to custody. |
+| Errors | `Unauthorized`, `UnsupportedVersion`, `InvalidParameter` |
+| Event | `ExternalMarkdownSet { by, old_bps, new_bps }` |
+
+#### `move_to_custody(amount)`
+
+| | |
+|---|---|
+| Signer | Protocol admin. |
+| Rules | Only to the slot's pinned custody account, which is checked again at every move. Refused under pause, when `reserve` is frozen, and when the amount is above the tracked balance. After the move: the post is fresh (`ExternalValueStale`), the slot is not marked down (`ExternalMarkedDown`), the whole booked value is within the cap (`ExternalCapExceeded`), the settlement balance is at or above the settlement floor (`SettlementFloorBreached`), and the reserve holds its required coverage with the external portion at its haircut (`UnderCovered`). |
+| Effects | Transfers the settlement asset from `reserve` to the custody account and books the amount sent as external value at once. NAV does not move. |
+| Errors | `Unauthorized`, `UnsupportedVersion`, `InvalidParameter`, `Paused`, `InvalidCustodyAccount`, `InvalidMint`, `UnsupportedMintExtension`, `InvalidTokenProgram`, `ReserveFrozen`, `InsufficientLiquidBalance`, `PostCpiCheckFailed`, `MathOverflow`, `ExternalValueStale`, `ExternalMarkedDown`, `ExternalCapExceeded`, `SettlementFloorBreached`, `UnderCovered`, `DurableNonceRefused` |
+| Event | `ExternalMoved { direction: 1, custody_account, amount, value_before, value_after, brs_balance_after }` |
+
+#### `return_from_custody(amount)`
+
+| | |
+|---|---|
+| Signer | The custody account's own token authority. Not a protocol role. |
+| Rules | Only from the slot's pinned custody account (`InvalidCustodyAccount`). Never refused for pause, cap, floor, age or markdown. |
+| Effects | Transfers the settlement asset back to `reserve`. The amount measured on arrival is booked, and the booked value falls by it, floored at 0. A return above the booked value raises NAV and is measured by the NAV-move guard. |
+| Errors | `UnsupportedVersion`, `InvalidParameter`, `InvalidCustodyAccount`, `InvalidMint`, `InvalidTokenProgram`, `PostCpiCheckFailed`, `MathOverflow` |
+| Event | `ExternalMoved { direction: 2, custody_account, amount, value_before, value_after, brs_balance_after }` |
 
 ## Operator
 
@@ -526,6 +615,16 @@ Every event carries `config` and `ts`. Existing events never change fields after
 
 Events of the later upgrades (claim amendment and withdrawal, reinstatement, the claim-notice gate, adapters) are appended when those features are built. The unsolicited-money events are listed with their instructions above. Dead events were removed before the freeze ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)).
 
+Events of the external holdings slot (ADR 0043; reserve events, which carry `reserve`, `event_seq` and `ts`):
+
+| Event | Fields (besides `reserve`, `event_seq`, `ts`) |
+|---|---|
+| `ExternalSlotAdded` | `slot, slot_index` |
+| `ExternalBoundsSet` | `old, new` (each an `ExternalBounds`) |
+| `ExternalMarkdownSet` | `by, old_bps, new_bps` |
+| `ExternalValuePosted` | `value_before, value_after, attestation_hash` |
+| `ExternalMoved` | `direction` (1 out, 2 back), `custody_account, amount, value_before, value_after, brs_balance_after` |
+
 ## Errors
 
 Anchor numbers custom errors from 6000 in enum order. The list is append-only from the first devnet deploy: new errors go at the end, none is reordered or removed. The table follows the enum order of [`errors.rs`](../../programs/mutav/src/errors.rs); read the codes from the generated client (`clients/js/src/generated/errors`).
@@ -562,7 +661,7 @@ Anchor numbers custom errors from 6000 in enum order. The list is append-only fr
 | `QueueOrderViolation` | Not the queue head, or a bad skip. |
 | `PostCpiCheckFailed` | Balances moved other than expected. |
 | `MathOverflow` | Checked math failed. |
-| `FeatureNotSupported` | A feature bit outside `SUPPORTED_FEATURES`, or a reserve with adapters. |
+| `FeatureNotSupported` | A feature bit outside `SUPPORTED_FEATURES`, or a reserve with asset slots this binary does not know (more than its one external slot). |
 | `InvalidTreasuryAccount` | Wrong or disallowed treasury account. |
 | `UnsupportedVersion` | Unknown layout version or status byte. |
 | `InvalidIncomeSource` | The source is not the reserve's income inbox, or the inbox is frozen. |
@@ -583,6 +682,20 @@ Anchor numbers custom errors from 6000 in enum order. The list is append-only fr
 | `ClaimRevisionMismatch` | 6046. `approve_claim`'s `expected_revision` is not the filing's revision: the filing changed since the approval was proposed. |
 
 Dead errors (adapter, price and claim-notice errors that v1 never raises) and the per-agency cap error are removed before the freeze ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)). They return, appended, with the features that raise them.
+
+Errors of the asset slots and the external holdings slot (ADR 0041, ADR 0043), appended at the end of the enum in this order:
+
+| Error | Meaning |
+|---|---|
+| `AssetSlotMismatch` | The reserve's asset slot account is missing or is not the expected one. |
+| `ExternalCapExceeded` | The external portion would exceed its cap. |
+| `SettlementFloorBreached` | The settlement balance would fall below the settlement floor. |
+| `ExternalValueStale` | The posted external value is older than its maximum age. |
+| `ExternalMarkedDown` | The external slot is marked down: nothing more may be sent to custody. |
+| `ExternalRaisePending` | A raise of the external value is pending: deposit fills wait for it. |
+| `ExternalRaiseLimitExceeded` | The raise would exceed the external slot's limit for the period. |
+| `ExternalMarkdownChanged` | The markdown changed since this lowering was proposed. |
+| `InvalidCustodyAccount` | Not the pinned custody account, or an account that fails the custody-account checks. |
 
 ## Sources
 
@@ -615,3 +728,5 @@ Dead errors (adapter, price and claim-notice errors that v1 never raises) and th
 - [ADR 0027: Multi-asset adapters, liquidity floor and rebalancing](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed; guardian emergency actions decided)
 - [ADR 0028: Pilot parameters](../decisions/0028-pilot-parameters.md) (time locks)
 - [ADR 0029: Claims and capital rules in the program](../decisions/0029-claims-and-capital-rules-in-the-program.md) (stress buffer, underwater reserve, inline guard, exit size rule)
+- [ADR 0041: Multi-asset reserves by default](../decisions/0041-multi-asset-reserves-by-default.md) (the two cached totals, the settlement floor)
+- [ADR 0043: External holdings slot](../decisions/0043-external-holdings-slot.md) (built, inert)

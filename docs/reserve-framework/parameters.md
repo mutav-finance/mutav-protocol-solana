@@ -57,7 +57,7 @@ At `c = 0.25`, a R$1,000,000 reserve backs about R$4,000,000 of cover. The found
 | Parameter | Field | Devnet value | Base units | Set by |
 |---|---|---|---|---|
 | Reserve mint | `reserve_mint` | Nora devnet BRS `BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4`, 6 decimals | n/a | Upgrade authority at `initialize`. Immutable |
-| Settlement floor | None in v1 | 100% (BRS only; no adapter slots or allocation instructions) | n/a | Returns with the first adapter upgrade ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)) |
+| Settlement floor | None in v1 | 100% (BRS only; no adapter slots or allocation instructions) | n/a | Stored again in the program on `main` as `max_held_bps` (0 means 100%; value not decided), with the external holdings slot ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [ADR 0043](../decisions/0043-external-holdings-slot.md)) |
 | Guarantee-fee take | `fee_take_bps` | 20% | 2,000 bps | Admin. Program maximum 3,000 bps |
 | Issuer-income take | None in v1 | 0 | n/a | No field. A take returns as a carve after a commercial decision (spec §12 Q47) |
 | Treasury account | `treasury_account` | Set at deploy | n/a | Admin (`set_treasury_account`). A MUTAV BRS account; not owned by the operator, the capital wallet or the vault authority |

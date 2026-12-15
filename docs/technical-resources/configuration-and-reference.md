@@ -117,7 +117,7 @@ Amounts in R$ and in BRS base units (6 decimals). The values are those of [ADR 0
 | Feature flags | `feature_flags` | None | `0` |
 | Guardians | `guardians` | 1 | |
 | Pending handover expiry | Program rule | 72 hours | `259_200` s |
-| Settlement floor | None in v1 | 100% BRS, adapter share 0% | No adapter can hold value, so all stable assets are BRS. The floor returns with the adapter upgrade ([ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md)). |
+| Settlement floor | None in v1 | 100% BRS, adapter share 0% | No adapter can hold value, so all stable assets are BRS. In the program on `main` the floor is stored again, as `max_held_bps` (0 means 100%), with the external holdings slot ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [ADR 0043](../decisions/0043-external-holdings-slot.md)). |
 | Unsolicited dust threshold | Off-chain (runbook and app) | R$10 | No on-chain field |
 | Unsolicited return window | Off-chain (runbook) | 30 days | No on-chain field |
 

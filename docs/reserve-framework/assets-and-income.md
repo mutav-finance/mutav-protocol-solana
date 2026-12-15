@@ -23,7 +23,7 @@ The reserve mint is fixed in `VaultConfig` at `initialize` and never changes.
 
 `min_settlement_bps` is the minimum share of stable assets held in the settlement token (liquid BRS, the token fees come in and claims go out in). All adapters together may use only the share above it ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md)).
 
-In the devnet release and the pilot the floor is **100%**: the reserve is BRS only. v1 stores no floor field and no adapter slots. The binary has no allocation instruction, and `VaultConfig` carries only `adapter_count` and `adapter_bitmap`, both 0 ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)). The floor returns as a stored value with the first adapter upgrade.
+In the devnet release and the pilot the floor is **100%**: the reserve is BRS only. v1 stores no floor field and no adapter slots. The binary has no allocation instruction, and `VaultConfig` carries only `adapter_count` and `adapter_bitmap`, both 0 ([ADR 0026](../decisions/0026-program-simplification-for-the-freeze.md)). In the program on `main` the floor is stored again, as `max_held_bps` (0 means 100%), with the external holdings slot, which is built and inert ([ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md), [ADR 0043](../decisions/0043-external-holdings-slot.md)).
 
 ## More assets later, through adapters
 
