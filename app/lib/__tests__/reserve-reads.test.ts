@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { behindReads, composeLedger, EMPTY_ACCOUNTS, needs, PANEL_NEEDS, panelStatus, readStatus, type Panel, type ReadPart, type ReadStatus } from "../client/reserve-reads";
 
 const reads = (o: Partial<Record<ReadPart, ReadStatus>> = {}): Record<ReadPart, ReadStatus> => ({ reserve: "ready", accounts: "ready", history: "ready", ...o });
@@ -36,7 +36,7 @@ describe("panelStatus with a 503 history read", () => {
 describe("readStatus", () => {
   it("is ready with data, even the last good value while busy", () => {
     expect(readStatus({ data: {}, error: null })).toBe("ready");
-    expect(readStatus({ data: {}, error: busy, busy: true })).toBe("ready");
+    expect(readStatus({ data: {}, error: busy })).toBe("ready");
   });
   it("is loading before the first answer, busy on a 503, error otherwise", () => {
     expect(readStatus({ data: null, error: null })).toBe("loading");
@@ -66,14 +66,87 @@ describe("usePoll: the first read never waits for a visible tab", async () => {
   });
 });
 
-describe("behindReads", () => {
-  const ok = { data: {}, error: null, stale: false };
-  it("names the reads of a panel that show their last good value", () => {
-    expect(behindReads("flows", { reserve: ok, accounts: ok, history: ok })).toEqual([]);
-    expect(behindReads("flows", { reserve: ok, accounts: { ...ok, error: new Error("503") }, history: { ...ok, stale: true } })).toEqual(["accounts", "history"]);
+describe("startPoll: the loop behind usePoll", async () => {
+  const { startPoll } = await import("../client/use-poll");
+  afterEach(() => vi.useRealTimers());
+  const tab = (visibilityState: DocumentVisibilityState) => Object.assign(new EventTarget(), { visibilityState });
+  const show = (doc: ReturnType<typeof tab>) => {
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+  };
+
+  it("pauses while the tab is hidden and reads at once when it is shown again, on one timer chain", async () => {
+    vi.useFakeTimers();
+    const doc = tab("visible");
+    let reads = 0;
+    const stop = startPoll(async () => ++reads, () => 10_000, undefined, doc as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    doc.visibilityState = "hidden";
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(reads).toBe(1);
+    // Back from sleep, 5 s before the next tick: no wait.
+    show(doc);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(2);
+    // The read restarted the wait: one read per interval, not two.
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(reads).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reads).toBe(3);
+    stop();
+    show(doc);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(3);
   });
-  it("leaves out a read with no data yet, a read the panel does not need, and the reserve read", () => {
-    expect(behindReads("flows", { reserve: { ...ok, stale: true }, accounts: ok, history: { data: null, error: new Error("503") } })).toEqual([]);
-    expect(behindReads("coverage", { reserve: ok, accounts: ok, history: { ...ok, stale: true } })).toEqual([]);
+
+  it("a tab shown during a read does not start a second one", async () => {
+    vi.useFakeTimers();
+    const doc = tab("visible");
+    let reads = 0;
+    let land = () => {};
+    const stop = startPoll(() => (reads++, new Promise<number>((r) => (land = () => r(1)))), () => 10_000, undefined, doc as never);
+    show(doc);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+    land();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(reads).toBe(2);
+    stop();
+  });
+
+  it("stays stopped once `done` says the answer cannot change", async () => {
+    vi.useFakeTimers();
+    const doc = tab("visible");
+    let reads = 0;
+    startPoll(async () => ++reads, () => 10_000, () => true, doc as never);
+    await vi.advanceTimersByTimeAsync(0);
+    show(doc);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads).toBe(1);
+  });
+});
+
+describe("behind: the one word for data on screen that is not the newest read", async () => {
+  const { behindOf } = await import("../client/use-poll");
+  const { ApiError } = await import("../client/api");
+  const ok = { data: {}, error: null, stale: false };
+  const of = (p: Parameters<typeof behindOf>[0]) => ({ behind: behindOf(p) });
+  it("is busy on the server's last good value or a rate-limited read, failed on any other error, null while current", () => {
+    expect(behindOf(ok)).toBeNull();
+    expect(behindOf({ ...ok, stale: true })).toBe("busy");
+    expect(behindOf({ ...ok, error: new ApiError("Chain busy", 503, null, false, true) })).toBe("busy");
+    expect(behindOf({ ...ok, error: new Error("HTTP 502") })).toBe("failed");
+  });
+  it("is null before any data is in: nothing on screen is behind", () => {
+    expect(behindOf({ data: null, error: new Error("503"), stale: false })).toBeNull();
+  });
+  it("behindReads names the reads of a panel that show their last good value", () => {
+    expect(behindReads("flows", { reserve: of(ok), accounts: of(ok), history: of(ok) })).toEqual([]);
+    expect(behindReads("flows", { reserve: of(ok), accounts: of({ ...ok, error: new Error("503") }), history: of({ ...ok, stale: true }) })).toEqual(["accounts", "history"]);
+  });
+  it("behindReads leaves out a read with no data yet, a read the panel does not need, and the reserve read", () => {
+    expect(behindReads("flows", { reserve: of({ ...ok, stale: true }), accounts: of(ok), history: of({ data: null, error: new Error("503"), stale: false }) })).toEqual([]);
+    expect(behindReads("coverage", { reserve: of(ok), accounts: of(ok), history: of({ ...ok, stale: true }) })).toEqual([]);
   });
 });

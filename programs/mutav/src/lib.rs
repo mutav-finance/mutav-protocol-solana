@@ -695,3 +695,15 @@ pub mod mutav {
         instructions::admin::external_value::handle_mark_down_external(ctx, markdown_bps)
     }
 }
+
+// Build-flavour marker (#188, audit #5 S-R4-6): a `short-delays` build says
+// what it is. The deploy, upgrade, release and watch tooling scan a binary for
+// this string and refuse it outside localnet and devnet. The linker keeps it
+// the way it keeps `security_txt!`'s string above (`#[no_mangle] pub static`),
+// and `#[used]` says so. The NUL ends the value, so a tool can read it exactly.
+// The default build has no such item, and it sits last in the file so that it
+// moves no line of that build.
+#[cfg(all(feature = "short-delays", not(feature = "no-entrypoint")))]
+#[used]
+#[no_mangle]
+pub static MUTAV_BUILD_FLAVOUR: &str = "MUTAV_BUILD_FLAVOUR=short-delays\0";

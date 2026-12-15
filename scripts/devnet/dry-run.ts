@@ -1,7 +1,14 @@
 /**
  * Task 12 dry run against a throwaway `solana-test-validator`:
  *
- *   anchor build && bun scripts/devnet/dry-run.ts [--program-keypair <path>]
+ *   anchor build --ignore-keys -p mutav -- --features short-delays && bun scripts/devnet/dry-run.ts [--program-keypair <path>]
+ *
+ * It needs the `short-delays` test build (localnet and devnet only, never
+ * deployed anywhere else), the build devnet runs: the config delay, the
+ * destination delay and the admin handover delay are 60 s there, so the real
+ * path runs in minutes. A default build is refused right after the deploy,
+ * by its missing build-flavour marker (#188).
+ * Rebuild without the feature before `cargo test -p mutav-tests`.
  *
  * `--program-keypair` defaults to target/deploy/mutav-keypair.json; it must
  * be the keypair of the declared program id (e.g.
@@ -12,15 +19,15 @@
  * activation waits the config delay, audit #5 NEW-P2-2) → init_reserve(0) (sandbox) →
  * init.ts's real promote step, refused while the roles and the root are not set
  * (audit #5 S-R4-5) → propose_operator, whose accept is refused before the
- * config delay (ADR 0040; the 48 h default build cannot wait it here), then
- * cancelled, so the first operator stays (a set pauser is replaced only after
- * the config delay too, audit #5 NEW-P2-1, so the pauser stays) →
- * set_guardians (one guardian) → set_allowlist_root → destinations.ts
- * (compliance): propose_destination(4), after which activation is not yet
- * composable and promote is still refused on compliance_account (the 48 h
- * destination delay, which short-delays does not shorten, cannot pass on a
- * local validator) → the promote step again, run as a devnet config with one
- * guardian and the compliance account left unset, which now passes → promote_reserve →
+ * config delay (ADR 0040), then cancelled, so the first operator stays (a set
+ * pauser is replaced only after the config delay too, audit #5 NEW-P2-1, so
+ * the pauser stays) → set_guardians (one guardian) → set_allowlist_root →
+ * destinations.ts (compliance): propose_destination(4), after which
+ * activation is not yet composable and promote is still refused on
+ * compliance_account → wait the 60 s destination delay on the validator's
+ * clock → activate_pending_destination(4) → the promote step again, run as a
+ * devnet config with one guardian and the compliance account, which now
+ * passes → promote_reserve →
  * set_reserve_config (caps out of the sandbox) → post-deploy checks, plus one
  * allowlisted `request_deposit` to prove the root and proofs match the program
  * (plan §7.2).
@@ -72,7 +79,7 @@ import {
 import { postDeployChecks } from './lib/checks';
 import { CONFIG_BUNDLE_COMPUTE_UNIT_LIMIT, INIT_RESERVE_COMPUTE_UNIT_LIMIT, setComputeUnitLimitInstruction } from './lib/compute';
 import { run } from './lib/exec';
-import { airdrop, assertNoProcess, LocalCluster, send, tempDir } from './lib/local';
+import { airdrop, assertNoProcess, chainNow, LocalCluster, requireShortDelaysBuild, send, SHORT_DELAY_SECS, tempDir, waitUntil } from './lib/local';
 import { accountData, fetchChain } from './lib/rpc';
 import { deploy } from './deploy';
 import { composeStep } from './init';
@@ -166,8 +173,8 @@ export async function dryRun(programKeypair?: string) {
       minCoverageRatioBps: 1_000,
       maxCoverAdjustBpsCeiling: 5_000,
       rentCollector: capital!.address,
-      // The default build (`anchor build`): initialize_protocol writes 48 h.
-      configDelaySecs: 172_800,
+      // The short-delays build (checked after the deploy, by its marker): initialize_protocol writes 60 s.
+      configDelaySecs: Number(SHORT_DELAY_SECS),
       settleGraceSecs: 30 * 86_400,
       caps: {
         maxTvl: '50000000000',
@@ -192,6 +199,7 @@ export async function dryRun(programKeypair?: string) {
       localStandIn: true,
       ...(programKeypair ? { programKeypair } : {}),
     });
+    await requireShortDelaysBuild(rpc, programId, 'the dry run');
 
     const sendAs = (signer: TransactionSigner, ixs: Instruction[]) => send(rpc, signer, ixs);
 
@@ -210,11 +218,8 @@ export async function dryRun(programKeypair?: string) {
     // the guardian check apply off localnet). Before the roles, the guardian and the root it must refuse.
     // A devnet file names a compliance account (config.ts requires it); here a wallet never funded.
     const devnet: DeployConfig = { ...cfg, cluster: 'devnet', guardians: [guardian!.address], complianceAccount: compliance!.address };
-    // What promote checks once the compliance account is installed: no local validator can wait the 48 h
-    // destination delay, so past that point the dry run carries the file without one (unset on chain too).
-    const { complianceAccount: _unset, ...rotated } = devnet;
     step('promote step before the roles and the root: refused');
-    const refused = await composeStep(rpc, rotated, 'promote').then(
+    const refused = await composeStep(rpc, devnet, 'promote').then(
       () => null,
       (e: Error) => e.message,
     );
@@ -222,54 +227,63 @@ export async function dryRun(programKeypair?: string) {
     console.log(refused.split('\n').slice(0, 4).join('\n'));
 
     // The pauser is not rotated: replacing a set pauser waits the config delay (audit #5 NEW-P2-1).
-    // ADR 0040: accept_operator waits config_delay_secs (48 h in this build), so the rotation is proposed,
+    // ADR 0040: accept_operator waits config_delay_secs (60 s in this build), so the rotation is proposed,
     // its early accept refused and the proposal cancelled; the first operator stays.
     step('propose_operator, accept refused before the config delay, then cancel (ADR 0020, ADR 0040)');
+    await airdrop(rpc, op2!.address, 1);
     const before = await fetchChain(rpc, cfg);
-    await sendAs(vault!, await composeProposeRoles({ ...rotated, operator: op2!.address }, before, vault!));
+    const proposedOpAt = await chainNow(rpc);
+    await sendAs(vault!, await composeProposeRoles({ ...devnet, operator: op2!.address }, before, vault!));
     const pendingOp = (await fetchChain(rpc, cfg)).reserve;
     const readyAt = pendingOp.pendingOperatorExpiresAt - 72n * 3_600n; // HANDOVER_WINDOW_SECS (program constant)
-    const nowOp = BigInt(Math.floor(Date.now() / 1000));
     if (pendingOp.pendingOperator !== op2!.address) throw new Error(`pending operator is ${pendingOp.pendingOperator}`);
-    if (readyAt < nowOp + BigInt(cfg.configDelaySecs) - 120n) throw new Error(`accept_operator opens at ${readyAt}, before the config delay`);
-    await airdrop(rpc, op2!.address, 1);
-    const earlyAccept = await sendAs(op2!, [await composeAcceptRole(rotated, before.reserve, ROLE_OPERATOR, op2!)]).then(
+    // The clock was read before the proposal landed, so this is a floor with no slack.
+    if (readyAt < proposedOpAt + SHORT_DELAY_SECS) throw new Error(`accept_operator opens at ${readyAt}, before the config delay`);
+    const earlyAccept = await sendAs(op2!, [await composeAcceptRole(devnet, before.reserve, ROLE_OPERATOR, op2!)]).then(
       () => null,
       (e: Error) => e.message,
     );
     if (!earlyAccept || !/HandoverNotReady|0x17bd/.test(earlyAccept)) throw new Error(`accept_operator was not refused before the delay: ${earlyAccept ?? 'it landed'}`);
     console.log(`accept_operator refused until ${readyAt} (HandoverNotReady)`);
-    await sendAs(vault!, await composeProposeRoles(rotated, await fetchChain(rpc, cfg), vault!));
+    await sendAs(vault!, await composeProposeRoles(devnet, await fetchChain(rpc, cfg), vault!));
     if ((await fetchChain(rpc, cfg)).reserve.pendingOperator !== address('11111111111111111111111111111111')) throw new Error('the pending operator was not cancelled');
 
     step('set_guardians (one guardian: with the pauser, two vetoers besides the admin)');
-    await sendAs(vault!, await composeSetGuardians(rotated, (await fetchChain(rpc, cfg)).protocol, vault!));
+    await sendAs(vault!, await composeSetGuardians(devnet, (await fetchChain(rpc, cfg)).protocol, vault!));
 
     step('set_allowlist_root');
     const tree = await buildAllowlist(cfg.allowlist);
     await sendAs(vault!, [await composeSetAllowlistRoot(cfg, tree.root, vault!)]);
 
-    // Runbook (audit #5 delta re-review): destinations.ts (compliance) → wait 48 h → activate → promote.
+    // Runbook (audit #5 delta re-review): destinations.ts (compliance) → wait the destination delay → activate → promote.
     step('destinations.ts (compliance): propose_destination(4), then promote refused until it is activated');
+    const proposedAt = await chainNow(rpc);
     const props = await composeDestinationChanges(devnet, await fetchChain(rpc, cfg), vault!);
     if (props.instructions.length !== 1) throw new Error(`expected one propose_destination(compliance), got ${props.instructions.length} instruction(s)`);
     await sendAs(vault!, props.instructions);
     const proposed = (await fetchChain(rpc, cfg)).protocol;
     if (proposed.pendingComplianceAccount !== compliance!.address) throw new Error(`pending compliance account is ${proposed.pendingComplianceAccount}`);
-    const now = BigInt(Math.floor(Date.now() / 1000));
-    // DESTINATION_DELAY_SECS = 48 h (program constant), less clock slack.
-    if (proposed.pendingComplianceAt < now + 48n * 3_600n - 120n) throw new Error(`the compliance account is ready at ${proposed.pendingComplianceAt}, before the 48 h delay`);
-    const early = await composeActivateDestinations(devnet, await fetchChain(rpc, cfg), now);
-    if (early.length !== 0) throw new Error('activate_pending_destination(compliance) composed before the 48 h delay');
+    // DESTINATION_DELAY_SECS = 60 s in this build (program constant), from a clock read before the proposal.
+    if (proposed.pendingComplianceAt < proposedAt + SHORT_DELAY_SECS) throw new Error(`the compliance account is ready at ${proposed.pendingComplianceAt}, before the destination delay`);
+    const early = await composeActivateDestinations(devnet, await fetchChain(rpc, cfg), proposed.pendingComplianceAt - 1n);
+    if (early.length !== 0) throw new Error('activate_pending_destination(compliance) composed before the destination delay');
     const waiting = await composeStep(rpc, devnet, 'promote').then(
       () => null,
       (e: Error) => e.message,
     );
     if (!waiting?.includes('compliance_account')) throw new Error(`promote did not refuse the unset compliance account: ${waiting ?? 'it composed promote_reserve'}`);
-    console.log(`pending compliance account ${compliance!.address}, ready at ${proposed.pendingComplianceAt} (48 h): activation and promote wait; not run here`);
+    console.log(`pending compliance account ${compliance!.address}, ready at ${proposed.pendingComplianceAt}: activation and promote wait`);
 
-    step('promote step (init.ts): passes, then promote_reserve');
-    const promote = await composeStep(rpc, rotated, 'promote');
+    step('wait the destination delay, then activate_pending_destination(compliance) (permissionless)');
+    await waitUntil(rpc, proposed.pendingComplianceAt);
+    const activate = await composeActivateDestinations(devnet, await fetchChain(rpc, cfg), await chainNow(rpc));
+    if (activate.length !== 1) throw new Error(`expected one activate_pending_destination(compliance), got ${activate.length} instruction(s)`);
+    await sendAs(vault!, activate);
+    const installed = (await fetchChain(rpc, cfg)).protocol.complianceAccount;
+    if (installed !== compliance!.address) throw new Error(`compliance_account is ${installed}, expected ${compliance!.address}`);
+
+    step('promote step (init.ts), with the compliance account: passes, then promote_reserve');
+    const promote = await composeStep(rpc, devnet, 'promote');
     await sendAs(vault!, promote.ixs);
 
     step('set_reserve_config (sparse: the sandbox caps to the file, max_tvl raised)');
@@ -286,6 +300,8 @@ export async function dryRun(programKeypair?: string) {
       pauser: pause1!.address,
       allowlistRoot: tree.root,
       sandboxed: false,
+      // The dry run deploys the short-delays build; any cluster but localnet and devnet refuses it (#188).
+      cluster: 'localnet',
     });
     if (chain.reserve.caps.maxTvl !== 100_000n * BRL) failures.push('caps.maxTvl not updated');
     if (chain.reserve.caps.maxNavMoveBps !== 10_000) failures.push('caps.maxNavMoveBps not written');

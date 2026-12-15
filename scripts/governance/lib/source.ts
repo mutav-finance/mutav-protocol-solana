@@ -65,13 +65,20 @@ export interface WatchSource {
   nonceAccountsWithAuthority(authority: Address): Promise<Address[]>;
   /** Newest first, as `getSignaturesForAddress` returns them. */
   signatures(a: Address, o: { before?: string; limit: number }): Promise<SignatureInfo[]>;
-  transaction(signature: string): Promise<TxBalances | null>;
   /**
-   * The program's events in one transaction (`decodeMutavEvents`), by name with their decoded bodies.
-   * TODO(indexer): the 7-day beneficiary-change scan reads these from every
-   * reserve state transaction back to the window start, up to 10 000 (then
-   * HIGH, scan incomplete). Feed `RefsAmended` from the platform event
-   * indexer before the reserve nears 10 000 state transactions a week.
+   * The token balances of one listed transaction. Throws when the RPC does
+   * not serve it (lagging or pruned): a caller that skipped it would read
+   * "nothing happened", so every caller fails its check and the run exits 2.
+   */
+  transaction(signature: string): Promise<TxBalances>;
+  /**
+   * The program's events in one transaction (`decodeMutavEvents`), by name
+   * with their decoded bodies. Throws like `transaction` when the RPC does
+   * not serve it.
+   * TODO(indexer): the reserve state scan reads these from every reserve
+   * state transaction of the last 7 days, up to 10 000 (then HIGH, scan
+   * incomplete). Feed the events from the platform event indexer before the
+   * reserve nears 10 000 state transactions a week.
    */
   mutavEvents(signature: string, programId: Address): Promise<{ name: string; event: Record<string, unknown> }[]>;
   /**
@@ -94,22 +101,18 @@ export interface WatchSource {
 }
 
 type RawBalance = { accountIndex: number; uiTokenAmount: { amount: string } };
-type RawTx = {
-  transaction: { message: { accountKeys: string[] } };
-  meta: {
-    preTokenBalances?: RawBalance[] | null;
-    postTokenBalances?: RawBalance[] | null;
-    loadedAddresses?: { writable: string[]; readonly: string[] } | null;
-  } | null;
-} | null;
+/** One `getTransaction` result (`encoding: 'json'`): what the event decoder reads, plus the token balances. */
+type RawTx = JsonTransactionResult & { meta: { preTokenBalances?: RawBalance[] | null; postTokenBalances?: RawBalance[] | null } | null };
+type ServedTx = RawTx & { meta: NonNullable<RawTx['meta']> };
 
 const balances = (xs: RawBalance[] | null | undefined) =>
   (xs ?? []).map((b) => ({ accountIndex: Number(b.accountIndex), amount: String(b.uiTokenAmount.amount) }));
 
 /**
  * Retries HTTP 429 after each delay in turn; any other error, or a 429 past the
- * last delay, is thrown. The 7-day beneficiary scan can burst past a public
- * RPC's per-method cap, and one rate limit must not turn the run into an error.
+ * last delay, is thrown. The 7-day reserve state scan (a few `getTransaction`
+ * at a time, `FETCH_CONCURRENCY` in checks.ts) can burst past a public RPC's
+ * per-method cap, and one rate limit must not turn the run into an error.
  */
 function retrying429(transport: RpcTransport, delaysMs: readonly number[]): RpcTransport {
   return (async (config: Parameters<RpcTransport>[0]) => {
@@ -127,6 +130,32 @@ function retrying429(transport: RpcTransport, delaysMs: readonly number[]): RpcT
 
 export function kitSource(url: string, retryDelaysMs: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000]): WatchSource {
   const rpc = createSolanaRpcFromTransport(retrying429(createDefaultRpcTransport({ url }), retryDelaysMs));
+  /**
+   * One `getTransaction` per signature for the life of the source (one run):
+   * the event scans, the outflow sum and the dust check read overlapping
+   * transactions, and each used to fetch its own copy. A listed transaction
+   * the RPC does not serve, or serves without its meta, is an error here, in
+   * one place: never "no events" or "no balance change". A failed fetch is
+   * not kept, so a later check asks again instead of inheriting the error.
+   * shortcut: the results stay in memory for the run (at most about 11 500 transactions, a few kB each); keep only the fields read if a run nears the runner's memory.
+   */
+  const fetched = new Map<string, Promise<ServedTx>>();
+  const served = (signature: string): Promise<ServedTx> => {
+    let tx = fetched.get(signature);
+    if (!tx) {
+      tx = rpc
+        .getTransaction(signature as never, { encoding: 'json', maxSupportedTransactionVersion: 0 } as never)
+        .send()
+        .then((r) => {
+          const raw = r as unknown as RawTx | null;
+          if (!raw?.meta) throw new Error(`transaction ${signature} not found (the RPC listed it but does not serve it)`);
+          return raw as ServedTx;
+        });
+      tx.catch(() => fetched.delete(signature));
+      fetched.set(signature, tx);
+    }
+    return tx;
+  };
   /** Every program account of one type: `getProgramAccounts` by data size and discriminator. */
   async function byDiscriminator<T>(programId: Address, size: number, disc: ReadonlyUint8Array, decoder: { decode(b: Uint8Array): T }) {
     const rows = (await rpc
@@ -171,10 +200,7 @@ export function kitSource(url: string, retryDelaysMs: readonly number[] = [1_000
       return r.map((s) => ({ signature: String(s.signature), blockTime: s.blockTime === null ? null : Number(s.blockTime), err: s.err }));
     },
     async transaction(signature) {
-      const tx = (await rpc
-        .getTransaction(signature as never, { encoding: 'json', maxSupportedTransactionVersion: 0 } as never)
-        .send()) as unknown as RawTx;
-      if (!tx || !tx.meta) return null;
+      const tx = await served(signature);
       const loaded = tx.meta.loadedAddresses;
       return {
         accountKeys: [...tx.transaction.message.accountKeys.map(String), ...(loaded?.writable ?? []), ...(loaded?.readonly ?? [])],
@@ -182,14 +208,7 @@ export function kitSource(url: string, retryDelaysMs: readonly number[] = [1_000
         post: balances(tx.meta.postTokenBalances),
       };
     },
-    async mutavEvents(signature, programId) {
-      const tx = (await rpc
-        .getTransaction(signature as never, { encoding: 'json', maxSupportedTransactionVersion: 0 } as never)
-        .send()) as unknown as JsonTransactionResult | null;
-      // The scan only asks for listed, successful signatures: a null is a lagging or pruned RPC, never "no events".
-      if (!tx) throw new Error(`transaction ${signature} not found (the RPC listed it but does not serve it)`);
-      return decodeMutavEvents(tx, { programAddress: programId });
-    },
+    mutavEvents: async (signature, programId) => decodeMutavEvents(await served(signature), { programAddress: programId }),
     pendingAdjustments: (programId) => byDiscriminator(programId, getPendingAdjustmentSize(), PENDING_ADJUSTMENT_DISCRIMINATOR, getPendingAdjustmentDecoder()),
     agencyBooks: (programId) => byDiscriminator(programId, getAgencyBookSize(), AGENCY_BOOK_DISCRIMINATOR, getAgencyBookDecoder()),
   };

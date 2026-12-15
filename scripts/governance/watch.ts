@@ -33,6 +33,10 @@ import {
   checkProposals,
   checkProtocol,
   checkReserveConfig,
+  DEFAULT_BENEFICIARY_CHANGES,
+  scanReserveState,
+  stateScanFindings,
+  type EventScan,
   type Finding,
 } from './lib/checks';
 import { parseExpectedState, type ExpectedState } from './lib/expected';
@@ -67,16 +71,30 @@ export async function runChecks(
     if (at === null) r.errors.push({ check: `proposals ${label}`, message: 'skipped: the multisig account could not be read' });
     else await run(`proposals ${label}`, () => checkProposals(src, e.cluster, label, m, at, o.intentExists));
   }
-  await run('program', () => checkProgram(src, e.program));
+  await run('program', () => checkProgram(src, e.program, e.cluster));
   await run('protocol', () => checkProtocol(src, e, o.nowSecs));
   await run('reserve config', () => checkReserveConfig(src, e, o.nowSecs));
   await run('product', () => checkProduct(src, e));
   await run('pending adjustments', () => checkPendingAdjustments(src, e, o.nowSecs));
   await run('limits', () => checkLimits(src, e, o.nowSecs));
   await run('unsolicited', () => checkUnsolicited(src, e, o.nowSecs));
-  await run('unsolicited moves', () => checkUnsolicitedMoves(src, e, o.nowSecs));
-  await run('immediate loosenings', () => checkImmediateLoosenings(src, e, o.nowSecs));
-  await run('beneficiary changes', () => checkBeneficiaryChangesOnChain(src, e, o.nowSecs));
+  // Two walks of the reserve state: the last 7 h for the two checks of what happened since the last run, then the
+  // 7 d of the beneficiary rule (the source keeps each transaction, so nothing is fetched twice). A transaction the
+  // RPC does not serve fails the checks whose window holds it: one of 6 days ago never hides a loosening of an hour ago.
+  const scanOnce = (windowSecs: number) => {
+    let scanning: Promise<EventScan> | undefined;
+    return () => (scanning ??= scanReserveState(src, e, o.nowSecs, windowSecs));
+  };
+  const recent = scanOnce(e.reserve.outflowWindowSecs);
+  const week = scanOnce(DEFAULT_BENEFICIARY_CHANGES.windowSecs);
+  await run('reserve state scan', async () => {
+    const short = await recent();
+    // Capped inside 7 h, the 7 d walk would read the same signatures and stop at the same one: one finding either way.
+    return stateScanFindings(short.complete ? await week() : short, e, o.nowSecs);
+  });
+  await run('unsolicited moves', async () => checkUnsolicitedMoves(await recent(), e, o.nowSecs));
+  await run('immediate loosenings', async () => checkImmediateLoosenings(src, await recent(), e, o.nowSecs));
+  await run('beneficiary changes', async () => checkBeneficiaryChangesOnChain(await week(), o.nowSecs));
   const members = [...e.multisigs.admin.members, ...e.multisigs.upgrade.members].map((x) => x.key);
   await run('nonces', () => checkNonces(src, members));
   let summary = '';

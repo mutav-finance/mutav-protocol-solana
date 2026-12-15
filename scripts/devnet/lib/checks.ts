@@ -4,7 +4,7 @@
  */
 import { address, getAddressDecoder, type Address } from '@solana/kit';
 import type { ProtocolConfig, ReserveConfig } from '../../../clients/js/src';
-import { programDataHash } from './hash';
+import { checkBuildFlavour, programDataHash } from './hash';
 import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 
 const DEFAULT_ADDRESS = address('11111111111111111111111111111111');
@@ -96,7 +96,10 @@ export type Expected = {
   guardians?: Address[];
   /** Whether the reserve should still be in its sandbox (before `promote_reserve`). Unchecked when absent. */
   sandboxed?: boolean;
-  /** The config's cluster: any but localnet needs two vetoers besides the admin (audit #5 NEW-P2-1). Unchecked when absent. */
+  /**
+   * The config's cluster: any but localnet needs two vetoers besides the admin (audit #5 NEW-P2-1). Absent: that
+   * check and the config-delay floor are skipped, but a `short-delays` program is refused (#188), so name it.
+   */
   cluster?: string;
 };
 
@@ -163,10 +166,14 @@ export function postDeployChecks(
       out.push(`${left.length} vetoer${left.length === 1 ? '' : 's'} besides the admin (pauser and guardians): a ${e.cluster} deploy needs at least ${MIN_INDEPENDENT_VETOERS} (set_guardians), so a removal always leaves an independent vetoer`);
     }
   }
-  // Audit #5 D-P2-1, S-R4-6: only localnet and devnet may run the short-delays build.
+  // Audit #5 D-P2-1: off localnet and devnet the delay setting itself must be at least 24 h. It is a setting the
+  // protocol admin can change, so it does not tell the build flavour: the deployed bytes do, just below (S-R4-6, #188).
   if (e.cluster && e.cluster !== 'localnet' && e.cluster !== 'devnet' && p.configDelaySecs < MAINNET_MIN_CONFIG_DELAY_SECS) {
     out.push(`config_delay_secs is ${p.configDelaySecs}, below ${MAINNET_MIN_CONFIG_DELAY_SECS} on ${e.cluster}: a short-delays build or a lowered delay`);
   }
+  // #188: an upgrade to a short-delays build leaves config_delay_secs as it was; only the deployed bytes show it.
+  // Fails closed: with no cluster given, a short-delays program is refused.
+  out.push(...checkBuildFlavour(programData, e.cluster ?? 'an unnamed cluster', 'the deployed program'));
   if (p.paused) out.push('protocol is paused');
   if (r.disabledOps !== 0) out.push(`disabled_ops is ${r.disabledOps}, expected 0`);
   if (e.sandboxed !== undefined) {

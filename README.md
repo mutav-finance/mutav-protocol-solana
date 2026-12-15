@@ -122,8 +122,9 @@ The scripts in `scripts/devnet/` compose instructions; they never open a key fil
 Every script that reads the chain takes a full http(s) `--url` (cluster monikers such as `m` or `devnet`, and empty values, are refused) and checks the RPC's genesis hash: mainnet is always refused, a loopback URL counts as local, and any other URL needs `--confirm-cluster devnet` and devnet's genesis hash. The cluster must match the config's `cluster`. They are not built for mainnet: mainnet goes through `.github/workflows/release.yml` and the spec §14.5 runbook.
 
 ```sh
-# 0. Rehearse everything against a throwaway local validator.
-anchor build
+# 0. Rehearse everything against a throwaway local validator, on the short-delays test build
+#    (localnet and devnet only; rebuild with `anchor build` before the Rust suite).
+anchor build --ignore-keys -p mutav -- --features short-delays
 bun scripts/devnet/dry-run.ts --program-keypair ~/.config/solana/mutav/mutav-keypair.json
 
 # 1. Fill a copy of scripts/devnet/devnet.example.json outside the repo (every <FILL: …>):
@@ -156,10 +157,10 @@ bun scripts/devnet/allowlist.ts --config $CFG --proofs allowlist-proofs.json --o
 #    pending operator or pauser handover the config does not ask for.
 #    A pending admin is kept if the config names it as `nextAdmin`; otherwise roles.ts refuses unless --cancel-admin is passed.
 bun scripts/devnet/roles.ts     --config $CFG --url $RPC --confirm-cluster devnet --out roles.json
-#    The compliance account (required on devnet) goes through the 48 h destination delay, which the
-#    short-delays build does not shorten: propose it, wait 48 h, then activate it (anyone, unsigned tx).
+#    The compliance account (required on devnet) goes through the destination delay (60 s on devnet's
+#    short-delays build; 48 h in the default build): propose it, wait, then activate it (anyone, unsigned tx).
 bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --out destinations.json
-bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --activate --fee-payer <ADDRESS>  # after 48 h
+bun scripts/devnet/destinations.ts --config $CFG --url $RPC --confirm-cluster devnet --activate --fee-payer <ADDRESS>  # after the destination delay
 #    … execute them, then promote: it runs the sandbox verify first (roles, root, compliance_account …)
 #    and refuses until it passes (audit #5 S-R4-5).
 bun scripts/devnet/init.ts      --config $CFG --url $RPC --confirm-cluster devnet --step promote  --out promote.json

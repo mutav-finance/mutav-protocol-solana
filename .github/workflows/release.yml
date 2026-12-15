@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Git tag or commit to release (e.g. v0.1.0)"
+        description: "Git tag or commit to release (e.g. v0.1.0). A short-delays build needs a ref ending in -devnet (e.g. v0.1.0-devnet)"
         required: true
       cluster:
         description: "Target cluster"
@@ -24,7 +24,7 @@ on:
         type: choice
         options: [devnet]
       features:
-        description: "Cargo features of the build: default (pilot and mainnet) or short-delays (devnet only; a 60 s config delay). The executable hash is the gate: verify-proposal compares the buffer with the intent's expectedHash"
+        description: "Cargo features of the build: default (pilot and mainnet) or short-delays (devnet only; 60 s config, destination and admin handover delays). The executable hash is the gate: verify-proposal compares the buffer with the intent's expectedHash"
         required: true
         type: choice
         options: [default, short-delays]
@@ -110,6 +110,40 @@ jobs:
             solana-verify build --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" -- --features "$FEATURES"
           fi
           sudo chown -R "$(id -u):$(id -g)" target
+
+      # #188: the binary says what it is. A short-delays build embeds the
+      # string MUTAV_BUILD_FLAVOUR=short-delays, ended by a NUL
+      # (programs/mutav/src/lib.rs), and a default build holds no such key.
+      # The step reads the value after the key, so any marker at all is never
+      # read as default. The artifact must be the flavour the input asked for
+      # (a default release never carries a marker, and a short-delays build
+      # that lost its marker fails here). A marked one goes to devnet only,
+      # and only from a ref ending in -devnet: the attach job uploads it as
+      # plain mutav.so with --clobber, which would otherwise replace the
+      # binary of any release. A check of its own, beside the input guard
+      # above and the hash gate.
+      - name: Build flavour marker
+        env:
+          CLUSTER: ${{ inputs.cluster }}
+          FEATURES: ${{ inputs.features }}
+          REF: ${{ inputs.ref }}
+        run: |
+          test -s target/deploy/mutav.so
+          markers="$(LC_ALL=C grep -ao 'MUTAV_BUILD_FLAVOUR=[A-Za-z0-9_-]*' target/deploy/mutav.so | sort -u || true)"
+          built=default
+          if [ -n "$markers" ]; then built="${markers#MUTAV_BUILD_FLAVOUR=}"; fi
+          if [ "$built" != "$FEATURES" ]; then
+            echo "::error::target/deploy/mutav.so is a '$built' build by its build-flavour marker, but features is '$FEATURES'"
+            exit 1
+          fi
+          if [ -n "$markers" ] && [ "$CLUSTER" != "devnet" ]; then
+            echo "::error::a '$built' build is refused on '$CLUSTER': only devnet may run it"
+            exit 1
+          fi
+          if [ -n "$markers" ] && [ "${REF%-devnet}" = "$REF" ]; then
+            echo "::error::a '$built' build is refused for ref '$REF': it does not end in -devnet, and its mutav.so must never be attached to another release"
+            exit 1
+          fi
 
       - name: Executable hash
         id: hash

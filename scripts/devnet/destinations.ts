@@ -3,10 +3,10 @@
  * accounts of the reserve, the protocol's rent collector and, when the file
  * names one, the compliance account. `init_reserve` and
  * `initialize_protocol` set the first three once; every later change, and
- * the compliance account from unset, is propose → 48 h (the pauser or a
- * guardian may veto) → activate within 72 h. On devnet the compliance
- * account must be active before `init.ts --step promote`, and the
- * short-delays build does not shorten the 48 h.
+ * the compliance account from unset, is propose → the destination delay (the
+ * pauser or a guardian may veto) → activate within 72 h. The delay is 48 h in
+ * the default build and 60 s in the short-delays build devnet runs. On devnet
+ * the compliance account must be active before `init.ts --step promote`.
  *
  *   bun scripts/devnet/destinations.ts --config <deploy.json> --url <rpc> [--confirm-cluster devnet] --out <proposal.json>
  *

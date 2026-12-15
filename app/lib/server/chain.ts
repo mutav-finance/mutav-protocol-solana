@@ -53,7 +53,7 @@ import { bookProblems, reconcileListing, type CapitalEvent, type ClaimPayment, t
 import { bytesToHex, fromHex } from "../serde";
 import { assertGenesis } from "../cluster";
 import { serverEnv, type ServerEnv } from "./env";
-import { cachedPageRead, cachedRead, HEAVY_TTL_MS } from "./read-cache";
+import { cachedPageRead, cachedRead, failedAt, HEAVY_TTL_MS } from "./read-cache";
 import { isUpstreamError, retryingTransport, schedulerFor } from "./rpc-retry";
 
 export class NotConfiguredError extends Error {
@@ -185,17 +185,26 @@ export function programFacts(programData: string, d: Uint8Array | null): Program
 /** It changes only at an upgrade or a hand-over of the authority: read once a minute, not on every poll. */
 const PROGRAM_TTL_MS = 60_000;
 
+/** After a failed read, answer "not read" this long before asking the RPC again: it is likely rate limiting. */
+const PROGRAM_RETRY_MS = 5_000;
+
 /**
  * The program facts, read at most once a minute. Never a last-good value
  * (the caller drops the stale flag): when the read fails the answer is
  * undefined, shown as "unknown / not read", so a key from before a hand-over
- * is never shown as the current one.
+ * is never shown as the current one. A failure is remembered for
+ * PROGRAM_RETRY_MS (still undefined), so a busy RPC is not asked on every read.
  */
-export const cachedProgramFacts = (key: string, read: () => Promise<ProgramFacts | undefined>, now?: () => number): Promise<ProgramFacts | undefined> =>
-  cachedRead(`program:${key}`, read, { ttlMs: PROGRAM_TTL_MS, allowStale: false, now }).then(
+export const cachedProgramFacts = (key: string, read: () => Promise<ProgramFacts | undefined>, now: () => number = Date.now): Promise<ProgramFacts | undefined> => {
+  if (now() - (failedAt.get(`program:${key}`) ?? -Infinity) < PROGRAM_RETRY_MS) return Promise.resolve(undefined);
+  return cachedRead(`program:${key}`, read, { ttlMs: PROGRAM_TTL_MS, allowStale: false, now }).then(
     (c) => c.value,
-    () => undefined,
+    () => {
+      failedAt.set(`program:${key}`, now());
+      return undefined;
+    },
   );
+};
 
 /** Who can upgrade the program. Reads 45 bytes in its own call: the account holds the whole executable. */
 async function readProgramFacts(env: ServerEnv): Promise<ProgramFacts | undefined> {
@@ -228,9 +237,8 @@ export async function readReserve(env = serverEnv()): Promise<ReserveView> {
   );
   // ADR 0038 d7: the pending config change of the protocol and of this reserve, if any.
   const pendingAddrs = [await pendingConfigPda(addresses.protocol, o), await pendingConfigPda(addresses.config, o)];
-  const [[mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], productAccs, inbox, program] = await Promise.all([
-    fetchEncodedAccounts(rpc, [config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited], READ),
-    Promise.all(chunks(productAddrs).map((c) => fetchEncodedAccounts(rpc, c, READ))).then((x) => x.flat()),
+  const [{ fixed: [mintAcc, reserveAcc, paymentsAcc, protoPending, reservePending, pdAcc, claimsAcc, unsolicitedAcc], extra: productAccs }, inbox, program] = await Promise.all([
+    fetchBatched([config.reserveMint, addresses.reserve, config.paymentsAccount, ...pendingAddrs, addresses.pendingDeposits, addresses.claims, addresses.unsolicited], productAddrs, (xs) => fetchEncodedAccounts(rpc, xs, READ)),
     // ADR 0017: issuer income paid and not swept yet (never in NAV).
     fetchIncomeInbox(rpc, { vaultAuthority: addresses.vaultAuthority, config }),
     cachedProgramFacts(env.programId, () => readProgramFacts(env)),
@@ -343,6 +351,17 @@ const ACCOUNT_BATCH = 100;
 
 /** `xs` split into getMultipleAccounts-sized batches. */
 const chunks = <A>(xs: A[]) => Array.from({ length: Math.ceil(xs.length / ACCOUNT_BATCH) }, (_, k) => xs.slice(k * ACCOUNT_BATCH, (k + 1) * ACCOUNT_BATCH));
+
+/**
+ * `fixed` and `extra` in as few getMultipleAccounts calls as the limit allows:
+ * `extra` rides in the fixed call while it has room (the pilot's product
+ * addresses do), and only the overflow is read in further batches. Order kept.
+ */
+export async function fetchBatched<A, B>(fixed: A[], extra: A[], fetch: (xs: A[]) => Promise<B[]>): Promise<{ fixed: B[]; extra: B[] }> {
+  const room = ACCOUNT_BATCH - fixed.length;
+  const [head, ...rest] = await Promise.all([fetch([...fixed, ...extra.slice(0, room)]), ...chunks(extra.slice(room)).map((c) => fetch(c))]);
+  return { fixed: head!.slice(0, fixed.length), extra: [head!.slice(fixed.length), ...rest].flat() };
+}
 
 /** The deposit seqs still in the queue, head first: [depositHead, nextDepositSeq), at most min(max, MAX_SEQS). */
 export function depositQueueSeqs(state: Pick<ReserveView["state"], "depositHead" | "nextDepositSeq">, max = Number(MAX_SEQS)): bigint[] {
