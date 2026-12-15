@@ -10,8 +10,10 @@ import { createHash } from 'node:crypto';
 import { type ReadonlyUint8Array, type Address } from '@solana/kit';
 import {
   claimWindowPaid,
+  externalSlotPda,
   findReserveAddresses,
   operatorKeyPda,
+  getExternalSlotDecoder,
   getGuaranteeDecoder,
   getVaultStateDecoder,
   getPendingConfigChangeDecoder,
@@ -30,7 +32,7 @@ import {
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, checkBuildFlavour, programDataHash } from '../../devnet/lib/hash';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
-import { independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
+import { heldAboveCap, independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 import { decodeProposal, squadsProposalAddress, squadsTransactionAddress } from '../../release/lib/squads-tx';
 import { intentPath, type ExpectedMultisig, type ExpectedState } from './expected';
 import type { SignatureInfo, TxBalances, WatchSource } from './source';
@@ -357,6 +359,12 @@ export async function checkReserveConfig(src: WatchSource, e: ExpectedState, now
   eq('adapter_bitmap', r.adapterBitmap, 0, high);
   eq('max_held_bps', r.maxHeldBps, 0, high);
   eq('max_value_age_secs', r.maxValueAgeSecs, 0, high);
+  if (r.adapterCount > 0) {
+    const at = await externalSlotPda(re.address, { programAddress: e.program.id });
+    const slot = await src.account(at);
+    const problem = slot?.owner === e.program.id ? heldAboveCap(r.maxHeldBps, getExternalSlotDecoder().decode(slot.data).capBps) : `external slot ${at} cannot be read to compare its cap_bps with max_held_bps`;
+    if (problem) out.push(high(problem));
+  }
   // Every decoded cap, so one missing from the expected state is a finding, not a skipped field.
   for (const k of Object.keys(r.caps) as (keyof typeof r.caps)[]) if (k !== 'reserved') eq(`caps.${k}`, r.caps[k], re.caps[k as keyof typeof re.caps], high);
   out.push(...(await pendingConfigChange(src, e, re.address, `reserve ${re.reserveIndex}`, nowSecs)));

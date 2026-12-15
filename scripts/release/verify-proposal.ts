@@ -27,8 +27,8 @@ import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } fro
 import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compose';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
-import { decodeInstruction, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
-import { getPendingConfigChangeDecoder, getProtocolConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
+import { decodeInstruction, heldAboveCap, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
+import { externalSlotPda, getExternalSlotDecoder, getPendingConfigChangeDecoder, getProtocolConfigDecoder, getReserveConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { parseExpectedState, type ExpectedState } from '../governance/lib/expected';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
@@ -234,6 +234,7 @@ export async function verify(p: {
     if (fatal.some((d) => d.fatal !== NONCE_FATAL)) out.push('!!!!!!!! MALFORMED INSTRUCTION FOR A KNOWN PROGRAM IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
     failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out, warnings)));
+    failures.push(...(await checkHeldWithinCap(decoded, intent.mutavProgramId, p.read, out)));
     failures.push(...(await checkReturns(decoded, p.transfer, out)));
     failures.push(...(await checkOperatorMarkers(decoded, p.read)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault, programId));
@@ -304,6 +305,50 @@ async function checkConfigChanges(decoded: DecodedInstruction[], programId: Addr
     if (left.length === 0) failures.push('propose_config_change removes the last vetoer besides the admin: nobody independent could veto the next change; appoint another guardian first (set_guardians fills an empty slot at once)');
     // NEW-P2-1: appoint the replacement before proposing a removal.
     else if (left.length < MIN_INDEPENDENT_VETOERS) failures.push(`propose_config_change leaves ${left.length} vetoer besides the admin, under the floor of ${MIN_INDEPENDENT_VETOERS}: appoint the replacement first (set_guardians fills an empty slot at once), then propose the removal`);
+  }
+  return failures;
+}
+
+/**
+ * ADR 0045: after every change this message makes or proposes, `max_held_bps` is
+ * at or below the external slot's `cap_bps`. What the message leaves alone is
+ * read from the chain. A reserve with no slot, and none added here, is skipped.
+ */
+async function checkHeldWithinCap(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[]): Promise<string[]> {
+  type Param = { __kind: string; fields?: Json[] };
+  const touched = new Map<string, { held?: number; cap?: number }>();
+  for (const d of decoded) {
+    if (d.family !== 'mutav') continue;
+    const reserve = d.name === 'propose_config_change' ? d.args.target : d.accounts.find((a) => a.name === 'reserveConfig')?.address;
+    const set = (x: { held?: number; cap?: number }) => touched.set(String(reserve), { ...touched.get(String(reserve)), ...x });
+    if (d.name === 'add_external_slot') set({ cap: 0 });
+    if (d.name === 'set_external_bounds') set({ cap: (d.args.bounds as { capBps: number }).capBps });
+    if (d.name !== 'propose_config_change' && d.name !== 'set_reserve_config') continue;
+    for (const p of d.args.params as Param[]) {
+      const x = p.__kind === 'Reserve' ? (p.fields![0] as Param) : p;
+      if (x.__kind === 'MaxHeldBps') set({ held: x.fields![0] as number });
+      if (x.__kind === 'ExternalBounds') set({ cap: (x.fields![0] as { capBps: number }).capBps });
+    }
+  }
+  const failures: string[] = [];
+  for (const [reserve, x] of touched) {
+    let { held, cap } = x;
+    if (cap === undefined) {
+      const slot = await read(await externalSlotPda(reserve as Address, { programAddress: programId }));
+      if (!slot || slot.owner !== programId) continue;
+      cap = getExternalSlotDecoder().decode(slot.data).capBps;
+    }
+    if (held === undefined) {
+      const acc = await read(reserve as Address);
+      if (!acc || acc.owner !== programId) {
+        failures.push(`the reserve config ${reserve} cannot be read to compare max_held_bps with the external slot's cap_bps`);
+        continue;
+      }
+      held = getReserveConfigDecoder().decode(acc.data).maxHeldBps;
+    }
+    out.push(`  reserve ${reserve} after it applies: max_held_bps ${held}, external slot cap_bps ${cap}`);
+    const problem = heldAboveCap(held, cap);
+    if (problem) failures.push(`${problem}; change both in one proposal`);
   }
   return failures;
 }
