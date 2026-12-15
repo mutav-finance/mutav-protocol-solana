@@ -62,7 +62,7 @@ function Emergency({ mode }: { mode: Mode }) {
         {flag(revoked, "OPERATOR REVOKED", "OPERATOR ACTIVE")}
       </div>
       <p className="font-body" style={{ fontSize: 13, color: "var(--color-text-2)", margin: 0, lineHeight: 1.6 }}>
-        <RoleTag role="admin" prefix="pauser key or" /> can <Mono>pause</Mono> and <Mono>revoke_operator</Mono> at once, signing from the connected wallet, without the multisig or its time lock.{" "}
+        <RoleTag role="admin" prefix="pauser key, a guardian or" /> can <Mono>pause</Mono> and <Mono>revoke_operator</Mono> at once, signing from the connected wallet, without the multisig or its time lock.{" "}
         <RoleTag role="admin" /> alone can <Mono>unpause</Mono> and <Mono>clear_fulfil_halt</Mono>, through a Squads proposal. Claim payments are never paused.
       </p>
       <Cards>
@@ -118,7 +118,7 @@ function VetoAdjustment() {
 /**
  * Early detection: what the operator key did in the last 24 hours, read from
  * the accounts, and red flags on the payments account every claim payment
- * lands in. The pauser key acts on either at once (pause, revoke_operator).
+ * lands in. The pauser key or a guardian acts on either at once (pause, revoke_operator).
  */
 function Watch() {
   const { reserve, ledger } = useLive();
@@ -566,7 +566,7 @@ function AllowlistControl({ mode }: { mode: Mode }) {
 
 export function General({ mode, sq, sqError }: { mode: Mode; sq: SquadsResp | null; sqError: Error | null }) {
   return (
-    <Section id="general" kicker="Governance" title="General controls" roles={<RoleLine items={[{ role: "admin", prefix: "written only by the" }]}>The pauser key can also pause and revoke the operator.</RoleLine>}>
+    <Section id="general" kicker="Governance" title="General controls" roles={<RoleLine items={[{ role: "admin", prefix: "written only by the" }]}>The pauser key and the guardians can also pause and revoke the operator.</RoleLine>}>
       <WhatThis>The settings that cut across every flow: the stop switches, who holds each role, how much cover the reserve backs, and who may hold shares. Per-flow settings sit with their flow; asset settings sit under Allocation.</WhatThis>
       <Emergency mode={mode} />
       <Watch />

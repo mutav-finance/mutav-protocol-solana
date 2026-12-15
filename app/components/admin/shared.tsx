@@ -211,12 +211,12 @@ export function ExternalTag({ label = "Nora · external" }: { label?: string }) 
   );
 }
 
-/** A pauser-key card (pauser key or admin, no time lock): pause, revoke_operator. The connected wallet signs it (#152 follow-up, Julia 2026-12-10). */
+/** A pauser-key card (pauser key, a guardian or admin, no time lock): pause, revoke_operator. The connected wallet signs it (#152 follow-up, Julia 2026-12-10). */
 export function PauserAction({ title, note, children }: { title: string; note: ReactNode; children?: ReactNode }) {
   return (
     <article style={{ border: "1px solid var(--color-border)", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 6 }}>
       <h3 style={{ fontSize: 15, margin: 0, display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
-        {title} <RoleTag role="admin" prefix="pauser key or" />
+        {title} <RoleTag role="admin" prefix="pauser key, a guardian or" />
       </h3>
       <Note>{note}</Note>
       {children}

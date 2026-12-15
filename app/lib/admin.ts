@@ -96,7 +96,7 @@ type Keys = Pick<ReserveView, "protocol" | "config">;
 /** The keys the program accepts for each role-key kind, mirrored from its signer checks (`can_pause`, `can_veto`, …). */
 const ROLE_SIGNERS: Record<RoleKind, (r: Keys, req: TxRequest) => string[]> = {
   pause: ({ protocol: p }) => [p.pauser, p.admin, ...p.guardians],
-  revoke_operator: ({ protocol: p }) => [p.pauser, p.admin],
+  revoke_operator: ({ protocol: p }) => [p.pauser, p.admin, ...p.guardians],
   cancel_cover_adjustment: ({ protocol: p, config: c }) => [c.operator, p.pauser, ...p.guardians],
   cancel_destination: ({ protocol: p }) => [p.pauser, ...p.guardians, p.admin],
   veto_config_change: ({ protocol: p }) => [p.pauser, ...p.guardians, p.admin],

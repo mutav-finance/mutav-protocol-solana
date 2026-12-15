@@ -230,7 +230,8 @@ describe("no /admin module reaches the wallet sign hook", () => {
 describe("WalletSign is the only /admin wallet path: non-admin kinds on every cluster, admin kinds on localnet only (Julia 2026-12-10)", () => {
   const root = join(__dirname, "../..");
   const PAUSER = "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T";
-  const reserve = { protocol: { admin: "SysvarRent111111111111111111111111111111111", pauser: PAUSER, guardians: [], pendingPauser: "11111111111111111111111111111111", pendingAdmin: "11111111111111111111111111111111" }, config: { operator: "11111111111111111111111111111111", pendingOperator: "11111111111111111111111111111111" } };
+  const GUARDIAN = "BRS2CELW6Cueo2mrMUVvAr5GDT7Pw8TeostC2JLMpBk4";
+  const reserve = { protocol: { admin: "SysvarRent111111111111111111111111111111111", pauser: PAUSER, guardians: [GUARDIAN, "11111111111111111111111111111111"], pendingPauser: "11111111111111111111111111111111", pendingAdmin: "11111111111111111111111111111111" }, config: { operator: "11111111111111111111111111111111", pendingOperator: "11111111111111111111111111111111" } };
   /** A build of WalletSign for `cluster`, with the wallet `connected` and Action stubbed to a marked button. */
   const build = async (cluster: string, connected: string | null = null) => {
     vi.stubEnv("NEXT_PUBLIC_CLUSTER", cluster);
@@ -274,13 +275,16 @@ describe("WalletSign is the only /admin wallet path: non-admin kinds on every cl
     expect(text(html)).toMatch(/signed by the admin outside this app/);
   });
   it("devnet build: a role-key button is enabled only for a wallet holding the key", async () => {
-    const pause = async (who: string | null) => {
-      const { WalletSign } = await build("devnet", who);
-      return renderToStaticMarkup(<WalletSign label="Pause" ix="pause" request={{ kind: "pause" }} />);
-    };
-    expect(await pause(PAUSER)).not.toMatch(/disabled/);
-    expect(await pause("Vote111111111111111111111111111111111111111")).toMatch(/disabled=""[\s\S]*holds none of those keys/);
-    expect(await pause(null)).toMatch(/connect that wallet/);
+    for (const ix of ["pause", "revoke_operator"] as const) {
+      const button = async (who: string | null) => {
+        const { WalletSign } = await build("devnet", who);
+        return renderToStaticMarkup(<WalletSign label="x" ix={ix} request={{ kind: ix }} />);
+      };
+      // A guardian too (ADR 0044); never the default key of an empty slot.
+      for (const who of [PAUSER, GUARDIAN]) expect(await button(who), ix).not.toMatch(/disabled/);
+      for (const who of ["Vote111111111111111111111111111111111111111", "11111111111111111111111111111111"]) expect(await button(who), ix).toMatch(/disabled=""[\s\S]*holds none of those keys/);
+      expect(await button(null), ix).toMatch(/connect that wallet/);
+    }
   });
   it("devnet build: a permissionless button is enabled for any wallet", async () => {
     const { WalletSign } = await build("devnet", null);

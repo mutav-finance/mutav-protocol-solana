@@ -4,7 +4,7 @@
  *
  * Source of truth: the program's instruction accounts (`programs/mutav/src/
  * instructions/*`: the `Signer` and its `config.admin` / `is_operator` /
- * `is_pauser_or_admin` / `has_one = owner` constraints) and spec §2 "Roles and
+ * `can_pause` / `has_one = owner` constraints) and spec §2 "Roles and
  * keys". Only instructions in the pilot binary (`programs/mutav/src/lib.rs`)
  * are listed. The program checks signers; this map only labels the UI.
  */
@@ -16,7 +16,8 @@ import type { TxKind } from "./tx-kinds";
  *   The pauser key (`config.pauser`) and the guardians sit on this side: the
  *   pauser may `pause`, `revoke_operator` and veto (`cancel_cover_adjustment`,
  *   `veto_approval`, the admin and destination hand-overs); only a guardian
- *   vetoes an operator hand-over (ADR 0040).
+ *   vetoes an operator hand-over (ADR 0040). A guardian may `pause`,
+ *   `revoke_operator` (ADR 0044) and veto.
  * - `operator`: MUTAV's operator key (`config.operator`).
  * - `investor`: the capital provider, an allowlisted wallet that owns its
  *   requests. In the pilot it is MUTAV's capital wallet (`config.mutav_capital_wallet`).
@@ -131,7 +132,7 @@ export const INSTRUCTION_ROLE = {
   unpause: "admin",
   fulfil_deposits: "admin",
   fulfil_redeems: "admin",
-  // Pauser, admin (or, for `pause`, a guardian): the admin side, no time lock.
+  // Pauser, admin or a guardian (`can_pause`, ADR 0044): the admin side, no time lock.
   pause: "admin",
   revoke_operator: "admin",
   // Operator (`is_operator`), spec §5.2–5.4.
@@ -180,9 +181,6 @@ export const rolesOf = (ix: Instruction): readonly Role[] => {
   const r: Role | readonly Role[] = INSTRUCTION_ROLE[ix];
   return typeof r === "string" ? [r] : r;
 };
-
-/** Instructions signed only by the pauser key or the admin (no time lock). */
-export const PAUSER_OR_ADMIN: ReadonlySet<Instruction> = new Set(["pause", "revoke_operator"]);
 
 /**
  * `set_roles` composes `propose_operator` / `propose_role` for each changed key (ADR 0020);
