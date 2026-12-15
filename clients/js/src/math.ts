@@ -212,13 +212,6 @@ export function computeCoverage(i: CoverageInputs): Coverage {
   };
 }
 
-/** @deprecated Renamed to {@link CoverageInputs}; kept for existing consumers. */
-export type SolvencyInputs = CoverageInputs;
-/** @deprecated Renamed to {@link Coverage}; kept for existing consumers. */
-export type Solvency = Coverage;
-/** @deprecated Renamed to {@link computeCoverage}; kept for existing consumers. */
-export const computeSolvency = computeCoverage;
-
 /**
  * An underwater reserve (`coverage::is_underwater`, ADR 0022, ADR 0029):
  * shares outstanding and `net_assets × NAV_SCALE < shares_outstanding`
