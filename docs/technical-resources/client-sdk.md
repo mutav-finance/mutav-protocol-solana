@@ -114,7 +114,7 @@ Same formulas, same rounding, same failure points as the program. Functions thro
 | `isUnderwater(netAssets, sharesOutstanding)` | NAV per share below the smallest published unit with shares outstanding: both fills refuse with `ReserveUnderwater`. |
 | `redeemSizeError(value, remainder, canonical, minRequest, maxRequest)` | The `request_redeem` size rule, with `SUB_MINIMUM_EXIT_FLOOR_DIVISOR`: `null`, `'RequestTooSmall'` or `'RequestTooLarge'`. |
 | `computeCoverage` | Every spec §4 quantity from one snapshot, including total assets, stable assets, free capital, mode and deficit. |
-| `afterCut`, `countedPar`, `settlementFloor` | What an asset slot counts after its markdown, cap and haircut, and the settlement floor. |
+| `afterCut`, `countedPar`, `settlementFloor`, `settlementFloorHolds` | What an asset slot counts after its markdown, cap and haircut, the settlement floor, and whether a balance left by a redemption fill or a move to custody holds it. |
 | `takeSplit(amount, takeBps)` | Guarantee-fee take split. |
 | `isValidIncomePeriod` | Income intake checks. |
 
@@ -127,7 +127,7 @@ Previews answer "would this go through, and at what price?" before anyone signs.
 | Function | What it checks |
 |---|---|
 | `previewDepositFulfil(config, state, requests, { now, external })` | Returns `{ fills, stoppedBy }`. `requests` are BRS amounts or `{ assets, minSharesOut }`, head first. Checks the underwater refusal, zero-share fills and the owner's price limit, then prices each fill after the earlier ones. `stoppedBy` is `'ReserveUnderwater'`, `'RequestTooSmall'`, `'PriceLimitNotMet'`, one of the four external-slot stops (`externalDepositStop`) or `null`. Pause, halt, the NAV guard and the `max_tvl` cap are not replayed. |
-| `previewRedeemFulfil(config, state, requests, { count, maxAssets, now, external })` | Returns `{ fills, stoppedBy }`. Pause (when `config.paused` is passed), mode, halt, required coverage, the underwater refusal, then per head: a head worth 0 BRS stops the batch (`'RequestTooSmall'`), the budget (`min(max_assets − paid, free_capital, liquid_budget)`, whole fills only, naming the binding term; with an `external` slot that holds value the liquid budget keeps the settlement floor back) and the price limit. The NAV guard is not replayed. |
+| `previewRedeemFulfil(config, state, requests, { count, maxAssets, now, external })` | Returns `{ fills, stoppedBy }`. Pause (when `config.paused` is passed), mode, halt, required coverage, the underwater refusal, then per head: a head worth 0 BRS stops the batch (`'RequestTooSmall'`), the budget (`min(max_assets − paid, free_capital, liquid_budget)`, whole fills only, naming the binding term), with an `external` slot that holds value the settlement floor after the fill (`'InsufficientLiquidBalance'`) and the price limit. The NAV guard is not replayed. |
 | `coverageFromAccounts(config, state, { now, external })` | The spec §4 snapshot from decoded accounts. Without `external` it counts the cached slot totals; with it the slot is valued at `now`, as `refresh` and the fills do. |
 | `externalCounted(slot, brsBalance, now)` | What the external slot counts at `now`: at par, and after the haircut. |
 

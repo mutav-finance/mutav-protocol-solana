@@ -58,6 +58,9 @@ describe("reserve composition", () => {
     const at = (value: bigint) => reserveComposition({ ...v, external: { value } as never }).floorValue;
     expect(at(0n)).toBe(0n);
     expect(at(1n)).toBe(20_000n * BRL);
+    // The share term takes the booked value too (ADR 0045): 75% of 60,000, with nothing of it counted.
+    const share = { ...v, config: config({ maxHeldBps: 2_500 }) as never, external: { value: 10_000n * BRL } as never };
+    expect(reserveComposition(share).floorValue).toBe(45_000n * BRL);
   });
 
   it("lists no adapters: the program keeps no inline adapter list (ADR 0019)", () => {

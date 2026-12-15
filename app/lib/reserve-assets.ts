@@ -86,13 +86,13 @@ export function reserveComposition(r: Pick<ReserveView, "state" | "config" | "co
   // where no slot holds value (ADR 0018, ADR 0019).
   const stableAssets = r.coverage.stableAssets;
   const adapterValue = stableAssets > brs ? stableAssets - brs : 0n;
-  // The settlement floor (ADR 0041 decision 5), on total assets at par:
-  // 100% while `max_held_bps` is 0. Its claim term applies while the slot's
-  // booked value is above 0, even when none of it counts (ADR 0043).
+  // The settlement floor (ADR 0041 decision 5), on BRS plus the slot's booked
+  // value, even when none of it counts (ADR 0045): 100% while `max_held_bps` is
+  // 0. Its claim term applies while the booked value is above 0.
   const floorBps = BPS_MAX - Math.min(r.config.maxHeldBps ?? 0, BPS_MAX);
-  const total = r.coverage.totalAssets ?? stableAssets;
-  const byShare = (BigInt(floorBps) * total + 9_999n) / 10_000n;
-  const claims = (r.external?.value ?? 0n) > 0n ? r.state.provisions + r.config.caps.maxClaimPerPeriod : 0n;
+  const booked = r.external?.value ?? 0n;
+  const byShare = (BigInt(floorBps) * (brs + booked) + 9_999n) / 10_000n;
+  const claims = booked > 0n ? r.state.provisions + r.config.caps.maxClaimPerPeriod : 0n;
   const floorValue = claims > byShare ? claims : byShare;
   const adapters = adapterRows();
   const enabled = adapters.filter((a) => a.enabled);

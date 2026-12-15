@@ -15,11 +15,10 @@
 //!                         provisions + min(stress_buffer, unprovisioned))
 //! surplus           = max(0, stable_assets − coverage_required)
 //! free_capital      = surplus
-//! settlement_floor  = max(ceil(min_settlement_bps × total_assets / 10_000),
+//! settlement_floor  = max(ceil(min_settlement_bps × (brs_balance +
+//!                         slot value as booked) / 10_000),
 //!                         provisions + max_claim_per_period)
-//! liquid_budget     = max(0, brs_balance − provisions), or
-//!                     max(0, brs_balance − settlement_floor) while a slot
-//!                     holds value
+//! liquid_budget     = max(0, brs_balance − provisions)
 //! net_assets        = max(0, total_assets − provisions)
 //! nav_per_share     = floor(net_assets × NAV_SCALE / shares_outstanding)
 //! NAV_SCALE = 10^9 (spec §8)
@@ -92,7 +91,8 @@ pub fn surplus(stable_assets: u64, coverage_required: u64) -> u64 {
 }
 
 /// Liquid BRS a redemption fill may use: `max(0, brs_balance − provisions)`.
-/// Filed claims come first.
+/// Filed claims come first. While a slot holds value the fill must also leave
+/// the settlement floor ([`settlement_floor_holds`]).
 pub fn liquid_budget(brs_balance: u64, provisions: u64) -> u64 {
     brs_balance.saturating_sub(provisions)
 }
@@ -143,6 +143,29 @@ pub fn settlement_floor(
     by_share.max(provisions.saturating_add(max_claim_per_period))
 }
 
+/// `true` when `brs_after`, the settlement balance a redemption fill or a
+/// move to custody leaves, holds the settlement floor (ADR 0045). Always
+/// `true` with no value booked in the slot.
+///
+/// `booked` is the slot's booked value, never what it counts: a stale slot
+/// counts 0, and a share of `brs_after` alone would always hold.
+pub fn settlement_floor_holds(
+    brs_after: u64,
+    booked: u64,
+    min_settlement_bps: u16,
+    provisions: u64,
+    max_claim_per_period: u64,
+) -> bool {
+    booked == 0
+        || brs_after
+            >= settlement_floor(
+                min_settlement_bps,
+                brs_after.saturating_add(booked),
+                provisions,
+                max_claim_per_period,
+            )
+}
+
 /// `max(0, stable_assets − provisions)`.
 pub fn net_assets(stable_assets: u64, provisions: u64) -> u64 {
     stable_assets.saturating_sub(provisions)
@@ -181,9 +204,6 @@ pub struct CoverageInputs {
     pub held_par: u64,
     /// The asset slots at their haircut, for the coverage gate.
     pub held_haircut: u64,
-    /// The settlement floor ([`settlement_floor`]) while a slot holds value,
-    /// else `0`: redemption fills then keep back only the provisions.
-    pub settlement_floor: u64,
     pub remaining_cover_total: u64,
     pub coverage_ratio_bps: u16,
     pub provisions: u64,
@@ -194,7 +214,7 @@ pub struct CoverageInputs {
 /// The §4 quantities for one snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Coverage {
-    /// Every asset at par: the base of NAV, the floor and `max_tvl`.
+    /// Every asset at par: the base of NAV and `max_tvl`.
     pub total_assets: u64,
     /// Every asset at its haircut: what the coverage gate counts.
     pub stable_assets: u64,
@@ -224,8 +244,7 @@ impl Coverage {
             coverage_required,
             surplus,
             free_capital: surplus,
-            // The floor is never below the provisions when it applies.
-            liquid_budget: liquid_budget(i.brs_balance, i.provisions.max(i.settlement_floor)),
+            liquid_budget: liquid_budget(i.brs_balance, i.provisions),
             net_assets: net_assets(total_assets, i.provisions),
         })
     }
@@ -548,27 +567,27 @@ mod tests {
         assert_eq!(settlement_floor(10_000, 120_000, 0, 0), 120_000);
         assert_eq!(settlement_floor(u16::MAX, 120_000, 0, 0), 120_000);
         assert_eq!(settlement_floor(0, u64::MAX, u64::MAX, 1), u64::MAX);
+    }
 
-        let i = CoverageInputs {
-            brs_balance: 100_000,
-            held_par: 20_000,
-            held_haircut: 18_000,
-            settlement_floor: 90_000,
-            provisions: 5_000,
-            ..Default::default()
-        };
-        assert_eq!(Coverage::compute(&i).unwrap().liquid_budget, 10_000);
-        // A floor above the balance leaves nothing; no floor leaves today's.
-        let over = CoverageInputs {
-            settlement_floor: 100_001,
-            ..i
-        };
-        assert_eq!(Coverage::compute(&over).unwrap().liquid_budget, 0);
-        let off = CoverageInputs {
-            settlement_floor: 0,
-            ..i
-        };
-        assert_eq!(Coverage::compute(&off).unwrap().liquid_budget, 95_000);
+    #[test]
+    fn the_floor_is_checked_on_what_is_left() {
+        // ADR 0045: 901.98 in the settlement asset, 112 booked, 70%.
+        let (brs, booked) = (90_198u64, 11_200u64);
+        let pays = |x: u64| settlement_floor_holds(brs - x, booked, 7_000, 0, 0);
+        assert!(pays(64_064) && !pays(64_065));
+        // The trap: on a counted value of 0 the share alone always holds.
+        assert!(brs - 90_000 >= settlement_floor(7_000, brs - 90_000, 0, 0));
+        assert!(!pays(90_000));
+        // The claim term binds on its own, to the unit.
+        let claims = |after| settlement_floor_holds(after, booked, 0, 5_000, 10_000);
+        assert!(claims(15_000) && !claims(14_999));
+        // A 100% floor refuses everything while one unit is booked, and
+        // nothing once none is.
+        assert!(!settlement_floor_holds(u64::MAX - 1, 1, 10_000, 0, 0));
+        assert!(settlement_floor_holds(0, 0, 10_000, u64::MAX, u64::MAX));
+        // Sums that do not fit saturate.
+        assert!(!settlement_floor_holds(5, u64::MAX, 1, 0, 0));
+        assert!(!settlement_floor_holds(5, 1, 0, u64::MAX, u64::MAX));
     }
 
     #[test]
@@ -681,7 +700,36 @@ mod tests {
             prop_assert!(floor * 10_000 >= value as u128 * bps as u128);
         }
 
-        /// With no slot (`held = 0`, no floor) every figure is the
+        /// The floor holds exactly when the balance left is at or above both
+        /// terms, against a `u128` oracle. A balance that fails it fails for
+        /// every larger payment too, so a batch split in any way ends at the
+        /// same floor as one fill (ADR 0045).
+        #[test]
+        fn a_split_exit_meets_the_same_floor(
+            brs in 0u64..=1u64 << 50,
+            booked in 1u64..=1u64 << 50,
+            bps in 0u16..=10_000,
+            provisions in 0u64..=1u64 << 49,
+            per_period in 0u64..=1u64 << 49,
+            first in 0u64..=1u64 << 50,
+            second in 0u64..=1u64 << 50,
+        ) {
+            let holds = |after: u64| {
+                settlement_floor_holds(after, booked, bps, provisions, per_period)
+            };
+            let after = brs.saturating_sub(first);
+            let (left, total) = (after as u128, after as u128 + booked as u128);
+            prop_assert_eq!(
+                holds(after),
+                left * 10_000 >= total * bps as u128
+                    && left >= provisions as u128 + per_period as u128
+            );
+            if !holds(after) {
+                prop_assert!(!holds(after.saturating_sub(second)));
+            }
+        }
+
+        /// With no slot (`held = 0`) every figure is the
         /// settlement-only one of ADR 0018.
         #[test]
         fn no_slot_is_the_settlement_only_reserve(i in inputs()) {

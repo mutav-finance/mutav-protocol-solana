@@ -458,6 +458,8 @@ fn every_protocol_account_kind_releases_its_excess() {
         res.unwrap();
         fee_receipt_pda(&f.pdas.config, &invoice)
     };
+    f.add_external_slot().unwrap();
+    let marker = operator_key_pda(&f.config().operator);
     for t in [
         f.pdas.protocol,
         f.pdas.config,
@@ -465,10 +467,16 @@ fn every_protocol_account_kind_releases_its_excess() {
         product_pda(1, 1),
         book_pda(&f.pdas.config, &k),
         receipt,
+        f.external_pda(),
+        marker,
     ] {
+        let before = f.svm.get_account(&t).expect("the account");
         f.svm.airdrop(&t, 1_000).unwrap();
         let ix = f.withdraw_excess_rent_ix(&t);
         crank(&mut f, &[ix]).1.unwrap();
+        // Only the excess leaves: the account, an operator-key marker
+        // included, stays with its rent and its data.
+        assert_eq!(f.svm.get_account(&t).expect("still there"), before);
     }
 }
 

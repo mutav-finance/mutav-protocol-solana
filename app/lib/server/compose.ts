@@ -1209,11 +1209,11 @@ function pickProduct(r: ReserveView, id?: number, version?: number) {
   return p;
 }
 
-/** Why `accept_admin` by `key` cannot go through now, or null when it can (24 h after the proposal, within its expiry). */
+/** Why `accept_admin` by `key` cannot go through now, or null when it can (the handover delay after the proposal, within its expiry). */
 export function acceptAdminRefusal(p: Pick<ReserveView["protocol"], "pendingAdmin" | "pendingAdminReadyAt" | "pendingAdminExpiresAt">, key: Address, now: bigint): string | null {
   if (p.pendingAdmin === DEFAULT_KEY) return "no admin handover is pending";
   if (p.pendingAdmin !== key) return `the connected wallet is not the proposed admin ${p.pendingAdmin}`;
-  if (now < p.pendingAdminReadyAt) return `accept_admin opens at ${p.pendingAdminReadyAt} (24 h after propose_admin); now ${now}`;
+  if (now < p.pendingAdminReadyAt) return `accept_admin opens at ${p.pendingAdminReadyAt} (the admin handover delay after propose_admin); now ${now}`;
   if (now > p.pendingAdminExpiresAt) return `the admin handover expired at ${p.pendingAdminExpiresAt}; the admin proposes it again`;
   return null;
 }

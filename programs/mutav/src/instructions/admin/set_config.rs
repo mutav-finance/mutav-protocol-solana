@@ -9,10 +9,11 @@
 //! proposal touches. A refusal reverts every param of the call.
 //!
 //! A change of a field that moves the coverage figures or the NAV-move
-//! guard (`coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer`) needs a
-//! `refresh` in the same slot first (`RefreshRequired`): `/admin` puts the
-//! `refresh` in the same transaction, so the change applies to the state
-//! the admin saw and the guard's baseline is current.
+//! guard (`coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer`,
+//! `max_value_age_secs`) needs a `refresh` in the same slot first
+//! (`RefreshRequired`): `/admin` puts the `refresh` in the same transaction,
+//! so the change applies to the state the admin saw and the guard's baseline
+//! is current.
 //!
 //! Also recomputes the cached `VaultState.coverage_required` with the
 //! resulting `c` and `stress_buffer` (#29, ADR 0022), so readers of the cache

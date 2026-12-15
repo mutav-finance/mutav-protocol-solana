@@ -87,10 +87,11 @@ For a `return_unsolicited`, add `--transfer-sig <signature of the original trans
 
 Every instruction is printed with every argument and account and a risk flag (`CRITICAL`: authority or code change; `HIGH`: moves money or changes reserve rules; `CAUTION`: worth a second look).
 
-Two more rules apply to config changes:
+Three more rules apply to config changes:
 
 - **A vetoer change stands alone and keeps two vetoers.** The check fails on a `propose_config_change` that mixes a `Guardian` or `RevokePauser` param with any other (the program refuses it too), on one that leaves fewer than two vetoers besides the protocol admin (the tool reads the protocol config and prints the vetoers left), and on two `propose_config_change` in one transaction. A change already pending on the target is a **warning**, not a failure: activation is permissionless, so the slot may clear before execution. There is no warning when the same message cancels or activates that slot first (audit #5 R5P-1, R5T-5).
 - **Read a cancel in `/admin` too.** For a `cancel_config_change`, this tool checks only that the instruction matches the intent. A cancel acts on whatever is pending at execution. The `/admin` decoder names the target (the protocol config or the reserve's) and, for a live proposal, shows what the slot holds with `ready_at` and `expires_at` (audit #5 A-R3-1).
+- **`max_held_bps` stays at or below the external slot's `cap_bps`** ([ADR 0045](../decisions/0045-settlement-floor-after-each-fill.md)). The check fails on a proposal that breaks it through `propose_config_change`, `set_reserve_config`, `set_external_bounds` or `add_external_slot`. A proposal that changes only one of the two is compared with the other's value on chain, which the tool reads and prints. When the cap is lowered, put a lower `max_held_bps` in the same proposal: both are tightenings and apply at once.
 
 ## What MATCH means
 

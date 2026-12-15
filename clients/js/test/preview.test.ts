@@ -79,15 +79,13 @@ describe('coverageFromAccounts', () => {
       expect([s.totalAssets, s.stableAssets]).toEqual([40_000n * BRL, 40_000n * BRL]);
       expect(s.underCovered).toBe(true);
     }
-    // While the external slot holds value, redemptions keep the floor back: 60% of 50,000.
+    // The settlement floor is no part of the snapshot: a fill is checked on what it leaves (ADR 0045).
     const floored = coverageFromAccounts(c, state, { now: 1_060n, external: slot });
-    expect(floored.liquidBudget).toBe(10_000n * BRL);
+    expect(floored.liquidBudget).toBe(40_000n * BRL);
     // With the slot it is valued now, as a fill does: an old cache does not matter, the slot's own age does.
     expect(coverageFromAccounts(c, { ...state, heldValuedAt: 0n, heldParTotal: 0n }, { now: 1_500n, external: slot })).toEqual(floored);
     const stale = coverageFromAccounts(c, state, { now: 5_000n, external: slot });
     expect([stale.totalAssets, stale.stableAssets]).toEqual([40_000n * BRL, 40_000n * BRL]);
-    // The floor stays while the value counts 0: 60% of 40,000.
-    expect(stale.liquidBudget).toBe(16_000n * BRL);
     expect(coverageFromAccounts({ ...c, maxValueAgeSecs: 0 }, state, { now: 1_060n, external: slot }).totalAssets).toBe(40_000n * BRL);
     // A reserve with no slot reads no clock.
     expect(coverageFromAccounts(config, { ...state, heldParTotal: 0n, heldValueTotal: 0n }).totalAssets).toBe(40_000n * BRL);
@@ -118,6 +116,26 @@ describe('coverageFromAccounts', () => {
     expect(previewRedeemFulfil(c, state, heads, { now: 1_000n }).fills).toHaveLength(2);
   });
 
+  test('a redemption fill may leave exactly the settlement floor, on the booked value (ADR 0045)', () => {
+    // The LiteSVM cases of tests/tests/external.rs: 40,000 in BRS, 10,000 booked, a floor of 75%.
+    const { config, state } = reserve({ brsBalance: 40_000n * BRL, sharesOutstanding: 50_000n * BRL });
+    const c = { ...config, maxValueAgeSecs: 60, maxHeldBps: 2_500, caps: { ...config.caps, maxClaimPerPeriod: 1_000n * BRL } };
+    const fill = (shares: bigint[], external: typeof slot = slot, cfg = c, now = 1_000n) => previewRedeemFulfil(cfg, state, shares.map((s, i) => ({ seq: BigInt(i), shares: s })), { now, external });
+    expect(fill([10_000n * BRL])).toMatchObject({ fills: [{ assets: 10_000n * BRL }], stoppedBy: null });
+    expect(fill([10_000n * BRL + 1n])).toEqual({ fills: [], stoppedBy: 'InsufficientLiquidBalance' });
+    // Split in eight it ends at the same balance, and one unit more waits.
+    const split = fill([...Array(7).fill(1_250n * BRL), 1_250n * BRL]);
+    expect([split.fills.length, split.stoppedBy]).toEqual([8, null]);
+    const nine = previewRedeemFulfil(c, state, [...Array(8).fill(1_250n * BRL), 1n].map((s, i) => ({ seq: BigInt(i), shares: s })), { now: 1_000n, external: slot, count: 9 });
+    expect([nine.fills.length, nine.stoppedBy]).toEqual([8, 'InsufficientLiquidBalance']);
+    // A stale slot counts 0 (a share is worth 0.8) and still limits the fill to 10,000.
+    expect(fill([12_500n * BRL], slot, c, 9_999n).fills[0]!.assets).toBe(10_000n * BRL);
+    expect(fill([12_501n * BRL], slot, c, 9_999n).stoppedBy).toBe('InsufficientLiquidBalance');
+    // A 100% floor refuses any fill while the slot holds value, and none once it is empty.
+    const full = { ...c, maxHeldBps: 0 };
+    expect(fill([1n], slot, full).stoppedBy).toBe('InsufficientLiquidBalance');
+    expect(fill([30_000n * BRL], { ...slot, value: 0n }, full).fills).toHaveLength(1);
+  });
 });
 
 describe('previewDepositFulfil', () => {

@@ -23,7 +23,7 @@ use anchor_spl::token_interface::{
 
 use crate::{
     constants::*,
-    coverage::settlement_floor,
+    coverage::settlement_floor_holds,
     errors::MutavError,
     events::ExternalMoved,
     instructions::{
@@ -190,14 +190,14 @@ pub fn handle_move_to_custody(ctx: Context<MoveToCustody>, amount: u64) -> Resul
     // the move leaves NAV where it was.
     let rc = &ctx.accounts.reserve_config;
     x.require_fully_counted(state, rc.max_value_age_secs, now)?;
-    let floor = settlement_floor(
-        rc.min_settlement_bps(),
-        state.brs_balance.saturating_add(x.value),
-        state.provisions,
-        rc.caps.max_claim_per_period,
-    );
     require!(
-        state.brs_balance >= floor,
+        settlement_floor_holds(
+            state.brs_balance,
+            x.value,
+            rc.min_settlement_bps(),
+            state.provisions,
+            rc.caps.max_claim_per_period,
+        ),
         MutavError::SettlementFloorBreached
     );
     // The coverage gate counts the external portion at its haircut.

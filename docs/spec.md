@@ -229,7 +229,7 @@ Seeds: `["state", reserve_config]`. One reserve's internal accounting. Created b
 | 708 | `burned_surplus_shares_total` | `u64` | Surplus shares burned by `return_unsolicited`, lifetime (audit #5 R5P-4), so `minted_shares_total − redeemed_shares_total − burned_surplus_shares_total` reconciles with `shares_outstanding` |
 | 716 | `unclaimed_shares` | `u64` | Shares of fulfilled deposits not yet claimed: `fulfil_deposits` adds, `claim_shares` subtracts (audit #5 F-P2-1). With the share mint's supply it is the holders' side of the inflow gate and makes invariant 5 checkable |
 | 724 | `held_value_total` | `u64` | The asset slots' value at their haircut, as last valued (ADR 0041 d6, d8): what the coverage gate counts beside `brs_balance`. `0` with no slot. Carved from `_reserved` |
-| 732 | `held_par_total` | `u64` | The asset slots' value at par, as last valued: what NAV, the settlement floor and `max_tvl` count beside `brs_balance`. Carved from `_reserved` |
+| 732 | `held_par_total` | `u64` | The asset slots' value at par, as last valued: what NAV and `max_tvl` count beside `brs_balance`. Carved from `_reserved` |
 | 740 | `held_valued_at` | `i64` | When both totals were last valued. Both count `0` once `now − held_valued_at > R.max_value_age_secs`, and always while that setting is `0` (§4). Carved from `_reserved` |
 | 748 | `_reserved` | `[u8; 372]` | Zeroed. Planned: phase-2 `InstantExitState` 88 and the buffer earmark 8, `pending_notices` 4, the ADR 0012 counters 16, the registry tree and root 64 (180), leaving 192. The three ADR 0041 fields above took 24 of the former 396 bytes |
 | 1120 | `event_seq` | `u64` | Reserve event sequence (ADR 0036 decision 14a): `+= 1` per reserve event, in emission order; every reserve event carries it (§9). Appended after `_reserved` so the earmarks above and the R9 floor stay |
@@ -609,7 +609,7 @@ In this binary (no phase 2; ADR 0018, ADR 0019, ADR 0041). With no slot, `held_p
 ```text
 held_par, held_haircut = S.held_par_total, S.held_value_total                      // if R.max_value_age_secs ≠ 0 and now − S.held_valued_at ≤ R.max_value_age_secs
                        = 0, 0                                                      // otherwise, and always with no slot (ADR 0041 d6, d8)
-total_assets       = brs_balance + held_par                                        // every asset at par: NAV, the settlement floor, max_tvl
+total_assets       = brs_balance + held_par                                        // every asset at par: NAV, max_tvl
 stable_assets      = brs_balance + held_haircut                                    // every asset at its haircut: the coverage gate, surplus, mode
                      // internal accounting; computed at every gate (only the slot totals are cached)
                      // excludes pending_deposits_total and claimable_assets_total
@@ -621,10 +621,9 @@ coverage_required  = max(ceil(c_eff × remaining_cover_total / 10_000),         
                          provisions + min(stress_buffer, unprovisioned))           // stress_buffer = caps.stress_buffer; ADR 0022, saturating
 surplus            = max(0, stable_assets − coverage_required)                     // capital above required coverage
 free_capital       = surplus
-settlement_floor   = max(ceil((10_000 − R.max_held_bps) × total_assets / 10_000),  // §8; on total assets at par, rounded up
+settlement_floor   = max(ceil((10_000 − R.max_held_bps) × (brs_balance + slot.value) / 10_000), // §8; after a fill or a move out, on the booked value, rounded up
                          provisions + caps.max_claim_per_period)                   // saturating; never read by pay_claim
-liquid_budget      = max(0, brs_balance − provisions)                              // liquid BRS a redemption fill may use
-                   = max(0, brs_balance − settlement_floor)                        // in fulfil_redeems while the external slot's booked value is above 0 (§8)
+liquid_budget      = max(0, brs_balance − provisions)                              // liquid BRS a redemption fill may use; the settlement floor is checked after the fill (§8)
 net_assets         = total_assets − provisions                                     // saturating at 0
 NAV/share          = net_assets / shares_outstanding                               // pending deposits and redemptions excluded
 ```
@@ -1185,23 +1184,23 @@ Investors are allowlisted: every `request_*` carries an `eligibility` argument, 
   budget = min(max_assets − assets_paid_in_this_call, free_capital, liquid_budget)
   ```
 
-  **The settlement floor** (ADR 0041 d5, [§8](#8-caps)). While the external slot's booked value is above `0`, `liquid_budget = max(0, brs_balance − settlement_floor)`: the fill keeps the floor back, not only the provisions. The floor is measured before each fill, on the `total_assets` of that moment; a fill lowers total assets, so the floor after it is never higher. It applies even when the value counts `0` (stale, marked down or over its cap): the assets are still outside the reserve. A head that does not fit waits (`InsufficientLiquidBalance` when nothing was filled and the floor was the binding term). With no slot, or a slot whose booked value is `0`, the budget is as before.
+  **The settlement floor** (ADR 0041 d5, [ADR 0045](decisions/0045-settlement-floor-after-each-fill.md), [§8](#8-caps)). While the external slot's booked value is above `0`, a fill of `value` inside the budget must also leave the floor, checked **after** that fill: with `brs_after = brs_balance − value`, `brs_after ≥ max(ceil((10_000 − R.max_held_bps) × (brs_after + slot.value) / 10_000), provisions + caps.max_claim_per_period)`. The slot enters at its **booked** value, never the counted one: a value that counts `0` (stale, marked down or over its cap) is still outside the reserve. With a 100% floor no fill passes while the slot holds value. A head that does not pass stops the batch and waits (`InsufficientLiquidBalance` when nothing was filled). With no slot, or a slot whose booked value is `0`, there is no floor.
 
   In phase 2 the head request is passed, so `earmark_eff` includes the starvation term ([§4](#4-invariants-and-formulas)) and the ratchet applies.
 - **Loop**, from the head (devnet binary, whole fills only; ADR 0019):
   1. `value = assets_for(shares)` at the current NAV. If `value == 0`, there is **no fill**: the batch stops with the head untouched (`RequestTooSmall` if nothing was filled), as every design reference refuses a zero output (ADR 0029). The owner cancels it, or the admin parks it (`cancel_redeem`, ADR 0030), and the queue moves on.
   2. If `value < min_assets_out`, the batch **stops** with the head untouched (`PriceLimitNotMet` if nothing was filled). This applies to a head worth 0 too: an owner who set a limit never has shares burned for less.
-  3. **Full fill** if `value ≤ budget` and the fill's conversion NAV is within `nav_bounds` (`NavOutOfBounds`): fill all of `shares` for `value`; continue with the next seq.
+  3. **Full fill** if `value ≤ budget`, the settlement floor holds after it and the fill's conversion NAV is within `nav_bounds` (`NavOutOfBounds`): fill all of `shares` for `value`; continue with the next seq.
   4. Otherwise the batch **stops** with the head untouched. The pilot keeps request sizes below free capital, and `/operator` and `/admin` explain a stuck head (needed vs available).
 - **Partial fills (ADR 0010, a later carve).** With the `RedeemRequest` partial-fill carve (§3.8) and `caps.min_fill_assets` carved back into `Caps`, step 3 becomes a partial fill of the head, then the batch stops:
-  - `fill_max = budget`;
+  - `fill_max = budget`, lowered to the largest fill that leaves the settlement floor while the slot holds value;
   - if `value − fill_max < caps.min_request`, then `fill_max = value − caps.min_request` (saturating at 0), so the remainder stays a normal-size request;
   - if `fill_max < caps.min_fill_assets`, there is **no fill**: the head is left untouched and the batch stops;
   - `shares_fill = floor(fill_max × (shares_outstanding + V) / (net_assets + 1))` and `assets = assets_for(shares_fill)`; both round down, so `assets ≤ fill_max`;
   - **checks on the rounded values:** while `assets_for(shares − shares_filled − shares_fill) < caps.min_request`, decrease `shares_fill` by 1 and recompute `assets`; then, if `assets < caps.min_fill_assets` or `assets == 0`, there is **no fill**. The partial-fill form of the queue invariants (§4) therefore holds on the amounts actually moved.
   - A head whose value is below `caps.min_request + caps.min_fill_assets` can therefore only be filled whole.
 - **Effects per fill:** burn `shares` from `pending_redemptions`; transfer `value` BRS `reserve` → `claims`; `brs_balance −= value`; `claimable_assets_total += value`; `shares_outstanding −= shares`; `pending_redeem_shares −= shares`; `redeemed_shares_total += shares`; `redeemed_assets_total += value`. On the request: `shares_filled = shares`, `assets_out = value`, `nav_at_fill = nav`, `filled_at = now`, `status = FILLED`. Advance `redeem_head` past it. The batch re-anchors the guard (ADR 0038 d4): `nav_guard_baseline` = the published NAV after it, `inflow_nav = 0`. The locked minimum shares are never redeemed, so the supply never reaches zero (ADR 0038 d1).
-- If the call makes no fill at all, it fails with `InsufficientFreeCapital` (or `InsufficientLiquidBalance` when `liquid_budget` was the binding term), so an empty batch is never recorded as a success.
+- If the call makes no fill at all, it fails with `InsufficientFreeCapital` (or `InsufficientLiquidBalance` when `liquid_budget` was the binding term or the settlement floor refused the fill), so an empty batch is never recorded as a success.
 - **Errors:** `Unauthorized`, `Paused`, `UnderCovered`, `FulfilHalted`, `InvalidParameter`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `ReserveUnderwater`, `RequestTooSmall` (the head is worth 0 and nothing was filled), `PriceLimitNotMet`, `NavOutOfBounds`, `QueueOrderViolation`, `ReserveFrozen` (`reserve` or `claims` frozen when a fill is paid), `AssetSlotMismatch`, `FeatureNotSupported` (a reserve with more than one slot, in this binary).
 - **Events:** one `RedeemFilled { owner, seq, shares, assets, nav }` per fill, then a batch summary `RedeemsFulfilled { …, redeemed_shares_total, redeemed_assets_total }`.
 
@@ -1380,7 +1379,7 @@ ADR 0036 §6. Closed records give their rent back to MUTAV's **rent collector**,
 #### `withdraw_excess_rent()`
 
 - **Accounts:** `P`, the rent collector (writable), `target` (writable, owned by this program).
-- **Rules:** `P.rent_collector` set (`RentCollectorNotSet`); the target's discriminator is one of `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling` (`InvalidParameter`; never a request or a `PendingAdjustment`, whose rent belongs to their payer); `excess = lamports − rent-exempt minimum > 0` (`InvalidParameter`).
+- **Rules:** `P.rent_collector` set (`RentCollectorNotSet`); the target's discriminator is one of `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling`, `ExternalSlot`, `OperatorKey` (`InvalidParameter`; never a request, a `PendingAdjustment` or a `PendingConfigChange`, whose rent belongs to their payer); `excess = lamports − rent-exempt minimum > 0` (`InvalidParameter`).
 - **Effects:** moves `excess` lamports to the rent collector (lamports someone sent to a program account, or a rent rate that fell).
 - **Event:** `RentWithdrawn { account, amount }`, **unsequenced**: the target may be `ProtocolConfig` itself, which cannot also be passed writable as the log ([accepted deviations](security/known-limitations.md#accepted-deviations-of-the-layout-pass)).
 
@@ -1475,14 +1474,15 @@ The claims tail, the payment term, the guarantor notice period and the adjustmen
 
 ```text
 min_settlement_bps = 10_000 − max_held_bps
-settlement_floor   = max( ceil(min_settlement_bps × total_assets / 10_000),
+settlement_floor   = max( ceil(min_settlement_bps × (brs_balance + slot.value) / 10_000),
                           provisions + max_claim_per_period )
 ```
 
-- The first term is a share of **total assets at par** (decided by Julia (founder), 2026-12-15: the floor uses face value, the par total; [§12](#12-open-questions) Q54), rounded up. The second follows the claim book (confirmed by Julia (founder), 2026-12-15; [§12](#12-open-questions) Q50); the sum saturates. For a slot whose asset needs more than 31 days to become the settlement asset, the design makes it `provisions + max_claim_per_period × max(1, ceil(exit_lead_time_secs / 31 days))`, with the longest lead time among the slots that hold value. **That multiplier is not built:** no lead-time setting exists, and the binary uses the formula above.
-- **Where it is enforced:** `fulfil_redeems` fills only out of `brs_balance − settlement_floor` while the external slot's booked value is above `0`, so a fill that would take the settlement balance below the floor waits (§5.5); `move_to_custody` is checked after the move (`SettlementFloorBreached`, §5.7). A move **into** the settlement asset (`return_from_custody`) is never blocked by the floor, a band or a cap. Built later, with the held kind: a deposit fill in another asset is checked against the share term.
+- The first term is a share of **total assets at par** (decided by Julia (founder), 2026-12-15: the floor uses face value, the par total; [§12](#12-open-questions) Q54), rounded up. The slot enters at its **booked** value, `slot.value`, not at what it counts ([ADR 0045](decisions/0045-settlement-floor-after-each-fill.md)): a stale slot counts `0`, and a share of the settlement balance alone would never bind. The second follows the claim book (confirmed by Julia (founder), 2026-12-15; [§12](#12-open-questions) Q50); the sum saturates. For a slot whose asset needs more than 31 days to become the settlement asset, the design makes it `provisions + max_claim_per_period × max(1, ceil(exit_lead_time_secs / 31 days))`, with the longest lead time among the slots that hold value. **That multiplier is not built:** no lead-time setting exists, and the binary uses the formula above.
+- **Where it is enforced:** while the external slot's booked value is above `0`, always on the balance that is left: `fulfil_redeems` after each fill, so a request that would take the settlement balance below the floor waits (§5.5); `move_to_custody` after the move (`SettlementFloorBreached`, §5.7). A move **into** the settlement asset (`return_from_custody`) is never blocked by the floor, a band or a cap. Built later, with the held kind: a deposit fill in another asset is checked against the share term.
 - **Never enforced on `pay_claim`**, which reads no floor, no other asset and no price. A claim payment may take the settlement balance below the floor. In the design, a balance below the floor is flagged by a warning event and marks a move back as due; it moves nothing by itself. **That warning event is not built:** the floor is readable from state.
 - **Stored form:** `ReserveConfig.max_held_bps` (`u16`, offset 760, carved from `_reserved`, §3.1): the complement of the floor's share (`0` = everything in the settlement asset, so a zeroed field is the pilot's behaviour, §14.1). Set through `ReserveParam::MaxHeldBps` (`ConfigUpdated` field 126). Raising it lowers the floor and is a loosening: it waits the config delay with veto. Its value is not decided.
+- **At or below the slot's cap.** On a reserve with an external slot, `max_held_bps ≤ slot.cap_bps` ([ADR 0045](decisions/0045-settlement-floor-after-each-fill.md)). Above it, a fill could push the booked value over the cap, and NAV would fall for those who stay. **The program does not check it:** `verify-proposal` refuses a proposal that would break it, and the governance watch reports a live reserve that does.
 
 **Removed before the freeze** (ADR 0019; their `ConfigUpdated` ids are retired): `max_cover_per_agency` (102), `claim_period_secs` (105), `min_settlement_bps` / `max_allocated_bps` (106), `min_fill_assets` (109), `payout_sla_secs` (13) and `income_take_bps` (17).
 
@@ -1977,7 +1977,7 @@ Anchor 1.2 decodes `#[account]` structs with Borsh and ignores trailing bytes. S
 
 `ClaimNotice` (built later) and `AdapterState` (built with adapters) get their own `_reserved: [u8; 64]` when they ship.
 
-**ADR 0041 carves and the one earmark left** (every field is zero-safe, §14.1). **Carved** with the external slot (ADR 0043), from the front of each `_reserved`: in `ReserveConfig`, the settlement floor as `max_held_bps: u16` at offset 760 (§8) and `max_value_age_secs: u32` at 762, after which a cached slot total counts `0` (6 bytes; `_reserved` 496 → 490 at 766); in `VaultState`, `held_value_total: u64` at 724 (the slots' cached haircut total, read by the coverage gate), `held_par_total: u64` at 732 (their cached par total, read for NAV and the floor) and `held_valued_at: i64` at 740 (24 bytes; `_reserved` 396 → 372 at 748). The spare bytes after the planned carves are unchanged: 142 and 192. **Still an earmark:** in `DepositRequest`, `asset_slot: u8`, carved by the upgrade that first reads it. `RedeemRequest` needs none while redemptions pay in the settlement asset only.
+**ADR 0041 carves and the one earmark left** (every field is zero-safe, §14.1). **Carved** with the external slot (ADR 0043), from the front of each `_reserved`: in `ReserveConfig`, the settlement floor as `max_held_bps: u16` at offset 760 (§8) and `max_value_age_secs: u32` at 762, after which a cached slot total counts `0` (6 bytes; `_reserved` 496 → 490 at 766); in `VaultState`, `held_value_total: u64` at 724 (the slots' cached haircut total, read by the coverage gate), `held_par_total: u64` at 732 (their cached par total, read for NAV and `max_tvl`) and `held_valued_at: i64` at 740 (24 bytes; `_reserved` 396 → 372 at 748). The spare bytes after the planned carves are unchanged: 142 and 192. **Still an earmark:** in `DepositRequest`, `asset_slot: u8`, carved by the upgrade that first reads it. `RedeemRequest` needs none while redemptions pay in the settlement asset only.
 
 **The layout pass (ADRs 0033–0036).** One more reset of the v1 layout, allowed only because it ships on a **new program ID** with no live accounts (plan §7): `ProtocolConfig` and `ReserveConfig` replace `ReserveConfig`; `VaultState` gains the registry counters and the event log; `Product`, `AgencyBook` and `PendingAdjustment` are new; `Guarantee` and `ClaimFiling` are reset to 192 and 160 closable bytes; `IncomeReceipt` gains `reserve_config`. `PROGRAM_LAYOUT_VERSION` is `1` again on the new ID. The new golden fixtures and offset tables are `tests/tests/layout/v1.rs` (the pilot's tables moved to `layout/legacy_v1.rs`, deleted at the devnet redeploy). From the `v2.0.0-devnet` deploy on, this layout is frozen; every change is a carve from padding or a new account.
 
