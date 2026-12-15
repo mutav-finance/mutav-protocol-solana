@@ -72,10 +72,8 @@ pub fn handle_veto_approval(
     let x = &mut ctx.accounts.claim_filing;
     require!(x.status == CLAIM_FILED, MutavError::ClaimNotFiled);
     require!(x.approved_amount != 0, MutavError::ClaimNotApproved);
-    let amount = x.approved_amount;
-    let approved_at = x.approved_at;
-    x.approved_amount = 0;
-    x.approved_at = 0;
+    let amount = std::mem::take(&mut x.approved_amount);
+    let approved_at = std::mem::take(&mut x.approved_at);
     let leg = x.leg;
     emit_event!(
         ctx,
