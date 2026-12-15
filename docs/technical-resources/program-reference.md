@@ -4,7 +4,7 @@ This page lists every instruction, event and error of the MUTAV reserve program 
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../status.md).
 
-Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 70 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 81 events ([`events.rs`](../../programs/mutav/src/events.rs)), 106 errors, codes 6000 to 6105 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`.
+Checked against the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb`: 70 instructions ([`lib.rs`](../../programs/mutav/src/lib.rs)), 81 events ([`events.rs`](../../programs/mutav/src/events.rs)), 106 errors, codes 6000 to 6105 ([`errors.rs`](../../programs/mutav/src/errors.rs)). Each entry was checked against the handler under [`instructions/`](../../programs/mutav/src/instructions/), not against the doc comments in `lib.rs`. The signer of `revoke_operator` is that of [#PRNUM](https://github.com/mutav-finance/mutav-protocol-solana/pull/PRNUM).
 
 Accounts, seeds and sizes are in [Accounts](../architecture/accounts.md). Constants, enum values and settable parameters are in [Configuration and reference](configuration-and-reference.md). Roles and who may veto what are explained in [Governance and keys](../security/governance-and-keys.md).
 
@@ -56,7 +56,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 | 23 | `clear_fulfil_halt` | Protocol admin | Runs | No | None |
 | 24 | `pause` | Pauser, protocol admin or a guardian | Runs | No | None |
 | 25 | `unpause` | Protocol admin | Runs | No | None |
-| 26 | `revoke_operator` | Pauser or protocol admin | Runs | No | None |
+| 26 | `revoke_operator` | Pauser, protocol admin or a guardian | Runs | No | None |
 | 27 | `approve_claim` | Protocol admin | Runs | No | None for the approval. An approved payment over the period cap waits the config delay (see `pay_claim`). Veto: `veto_approval`. |
 | 28 | `open_agency_book` | Operator | Runs | No | None |
 | 29 | `register_guarantee` | Operator | Refused | Yes | None |
@@ -332,7 +332,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 ### `revoke_operator`
 
 - **Arguments:** none.
-- **Signer:** pauser or protocol admin. A guardian may not.
+- **Signer:** pauser, protocol admin or a guardian ([ADR 0044](../decisions/0044-guardians-may-revoke-the-operator.md)).
 - **Rules:** [spec 5.1][s51]. No delay and no nonce check.
 - **Effects:** sets the reserve's operator to the default key and clears its pending operator. Operator instructions fail until a new operator is appointed with `propose_operator` and `accept_operator`. A pending pauser is left alone.
 - **Errors:** none beyond the common ones.

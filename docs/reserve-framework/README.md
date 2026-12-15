@@ -116,7 +116,7 @@ All of them are created by `init_reserve`. Seeds are in [Accounts](../architectu
 
 ## Who acts on the reserve
 
-The operator runs guarantees, fees, income and claims. The protocol admin sets limits, fills the capital queues, approves large claim payments and handles unsolicited money. The pauser and the guardians can pause and veto. Anyone can run the permissionless instructions such as `refresh`. The full map of roles, delays and vetoes is in [Governance and keys](../security/governance-and-keys.md).
+The operator runs guarantees, fees, income and claims. The protocol admin sets limits, fills the capital queues, approves large claim payments and handles unsolicited money. The pauser and the guardians can pause, revoke the operator and veto. Anyone can run the permissionless instructions such as `refresh`. The full map of roles, delays and vetoes is in [Governance and keys](../security/governance-and-keys.md).
 
 ## Pages in this section
 

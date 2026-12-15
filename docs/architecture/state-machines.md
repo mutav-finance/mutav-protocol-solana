@@ -211,7 +211,7 @@ Every role changes in two steps: the protocol admin proposes a key, and that key
 
 - `propose_role` and `accept_role` take the pauser role only, and only while no pauser is set.
 - Removing a set pauser or a set guardian is a loosening. It goes through `propose_config_change`. `set_guardians` only fills empty slots.
-- `revoke_operator` (pauser or protocol admin) clears the operator and any pending operator at once. Operator instructions then fail until a new operator accepts.
+- `revoke_operator` (pauser, a guardian or the protocol admin) clears the operator and any pending operator at once. Operator instructions then fail until a new operator accepts.
 - `accept_admin` clears a pending pauser. A pending operator stays until it expires or is cancelled.
 - The first operator of a reserve is named in `init_reserve`.
 - On the `short-delays` test build the protocol-admin wait and the config delay are 60 s.

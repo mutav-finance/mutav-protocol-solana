@@ -84,7 +84,7 @@ Up to three keys. The protocol admin fills an empty slot in one step. Removing o
 
 | May | Must never |
 |---|---|
-| Pause | Revoke, unpause, change limits, or appoint |
+| Pause; revoke the operator ([ADR 0044](../decisions/0044-guardians-may-revoke-the-operator.md)) | Unpause, change limits, or appoint |
 | Veto the same pending changes as the pauser, and a pending operator handover. Retire a product | Veto its own removal |
 | Mark the external portion down at once. It can never raise it ([ADR 0043](../decisions/0043-external-holdings-slot.md)). Not built: the adapter actions of [ADR 0027](../decisions/0027-multi-asset-adapters-liquidity-floor-rebalancing.md) (Proposed): disable an adapter, raise its haircut, and pull an impaired adapter's value back into the reserve | Move value anywhere except back into the reserve; lower a haircut or raise a limit |
 

@@ -44,7 +44,7 @@ An agency works in the MUTAV platform, as it does with any guarantor. It needs n
 | Agency (*imobiliária*) | Distributes the guarantee, registers leases in the platform, collects the fee, pays MUTAV's monthly bill, sends payment requests | No |
 | Operator (MUTAV) | Runs agency books, guarantees and the claim cycle | Yes, the operator key of the reserve |
 | Protocol admin | Looks after the reserve's financial health through limits (caps, coverage ratio, roles) and approves large claim payments. It does not judge contracts | Yes, a Squads multisig with a time lock |
-| Pauser and guardians | Emergency stop, and vetoes of pending changes: a loosened limit, a new payments account, a claim approval, a cover adjustment | Yes, separate keys |
+| Pauser and guardians | Emergency stop, revoking the operator key, and vetoes of pending changes: a loosened limit, a new payments account, a claim approval, a cover adjustment | Yes, separate keys |
 
 The operator and the protocol admin are separate keys. The operator decides which leases and which claims go on chain. The protocol admin decides how much the reserve may pay out and how much cover it may carry. The full authority map is in [Governance and keys](../security/governance-and-keys.md).
 
