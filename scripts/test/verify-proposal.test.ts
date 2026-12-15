@@ -6,6 +6,7 @@ import {
   externalSlotPda,
   getAcceptAdminInstruction,
   getActivateConfigChangeInstruction,
+  getCancelConfigChangeInstruction,
   getAddExternalSlotInstruction,
   getExternalSlotDecoder,
   getExternalSlotEncoder,
@@ -793,6 +794,14 @@ describe('audit #5 follow-up checks', () => {
       const blank = getExternalSlotDecoder().decode(new Uint8Array(512));
       return [SLOT, { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getExternalSlotEncoder().encode({ ...blank, capBps })) }];
     };
+    const PENDING_RC = await pendingConfigPda(RC, o);
+    const waiting = (params: unknown[]): [Address, Account] => [
+      PENDING_RC,
+      { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: RC, readyAt: 0n, expiresAt: 1n, payer: RC, params: params as never })) },
+    ];
+    const onPending = { ...base, pendingConfig: PENDING_RC, payer: testAddress(96) };
+    const cancel = getCancelConfigChangeInstruction({ ...onPending, authority: admin }, o);
+    const activate = getActivateConfigChangeInstruction({ ...onPending, treasuryAccount: testAddress(98), paymentsAccount: testAddress(99) }, o);
     const live = [reserve(2_000), slot(2_000)];
     const cases: [Instruction[], [Address, Account][], string | null][] = [
       // One of the two against the other's live value.
@@ -808,6 +817,16 @@ describe('audit #5 follow-up checks', () => {
       // A new slot has a cap of 0: max_held_bps 0 passes, anything else does not.
       [[addSlot], [reserve(0)], null],
       [[addSlot], [reserve(1)], 'max_held_bps 1 is above'],
+      // Right now and once the change is activated are two states, and both must hold.
+      [[setCap(1_000), change([cap(3_000)])], live, 'once it has run, max_held_bps 2000 is above'],
+      [[setCap(500), change([held(500)])], live, 'once it has run, max_held_bps 2000 is above'],
+      [[setCap(1_000), setHeld(1_000), change([held(2_000)])], live, 'is activated, max_held_bps 2000 is above'],
+      [[setCap(1_000), setHeld(1_000), change([held(2_000), cap(2_000)])], live, null],
+      // A change already waiting on chain counts, unless the message cancels it.
+      [[setCap(2_000)], [reserve(2_000), slot(3_000), waiting([held(3_000)])], 'is activated, max_held_bps 3000 is above'],
+      [[cancel, setCap(2_000)], [reserve(2_000), slot(3_000), waiting([held(3_000)])], null],
+      [[activate], [reserve(2_000), slot(2_000), waiting([held(3_000)])], 'once it has run, max_held_bps 3000 is above'],
+      [[activate], [reserve(2_000), slot(3_000), waiting([held(3_000)])], null],
       // No slot: no rule. A reserve that cannot be read fails.
       [[change([held(5_000)])], [reserve(0)], null],
       [[setCap(1)], [slot(2)], `the reserve config ${RC} cannot be read`],

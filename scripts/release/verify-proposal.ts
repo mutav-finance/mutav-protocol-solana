@@ -310,45 +310,79 @@ async function checkConfigChanges(decoded: DecodedInstruction[], programId: Addr
 }
 
 /**
- * ADR 0045: after every change this message makes or proposes, `max_held_bps` is
- * at or below the external slot's `cap_bps`. What the message leaves alone is
- * read from the chain. A reserve with no slot, and none added here, is skipped.
+ * ADR 0045: `max_held_bps` stays at or below the external slot's `cap_bps`, both
+ * once this message has run and once the config change then pending is activated:
+ * the one this message proposes, or one already waiting on chain. What neither
+ * touches is read from the chain. A reserve with no slot is skipped.
  */
 async function checkHeldWithinCap(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[]): Promise<string[]> {
-  type Param = { __kind: string; fields?: Json[] };
-  const touched = new Map<string, { held?: number; cap?: number }>();
+  type Param = { __kind: string; fields?: unknown[] };
+  type Values = { held?: number; cap?: number };
+  const valuesOf = (params: readonly Param[]): Values => {
+    const v: Values = {};
+    for (const p of params) {
+      const x = p.__kind === 'Reserve' ? (p.fields![0] as Param) : p;
+      if (x.__kind === 'MaxHeldBps') v.held = x.fields![0] as number;
+      if (x.__kind === 'ExternalBounds') v.cap = (x.fields![0] as { capBps: number }).capBps;
+    }
+    return v;
+  };
+  const owned = async (at: Address) => {
+    const acc = await read(at);
+    return acc?.owner === programId ? acc.data : null;
+  };
+  const byReserve = new Map<string, DecodedInstruction[]>();
   for (const d of decoded) {
     if (d.family !== 'mutav') continue;
     const reserve = d.name === 'propose_config_change' ? d.args.target : d.accounts.find((a) => a.name === 'reserveConfig')?.address;
-    const set = (x: { held?: number; cap?: number }) => touched.set(String(reserve), { ...touched.get(String(reserve)), ...x });
-    if (d.name === 'add_external_slot') set({ cap: 0 });
-    if (d.name === 'set_external_bounds') set({ cap: (d.args.bounds as { capBps: number }).capBps });
-    if (d.name !== 'propose_config_change' && d.name !== 'set_reserve_config') continue;
-    for (const p of d.args.params as Param[]) {
-      const x = p.__kind === 'Reserve' ? (p.fields![0] as Param) : p;
-      if (x.__kind === 'MaxHeldBps') set({ held: x.fields![0] as number });
-      if (x.__kind === 'ExternalBounds') set({ cap: (x.fields![0] as { capBps: number }).capBps });
-    }
+    if (reserve) byReserve.set(String(reserve), [...(byReserve.get(String(reserve)) ?? []), d]);
   }
   const failures: string[] = [];
-  for (const [reserve, x] of touched) {
-    let { held, cap } = x;
-    if (cap === undefined) {
-      const slot = await read(await externalSlotPda(reserve as Address, { programAddress: programId }));
-      if (!slot || slot.owner !== programId) continue;
-      cap = getExternalSlotDecoder().decode(slot.data).capBps;
+  for (const [reserve, ixs] of byReserve) {
+    const o = { programAddress: programId };
+    const pendingAt = await pendingConfigPda(reserve as Address, o);
+    const isPending = (d: DecodedInstruction) => d.accounts.find((a) => a.name === 'pendingConfig')?.address === pendingAt;
+    const waiting = async (): Promise<Values> => {
+      const data = await owned(pendingAt);
+      return data ? valuesOf(getPendingConfigChangeDecoder().decode(data).params as readonly Param[]) : {};
+    };
+    const now: Values = {};
+    let later: Values | null = null; // null: what is pending on chain still is
+    let touched = false;
+    for (const d of ixs) {
+      const set: Values =
+        d.name === 'add_external_slot' ? { cap: 0 }
+        : d.name === 'set_external_bounds' ? { cap: (d.args.bounds as { capBps: number }).capBps }
+        : d.name === 'set_reserve_config' ? valuesOf(d.args.params as Param[])
+        : d.name === 'activate_config_change' && isPending(d) ? (later ?? (await waiting()))
+        : {};
+      Object.assign(now, set);
+      if (d.name === 'propose_config_change') later = valuesOf(d.args.params as Param[]);
+      if ((d.name === 'activate_config_change' || d.name === 'cancel_config_change') && isPending(d)) later = {};
+      touched ||= Object.keys(set).length > 0 || (d.name === 'propose_config_change' && Object.keys(later!).length > 0);
     }
-    if (held === undefined) {
-      const acc = await read(reserve as Address);
-      if (!acc || acc.owner !== programId) {
+    if (!touched) continue;
+    later ??= await waiting();
+    const slot = now.cap === undefined ? await owned(await externalSlotPda(reserve as Address, o)) : null;
+    const cap = now.cap ?? (slot && getExternalSlotDecoder().decode(slot).capBps);
+    if (cap === null) continue;
+    const config = now.held === undefined ? await owned(reserve as Address) : null;
+    const held = now.held ?? (config && getReserveConfigDecoder().decode(config).maxHeldBps);
+    if (held === null && later.held === undefined) {
+      failures.push(`the reserve config ${reserve} cannot be read to compare max_held_bps with the external slot's cap_bps`);
+      continue;
+    }
+    const states: [when: string, held: number | null, cap: number][] = [['once it has run', held, cap]];
+    if (Object.keys(later).length) states.push(['once the pending config change is activated', later.held ?? held, later.cap ?? cap]);
+    for (const [when, h, c] of states) {
+      if (h === null) {
         failures.push(`the reserve config ${reserve} cannot be read to compare max_held_bps with the external slot's cap_bps`);
         continue;
       }
-      held = getReserveConfigDecoder().decode(acc.data).maxHeldBps;
+      out.push(`  reserve ${reserve} ${when}: max_held_bps ${h}, external slot cap_bps ${c}`);
+      const problem = heldAboveCap(h, c);
+      if (problem) failures.push(`${when}, ${problem}; lower max_held_bps in the same proposal, or cancel the pending change first`);
     }
-    out.push(`  reserve ${reserve} after it applies: max_held_bps ${held}, external slot cap_bps ${cap}`);
-    const problem = heldAboveCap(held, cap);
-    if (problem) failures.push(`${problem}; change both in one proposal`);
   }
   return failures;
 }
