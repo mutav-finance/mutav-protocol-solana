@@ -183,9 +183,9 @@ These instructions replace a one-step `set_roles` ([ADR 0020](../decisions/0020-
 | | |
 |---|---|
 | Args | `count` from 1 to 8 (`MAX_FULFIL_BATCH`), else `InvalidParameter`. `nav_bounds: NavBounds { min, max }`, composed by the admin console when the proposal is created; `min > max` is `InvalidParameter`. Request accounts are passed as remaining accounts. |
-| Rules | Strict FIFO from `deposit_head`, with the skip proof of `advance_queue_head` for closed seqs and fulfilled requests. Not paused. Not halted (`fulfil_halted`). Refused with `ReserveUnderwater` when the reserve is underwater. The NAV-move guard is evaluated inline at batch start (same rule as `refresh`, net of `inflow_nav`): a move beyond `max_nav_move_bps` refuses with `FulfilHalted` but does not latch the halt; the next `refresh` does. Each fill's NAV is inside `nav_bounds`. A request that would mint 0 shares stops the batch (`RequestTooSmall`), and so does one whose shares fall below the owner's `min_shares_out` (`PriceLimitNotMet`); either fails the call only when nothing was filled. `stable_assets + Σ assets ≤ max_tvl`. `pending_deposits` and `reserve` not frozen. |
+| Rules | Strict FIFO from `deposit_head`, with the skip proof of `advance_queue_head` for closed seqs and fulfilled requests. Not paused. Not halted (`fulfil_halted`). Refused with `ReserveUnderwater` when the reserve is underwater. The NAV-move guard is evaluated inline at batch start (same rule as `refresh`, net of `inflow_nav`): a move beyond `max_nav_move_bps` refuses with `FulfilHalted` but does not latch the halt; the next `refresh` does. Each fill's NAV is inside `nav_bounds`. A request that would mint 0 shares stops the batch (`RequestTooSmall`), and so does one whose shares fall below the owner's `min_shares_out` (`PriceLimitNotMet`); either fails the call only when nothing was filled. `stable_assets + Σ assets ≤ max_tvl`. `pending_deposits` and `reserve` not frozen. On a reserve with an external slot: no change that can raise its counted value is pending (`ExternalRaisePending`), and its whole booked value counts at par (`ExternalValueStale`, `ExternalMarkedDown`, `ExternalCapExceeded`). |
 | Effects | Per request: `shares_out = shares_for(assets)` at the live NAV after the earlier fills, BRS moved from `pending_deposits` to `reserve`, status `FULFILLED`, head advanced. The batch that mints the first shares seeds the guard baseline (`nav_per_share`). Shares are minted later by `claim_shares`. |
-| Errors | `Unauthorized`, `InvalidParameter`, `Paused`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `PriceLimitNotMet`, `TvlCapExceeded`, `ReserveFrozen`, `QueueOrderViolation`, `FeatureNotSupported` (a reserve with adapters) |
+| Errors | `Unauthorized`, `InvalidParameter`, `Paused`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `PriceLimitNotMet`, `TvlCapExceeded`, `ReserveFrozen`, `QueueOrderViolation`, `AssetSlotMismatch`, `ExternalRaisePending`, `ExternalValueStale`, `ExternalMarkedDown`, `ExternalCapExceeded`, `FeatureNotSupported` (a reserve with adapters) |
 | Events | `DepositFilled` per fill, `DepositsFulfilled { from_seq, to_seq, assets, shares, nav, deposited_assets_total, minted_shares_total }` per batch. |
 
 #### `fulfil_redeems(count, max_assets, nav_bounds)`
@@ -274,7 +274,7 @@ A reserve may have one external slot: assets in custody outside the program, cou
 |---|---|---|
 | `ReserveParam` | `MaxHeldBps(u16)` | The settlement floor as its complement: the most of total assets at par that may sit outside the settlement asset. 0 = everything in the settlement asset. Raising it is a loosening. `ConfigUpdated` field 126. |
 | `ReserveParam` | `MaxValueAgeSecs(u32)` | Cached slot totals older than this count 0. 0 = they never count. Raising it is a loosening; a change needs a `refresh` in the same slot. Field 127. |
-| `PendingParam` | `ExternalGain { amount, attestation_hash }` | Raises the booked value after the config delay, within the raise limit for the period. Deposit fills are refused while it is pending. |
+| `PendingParam` | `ExternalGain { amount, attestation_hash }` | Raises the booked value after the config delay, within the raise limit for the period. Deposit fills are refused while it is pending, as they are for higher bounds (`cap_bps`, `max_age_secs`) and for a lower markdown. |
 | `PendingParam` | `ExternalBounds(ExternalBounds)` | Writes the five bounds whole after the config delay. |
 | `PendingParam` | `ExternalMarkdown { from, to }` | Lowers the markdown after the config delay, only while it is still `from`. |
 | Destination kind | `DEST_CUSTODY` (5) | The slot's custody account, under the 48 h destination delay with veto. Fields 128 and 129. |
@@ -310,7 +310,7 @@ A proposal that carries an external-slot param, and the three destination instru
 |---|---|
 | Signer | Protocol admin. |
 | Args | `loss`: how much to lower the booked value by. `attestation_hash`: the hash of the attestation document the post is based on. |
-| Rules | A lowering is never refused. A raise is never posted here: it is a pending `ExternalGain`. |
+| Rules | A lowering is never refused. `loss = 0` on a stale value makes it count again at once. A raise is never posted here: it is a pending `ExternalGain`. |
 | Effects | `value −= loss`, floored at 0. Restarts the post's age and stores the hash. `loss = 0` confirms the value. The program cannot check the document. |
 | Errors | `Unauthorized`, `UnsupportedVersion`, `DurableNonceRefused` |
 | Event | `ExternalValuePosted { value_before, value_after, attestation_hash }` |
@@ -688,11 +688,11 @@ Errors of the asset slots and the external holdings slot (ADR 0041, ADR 0043), a
 | Error | Meaning |
 |---|---|
 | `AssetSlotMismatch` | The reserve's asset slot account is missing or is not the expected one. |
-| `ExternalCapExceeded` | The external portion would exceed its cap. |
+| `ExternalCapExceeded` | The external portion is above its cap (a move to custody, or a deposit fill). |
 | `SettlementFloorBreached` | The settlement balance would fall below the settlement floor. |
 | `ExternalValueStale` | The posted external value is older than its maximum age. |
-| `ExternalMarkedDown` | The external slot is marked down: nothing more may be sent to custody. |
-| `ExternalRaisePending` | A raise of the external value is pending: deposit fills wait for it. |
+| `ExternalMarkedDown` | The external slot is marked down: nothing is sent to custody and no deposit is filled. |
+| `ExternalRaisePending` | A change that can raise the external value is pending: deposit fills wait for it. |
 | `ExternalRaiseLimitExceeded` | The raise would exceed the external slot's limit for the period. |
 | `ExternalMarkdownChanged` | The markdown changed since this lowering was proposed. |
 | `InvalidCustodyAccount` | Not the pinned custody account, or an account that fails the custody-account checks. |

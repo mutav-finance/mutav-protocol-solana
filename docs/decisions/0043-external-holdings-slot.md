@@ -218,7 +218,7 @@ liquid_budget    = max(0, brs_balance − settlement_floor)   while slot.value >
 - **`PendingParam`** gains three variants, appended: `ExternalGain { amount, attestation_hash }`, `ExternalBounds(bounds)` and `ExternalMarkdown { from, to }`. At most one of each kind per proposal (`DuplicateParam`), on a reserve target only.
 - **A gain.** At activation: the raise limit (a fixed window), `value += amount`, the age restarts and the hash is stored. The proposal runs the same checks on a copy first, so a raise that could not activate now is refused when proposed.
 - **Bounds** are written whole: `ExternalBounds { cap_bps, haircut_bps, max_age_secs, raise_period_secs, max_raise_per_period }`.
-- **`EXTERNAL_RAISE_PENDING`** is set when a gain is proposed and cleared when it is activated or cancelled. `fulfil_deposits` refuses while it is set (`ExternalRaisePending`).
+- **`EXTERNAL_RAISE_PENDING`** is set when a change that can raise the value NAV counts is proposed, and cleared when that change is activated or cancelled. `fulfil_deposits` refuses while it is set (`ExternalRaisePending`). First built for a gain only; see *Changes after the build review*.
 - **`move_to_custody` refuses** when the protocol is paused, when the post is stale, when the slot is marked down, over the cap, under the floor, or when the coverage gate would fail after the move. So a move that succeeds never changes NAV.
 - **Loosening:** a higher `cap_bps`, `max_age_secs`, `max_raise_per_period`, `max_held_bps` or `max_value_age_secs`; a lower `haircut_bps`, `raise_period_secs` or `markdown_bps`; any gain.
 - **No existing instruction's account list or arguments change** (spec §14.4). The slot arrives as a remaining account.
@@ -230,7 +230,7 @@ liquid_budget    = max(0, brs_balance − settlement_floor)   while slot.value >
 
 ### Inferred rules
 
-Each rule below is an inference: the decision text does not state it, and the build takes the fail-closed reading. **Each is to be confirmed.**
+Each rule below is an inference: the decision text does not state it, and the build takes the fail-closed reading. **Each is to be confirmed.** Rules 3, 6 and 12 are kept as built and listed as known behaviour in [Known limitations](../security/known-limitations.md#limits-of-the-build).
 
 1. **The cap's base.** "A share of total assets" is the settlement balance plus the counted external value, not plus the posted value.
 2. **Two ages.** The slot's `max_age_secs` (a post too old) and the reserve's `max_value_age_secs` (a cached total too old). A post can count for at most `max_value_age_secs` past its own age, until anyone calls `refresh`.
@@ -244,9 +244,19 @@ Each rule below is an inference: the decision text does not state it, and the bu
 10. **A move out has extra refusals:** paused, stale, marked down, and the coverage gate after the move.
 11. **The first move.** A move into an empty slot (`value == 0`) starts the age clock.
 12. **Returns** come only from the pinned custody account, are never blocked, and are not a verified inflow: a return above the booked value is a NAV move the guard measures.
-13. **The custody account** is a plain token account of the settlement asset, not owned by the vault authority, the operator or the capital wallet, and not the treasury or the payments account. It is checked again at each move out.
+13. **The custody account** is a plain token account of the settlement asset, not owned by the vault authority, the operator or the capital wallet, and not the treasury or the payments account. It is checked again at each move out. Extended on 2026-12-15 (see *Changes after the build review*).
 14. **`max_tvl`** is checked on total assets at par.
 15. **`return_unsolicited` `Foreign`** stays refused on a reserve with any slot (the level-1 rule is kept).
+
+### Changes after the build review (2026-12-15)
+
+Two reviews of the build found two gaps. Both are closed on the fail-closed reading, as defaults the founder can override.
+
+1. **Deposit fills need the whole booked value to count.** A fill priced while part of the booked value is left out sells shares too cheaply: the value can come back at once (a post with `loss = 0` on a stale value) or after a delay, and the new shares take part of it. `fulfil_deposits` now refuses while `slot.value > 0` and its counted par, valued in the same call, is below it, whatever the reason: a stale post, or `max_value_age_secs` at 0 (`ExternalValueStale`); a markdown (`ExternalMarkedDown`); the cap (`ExternalCapExceeded`). These are the conditions `move_to_custody` already sets.
+   - **A pending raise is any pending change that can raise the counted value:** a gain, a lower markdown, or bounds with a higher cap or maximum age. The haircut and the raise limit are not read by NAV and set no flag. The flag follows the params, not the booked value, so it is also set on an empty slot: the proposal that first opens the bounds stops deposit fills until it is activated or cancelled.
+   - **One change per reserve is pending at a time** (the `["pending_config", target]` account), so clearing the flag never drops another raise. `cancel_config_change` takes the slot for every external-slot param, so a veto cannot leave the flag set.
+   - **What stays open:** claim payments, deposit requests, cancels and redemption fills. Deposit fills stay allowed in under-coverage (ADR 0008), but not while the slot does not fully count. The protocol admin reopens them by posting the value or its loss, or by bringing money back from custody. A slot whose booked value is 0 stops no fill, markdown or not.
+2. **The custody account is not owned by a key that controls the protocol.** The checks of destination kind 5 also refuse an account owned by the protocol admin, the pauser or a guardian (`InvalidCustodyAccount`), at the proposal, at activation and at every move out. Otherwise the key that sends money out could hold it outside: the "withdrawals by that key with no delay" this ADR rejects. **A role change does not check the slot.** A handover to the custody account's owner can bring the overlap back after the account is pinned. The next move out then refuses; what is already in custody stays there, and `return_from_custody` keeps working.
 
 ### Not built
 
