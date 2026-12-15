@@ -95,7 +95,7 @@ Every account starts with `version: u8` and `bump: u8`. Field names are those of
 
 - Link and mode: `reserve_config`, `mode`, `fulfil_halted`.
 - Coverage totals: `brs_balance`, `remaining_cover_total`, `coverage_required`, `provisions`, `active_guarantees`.
-- Asset slots, as last valued: `held_value_total` (at the haircut, for the coverage gate), `held_par_total` (at par, for NAV and the floor), `held_valued_at`. All 0 with no slot.
+- Asset slots, as last valued: `held_value_total` (at the haircut, for the coverage gate), `held_par_total` (at par, for NAV and `max_tvl`), `held_valued_at`. All 0 with no slot.
 - Shares and NAV: `shares_outstanding`, `unclaimed_shares`, `nav_per_share`, `nav_guard_baseline`, `inflow_nav`, `last_refresh_ts`, `last_refresh_slot`.
 - Queues: `pending_deposits_total`, `pending_redeem_shares`, `claimable_assets_total`, `next_deposit_seq`, `deposit_head`, `next_redeem_seq`, `redeem_head`.
 - Lifetime totals: `fees_in_total`, `fee_take_total`, `income_total`, `claims_paid_total`, `deposited_assets_total`, `minted_shares_total`, `redeemed_shares_total`, `redeemed_assets_total`, `unsolicited_total`, `backstop_total`, `burned_surplus_shares_total`.

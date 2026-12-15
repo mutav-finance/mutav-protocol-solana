@@ -279,7 +279,7 @@ stateDiagram-v2
 | Transition | Signer | Effect |
 |---|---|---|
 | `request_redeem` | Owner, never a delegate | Shares are escrowed in `pending_redemptions`. Refused while paused |
-| `fulfil_redeems` | Protocol admin | Strict order from the queue head, whole requests only, up to 8 per call. Needs normal mode. Each fill fits free capital and liquid BRS, less the settlement floor while an external slot holds value. Shares are burned and BRS moves to `claims` |
+| `fulfil_redeems` | Protocol admin | Strict order from the queue head, whole requests only, up to 8 per call. Needs normal mode. Each fill fits free capital and liquid BRS, and leaves the settlement floor while an external slot holds value. Shares are burned and BRS moves to `claims` |
 | `claim_assets` | Owner | BRS moves from `claims` to the owner. The request closes. Never paused |
 | `cancel_redeem` by the owner | Owner | The escrowed shares return to the owner. Works on a `PENDING` or `CANCELLED` request. Never paused |
 | `cancel_redeem` by the protocol admin | Protocol admin | Parks a `PENDING` request as `CANCELLED`. Nothing moves |
