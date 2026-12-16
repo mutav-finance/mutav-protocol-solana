@@ -59,7 +59,7 @@ Notes on the table:
 
 The protocol admin cannot register or close a guarantee, file or pay a claim, or send reserve money anywhere outside the program's fixed destinations.
 
-Protocol-admin instructions refuse a transaction that uses a durable nonce (`DurableNonceRefused`, [ADR 0034](../decisions/0034-role-split-hardening.md) decision 3). The exact list is the **N** list in [spec section 5](../spec.md#5-instructions). `pause` and `revoke_operator` are not on it.
+Protocol-admin instructions refuse a transaction that uses a durable nonce (`DurableNonceRefused`, [ADR 0034](../decisions/0034-role-split-hardening.md) decision 3). The exact list is the **N** list in [spec section 5](../spec.md#5-instructions). Four instructions that only reduce risk or drop a pending change are not on it: `pause`, `revoke_operator`, `mark_down_external` and `cancel_config_change`.
 
 ## The two multisigs
 
