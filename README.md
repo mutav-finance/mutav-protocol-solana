@@ -86,7 +86,7 @@ agave-install init 4.1.2
 Tests run on LiteSVM and load the compiled programs from `target/deploy`. Cap threads and build jobs. Run one heavy process at a time. No command in this repo runs in watch mode.
 
 ```sh
-anchor build
+anchor build --ignore-keys   # the program keypair is not in the repo
 RUST_TEST_THREADS=4 CARGO_BUILD_JOBS=4 cargo test -p mutav-tests
 ```
 
