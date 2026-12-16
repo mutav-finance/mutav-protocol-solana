@@ -14523,76 +14523,6 @@
           "heldPar": "20000",
           "provisions": "5000",
           "remainingCoverTotal": "110000",
-          "settlementFloor": "0",
-          "stressBuffer": "0"
-        },
-        "output": {
-          "coverageRequired": "110000",
-          "deficit": "0",
-          "freeCapital": "8000",
-          "liquidBudget": "95000",
-          "mode": 0,
-          "netAssets": "115000",
-          "stableAssets": "118000",
-          "surplus": "8000",
-          "totalAssets": "120000"
-        }
-      },
-      {
-        "input": {
-          "brsBalance": "100000",
-          "coverageRatioBps": 10000,
-          "heldHaircut": "18000",
-          "heldPar": "20000",
-          "provisions": "5000",
-          "remainingCoverTotal": "110000",
-          "settlementFloor": "90000",
-          "stressBuffer": "0"
-        },
-        "output": {
-          "coverageRequired": "110000",
-          "deficit": "0",
-          "freeCapital": "8000",
-          "liquidBudget": "10000",
-          "mode": 0,
-          "netAssets": "115000",
-          "stableAssets": "118000",
-          "surplus": "8000",
-          "totalAssets": "120000"
-        }
-      },
-      {
-        "input": {
-          "brsBalance": "100000",
-          "coverageRatioBps": 10000,
-          "heldHaircut": "18000",
-          "heldPar": "20000",
-          "provisions": "5000",
-          "remainingCoverTotal": "110000",
-          "settlementFloor": "100001",
-          "stressBuffer": "0"
-        },
-        "output": {
-          "coverageRequired": "110000",
-          "deficit": "0",
-          "freeCapital": "8000",
-          "liquidBudget": "0",
-          "mode": 0,
-          "netAssets": "115000",
-          "stableAssets": "118000",
-          "surplus": "8000",
-          "totalAssets": "120000"
-        }
-      },
-      {
-        "input": {
-          "brsBalance": "100000",
-          "coverageRatioBps": 10000,
-          "heldHaircut": "18000",
-          "heldPar": "20000",
-          "provisions": "5000",
-          "remainingCoverTotal": "110000",
-          "settlementFloor": "1",
           "stressBuffer": "0"
         },
         "output": {
@@ -14615,7 +14545,6 @@
           "heldPar": "0",
           "provisions": "5000",
           "remainingCoverTotal": "110000",
-          "settlementFloor": "0",
           "stressBuffer": "0"
         },
         "output": {
@@ -14638,7 +14567,6 @@
           "heldPar": "20000",
           "provisions": "5000",
           "remainingCoverTotal": "110000",
-          "settlementFloor": "0",
           "stressBuffer": "0"
         },
         "output": {
@@ -14661,7 +14589,6 @@
           "heldPar": "18446744073709551615",
           "provisions": "5000",
           "remainingCoverTotal": "110000",
-          "settlementFloor": "0",
           "stressBuffer": "0"
         },
         "output": {
@@ -14684,7 +14611,6 @@
           "heldPar": "20000",
           "provisions": "5000",
           "remainingCoverTotal": "110000",
-          "settlementFloor": "0",
           "stressBuffer": "0"
         },
         "output": {
@@ -16608,6 +16534,80 @@
         "out": "18446744073709551615",
         "provisions": "18446744073709551615",
         "totalAssets": "18446744073709551615"
+      }
+    ],
+    "settlementFloorHolds": [
+      {
+        "booked": "112000000",
+        "brsAfter": "261333334",
+        "maxClaimPerPeriod": "0",
+        "minSettlementBps": 7000,
+        "out": true,
+        "provisions": "0"
+      },
+      {
+        "booked": "112000000",
+        "brsAfter": "261333333",
+        "maxClaimPerPeriod": "0",
+        "minSettlementBps": 7000,
+        "out": false,
+        "provisions": "0"
+      },
+      {
+        "booked": "112000000",
+        "brsAfter": "15000",
+        "maxClaimPerPeriod": "10000",
+        "minSettlementBps": 0,
+        "out": true,
+        "provisions": "5000"
+      },
+      {
+        "booked": "112000000",
+        "brsAfter": "14999",
+        "maxClaimPerPeriod": "10000",
+        "minSettlementBps": 0,
+        "out": false,
+        "provisions": "5000"
+      },
+      {
+        "booked": "1",
+        "brsAfter": "18446744073709551614",
+        "maxClaimPerPeriod": "0",
+        "minSettlementBps": 10000,
+        "out": false,
+        "provisions": "0"
+      },
+      {
+        "booked": "0",
+        "brsAfter": "0",
+        "maxClaimPerPeriod": "18446744073709551615",
+        "minSettlementBps": 10000,
+        "out": true,
+        "provisions": "18446744073709551615"
+      },
+      {
+        "booked": "1",
+        "brsAfter": "5",
+        "maxClaimPerPeriod": "0",
+        "minSettlementBps": 65535,
+        "out": false,
+        "provisions": "0"
+      },
+      {
+        "booked": "18446744073709551615",
+        "brsAfter": "5",
+        "maxClaimPerPeriod": "0",
+        "minSettlementBps": 1,
+        "out": false,
+        "provisions": "0"
+      },
+      {
+        "booked": "18446744073709551615",
+        "brsAfter": "18446744073709551615",
+        "maxClaimPerPeriod": "1",
+        "minSettlementBps": 10000,
+        "out": true,
+        "provisions": "18446744073709551615"
       }
     ]
   }

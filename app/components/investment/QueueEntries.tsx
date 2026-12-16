@@ -91,7 +91,7 @@ export function QueueEntries({ rows, owner, connected, inv, now }: { rows: Inves
   // Why a request at the head of its queue would not fill now (preview).
   const { reserve, ledger } = useLive();
   const heads = owner
-    ? [depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null, externalStopOf(reserve)), redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger)].filter(
+    ? [depositHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null, externalStopOf(reserve)), redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger, null, reserve.external)].filter(
         (h): h is HeadStatus => h !== null && h.owner === owner && h.stuck.length > 0,
       )
     : [];

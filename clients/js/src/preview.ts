@@ -16,7 +16,7 @@ import {
   conversionNav,
   countedPar,
   isUnderwater,
-  settlementFloor,
+  settlementFloorHolds,
   sharesFor,
   U64_MAX,
   type Coverage,
@@ -84,11 +84,10 @@ const localNow = () => BigInt(Math.floor(Date.now() / 1000));
  *
  * `external` is the reserve's external slot. With it the figures are those of
  * a gate that takes the slot (`refresh` and the fills): the slot is valued now,
- * on `state.brsBalance`, instead of read from the cache, and while its booked
- * value is above 0 `liquidBudget` keeps the settlement floor back, as
- * `fulfil_redeems` does. The other gates read the cache and keep back only the
- * provisions. `brsBalance` is the balance later in a batch of fills: the slot
- * is valued once, before the first.
+ * on `state.brsBalance`, instead of read from the cache. No figure here holds
+ * the settlement floor: a redemption fill is checked against it on what it
+ * leaves ({@link redeemLeavesFloor}). `brsBalance` is the balance later in a
+ * batch of fills: the slot is valued once, before the first.
  */
 export function coverageFromAccounts(
   config: ConfigView,
@@ -100,20 +99,10 @@ export function coverageFromAccounts(
   const x = opts.external;
   const counted = x && externalCounted(x, state.brsBalance, now);
   const held = heldTotals(config, counted ? { heldParTotal: counted.par, heldValueTotal: counted.haircut, heldValuedAt: now } : state, now);
-  const floor =
-    x && x.value > 0n
-      ? settlementFloor(
-          10_000 - Math.min(config.maxHeldBps ?? 0, 10_000),
-          brsBalance + held.par > U64_MAX ? U64_MAX : brsBalance + held.par,
-          state.provisions,
-          config.caps.maxClaimPerPeriod ?? 0n,
-        )
-      : 0n;
   return computeCoverage({
     brsBalance,
     heldPar: held.par,
     heldHaircut: held.haircut,
-    settlementFloor: floor,
     remainingCoverTotal: state.remainingCoverTotal,
     coverageRatioBps: config.coverageRatioBps,
     provisions: state.provisions,
@@ -196,13 +185,28 @@ export type RedeemStop =
   | 'InsufficientLiquidBalance';
 
 /**
+ * Whether a redemption fill that leaves `brsAfter` holds the settlement floor, as
+ * `fulfil_redeems` checks it after each fill (ADR 0045): on the slot's booked
+ * value, whatever counts of it. Always `true` with no slot or an empty one.
+ */
+export function redeemLeavesFloor(
+  config: { caps: Partial<Pick<ReserveConfig['caps'], 'maxClaimPerPeriod'>> } & Partial<Pick<ReserveConfig, 'maxHeldBps'>>,
+  state: Pick<VaultState, 'provisions'>,
+  external: Pick<ExternalSlot, 'value'> | null | undefined,
+  brsAfter: bigint,
+): boolean {
+  const minSettlementBps = 10_000 - Math.min(config.maxHeldBps ?? 0, 10_000);
+  return settlementFloorHolds(brsAfter, external?.value ?? 0n, minSettlementBps, state.provisions, config.caps.maxClaimPerPeriod ?? 0n);
+}
+
+/**
  * What `fulfil_redeems(count, max_assets)` would fill from these pending
  * requests (head first, dead seqs already skipped). `stoppedBy` is the reason
  * the batch stopped before `count`, or the error the program would return
  * for a call that fills nothing; `null` when it simply ran out of requests or
  * reached `count`. `opts.external` is the reserve's external slot, if it has
- * one (ADR 0043): while it holds value the liquid budget keeps the settlement
- * floor back.
+ * one (ADR 0043): while it holds value every fill must leave the settlement
+ * floor ({@link redeemLeavesFloor}).
  */
 export function previewRedeemFulfil(
   config: ConfigView & { paused?: boolean },
@@ -239,6 +243,7 @@ export function previewRedeemFulfil(
       const liquidBinds = sol.liquidBudget < sol.freeCapital && sol.liquidBudget < adminLeft;
       return { fills, stoppedBy: liquidBinds ? 'InsufficientLiquidBalance' : 'InsufficientFreeCapital' };
     }
+    if (!redeemLeavesFloor(config, state, opts.external, brs - value)) return { fills, stoppedBy: 'InsufficientLiquidBalance' };
     if (value < (r.minAssetsOut ?? 0n)) return { fills, stoppedBy: 'PriceLimitNotMet' };
     fills.push({ seq: r.seq, shares: r.shares, assets: value, nav: conversionNav(shares, sol.netAssets) });
     paid += value;

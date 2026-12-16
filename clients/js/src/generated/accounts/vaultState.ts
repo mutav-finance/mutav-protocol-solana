@@ -145,8 +145,8 @@ export type VaultState = {
    */
   heldValueTotal: bigint;
   /**
-   * The asset slots' value at par, as last valued: what NAV and the
-   * settlement floor count. Carved from `_reserved`.
+   * The asset slots' value at par, as last valued: what NAV and `max_tvl`
+   * count beside `brs_balance`. Carved from `_reserved`.
    */
   heldParTotal: bigint;
   /** When both totals were last valued. Carved from `_reserved`. */
@@ -261,8 +261,8 @@ export type VaultStateArgs = {
    */
   heldValueTotal: number | bigint;
   /**
-   * The asset slots' value at par, as last valued: what NAV and the
-   * settlement floor count. Carved from `_reserved`.
+   * The asset slots' value at par, as last valued: what NAV and `max_tvl`
+   * count beside `brs_balance`. Carved from `_reserved`.
    */
   heldParTotal: number | bigint;
   /** When both totals were last valued. Carved from `_reserved`. */

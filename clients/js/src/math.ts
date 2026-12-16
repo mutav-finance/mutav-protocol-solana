@@ -140,7 +140,11 @@ export function coverageRequired(
 export const surplus = (stableAssets: bigint, coverageRequired: bigint) =>
   satSub(u64(stableAssets), u64(coverageRequired));
 
-/** Liquid BRS a redemption fill may use: `max(0, brs_balance − provisions)`. */
+/**
+ * Liquid BRS a redemption fill may use: `max(0, brs_balance − provisions)`. While
+ * a slot holds value the fill must also leave the settlement floor
+ * (`settlementFloorHolds`).
+ */
 export const liquidBudget = (brsBalance: bigint, provisions: bigint) => satSub(u64(brsBalance), u64(provisions));
 
 /**
@@ -188,6 +192,24 @@ export function settlementFloor(
   return byShare > claims ? byShare : claims;
 }
 
+/**
+ * Whether `brsAfter`, the settlement balance a redemption fill or a move to
+ * custody leaves, holds the settlement floor (`coverage::settlement_floor_holds`,
+ * ADR 0045). `booked` is the slot's booked value (`ExternalSlot.value`), never
+ * what it counts. Always `true` with nothing booked.
+ */
+export function settlementFloorHolds(
+  brsAfter: bigint,
+  booked: bigint,
+  minSettlementBps: number,
+  provisions: bigint,
+  maxClaimPerPeriod: bigint,
+): boolean {
+  if (u64(booked, 'booked') === 0n) return true;
+  const total = u64(brsAfter, 'brsAfter') + booked;
+  return brsAfter >= settlementFloor(minSettlementBps, total > U64_MAX ? U64_MAX : total, provisions, maxClaimPerPeriod);
+}
+
 export const netAssets = (stableAssets: bigint, provisions: bigint) =>
   satSub(u64(stableAssets), u64(provisions));
 
@@ -220,8 +242,6 @@ export type CoverageInputs = {
   heldPar?: bigint;
   /** The asset slots at their haircut, for the coverage gate. Omitted = `0n`. */
   heldHaircut?: bigint;
-  /** `settlementFloor(…)` while a slot holds value; omitted or `0n` = only the provisions are kept back. */
-  settlementFloor?: bigint;
   remainingCoverTotal: bigint;
   coverageRatioBps: number;
   provisions: bigint;
@@ -230,7 +250,7 @@ export type CoverageInputs = {
 };
 
 export type Coverage = {
-  /** Every asset at par: the settlement balance plus the slots' par total. The base of NAV, the floor and `max_tvl`. */
+  /** Every asset at par: the settlement balance plus the slots' par total. The base of NAV and `max_tvl`. */
   totalAssets: bigint;
   /** Every asset at its haircut: the settlement balance plus the slots' haircut total. What the coverage gate counts. */
   stableAssets: bigint;
@@ -256,14 +276,13 @@ export function computeCoverage(i: CoverageInputs): Coverage {
   const required = coverageRequired(i.remainingCoverTotal, i.coverageRatioBps, i.provisions, i.stressBuffer);
   const sur = surplus(stable, required);
   const underCovered = stable < required;
-  const floor = u64(i.settlementFloor ?? 0n, 'settlementFloor');
   return {
     totalAssets: total,
     stableAssets: stable,
     coverageRequired: required,
     surplus: sur,
     freeCapital: sur,
-    liquidBudget: liquidBudget(i.brsBalance, floor > i.provisions ? floor : i.provisions),
+    liquidBudget: liquidBudget(i.brsBalance, i.provisions),
     netAssets: netAssets(total, i.provisions),
     mode: underCovered ? MODE_UNDER_COVERED : MODE_NORMAL,
     underCovered,

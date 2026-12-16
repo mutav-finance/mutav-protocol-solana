@@ -64,7 +64,7 @@ Guarantee and claim filing accounts are closable. Closing returns their SOL rent
 |---|---|---|---|
 | Close a filing | `close_claim_filing` | Anyone | Its guarantee has been `CLOSED` for longer than `close_delay_secs`. The filing is `SETTLED` or `WITHDRAWN`, or it is `PAID` and a further `settle_grace_secs` has passed |
 | Close the guarantee | `close_guarantee_account` | Anyone | `CLOSED` for longer than `close_delay_secs`, no filing account left, no pending adjustment |
-| Sweep spare lamports | `withdraw_excess_rent` | Anyone | The target is a config, state, product, agency book, receipt, guarantee or filing account that holds more than its rent-exempt minimum |
+| Sweep spare lamports | `withdraw_excess_rent` | Anyone | The target is a config, state, product, agency book, receipt, guarantee, filing, external slot or operator-key account that holds more than its rent-exempt minimum |
 
 - **Who pays, who collects.** The `payer` of `register_guarantee` and `file_claim` pays the rent. In `register_guarantee` the payer must not be the operator key. On close, every lamport goes to the **rent collector**, the address in `ProtocolConfig.rent_collector`. The caller earns nothing.
 - **Off until set.** Record closing is off while `close_delay_secs` is 0, while the reserve's reclaim bit in `disabled_ops` is set, or while no rent collector is set. `init_reserve` leaves `close_delay_secs` at 0.
@@ -279,7 +279,7 @@ stateDiagram-v2
 | Transition | Signer | Effect |
 |---|---|---|
 | `request_redeem` | Owner, never a delegate | Shares are escrowed in `pending_redemptions`. Refused while paused |
-| `fulfil_redeems` | Protocol admin | Strict order from the queue head, whole requests only, up to 8 per call. Needs normal mode. Each fill fits free capital and liquid BRS, less the settlement floor while an external slot holds value. Shares are burned and BRS moves to `claims` |
+| `fulfil_redeems` | Protocol admin | Strict order from the queue head, whole requests only, up to 8 per call. Needs normal mode. Each fill fits free capital and liquid BRS, and leaves the settlement floor while an external slot holds value. Shares are burned and BRS moves to `claims` |
 | `claim_assets` | Owner | BRS moves from `claims` to the owner. The request closes. Never paused |
 | `cancel_redeem` by the owner | Owner | The escrowed shares return to the owner. Works on a `PENDING` or `CANCELLED` request. Never paused |
 | `cancel_redeem` by the protocol admin | Protocol admin | Parks a `PENDING` request as `CANCELLED`. Nothing moves |

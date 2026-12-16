@@ -4,7 +4,10 @@ import { join } from 'node:path';
 import { address, getAddressEncoder, type Address, type ReadonlyUint8Array } from '@solana/kit';
 import {
   AGENCY_BOOK_DISCRIMINATOR,
+  externalSlotPda,
   findReserveAddresses,
+  getExternalSlotDecoder,
+  getExternalSlotEncoder,
   getAgencyBookDecoder,
   getAgencyBookSize,
   getPendingConfigChangeEncoder,
@@ -708,6 +711,25 @@ describe('checkReserveConfig', () => {
     expect((await run({ pendingPaymentsAccount: A, pendingPaymentsAt: BigInt(NOW + 5), pendingPaymentsExpiresAt: BigInt(NOW + 10) }))[0]!.message).toContain(
       'cancel_pending_destination',
     );
+  });
+
+  test("max_held_bps above the external slot's cap_bps is HIGH (ADR 0045)", async () => {
+    const above = async (maxHeldBps: number, capBps: number | null, adapterCount = 1) => {
+      const e = expected();
+      const f = await matching(e);
+      f.accounts.set(e.reserveConfig.address, { owner: e.program.id, data: reserveBytes(e, { maxHeldBps, adapterCount }) });
+      if (capBps !== null) {
+        const blank = getExternalSlotDecoder().decode(new Uint8Array(512));
+        f.accounts.set(await externalSlotPda(e.reserveConfig.address, { programAddress: e.program.id }), { owner: e.program.id, data: new Uint8Array(getExternalSlotEncoder().encode({ ...blank, capBps })) });
+      }
+      return (await checkReserveConfig(source(f), e, NOW)).filter((x) => x.message.includes('cap_bps')).map((x) => [x.severity, x.message.split(': ')[1]]);
+    };
+    expect(await above(3_000, 2_000)).toEqual([['HIGH', "max_held_bps 3000 is above the external slot's cap_bps 2000"]]);
+    expect(await above(2_000, 2_000)).toEqual([]);
+    expect(await above(0, 0)).toEqual([]);
+    expect(await above(3_000, null)).toHaveLength(1);
+    // No slot, no rule (the value itself is a finding of its own).
+    expect(await above(3_000, null, 0)).toEqual([]);
   });
 
   test('caps, coverage ratio, eligibility, reclaim, grace, disabled ops and the sandbox are HIGH', async () => {

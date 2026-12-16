@@ -1198,7 +1198,8 @@ fn redemption_fills_respect_the_settlement_floor() {
     assert_eq!(f.redeem_request(first).unwrap().status, REDEEM_FILLED);
     assert_eq!(f.redeem_request(second).unwrap().status, REDEEM_PENDING);
     assert_eq!(f.state().brs_balance, 25_000 * BRL);
-    // 25,000 against a floor of 22,500 (50% of 45,000): 2,500 is not 6,000.
+    // 6,000 more would leave 19,000: at the share term (50% of 39,000 is
+    // 19,500) and the claim term (20,000) alike, below the floor.
     assert_mutav_err(
         f.fulfil_redeems(1, u64::MAX, &[second]),
         MutavError::InsufficientLiquidBalance,
@@ -1241,6 +1242,257 @@ fn the_floor_holds_while_the_external_value_counts_zero() {
         MutavError::InsufficientLiquidBalance,
     );
     assert_eq!(f.state().brs_balance, 22_000 * BRL);
+}
+
+/// A reserve of 50,000 at NAV 1.0, 30,000 of it one holder's, with 10,000
+/// in custody: 40,000 stay. `max_held_bps` sets the floor's share term and
+/// `per_period` its claim term. Requests of any size.
+fn floored(max_held_bps: u16, per_period: u64) -> (Fixture, Keypair, Investor, Allowlist) {
+    let mut f = Fixture::new();
+    set_time(&mut f.svm, T0);
+    f.fund_reserve_to(20_000 * BRL);
+    let inv = f.investor(30_000 * BRL);
+    let list = f.allowlist(&[inv.pubkey()]);
+    f.deposit(&inv, &list, 30_000 * BRL);
+    let owner = f.live_external(bounds(5_000, 0), max_held_bps, DAY as u32);
+    let mut c = f.config();
+    (c.caps.min_request, c.caps.max_claim_per_period) = (1, per_period);
+    c.caps.max_claim_per_call = c.caps.max_claim_per_call.min(per_period);
+    f.write_config(&c);
+    f.move_to_custody(10_000 * BRL).expect("40,000 stay");
+    (f, owner, inv, list)
+}
+
+/// The fewest shares whose fill pays exactly `assets` at the NAV now.
+fn shares_paying(f: &Fixture, assets: u64) -> u64 {
+    let s = f.state();
+    let (par, _) = s.held(now(f), f.config().max_value_age_secs);
+    let (net, supply) = (
+        s.brs_balance + par - s.provisions,
+        s.shares_outstanding as u128,
+    );
+    let shares = (assets as u128 * (supply + 1)).div_ceil(net as u128 + 1) as u64;
+    assert_eq!(
+        mutav::math::assets_for(shares, s.shares_outstanding, net).unwrap(),
+        assets
+    );
+    shares
+}
+
+/// A redemption that pays `assets` and no other request beside it.
+fn request_paying(f: &mut Fixture, inv: &Investor, list: &Allowlist, assets: u64) -> u64 {
+    let shares = shares_paying(f, assets);
+    let (r, seq) = f.request_redeem(inv, list, shares);
+    r.expect("request_redeem");
+    seq
+}
+
+/// The most one fill may take now is exactly `limit`: one base unit more is
+/// refused and writes nothing, `limit` itself is filled.
+fn assert_limit(f: &mut Fixture, inv: &Investor, list: &Allowlist, limit: u64) {
+    let over = request_paying(f, inv, list, limit + 1);
+    let before = f.raw_state_but_events();
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[over]),
+        MutavError::InsufficientLiquidBalance,
+    );
+    assert_eq!(f.raw_state_but_events(), before);
+    f.cancel_redeem(inv, over).expect("cancel");
+
+    let brs = f.state().brs_balance;
+    let fits = request_paying(f, inv, list, limit);
+    f.fulfil_redeems(1, u64::MAX, &[over, fits])
+        .expect("at the floor");
+    assert_eq!(f.redeem_request(fits).unwrap().assets_out, limit);
+    assert_eq!(f.state().brs_balance, brs - limit);
+    f.assert_capital_invariants("at the floor");
+}
+
+#[test]
+fn a_fill_may_leave_the_balance_exactly_at_the_floors_share() {
+    // ADR 0045. Floor 75%: after a fill of 10,000, 30,000 stay of 40,000.
+    // Measured before the fill it was 40,000 - 75% of 50,000 = 2,500.
+    let (mut f, _, inv, list) = floored(2_500, 1_000 * BRL);
+    assert_limit(&mut f, &inv, &list, 10_000 * BRL);
+    // At the floor, nothing more leaves, not even one base unit.
+    let one = request_paying(&mut f, &inv, &list, 1);
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[one]),
+        MutavError::InsufficientLiquidBalance,
+    );
+}
+
+#[test]
+fn a_fill_may_leave_the_balance_exactly_at_the_floors_claim_term() {
+    // No share term. 3,000 of filed claims and a claim budget of 20,000.
+    let (mut f, _, inv, list) = floored(10_000, 20_000 * BRL);
+    f.fund_reserve_brs(3_000 * BRL);
+    let mut s = f.state();
+    (s.provisions, s.remaining_cover_total) = (3_000 * BRL, 3_000 * BRL);
+    f.write_state(&s);
+    // 43,000 - 23,000.
+    assert_limit(&mut f, &inv, &list, 20_000 * BRL);
+    assert_eq!(f.state().brs_balance, 23_000 * BRL);
+}
+
+#[test]
+fn the_floor_is_taken_on_the_booked_value_whatever_counts() {
+    // The trap: with the counted value in the total, a slot that counts 0
+    // would make the share term `75% of what stays`, which always holds.
+    type Change = fn(&mut Fixture);
+    let cases: [(&str, u64, Change); 3] = [
+        ("stale", 0, |f| {
+            let t = now(f) + 40 * DAY + 1;
+            set_time(&mut f.svm, t);
+        }),
+        ("marked down", 5_000 * BRL, |f| {
+            let pauser = f.pauser.insecure_clone();
+            f.mark_down_external(&pauser, 5_000).unwrap();
+        }),
+        ("over its cap", 40_000 * BRL / 9, |f| {
+            let b = ExternalBounds {
+                cap_bps: 1_000,
+                ..bounds(5_000, 0)
+            };
+            f.set_external_bounds(b).unwrap();
+        }),
+    ];
+    for (case, counted, change) in cases {
+        let (mut f, _, inv, list) = floored(2_500, 1_000 * BRL);
+        change(&mut f);
+        accept_nav(&mut f);
+        assert_eq!(f.state().held_par_total, counted, "{case}");
+        assert_eq!(f.external().value, 10_000 * BRL, "{case}");
+        assert_limit(&mut f, &inv, &list, 10_000 * BRL);
+    }
+}
+
+#[test]
+fn posting_the_loss_frees_what_a_markdown_still_holds_back() {
+    // Booked above counted is the stricter reading: 30,000 stay, at the
+    // floor for a booked 10,000, while nothing of it counts.
+    let (mut f, _, inv, list) = floored(2_500, 1_000 * BRL);
+    let exit = request_paying(&mut f, &inv, &list, 10_000 * BRL);
+    f.fulfil_redeems(1, u64::MAX, &[exit]).unwrap();
+    let pauser = f.pauser.insecure_clone();
+    f.mark_down_external(&pauser, 10_000).unwrap();
+    accept_nav(&mut f);
+    let seq = request_paying(&mut f, &inv, &list, 5_000 * BRL);
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[seq]),
+        MutavError::InsufficientLiquidBalance,
+    );
+    // The loss posted, the slot is empty and the floor is off.
+    f.post_external_value(u64::MAX, H1).unwrap();
+    f.fulfil_redeems(1, u64::MAX, &[seq])
+        .expect("after the post");
+}
+
+#[test]
+fn a_full_floor_refuses_every_fill_while_the_slot_holds_value() {
+    let (mut f, owner, inv, list) = floored(2_500, 1_000 * BRL);
+    f.set_config(vec![ReserveParam::MaxHeldBps(0)])
+        .expect("tighten to a 100% floor");
+    let seqs = [1, 1_000 * BRL].map(|x| {
+        let seq = request_paying(&mut f, &inv, &list, x);
+        let queue: Vec<u64> = (0..=seq).collect();
+        assert_mutav_err(
+            f.fulfil_redeems(1, u64::MAX, &queue),
+            MutavError::InsufficientLiquidBalance,
+        );
+        f.cancel_redeem(&inv, seq).unwrap();
+        seq
+    });
+    // Empty, the slot asks for nothing.
+    f.return_from_custody(&owner, 10_000 * BRL).unwrap();
+    let seq = request_paying(&mut f, &inv, &list, 1_000 * BRL);
+    f.fulfil_redeems(1, u64::MAX, &[seqs[0], seqs[1], seq])
+        .expect("no value held");
+}
+
+#[test]
+fn a_batch_stops_at_the_first_request_under_the_floor() {
+    let (mut f, _, inv, list) = floored(2_500, 1_000 * BRL);
+    // 10,000 may leave. The last request would fit, but the third is first.
+    let seqs = [4_000, 4_000, 4_000, 1_000].map(|x| request_paying(&mut f, &inv, &list, x * BRL));
+    f.fulfil_redeems(4, u64::MAX, &seqs).expect("two fit");
+    let status = seqs.map(|s| f.redeem_request(s).unwrap().status);
+    assert_eq!(
+        status,
+        [REDEEM_FILLED, REDEEM_FILLED, REDEEM_PENDING, REDEEM_PENDING]
+    );
+    assert_eq!(f.state().brs_balance, 32_000 * BRL);
+    assert_eq!(f.state().redeem_head, seqs[2]);
+    assert_mutav_err(
+        f.fulfil_redeems(2, u64::MAX, &seqs[2..]),
+        MutavError::InsufficientLiquidBalance,
+    );
+    // With it gone, the next one fits.
+    f.cancel_redeem(&inv, seqs[2]).unwrap();
+    f.fulfil_redeems(2, u64::MAX, &seqs[2..])
+        .expect("the fourth");
+    assert_eq!(f.state().brs_balance, 31_000 * BRL);
+}
+
+#[test]
+fn splitting_an_exit_takes_out_no_more_than_one_request() {
+    // `a_fill_may_leave_..._share` takes 10,000 in one request. Eight of
+    // 1,250 in one batch reach the same balance, and the same end.
+    let (mut f, _, inv, list) = floored(2_500, 1_000 * BRL);
+    let seqs = [1_250; 8].map(|x| request_paying(&mut f, &inv, &list, x * BRL));
+    f.fulfil_redeems(8, u64::MAX, &seqs).expect("all eight");
+    assert_eq!(f.state().brs_balance, 30_000 * BRL);
+    assert_eq!(f.state().redeem_head, seqs[7] + 1);
+    let one = request_paying(&mut f, &inv, &list, 1);
+    assert_mutav_err(
+        f.fulfil_redeems(1, u64::MAX, &[one]),
+        MutavError::InsufficientLiquidBalance,
+    );
+}
+
+#[test]
+fn no_slot_and_an_empty_slot_keep_back_only_coverage() {
+    // 80,000, 30,000 of it provisions, and cover that needs 60,000: 20,000
+    // of free capital, whatever the floor (100% with no slot, 75% here).
+    for slot in [false, true] {
+        let (mut f, owner, inv, list) = floored(2_500, 20_000 * BRL);
+        f.return_from_custody(&owner, 10_000 * BRL).unwrap();
+        if !slot {
+            let mut c = f.config();
+            (c.adapter_count, c.adapter_bitmap, c.max_held_bps) = (0, 0, 0);
+            f.write_config(&c);
+        }
+        f.fund_reserve_brs(30_000 * BRL);
+        let mut s = f.state();
+        (s.provisions, s.remaining_cover_total) = (30_000 * BRL, 60_000 * BRL);
+        f.write_state(&s);
+        assert_eq!(f.config().coverage_ratio_bps, 10_000);
+        let over = request_paying(&mut f, &inv, &list, 20_000 * BRL + 1);
+        assert_mutav_err(
+            f.fulfil_redeems(1, u64::MAX, &[over]),
+            MutavError::InsufficientFreeCapital,
+        );
+        f.cancel_redeem(&inv, over).unwrap();
+        let fits = request_paying(&mut f, &inv, &list, 20_000 * BRL);
+        f.fulfil_redeems(1, u64::MAX, &[over, fits])
+            .expect("all of it");
+        assert_eq!(f.state().brs_balance, 60_000 * BRL, "slot: {slot}");
+    }
+}
+
+#[test]
+fn a_claim_payment_goes_below_the_floor() {
+    let (mut f, _, inv, list) = floored(2_500, 1_000 * BRL);
+    let g = f.registered(guarantee_args(unique_hash(), 5_000 * BRL, 0));
+    let exit = request_paying(&mut f, &inv, &list, 10_000 * BRL);
+    f.fulfil_redeems(1, u64::MAX, &[exit])
+        .expect("to the floor");
+    assert_eq!(f.state().brs_balance, 30_000 * BRL);
+    let c = Claim::on(&g, 1_000 * BRL);
+    f.file_claim(c).unwrap();
+    f.approve_claim(c).unwrap();
+    f.pay_claim(c).expect("never gated by the floor");
+    assert_eq!(f.state().brs_balance, 29_000 * BRL);
 }
 
 // ===========================================================================

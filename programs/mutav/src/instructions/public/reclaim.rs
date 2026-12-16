@@ -17,8 +17,8 @@ use crate::{
     hashing::{filing_hash, fold_history, state_hash, FILING_RECORD_LEN, GUARANTEE_RECORD_LEN},
     instructions::operator::{adjust_cover::bump_mutation_seq, guarantee_state},
     state::{
-        AgencyBook, ClaimFiling, Guarantee, IncomeReceipt, Product, ProtocolConfig, ReserveConfig,
-        VaultState,
+        AgencyBook, ClaimFiling, ExternalSlot, Guarantee, IncomeReceipt, OperatorKey, Product,
+        ProtocolConfig, ReserveConfig, VaultState,
     },
 };
 
@@ -270,7 +270,7 @@ pub fn handle_close_guarantee_account(
 
 /// Accounts whose excess rent belongs to the protocol. Requests and
 /// `PendingAdjustment` are not here: their rent belongs to their payer.
-const EXCESS_RENT_DISCRIMINATORS: [&[u8]; 8] = [
+const EXCESS_RENT_DISCRIMINATORS: [&[u8]; 10] = [
     ProtocolConfig::DISCRIMINATOR,
     ReserveConfig::DISCRIMINATOR,
     VaultState::DISCRIMINATOR,
@@ -279,6 +279,8 @@ const EXCESS_RENT_DISCRIMINATORS: [&[u8]; 8] = [
     IncomeReceipt::DISCRIMINATOR,
     Guarantee::DISCRIMINATOR,
     ClaimFiling::DISCRIMINATOR,
+    ExternalSlot::DISCRIMINATOR,
+    OperatorKey::DISCRIMINATOR,
 ];
 
 #[event_cpi]

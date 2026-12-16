@@ -311,12 +311,16 @@ fn a_new_coverage_ratio_recomputes_the_cached_coverage_required() {
 }
 
 #[test]
-fn a_change_to_c_the_nav_bound_or_the_stress_buffer_needs_a_refresh_first() {
+fn a_change_to_c_the_nav_bound_the_stress_buffer_or_the_value_age_needs_a_refresh_first() {
     // These fields move the coverage figures or the NAV-move guard: the
     // admin bundles `refresh` before `set_config` in the same transaction.
     let mut f = Fixture::new();
     // Room to tighten `c` (ADR 0038 d7: lowering it waits its delay).
     f.set_config(vec![CoverageRatioBps(5_000)]).unwrap();
+    // And a value age to tighten: raising it from 0 waits its delay too.
+    let mut c = f.config();
+    c.max_value_age_secs = 300;
+    f.write_config(&c);
     // Away from slot 0, where a never-refreshed state would look current.
     let mut clk = clock(&f.svm);
     clk.slot = 100;
@@ -326,6 +330,7 @@ fn a_change_to_c_the_nav_bound_or_the_stress_buffer_needs_a_refresh_first() {
         CoverageRatioBps(5_500),
         MaxNavMoveBps(k.max_nav_move_bps - 1),
         StressBuffer(1),
+        MaxValueAgeSecs(299),
     ] {
         // A new slot: the last refresh is now in the past.
         let mut clk = clock(&f.svm);

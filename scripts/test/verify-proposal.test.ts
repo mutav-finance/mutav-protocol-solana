@@ -3,14 +3,21 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountRole, address, createNoopSigner, getAddressEncoder, type Address, type Instruction } from '@solana/kit';
 import {
+  externalSlotPda,
   getAcceptAdminInstruction,
   getActivateConfigChangeInstruction,
+  getCancelConfigChangeInstruction,
+  getAddExternalSlotInstruction,
+  getExternalSlotDecoder,
+  getExternalSlotEncoder,
   getPendingConfigChangeEncoder,
   getProposeAdminInstruction,
   getProposeConfigChangeInstruction,
   withOperatorKeyMarkers,
   getProtocolConfigEncoder,
+  getReserveConfigEncoder,
   getReturnUnsolicitedInstruction,
+  getSetExternalBoundsInstruction,
   getSetReserveConfigInstruction,
   MUTAV_PROGRAM_ADDRESS,
   pendingConfigPda,
@@ -18,6 +25,7 @@ import {
   UnsolicitedSource,
   type TransferTransaction,
 } from '../../clients/js/src';
+import { blankConfig } from '../../clients/js/test/fakes';
 import { blankProtocol } from './fixtures';
 import { BPF_LOADER_UPGRADEABLE, programDataAddress, SYSTEM_PROGRAM, TOKEN_PROGRAM } from '../devnet/lib/compose';
 import { DEVNET_GENESIS, MAINNET_GENESIS } from '../devnet/lib/cluster';
@@ -766,6 +774,68 @@ describe('audit #5 follow-up checks', () => {
     expect(r.out).not.toContain('operator markers');
     r = await run(intent, { tx: await vaultTx([activate]) });
     expect(r.out).toContain(`the pending change ${PENDING} cannot be read`);
+  });
+
+  test("max_held_bps stays at or below the external slot's cap_bps (ADR 0045)", async () => {
+    const RC = testAddress(94);
+    const o = { programAddress: MUTAV_PROGRAM_ADDRESS };
+    const admin = createNoopSigner(await squadsVaultAddress(MS, 0));
+    const SLOT = await externalSlotPda(RC, o);
+    const base = { admin, protocol: PROTO, reserveConfig: RC, state: testAddress(95), external: SLOT, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS };
+    const bounds = (capBps: number) => ({ capBps, haircutBps: 0, maxAgeSecs: 1, raisePeriodSecs: 1, maxRaisePerPeriod: 1n });
+    const change = (params: unknown[]) => getProposeConfigChangeInstruction({ ...base, payer: admin, pendingConfig: testAddress(96), target: RC, params: params as never }, o);
+    const held = (x: number) => ({ __kind: 'Reserve', fields: [{ __kind: 'MaxHeldBps', fields: [x] }] });
+    const cap = (x: number) => ({ __kind: 'ExternalBounds', fields: [bounds(x)] });
+    const setHeld = (x: number) => getSetReserveConfigInstruction({ ...base, treasuryAccount: testAddress(98), paymentsAccount: testAddress(99), params: [{ __kind: 'MaxHeldBps', fields: [x] }] }, o);
+    const setCap = (x: number) => getSetExternalBoundsInstruction({ ...base, bounds: bounds(x) }, o);
+    const addSlot = getAddExternalSlotInstruction({ ...base, payer: admin }, o);
+    const reserve = (maxHeldBps: number): [Address, Account] => [RC, { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getReserveConfigEncoder().encode({ ...blankConfig(), maxHeldBps })) }];
+    const slot = (capBps: number): [Address, Account] => {
+      const blank = getExternalSlotDecoder().decode(new Uint8Array(512));
+      return [SLOT, { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getExternalSlotEncoder().encode({ ...blank, capBps })) }];
+    };
+    const PENDING_RC = await pendingConfigPda(RC, o);
+    const waiting = (params: unknown[]): [Address, Account] => [
+      PENDING_RC,
+      { owner: MUTAV_PROGRAM_ADDRESS, data: new Uint8Array(getPendingConfigChangeEncoder().encode({ version: 1, bump: 255, target: RC, readyAt: 0n, expiresAt: 1n, payer: RC, params: params as never })) },
+    ];
+    const onPending = { ...base, pendingConfig: PENDING_RC, payer: testAddress(96) };
+    const cancel = getCancelConfigChangeInstruction({ ...onPending, authority: admin }, o);
+    const activate = getActivateConfigChangeInstruction({ ...onPending, treasuryAccount: testAddress(98), paymentsAccount: testAddress(99) }, o);
+    const live = [reserve(2_000), slot(2_000)];
+    const cases: [Instruction[], [Address, Account][], string | null][] = [
+      // One of the two against the other's live value.
+      [[change([held(2_001)])], live, 'max_held_bps 2001 is above'],
+      [[change([held(2_000)])], [reserve(0), slot(2_000)], null],
+      [[setCap(1_999)], live, "cap_bps 1999"],
+      [[setHeld(1_000)], live, null],
+      [[setHeld(1_000)], [reserve(2_000), slot(500)], 'max_held_bps 1000 is above'],
+      // Both in one proposal, in one change or in two instructions.
+      [[change([held(3_000), cap(3_000)])], live, null],
+      [[change([held(3_000), cap(2_999)])], live, 'max_held_bps 3000 is above'],
+      [[setCap(500), setHeld(500)], live, null],
+      // A new slot has a cap of 0: max_held_bps 0 passes, anything else does not.
+      [[addSlot], [reserve(0)], null],
+      [[addSlot], [reserve(1)], 'max_held_bps 1 is above'],
+      // Right now and once the change is activated are two states, and both must hold.
+      [[setCap(1_000), change([cap(3_000)])], live, 'once it has run, max_held_bps 2000 is above'],
+      [[setCap(500), change([held(500)])], live, 'once it has run, max_held_bps 2000 is above'],
+      [[setCap(1_000), setHeld(1_000), change([held(2_000)])], live, 'is activated, max_held_bps 2000 is above'],
+      [[setCap(1_000), setHeld(1_000), change([held(2_000), cap(2_000)])], live, null],
+      // A change already waiting on chain counts, unless the message cancels it.
+      [[setCap(2_000)], [reserve(2_000), slot(3_000), waiting([held(3_000)])], 'is activated, max_held_bps 3000 is above'],
+      [[cancel, setCap(2_000)], [reserve(2_000), slot(3_000), waiting([held(3_000)])], null],
+      [[activate], [reserve(2_000), slot(2_000), waiting([held(3_000)])], 'once it has run, max_held_bps 3000 is above'],
+      [[activate], [reserve(2_000), slot(3_000), waiting([held(3_000)])], null],
+      // No slot: no rule. A reserve that cannot be read fails.
+      [[change([held(5_000)])], [reserve(0)], null],
+      [[setCap(1)], [slot(2)], `the reserve config ${RC} cannot be read`],
+    ];
+    for (const [ixs, extra, want] of cases) {
+      const { out } = await run(intent, { tx: await vaultTx(ixs), extra });
+      if (want) expect(out).toContain(want);
+      else expect(out).not.toMatch(/is above the external slot|cannot be read to compare/);
+    }
   });
 
   test('two propose_config_change in one message fail (R5T-5)', async () => {

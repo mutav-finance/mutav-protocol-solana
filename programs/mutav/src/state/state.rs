@@ -113,8 +113,8 @@ pub struct VaultState {
     /// with no slot. Read through [`VaultState::held`], never directly.
     /// Carved from `_reserved`.
     pub held_value_total: u64,
-    /// The asset slots' value at par, as last valued: what NAV and the
-    /// settlement floor count. Carved from `_reserved`.
+    /// The asset slots' value at par, as last valued: what NAV and `max_tvl`
+    /// count beside `brs_balance`. Carved from `_reserved`.
     pub held_par_total: u64,
     /// When both totals were last valued. Carved from `_reserved`.
     pub held_valued_at: i64,

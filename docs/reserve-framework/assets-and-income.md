@@ -27,12 +27,13 @@ Deployed mint addresses are in [`deployments/devnet.json`](../../deployments/dev
 The settlement floor is the least settlement asset (liquid BRS, the token fees come in and claims go out in) a reserve keeps while an asset slot holds value. Everything else the reserve holds must fit above it ([ADR 0018](../decisions/0018-brs-only-pilot-reserve.md), [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md) decision 5).
 
 ```text
-settlement_floor = max( ceil((10_000 − max_held_bps) × total_assets / 10_000),
+settlement_floor = max( ceil((10_000 − max_held_bps) × (brs_balance + slot.value) / 10_000),
                         provisions + max_claim_per_period )
 ```
 
 - **Stored as its complement.** `ReserveConfig.max_held_bps` is the share of total assets, at par, that may sit outside the settlement asset. 0, the starting value, means a floor of 100%. Raising it is a loosening and waits the config delay. No value is decided.
-- **Where it applies.** `fulfil_redeems` keeps it back while the external slot's booked value is above 0, and `move_to_custody` refuses to go below it (`SettlementFloorBreached`). It is never enforced on `pay_claim`.
+- **Where it applies.** While the external slot's booked value is above 0, each fill of `fulfil_redeems` must leave it, or the request waits; `move_to_custody` must leave it too (`SettlementFloorBreached`). Both are checked on the balance after the payment and on the slot's booked value, even when the slot counts for less ([ADR 0045](../decisions/0045-settlement-floor-after-each-fill.md)). It is never enforced on `pay_claim`.
+- **At or below the slot's cap.** `max_held_bps` stays at or below the external slot's `cap_bps`, so that no redemption fill pushes the slot over its cap. The deploy checks hold this rule, not the program.
 - **Without a slot** nothing can leave BRS, so the floor has nothing to limit.
 - **The second term**, `provisions + max_claim_per_period`, is confirmed as built (founder decision, 2026-12-15). The full rule is in [spec section 8](../spec.md#8-caps).
 

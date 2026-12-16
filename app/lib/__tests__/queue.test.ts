@@ -31,6 +31,17 @@ describe("queue heads (Q-2 / F10 explanation)", () => {
     expect(h.value).toBe(6_000n * BRL);
     expect(h.stuck.join()).toMatch(/needs R\$\s6,000\.00 and only R\$\s5,000\.00 is available \(free capital\)/);
   });
+  it("explains a redemption that would leave less than the settlement floor (ADR 0045)", () => {
+    // 40,000 in BRS, 10,000 booked outside, a floor of 75%: 10,000 may leave.
+    const cfg = config({ maxHeldBps: 2_500 });
+    const c = { ...cfg, caps: { ...cfg.caps, maxClaimPerPeriod: 0n } };
+    const s = { ...st, brsBalance: 40_000n * BRL, provisions: 0n };
+    const free = { ...sol, freeCapital: 40_000n * BRL, liquidBudget: 40_000n * BRL };
+    const stuck = (assets: bigint, value = 10_000n * BRL) => redeemHead(c, s, free, L([], [red(0n, "A", assets)]), null, { value })!.stuck;
+    expect(stuck(10_000n * BRL)).toEqual([]);
+    expect(stuck(10_000n * BRL + 1n).join()).toMatch(/below the settlement floor/);
+    expect(stuck(30_000n * BRL, 0n)).toEqual([]);
+  });
   it("explains unmet price limits, under-coverage, the TVL cap and a de-listed owner", () => {
     expect(redeemHead(config(), st, sol, L([], [red(0n, "A", 1_000n * BRL, 2_000n * BRL)]))!.stuck.join()).toMatch(/price limit is not met/);
     expect(redeemHead(config(), { ...st, mode: 1 }, sol, L([], [red(0n, "A", 1n)]))!.stuck.join()).toMatch(/under-covered/);

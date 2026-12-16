@@ -171,7 +171,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** `params: Vec<ReserveParam>`, 1 to 26 values (`MAX_CONFIG_PARAMS`), each field at most once.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.1][s51] and [spec 8][s8]. No param may loosen. The whole resulting config is validated, with the money-account owner rules. A change of `coverage_ratio_bps`, `max_nav_move_bps` or `stress_buffer` needs a `refresh` in the same slot first.
+- **Rules:** [spec 5.1][s51] and [spec 8][s8]. No param may loosen. The whole resulting config is validated, with the money-account owner rules. A change of `coverage_ratio_bps`, `max_nav_move_bps`, `stress_buffer` or `max_value_age_secs` needs a `refresh` in the same slot first.
 - **Effects:** applies the params at once and recomputes the cached `coverage_required`.
 - **Errors:** `LooseningNeedsDelay`, `DuplicateParam`, `InvalidParameter`, `FeatureNotSupported`, `RefreshRequired`, `InvalidTreasuryAccount`, `InvalidPaymentsAccount`, `DurableNonceRefused`.
 - **Event:** one `ConfigUpdated` per changed field.
@@ -531,7 +531,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** `count: u8` (1 to 8), `max_assets: u64`, `nav_bounds: NavBounds { min, max }`. Remaining accounts: the external slot if the reserve has one, then the request PDAs from the queue head, in order.
 - **Signer:** protocol admin.
-- **Rules:** [spec 5.5][s55]. Not paused. Normal mode and covered. No halt, not underwater, no NAV move beyond the guard's bound. Whole fills only, each at its own NAV within `nav_bounds`. Each fill fits the smallest of what is left of `max_assets`, the free capital and the liquid budget. While the external slot has a booked value, the liquid budget keeps the settlement floor back ([Math reference](math-reference.md#settlement-floor)). The batch stops at a head worth nothing or one that misses its price limit. A call that fills nothing fails.
+- **Rules:** [spec 5.5][s55]. Not paused. Normal mode and covered. No halt, not underwater, no NAV move beyond the guard's bound. Whole fills only, each at its own NAV within `nav_bounds`. Each fill fits the smallest of what is left of `max_assets`, the free capital and the liquid budget. While the external slot has a booked value, each fill must also leave the settlement floor ([Math reference](math-reference.md#settlement-floor)). The batch stops at a head worth nothing or one that misses its price limit. A call that fills nothing fails.
 - **Effects:** marks requests `FILLED` in strict queue order, burns their shares, moves the assets from `reserve` to `claims` and re-anchors the NAV-move guard.
 - **Errors:** `InvalidParameter`, `Paused`, `UnderCovered`, `FulfilHalted`, `ReserveUnderwater`, `NavOutOfBounds`, `RequestTooSmall`, `InsufficientFreeCapital`, `InsufficientLiquidBalance`, `PriceLimitNotMet`, `QueueOrderViolation`, `ReserveFrozen`, `AssetSlotMismatch`, `FeatureNotSupported`, `DurableNonceRefused`.
 - **Events:** `RedeemFilled` per fill, `RedeemsFulfilled`.
@@ -585,7 +585,7 @@ One row per instruction, in the order of `lib.rs`. "Paused" says whether the ins
 
 - **Arguments:** none. The account to sweep is the `target` account.
 - **Signer:** anyone.
-- **Rules:** [spec 5.9][s59]. The rent collector is set. The target is a `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee` or `ClaimFiling` of this program that holds lamports above its rent-exempt minimum.
+- **Rules:** [spec 5.9][s59]. The rent collector is set. The target is a `ProtocolConfig`, `ReserveConfig`, `VaultState`, `Product`, `AgencyBook`, `IncomeReceipt`, `Guarantee`, `ClaimFiling`, `ExternalSlot` or `OperatorKey` of this program that holds lamports above its rent-exempt minimum.
 - **Effects:** moves the excess lamports to the rent collector.
 - **Errors:** `RentCollectorNotSet`, `InvalidParameter`.
 - **Event:** `RentWithdrawn`, the one event with no sequence number.

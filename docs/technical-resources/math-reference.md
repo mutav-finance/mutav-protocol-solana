@@ -30,7 +30,7 @@ The core primitive is `mul_div(a, b, d, rounding)`: `a × b / d` in `u128`, roun
 | Fee take | `amount × fee_take_bps / 10_000` | Down | The reserve keeps the remainder. |
 | `inflow_nav` increment | `net × 10^9 / S` | Up | The guard nets out at least the real inflow. |
 | Counted value of a slot | `value × (10_000 − markdown) / 10_000`, within the cap, then the haircut | Down | The reserve counts it. |
-| Share term of the settlement floor | `min_settlement_bps × total_assets / 10_000` | Up | The reserve keeps it. |
+| Share term of the settlement floor | `min_settlement_bps × (brs_balance + slot.value) / 10_000` | Up | The reserve keeps it. |
 | Claim window | Exact sum of 31 daily buckets | None | No estimate: the sum is exact. |
 
 `S` is `shares_outstanding`, `N` is `net_assets`, `V = VIRTUAL_OFFSET = 1`.
@@ -38,7 +38,7 @@ The core primitive is `mul_div(a, b, d, rounding)`: `a × b / d` in `u128`, roun
 ## Coverage quantities
 
 ```text
-total_assets          = brs_balance + held_par        // NAV, the settlement floor, max_tvl
+total_assets          = brs_balance + held_par        // NAV, max_tvl
 stable_assets         = brs_balance + held_haircut    // the coverage gate
                         // held_par and held_haircut are 0 on a reserve with no asset slot
                         // brs_balance is the tracked balance; a frozen `reserve` account counts as 0
@@ -56,8 +56,8 @@ coverage_required     = max( ceil(c_eff × remaining_cover_total / 10_000),
 surplus               = max(0, stable_assets − coverage_required)
 free_capital          = surplus
 liquid_budget         = max(0, brs_balance − provisions)
-                        // fulfil_redeems: max(0, brs_balance − settlement_floor) while the
-                        // external slot's booked value is above 0
+                        // fulfil_redeems also checks the settlement floor after each fill
+                        // while the external slot's booked value is above 0
 net_assets            = max(0, total_assets − provisions)
 mode                  = UNDER_COVERED if stable_assets < coverage_required, else NORMAL
 underwater            = net_assets × 10^9 < shares_outstanding
@@ -126,7 +126,7 @@ A new guarantee of R$39,600 cover (12× + 6× a R$2,200 rent) would raise the ra
 |---|---|
 | `register_guarantee` | Mode normal, `stable_assets ≥ coverage_required` before, and `coverage_required` computed with the new cover `≤ stable_assets`. A frozen `reserve` account is refused. |
 | `adjust_cover`, `finalize_cover_adjustment` | The same gate as `register_guarantee`, with the increase in cover. Checked when the adjustment is proposed and again when it is finalized. |
-| `fulfil_redeems` | Mode normal, `stable_assets ≥ coverage_required` at batch start, not underwater, and each fill `≤ min(max_assets − paid, free_capital, liquid_budget)`, recomputed before every fill. While the external slot has a booked value, `liquid_budget` keeps the settlement floor back. |
+| `fulfil_redeems` | Mode normal, `stable_assets ≥ coverage_required` at batch start, not underwater, and each fill `≤ min(max_assets − paid, free_capital, liquid_budget)`, recomputed before every fill. While the external slot has a booked value, `brs_balance ≥ settlement_floor` after each fill. |
 | `move_to_custody` | After the move: `stable_assets ≥ coverage_required`, the whole booked value counts at par, and `brs_balance ≥ settlement_floor`. |
 | Every other instruction | Not gated. In particular `file_claim`, `approve_claim`, `pay_claim`, `settle_payout`, `contribute_fees`, `sweep_income`, `record_liability_end`, `close_guarantee`, cancels and claims, and the permissionless instructions. |
 
@@ -278,12 +278,13 @@ The settlement floor is the least settlement asset a reserve keeps while the ext
 
 ```text
 min_settlement_bps = 10_000 − max_held_bps
-settlement_floor   = max( ceil(min_settlement_bps × total_assets / 10_000),
+settlement_floor   = max( ceil(min_settlement_bps × (brs_balance + slot.value) / 10_000),
                           provisions + max_claim_per_period )            // the sum saturates
 ```
 
-- `fulfil_redeems` applies it while the slot's booked value is above 0, even when the value counts 0. It is measured before each fill.
-- `move_to_custody` applies it after the move.
+- **On the balance that is left.** `brs_balance ≥ settlement_floor` is checked after each fill of `fulfil_redeems` and after a `move_to_custody`, with the `brs_balance` of that moment on both sides ([ADR 0045](../decisions/0045-settlement-floor-after-each-fill.md)).
+- **On the booked value.** `slot.value` is what was booked, not what counts in NAV. `fulfil_redeems` applies the floor while it is above 0, even when the value counts 0.
+- **Example.** 901.98 in the settlement asset, 112 booked in the slot, `max_held_bps` at 3,000 and a small claim term: a fill of 640.64 leaves 261.34, and the floor is then 70% of 373.34, which rounds up to 261.338. A fill of 640.65 leaves 261.33, below the floor of 261.331.
 - `pay_claim` never reads it.
 - `max_held_bps` starts at 0, a floor of 100%. No value is decided. The second term is confirmed as built (founder decision, 2026-12-15; [Assets and income](../reserve-framework/assets-and-income.md#settlement-floor)).
 

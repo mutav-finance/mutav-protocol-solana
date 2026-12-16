@@ -74,15 +74,17 @@ stateDiagram-v2
    ```
 
    - `free_capital` is the stable assets above what the guarantees require (`coverage_required`). Redemptions are paid only from this surplus.
-   - `liquid_budget` is liquid BRS above the open claim provisions, so an exit never spends BRS a filed claim needs. While an external slot holds value it is liquid BRS above the [settlement floor](../reserve-framework/assets-and-income.md#settlement-floor).
+   - `liquid_budget` is liquid BRS above the open claim provisions, so an exit never spends BRS a filed claim needs.
    - `max_assets` lets the protocol admin fill less than the budget. It can never change the order.
+
+   While an external slot holds value, the BRS left after each fill must also be at or above the [settlement floor](../reserve-framework/assets-and-income.md#settlement-floor). A request that would leave less waits.
 
    Each fill burns the escrowed shares and moves `assets_for(shares)` BRS into the `claims` escrow account. A fill is refused when the protocol is paused, or the reserve is below its coverage target (`UnderCovered`), underwater (`ReserveUnderwater`), halted by the NAV-move guard (evaluated inside the fill, without latching, as for deposits), outside `nav_bounds`, or frozen. A head that would miss its `min_assets_out` stops the batch. A call that fills nothing fails, so an empty batch is never recorded as a success. A successful batch re-anchors the NAV-move guard, as for deposits. Shares outstanding never reach 0: the reserve's locked minimum shares can never redeem (see [Share value](share-value.md#locked-minimum-shares)).
 3. **Claim.** The provider calls `claim_assets` to move the BRS from `claims` to its own BRS account.
 
 ### Whole fills
 
-The program fills whole requests only. If the head request is larger than the budget, the batch stops there and later requests wait. The maximum request size bounds how large a head can be.
+The program fills whole requests only. If the head request is larger than the budget, or would leave less than the settlement floor, the batch stops there and later requests wait. The maximum request size bounds how large a head can be.
 
 Partial fills at the head ([ADR 0010](../decisions/0010-partial-fills-at-queue-head.md)) are not built. See [Known limitations](../security/known-limitations.md#deferred-features).
 

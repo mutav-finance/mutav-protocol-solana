@@ -482,7 +482,8 @@ pub mod mutav {
 
     /// Fill redeem requests in strict FIFO order out of `free_capital` and
     /// `liquid_budget`, each at its own NAV inside `nav_bounds`, up to
-    /// `max_assets`. Admin.
+    /// `max_assets`. While the external slot holds value, each fill must
+    /// leave the settlement floor (ADR 0045). Admin.
     pub fn fulfil_redeems(
         ctx: Context<FulfilRedeems>,
         count: u8,

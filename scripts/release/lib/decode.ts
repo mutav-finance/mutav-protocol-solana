@@ -251,6 +251,14 @@ export function independentVetoersAfter(p: { admin: string; pauser: string; guar
   }
   return [...new Set([pauser, ...g])].filter((k) => k !== DEFAULT_KEY_STR && k !== p.admin);
 }
+/**
+ * ADR 0045: `max_held_bps` stays at or below the external slot's `cap_bps`, or a redemption fill could
+ * push the slot over its cap and lower NAV for those who stay. The program does not check it;
+ * verify-proposal and the watch hold it. Returns the problem, or `null`.
+ */
+export const heldAboveCap = (maxHeldBps: number, capBps: number): string | null =>
+  maxHeldBps > capBps ? `max_held_bps ${maxHeldBps} is above the external slot's cap_bps ${capBps}: a redemption fill could push the slot over its cap and lower NAV for those who stay (ADR 0045)` : null;
+
 /** A proposal that removes or replaces a guardian or revokes the pauser takes a vetoer away (audit #5 NEW-P2-1). */
 function vetoerRisk(name: string, args: Record<string, unknown>): Risk[] {
   if (name !== 'propose_config_change') return [];

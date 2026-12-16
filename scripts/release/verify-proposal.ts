@@ -27,8 +27,8 @@ import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } fro
 import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compose';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
 import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
-import { decodeInstruction, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
-import { getPendingConfigChangeDecoder, getProtocolConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
+import { decodeInstruction, heldAboveCap, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
+import { externalSlotPda, getExternalSlotDecoder, getPendingConfigChangeDecoder, getProtocolConfigDecoder, getReserveConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { parseExpectedState, type ExpectedState } from '../governance/lib/expected';
 import { compareConfig, compareVault, intentPath, parseIntent, type Intent } from './lib/intent';
 import {
@@ -234,6 +234,7 @@ export async function verify(p: {
     if (fatal.some((d) => d.fatal !== NONCE_FATAL)) out.push('!!!!!!!! MALFORMED INSTRUCTION FOR A KNOWN PROGRAM IN THE VAULT MESSAGE: DO NOT APPROVE !!!!!!!!');
     failures.push(...fatal.map((d) => `${d.family === 'raw' ? `raw ${d.programId}` : d.name}: ${d.fatal}`));
     failures.push(...(await checkConfigChanges(decoded, intent.mutavProgramId, p.read, out, warnings)));
+    failures.push(...(await checkHeldWithinCap(decoded, intent.mutavProgramId, p.read, out)));
     failures.push(...(await checkReturns(decoded, p.transfer, out)));
     failures.push(...(await checkOperatorMarkers(decoded, p.read)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault, programId));
@@ -304,6 +305,84 @@ async function checkConfigChanges(decoded: DecodedInstruction[], programId: Addr
     if (left.length === 0) failures.push('propose_config_change removes the last vetoer besides the admin: nobody independent could veto the next change; appoint another guardian first (set_guardians fills an empty slot at once)');
     // NEW-P2-1: appoint the replacement before proposing a removal.
     else if (left.length < MIN_INDEPENDENT_VETOERS) failures.push(`propose_config_change leaves ${left.length} vetoer besides the admin, under the floor of ${MIN_INDEPENDENT_VETOERS}: appoint the replacement first (set_guardians fills an empty slot at once), then propose the removal`);
+  }
+  return failures;
+}
+
+/**
+ * ADR 0045: `max_held_bps` stays at or below the external slot's `cap_bps`, both
+ * once this message has run and once the config change then pending is activated:
+ * the one this message proposes, or one already waiting on chain. What neither
+ * touches is read from the chain. A reserve with no slot is skipped.
+ */
+async function checkHeldWithinCap(decoded: DecodedInstruction[], programId: Address, read: (a: Address) => Promise<Account>, out: string[]): Promise<string[]> {
+  type Param = { __kind: string; fields?: unknown[] };
+  type Values = { held?: number; cap?: number };
+  const valuesOf = (params: readonly Param[]): Values => {
+    const v: Values = {};
+    for (const p of params) {
+      const x = p.__kind === 'Reserve' ? (p.fields![0] as Param) : p;
+      if (x.__kind === 'MaxHeldBps') v.held = x.fields![0] as number;
+      if (x.__kind === 'ExternalBounds') v.cap = (x.fields![0] as { capBps: number }).capBps;
+    }
+    return v;
+  };
+  const owned = async (at: Address) => {
+    const acc = await read(at);
+    return acc?.owner === programId ? acc.data : null;
+  };
+  const byReserve = new Map<string, DecodedInstruction[]>();
+  for (const d of decoded) {
+    if (d.family !== 'mutav') continue;
+    const reserve = d.name === 'propose_config_change' ? d.args.target : d.accounts.find((a) => a.name === 'reserveConfig')?.address;
+    if (reserve) byReserve.set(String(reserve), [...(byReserve.get(String(reserve)) ?? []), d]);
+  }
+  const failures: string[] = [];
+  for (const [reserve, ixs] of byReserve) {
+    const o = { programAddress: programId };
+    const pendingAt = await pendingConfigPda(reserve as Address, o);
+    const isPending = (d: DecodedInstruction) => d.accounts.find((a) => a.name === 'pendingConfig')?.address === pendingAt;
+    const waiting = async (): Promise<Values> => {
+      const data = await owned(pendingAt);
+      return data ? valuesOf(getPendingConfigChangeDecoder().decode(data).params as readonly Param[]) : {};
+    };
+    const now: Values = {};
+    let later: Values | null = null; // null: what is pending on chain still is
+    let touched = false;
+    for (const d of ixs) {
+      const set: Values =
+        d.name === 'add_external_slot' ? { cap: 0 }
+        : d.name === 'set_external_bounds' ? { cap: (d.args.bounds as { capBps: number }).capBps }
+        : d.name === 'set_reserve_config' ? valuesOf(d.args.params as Param[])
+        : d.name === 'activate_config_change' && isPending(d) ? (later ?? (await waiting()))
+        : {};
+      Object.assign(now, set);
+      if (d.name === 'propose_config_change') later = valuesOf(d.args.params as Param[]);
+      if ((d.name === 'activate_config_change' || d.name === 'cancel_config_change') && isPending(d)) later = {};
+      touched ||= Object.keys(set).length > 0 || (d.name === 'propose_config_change' && Object.keys(later!).length > 0);
+    }
+    if (!touched) continue;
+    later ??= await waiting();
+    const slot = now.cap === undefined ? await owned(await externalSlotPda(reserve as Address, o)) : null;
+    const cap = now.cap ?? (slot && getExternalSlotDecoder().decode(slot).capBps);
+    if (cap === null) continue;
+    const config = now.held === undefined ? await owned(reserve as Address) : null;
+    const held = now.held ?? (config && getReserveConfigDecoder().decode(config).maxHeldBps);
+    if (held === null && later.held === undefined) {
+      failures.push(`the reserve config ${reserve} cannot be read to compare max_held_bps with the external slot's cap_bps`);
+      continue;
+    }
+    const states: [when: string, held: number | null, cap: number][] = [['once it has run', held, cap]];
+    if (Object.keys(later).length) states.push(['once the pending config change is activated', later.held ?? held, later.cap ?? cap]);
+    for (const [when, h, c] of states) {
+      if (h === null) {
+        failures.push(`the reserve config ${reserve} cannot be read to compare max_held_bps with the external slot's cap_bps`);
+        continue;
+      }
+      out.push(`  reserve ${reserve} ${when}: max_held_bps ${h}, external slot cap_bps ${c}`);
+      const problem = heldAboveCap(h, c);
+      if (problem) failures.push(`${when}, ${problem}; lower max_held_bps in the same proposal, or cancel the pending change first`);
+    }
   }
   return failures;
 }

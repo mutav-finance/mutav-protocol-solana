@@ -104,7 +104,6 @@ pub fn handle_refresh(ctx: Context<Refresh>) -> Result<()> {
         brs_balance: if reserve_frozen { 0 } else { state.brs_balance },
         held_par,
         held_haircut,
-        settlement_floor: 0,
         remaining_cover_total: state.remaining_cover_total,
         coverage_ratio_bps: reserve_config.c_eff(&ctx.accounts.protocol),
         provisions: state.provisions,

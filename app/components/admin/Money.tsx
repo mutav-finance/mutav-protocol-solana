@@ -293,7 +293,7 @@ function Redemptions({ mode }: { mode: Mode }) {
   const [maxAssets, setMaxAssets] = useState("");
   const nb = useNavBounds("adm-red-nav");
   const max = parseBrs(maxAssets);
-  const head = redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger, max);
+  const head = redeemHead(withPause(reserve), reserve.state, reserve.coverage, ledger, max, reserve.external);
   return (
     <Sub id="money-redemptions" title="Redemptions" badge={<RoleTag role="admin" prefix="filled by the" />}>
       <Contexts>

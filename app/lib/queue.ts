@@ -9,7 +9,7 @@
  * be on the current allowlist (a de-listed owner's deposit is parked by the
  * admin, ADR 0030, not filled).
  */
-import { assetsFor, externalDepositStop, isUnderwater, sharesFor, type ExternalDepositStop, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
+import { assetsFor, externalDepositStop, isUnderwater, redeemLeavesFloor, sharesFor, type ExternalDepositStop, type ExternalSlot, type ReserveConfig, type VaultState } from "@mutav-finance/mutav-protocol-solana";
 import { fmtBrs, fmtShares } from "./format";
 import { capitalQueue, type Ledger, type ReserveView } from "./view";
 
@@ -68,11 +68,12 @@ export function depositHead(
 }
 
 export function redeemHead(
-  config: { paused: boolean },
-  state: Pick<VaultState, "depositHead" | "redeemHead" | "sharesOutstanding" | "fulfilHalted" | "mode">,
+  config: Pick<ReserveConfig, "caps" | "maxHeldBps"> & { paused: boolean },
+  state: Pick<VaultState, "depositHead" | "redeemHead" | "sharesOutstanding" | "fulfilHalted" | "mode" | "brsBalance" | "provisions">,
   sol: Solv,
   ledger: Pick<Ledger, "deposits" | "redeems">,
   maxAssets: bigint | null = null,
+  external: Pick<ExternalSlot, "value"> | null = null,
 ): HeadStatus | null {
   const head = capitalQueue(state, ledger).redeems[0];
   if (!head) return null;
@@ -87,8 +88,10 @@ export function redeemHead(
   if (value === 0n) stuck.push("it is worth 0 BRS at NAV now");
   const budget = [sol.freeCapital, sol.liquidBudget, ...(maxAssets !== null ? [maxAssets] : [])].reduce((a, b) => (b < a ? b : a));
   if (value > budget) {
-    const which = budget === sol.freeCapital ? "free capital" : budget === sol.liquidBudget ? "the liquid balance net of provisions and of any settlement floor" : "the max BRS of this fill";
+    const which = budget === sol.freeCapital ? "free capital" : budget === sol.liquidBudget ? "the liquid balance net of provisions" : "the max BRS of this fill";
     stuck.push(`it needs ${fmtBrs(value)} and only ${fmtBrs(budget)} is available (${which}); whole requests only, so the queue waits behind it`);
+  } else if (!redeemLeavesFloor(config, state, external, state.brsBalance - value)) {
+    stuck.push(`paying it would leave ${fmtBrs(state.brsBalance - value)} in the reserve, below the settlement floor kept while the external holdings have value; whole requests only, so the queue waits behind it`);
   }
   if (req.minAssetsOut > 0n && value < req.minAssetsOut) stuck.push(`its price limit is not met: ${fmtBrs(value)} at NAV now, the owner asks for at least ${lim("redeem", req.minAssetsOut)}. The owner cancels it, the admin parks it, or the price recovers`);
   return { side: "redeem", seq: req.seq, owner: req.owner, value, shares: req.shares, limit: req.minAssetsOut, stuck };
