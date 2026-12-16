@@ -519,7 +519,7 @@ describe('upgrades (S9, S14)', () => {
     const { intent, chain } = await setup();
     const r = await run(intent, chain);
     expect(r.code).toBe(1);
-    expect(r.out).toContain('solana-verify build');
+    expect(r.out).toContain('solana-verify build --arch v3');
     expect(r.out).toContain('-- --features short-delays');
   });
 
