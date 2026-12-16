@@ -9,6 +9,7 @@
  *     [--so target/deploy/mutav.so]   # required for upgrades
  *     [--expected governance/expected-state.<cluster>.json]   # the default
  *     [--transfer-sig <sig>]          # required for a return_unsolicited: the record check (audit #5 R5T-2)
+ *     [--new-admin-multisig <pubkey>] # required for a propose_admin: the multisig whose vault is the new key (ADR 0040)
  *
  * It reads the Multisig, the VaultTransaction or ConfigTransaction at the
  * index, and the Proposal from the RPC; decodes every instruction or config
@@ -26,7 +27,7 @@ import { opt, parseArgs, req, type Args } from '../devnet/lib/cli';
 import { assertConfigCluster, guardCluster, rpcGenesis, type GenesisSource } from '../devnet/lib/cluster';
 import { BPF_LOADER_UPGRADEABLE, programDataAddress } from '../devnet/lib/compose';
 import { accountInfo, rpcFor } from '../devnet/lib/rpc';
-import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
+import { checkTimeLockedVault, decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../devnet/lib/squads';
 import { decodeInstruction, heldAboveCap, independentVetoersAfter, isRoleParam, MIN_INDEPENDENT_VETOERS, NONCE_FATAL, resolveMessage, toJson, type DecodedInstruction, type Json, type RoleParam, type Risk } from './lib/decode';
 import { externalSlotPda, getExternalSlotDecoder, getPendingConfigChangeDecoder, getProtocolConfigDecoder, getReserveConfigDecoder, operatorKeyPda, pendingConfigPda, returnRefHash, returnTransferProblems, type TransferTransaction } from '../../clients/js/src';
 import { parseExpectedState, type ExpectedState } from '../governance/lib/expected';
@@ -134,6 +135,8 @@ export async function verify(p: {
   expected: Pick<ExpectedState, 'program' | 'multisigs'>;
   /** The original transfer a `return_unsolicited` names, and the clock to date it. */
   transfer?: { signature: string; read: (sig: string) => Promise<TransferTransaction | null>; nowSecs: number };
+  /** The multisig whose vault a `propose_admin` names: the vault address does not reveal it. */
+  newAdminMultisig?: Address;
 }): Promise<VerifyResult> {
   const { intent, multisig, index } = p;
   const out: string[] = [];
@@ -237,6 +240,7 @@ export async function verify(p: {
     failures.push(...(await checkHeldWithinCap(decoded, intent.mutavProgramId, p.read, out)));
     failures.push(...(await checkReturns(decoded, p.transfer, out)));
     failures.push(...(await checkOperatorMarkers(decoded, p.read)));
+    failures.push(...(await checkNewAdmin(decoded, p.newAdminMultisig, floor, p.read, out)));
     if (want) failures.push(...compareVault(want.instructions, decoded, vault, programId));
     // Selected by program id, not decoded family: a loader instruction that did not decode must still fail here.
     if (decoded.some((d) => d.programId === BPF_LOADER_UPGRADEABLE) || intent.upgrade) {
@@ -480,6 +484,28 @@ async function checkOperatorMarkers(decoded: DecodedInstruction[], read: (a: Add
   return out;
 }
 
+/**
+ * `propose_admin` (ADR 0040): the program accepts any key, so this check is
+ * what keeps the time lock across a handover. The new key must be the vault
+ * of the `--new-admin-multisig` Squads v4 multisig, autonomous and at or
+ * above the floor the current protocol admin multisig is held to.
+ */
+async function checkNewAdmin(decoded: DecodedInstruction[], multisig: Address | undefined, floor: number, read: (a: Address) => Promise<Account>, out: string[]): Promise<string[]> {
+  const failures: string[] = [];
+  for (const d of decoded) {
+    if (d.family !== 'mutav' || d.name !== 'propose_admin') continue;
+    const key = d.args.key as Address;
+    if (!multisig) {
+      failures.push(`propose_admin: pass --new-admin-multisig <the Squads v4 multisig whose vault is ${key}> so its time lock is checked (ADR 0040)`);
+      continue;
+    }
+    const { problems, squads } = await checkTimeLockedVault(key, multisig, floor, read);
+    if (squads) out.push(`  new protocol admin ${key}: vault 0 of Squads multisig ${multisig}, threshold ${squads.threshold} of ${squads.members.length}, time lock ${squads.timeLock}s, members ${squads.members.map((m) => `${m.key} (permissions ${m.permissions})`).join(', ')}`);
+    failures.push(...problems.map((x) => `propose_admin: the new protocol admin is not the vault of a time-locked Squads v4 multisig: ${x}`));
+  }
+  return failures;
+}
+
 export function parseIndex(v: string): bigint {
   if (!/^[1-9]\d{0,19}$/.test(v) || BigInt(v) >= 1n << 64n) throw new Error(`--index must be a positive u64, got "${v}"`);
   return BigInt(v);
@@ -524,7 +550,8 @@ export async function main(args: Args, deps: VerifyDeps = defaultDeps): Promise<
     if (!intentFile.replaceAll('\\', '/').endsWith(intentPath(intent))) print(`warning: intent files belong at ${intentPath(intent)} (committed before the proposal is created)`);
     const sig = opt(args, 'transfer-sig');
     const transfer = sig === undefined ? undefined : { signature: sig, read: (s: string) => deps.transaction(guarded.url, s), nowSecs: Math.floor(Date.now() / 1000) };
-    const r = await verify({ intent, multisig, index, expected, read: (a) => deps.account(guarded.url, a), ...(so ? { so } : {}), ...(transfer ? { transfer } : {}) });
+    const next = opt(args, 'new-admin-multisig');
+    const r = await verify({ intent, multisig, index, expected, read: (a) => deps.account(guarded.url, a), ...(so ? { so } : {}), ...(transfer ? { transfer } : {}), ...(next === undefined ? {} : { newAdminMultisig: address(next) }) });
     for (const l of r.lines) print(l);
     print('');
     if (r.digestHex) print(`transaction account digest (sha256 of its data): hex ${r.digestHex}  base58 ${r.digestBase58}`);

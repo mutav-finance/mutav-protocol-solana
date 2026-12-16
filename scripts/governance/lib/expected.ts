@@ -47,6 +47,8 @@ export type ExpectedState = {
   protocol: {
     address: Address;
     admin: Address;
+    /** Set while a protocol-admin handover is pending: the Squads v4 multisig whose vault 0 is the proposed key (ADR 0040). */
+    pendingAdminMultisig?: Address;
     pauser: Address;
     guardians: Address[];
     paused: boolean;
@@ -238,6 +240,7 @@ export function parseExpectedState(raw: unknown): ExpectedState {
     protocol: {
       address: addr(pc.address, 'protocol.address'),
       admin: addr(pc.admin, 'protocol.admin'),
+      ...(pc.pendingAdminMultisig === undefined ? {} : { pendingAdminMultisig: addr(pc.pendingAdminMultisig, 'protocol.pendingAdminMultisig') }),
       pauser: addr(pc.pauser, 'protocol.pauser'),
       guardians: addrs(pc.guardians, 'protocol.guardians'),
       paused: bool(pc.paused, 'protocol.paused'),

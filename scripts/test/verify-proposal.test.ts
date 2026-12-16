@@ -745,6 +745,50 @@ describe('audit #5 follow-up checks', () => {
     expect(r.out).toContain(`are not the operator markers of ${K}`);
   });
 
+  test('a proposed admin must be the vault of a time-locked Squads v4 multisig (ADR 0040, A2-NEW-R1-3)', async () => {
+    const NEXT = testAddress(120);
+    const key = await squadsVaultAddress(NEXT, 0);
+    const tx = async (k: Address) => {
+      const bare = getProposeAdminInstruction({ admin: createNoopSigner(await squadsVaultAddress(MS, 0)), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS, key: k }, { programAddress: MUTAV_PROGRAM_ADDRESS });
+      const ix = await withOperatorKeyMarkers(bare, [k], { programAddress: MUTAV_PROGRAM_ADDRESS });
+      const message = compileMessage(await squadsVaultAddress(MS, 0), [ix]);
+      const d = decodeInstruction(resolveMessage(message)[0]!, { mutavProgramIds: [MUTAV_PROGRAM_ADDRESS] });
+      // The intent lists exactly what is on chain: only the Squads check can tell a bad key apart.
+      const matching = structuredClone(intent);
+      matching.transaction.instructions = [{ program: 'mutav', name: d.name, args: d.args, accounts: Object.fromEntries(d.accounts.map((a) => [a.name, a.address])), remainingAccounts: d.remaining.map((a) => a.address) }];
+      return { intent: matching, tx: await vaultTx([ix]) };
+    };
+    const good = await tx(key);
+    const on = (account: Account): [Address, Account][] => [[NEXT, account]];
+    const squads = (o: Parameters<typeof multisigBytes>[0]) => on({ owner: SQUADS_V4_PROGRAM, data: multisigBytes(o) });
+    const flag = { 'new-admin-multisig': NEXT };
+    const check = (extra: [Address, Account][], args: Record<string, string> = flag, t = good) => run(t.intent, { tx: t.tx, extra }, args);
+
+    let r: Awaited<ReturnType<typeof run>>;
+    const refused = async (extra: [Address, Account][], why: string, args = flag as Record<string, string>, t = good) => {
+      r = await check(extra, args, t);
+      expect(r.out).toContain(why);
+      expect(r.out).not.toContain('MATCH: the on-chain');
+      expect(r.code).toBe(1);
+    };
+    // The address alone never passes: a vault does not name its multisig.
+    await refused(squads({ timeLock: 300 }), 'pass --new-admin-multisig', {});
+
+    // At the floor (300 s, expected-state): MATCH, and the new multisig's facts are printed.
+    r = await check(squads({ timeLock: 300 }));
+    expect(r.out).toContain(`new protocol admin ${key}: vault 0 of Squads multisig ${NEXT}, threshold 2 of 3, time lock 300s`);
+    expect(r.code).toBe(0);
+
+    await refused(squads({ timeLock: 299 }), 'time_lock 299s is below the floor 300s');
+    await refused(squads({ configAuthority: testAddress(121) }), 'config_authority is');
+    await refused([], `multisig ${NEXT} not found`);
+    await refused(on({ owner: SYSTEM_PROGRAM, data: multisigBytes({}) }), 'not owned by the Squads v4 program');
+    await refused(on({ owner: SQUADS_V4_PROGRAM, data: new Uint8Array(8) }), 'discriminator mismatch');
+    // A plain key, or the multisig account itself instead of its vault.
+    await refused(squads({}), `vault 0 of multisig ${NEXT} is ${key}`, flag, await tx(testAddress(122)));
+    await refused(squads({}), `vault 0 of multisig ${NEXT} is ${key}`, flag, await tx(NEXT));
+  });
+
   test('accept_admin by a vault and activate_config_change with Guardian params carry the right markers (delta re-review)', async () => {
     const vault = await squadsVaultAddress(MS, 0);
     const accept = getAcceptAdminInstruction({ newAdmin: createNoopSigner(vault), protocol: PROTO, eventAuthority: testAddress(97), program: MUTAV_PROGRAM_ADDRESS }, { programAddress: MUTAV_PROGRAM_ADDRESS });

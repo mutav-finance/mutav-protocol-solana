@@ -102,6 +102,44 @@ export const PERMISSION = { initiate: 1, vote: 2, execute: 4 } as const;
 /** What a multisig must look like (from the deploy config). */
 export type ExpectedMultisig = { members: Address[]; threshold: number; timeLockFloorSecs: number };
 
+/** The multisig is autonomous (`config_authority == default`) and its time lock is at or above the floor. */
+function checkTimeLock(m: SquadsMultisig, floorSecs: number): string[] {
+  const out: string[] = [];
+  if (m.configAuthority !== DEFAULT_PUBKEY) {
+    out.push(`config_authority is ${m.configAuthority}; must be Pubkey::default() (an autonomous multisig)`);
+  }
+  if (m.timeLock < floorSecs) out.push(`time_lock ${m.timeLock}s is below the floor ${floorSecs}s`);
+  return out;
+}
+
+/**
+ * Whether `key` is vault 0 of `multisig`, a Squads v4 multisig that is
+ * autonomous and time-locked at or above the floor (ADR 0040: the program
+ * accepts any key as a proposed protocol admin). A vault does not name its
+ * multisig, so the caller must; `problems` is empty only when every read and
+ * check passed.
+ * shortcut: vault 0 only, as every MUTAV multisig uses; take an index if one ever uses another vault.
+ */
+export async function checkTimeLockedVault(
+  key: Address,
+  multisig: Address,
+  floorSecs: number,
+  read: (a: Address) => Promise<{ owner: Address; data: Uint8Array } | null>,
+): Promise<{ problems: string[]; squads: SquadsMultisig | null }> {
+  const fail = (p: string) => ({ problems: [p], squads: null });
+  const vault = await squadsVaultAddress(multisig);
+  if (vault !== key) return fail(`vault 0 of multisig ${multisig} is ${vault}, not ${key}`);
+  const account = await read(multisig);
+  if (!account) return fail(`multisig ${multisig} not found`);
+  if (account.owner !== SQUADS_V4_PROGRAM) return fail(`multisig ${multisig} is owned by ${account.owner}, not owned by the Squads v4 program`);
+  try {
+    const squads = decodeSquadsMultisig(account.data);
+    return { problems: checkTimeLock(squads, floorSecs), squads };
+  } catch (err) {
+    return fail(`multisig ${multisig}: ${(err as Error).message}`);
+  }
+}
+
 /**
  * Launch checks on the multisig (spec §14.5 step 8): autonomous
  * (`config_authority == default`), `time_lock ≥` the floor, exactly the
@@ -109,11 +147,7 @@ export type ExpectedMultisig = { members: Address[]; threshold: number; timeLock
  * threshold. Returns the failures; empty means the multisig passes.
  */
 export function checkSquadsMultisig(m: SquadsMultisig, e: ExpectedMultisig): string[] {
-  const out: string[] = [];
-  if (m.configAuthority !== DEFAULT_PUBKEY) {
-    out.push(`config_authority is ${m.configAuthority}; must be Pubkey::default() (an autonomous multisig)`);
-  }
-  if (m.timeLock < e.timeLockFloorSecs) out.push(`time_lock ${m.timeLock}s is below the floor ${e.timeLockFloorSecs}s`);
+  const out = checkTimeLock(m, e.timeLockFloorSecs);
   const want = new Set<string>(e.members);
   const got = new Map<string, number>(m.members.map((x) => [x.key, x.permissions]));
   for (const k of want) {
