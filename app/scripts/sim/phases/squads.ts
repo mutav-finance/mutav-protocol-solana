@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { createNoopSigner, type Address, type Instruction } from "@solana/kit";
 import { getAcceptAdminInstruction, productPda, programDataUpgradeAuthority, withOperatorKeyMarkers } from "@mutav-finance/mutav-protocol-solana";
 import { DEST_PAYMENTS, programDataAddress } from "../../../../scripts/devnet/lib/compose";
-import { DEVNET_TIME_LOCK_FLOORS } from "../../../../scripts/devnet/lib/config";
 import { programDataHash } from "../../../../scripts/devnet/lib/hash";
 import { decodeSquadsMultisig } from "../../../../scripts/devnet/lib/squads";
 import { productRulesHash } from "../../../../scripts/governance/lib/checks";
@@ -38,6 +37,12 @@ const governance = () => JSON.parse(readFileSync(join(REPO_ROOT, "governance", "
 /** `ixs` with the throwaway protocol admin's place taken by the vault: what the multisig executes. */
 export const asVault = (ixs: Instruction[], admin: Address, vault: Address): Instruction[] =>
   ixs.map((ix) => ({ ...ix, accounts: ix.accounts?.map((m) => ({ address: m.address === admin ? vault : m.address, role: m.role })) }) as Instruction);
+
+/**
+ * What round 1's multisigs wait today, in seconds (founder decision, 2026-12-15): below ADR 0020's
+ * devnet floors, for this throwaway program only. A real deploy keeps those floors (`config.ts`).
+ */
+export const SIM_TIME_LOCKS = { admin: 60, upgrade: 120 } as const;
 
 type Step = { id: string; title: string; build: () => Promise<Instruction[]>; done: () => Promise<boolean> };
 
@@ -82,7 +87,7 @@ export async function P10(sim: Sim) {
     const intent = join(dir, `${s.id}.intent.json`);
     writeFileSync(expected, JSON.stringify(await expectedState(sim, r), null, 2) + "\n");
     writeFileSync(join(dir, `${s.id}.base58`), tx + "\n");
-    writeFileSync(intent, JSON.stringify(proposalIntent(env, index, s.title, ixs), null, 2) + "\n");
+    writeFileSync(intent, JSON.stringify({ ...proposalIntent(env, index, s.title, ixs), minTimeLockSecs: SIM_TIME_LOCKS.admin }, null, 2) + "\n");
     throw new WaitingForSigners(
       `P10 needs the admin multisig: ${s.title}\n` +
         `  1. Create a proposal from ${join(dir, `${s.id}.base58`)} (Squads app, TX Builder, "Import base58 encoded tx"). It takes index ${index} if nobody creates another first; otherwise run this phase again.\n` +
@@ -154,9 +159,9 @@ export async function P10(sim: Sim) {
   if (p.pendingAdmin !== NONE) sim.timer("protocol-handovers", p.pendingAdminExpiresAt, "the protocol-admin and pauser proposals expire");
 }
 
-/** Round 1 set 60 s and 120 s; the simulation wants what ADR 0020 asks of devnet. */
+/** Each multisig must still wait: the proposals go through a time lock, however short. */
 async function timeLocks(sim: Sim, admin: Multisig, upgrade: Multisig) {
-  for (const [name, m, floor] of [["admin", admin, DEVNET_TIME_LOCK_FLOORS.admin], ["upgrade", upgrade, DEVNET_TIME_LOCK_FLOORS.upgrade]] as const) {
+  for (const [name, m, floor] of [["admin", admin, SIM_TIME_LOCKS.admin], ["upgrade", upgrade, SIM_TIME_LOCKS.upgrade]] as const) {
     if (sim.isDone(`0.time-lock-${name}`)) continue;
     const account = await sim.account(m.address);
     if (!account) throw new Error(`the ${name} multisig ${m.address} is not on this cluster`);
@@ -184,7 +189,7 @@ async function upgrade(sim: Sim, r: Reserve, ms: Multisig, dir: string) {
   const before = await sim.once("hash-before-the-upgrade", async () => programDataHash(await programData()));
   if (!sim.isDone("0.upgraded") && programDataHash(await programData()) === before) {
     throw new WaitingForSigners(
-      `P10 runs one upgrade of ${program} through the upgrade multisig ${ms.address} (time lock 1 h). Build the next short-delays binary in ${REPO_ROOT} (the fix under test, or a rebuild with a harmless change), then, with RPC_URL set:\n` +
+      `P10 runs one upgrade of ${program} through the upgrade multisig ${ms.address} (its time lock is at least ${SIM_TIME_LOCKS.upgrade} s). Build the next short-delays binary in ${REPO_ROOT} (the fix under test, or a rebuild with a harmless change), then, with RPC_URL set:\n` +
         `  solana program write-buffer target/deploy/mutav.so --buffer-authority ${key} --keypair ${key} --url "$RPC_URL"\n` +
         `  solana program set-buffer-authority <BUFFER> --buffer-authority ${key} --new-buffer-authority ${ms.vault} --keypair ${key} --url "$RPC_URL"\n` +
         `  bun scripts/release/upgrade-proposal.ts --url "$RPC_URL" --confirm-cluster devnet --program ${program} --buffer <BUFFER> --multisig ${ms.address} --expected-hash <sha256 of the binary> --out ${join(dir, "upgrade-proposal.json")}\n` +

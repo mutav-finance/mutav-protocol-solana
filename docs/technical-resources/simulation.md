@@ -97,7 +97,7 @@ bun run sim sweep d1 --confirm-cluster devnet         # everything back to the r
 
 ### P10, with the multisig members
 
-The runner never signs for a member. P10 writes one proposal at a time under `p10/`, prints how to check, approve and execute it, and stops. Run P10 again after the execution: it reads the result on chain and goes on. It asks first for the time locks of [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) on both multisigs. At its end the protocol admin role goes back to the run's key, so that P11, P12 and the sweep need no more proposals. The upgrade authority stays with the upgrade multisig. On localnet the same instructions are checked as exports and sent by the throwaway key.
+The runner never signs for a member. P10 writes one proposal at a time under `p10/`, prints how to check, approve and execute it, and stops. Run P10 again after the execution: it reads the result on chain and goes on. It asks first that the admin multisig waits at least 60 s and the upgrade multisig 120 s. That is shorter than [ADR 0020](../decisions/0020-operator-admin-separation-and-recovery.md) asks of a devnet deploy, and allowed only for the simulation's throwaway program. At its end the protocol admin role goes back to the run's key, so that P11, P12 and the sweep need no more proposals. The upgrade authority stays with the upgrade multisig. On localnet the same instructions are checked as exports and sent by the throwaway key.
 
 ### P11, over four days
 
