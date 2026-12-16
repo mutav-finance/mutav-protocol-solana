@@ -74,7 +74,9 @@ flowchart LR
     T --> P0["PR #202<br/>ADR 0039, ADR 0040"]
     P0 --> WR["Whole-repo audit<br/>fixed in PR #203"]
     WR --> MA["PR #205 (ADR 0041)<br/>PR #206 (short-delays)"]
-    MA --> X["External audit<br/>planned"]
+    MA --> EH["PR #211, external slot<br/>PRs #213 to #215"]
+    EH --> SIM["Simulation<br/>local, then devnet"]
+    SIM --> X["External audit<br/>planned"]
 ```
 
 The dated reports, with the commit each covered, are indexed in [`docs/reviews/README.md`](../reviews/README.md): the pre-devnet review, internal audits #1 to #5 and the `adjust_cover` design review. Finding counts and the status of each finding are in [known issues](audit-package/known-issues.md). The table below keeps only the steps that index does not list.
@@ -90,7 +92,11 @@ The dated reports, with the commit each covered, are indexed in [`docs/reviews/R
 | PR [#202](https://github.com/mutav-finance/mutav-protocol-solana/pull/202) | [ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) (approved claim payments, `veto_approval`), [ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md) (a new operator waits the config delay) and the program's `security.txt`. | Merged. |
 | Whole-repo audit (2026-12) | An internal audit of the program, the client, the pilot app and the governance tooling. No standalone report is published. | Its fixes merged in [#203](https://github.com/mutav-finance/mutav-protocol-solana/pull/203). |
 | PRs [#205](https://github.com/mutav-finance/mutav-protocol-solana/pull/205) and [#206](https://github.com/mutav-finance/mutav-protocol-solana/pull/206) | [ADR 0041](../decisions/0041-multi-asset-reserves-by-default.md): a settlement asset plus asset slots, with only the settlement asset live. The `short-delays` test build also shortens the destination and protocol-admin handover delays. | Merged after the fixes of the whole-repo audit (#203). In scope for the external audit. |
-| PR [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) | [ADR 0043](../decisions/0043-external-holdings-slot.md): the external holdings slot, built and inert, and the valuation rules of ADR 0041. | Built after the whole-repo audit. In scope for the external audit, which must pass before the slot's cap leaves 0. |
+| PR [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) | [ADR 0043](../decisions/0043-external-holdings-slot.md): the external holdings slot, built and inert, and the valuation rules of ADR 0041. | Merged 2026-12-15. Two internal reviews ran before the merge, with no separate report; their findings are in [known issues](audit-package/known-issues.md) (`EH`). In scope for the external audit, which must pass before the slot's cap leaves 0. |
+| PRs [#213](https://github.com/mutav-finance/mutav-protocol-solana/pull/213) and [#214](https://github.com/mutav-finance/mutav-protocol-solana/pull/214) | [ADR 0044](../decisions/0044-guardians-may-revoke-the-operator.md): a guardian may revoke the operator. A cleanup of the program and its tests. | Merged 2026-12-15. No review report. In scope for the external audit. |
+| Local simulation (2026-12-15) | A rehearsal of the full operation on a local validator, on a `short-delays` build. | Our own run, not a review. What it found is in [known issues](audit-package/known-issues.md) (`SF`); the last rehearsal, after the fixes, passed every phase ([results](audit-package/scope.md#test-results)). A simulation on devnet is in progress. |
+| PR [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) | [ADR 0045](../decisions/0045-settlement-floor-after-each-fill.md): the settlement floor is checked after each redemption fill. The other fixes of the simulation. | Merged 2026-12-15 after one internal review, with no separate report. In scope for the external audit. |
+| Audit package refresh (2026-12-15) | The threat model's code references, every open row of the known issues and 34 fixed ones, re-read against `9a2282f`. | Done. Five statuses were corrected in [known issues](audit-package/known-issues.md). |
 
 What changed in the program after internal audit #5 is listed in [Status](../status.md#what-changed-since-v1).
 
