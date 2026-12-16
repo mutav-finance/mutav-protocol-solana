@@ -106,7 +106,23 @@ Appoint the replacement before proposing any removal (audit #5 NEW-P2-1). Fillin
 
 A single member key cannot act alone: the protocol admin multisig needs the threshold and runs every action through its time lock, during which members can reject or cancel and the pauser can pause. After the time lock, the program adds its own delay to every loosening, and the pauser or a guardian can veto it during that delay. The veto for each kind of pending change is in [Delayed changes and who can veto them](governance-and-keys.md#delayed-changes-and-who-can-veto-them).
 
-To rotate a member, run a Squads proposal while both keys are live. To move `ProtocolConfig.admin` to a new multisig, use `propose_admin`; the new key signs `accept_admin` no sooner than 24 hours later and within the 72 hours that follow. During that wait the pauser or a guardian can cancel the handover with `cancel_pending(ROLE_ADMIN)`.
+To rotate a member, run a Squads proposal while both keys are live. To move `ProtocolConfig.admin` to a new multisig, use `propose_admin`; the new key signs `accept_admin` no sooner than 24 hours later and within the 72 hours that follow. During that wait the pauser or a guardian can cancel the handover with `cancel_pending(ROLE_ADMIN)`. Every member checks the `propose_admin` proposal with `verify-proposal --new-admin-multisig <the new multisig>` ([Verify a proposal](verify-proposal.md#run-the-check)).
+
+### After a protocol-admin handover
+
+`accept_admin` clears only the handover itself and a pending pauser. Everything else the old protocol admin left pending survives it, and **anyone** can activate a pending config change or destination once its delay has passed. So as soon as `accept_admin` lands, list what is pending and cancel all of it. The new protocol admin proposes again what it still wants.
+
+| Left pending | What happens if nobody acts | Cancel with | Who can sign |
+|---|---|---|---|
+| Pending operator, on each reserve | The proposed key takes the role with `accept_operator` | `cancel_pending_operator` | Protocol admin or a guardian |
+| Config change: one on the protocol, one on each reserve | Anyone applies it with `activate_config_change` | `cancel_config_change` | Protocol admin, the pauser or a guardian, but not a key the change removes |
+| Destinations: payments and treasury on each reserve, custody on its external slot, rent collector and compliance on the protocol | Anyone applies it with `activate_pending_destination` | `cancel_pending_destination`, once per kind | Protocol admin, the pauser or a guardian |
+| Product drafts | Only the new protocol admin can activate one, and a draft never expires | `retire_product` | Protocol admin, the pauser or a guardian |
+| Claim approvals not paid yet | The operator can pay the approved amount, above the per-call cap | `veto_approval`: the filing stays filed and can be approved again | The pauser or a guardian, not the protocol admin |
+
+- If the old protocol admin was compromised, do not wait for the new one: the pauser and the guardians sign these cancels at once, with no time lock, and can start before `accept_admin`. Run them again after it, because the old protocol admin could propose until then.
+- The new protocol admin alone can clear a claim approval only with `withdraw_filing`, which withdraws the whole filing. The claim must then be filed again under a new notice reference.
+- Finish by reading the chain: no pending operator, destination or `PendingConfigChange` account, no product in draft, and no approved amount on a filed claim. The [governance watch](governance-watch.md) reports the first three for the protocol and reserve 0. It does not list product drafts, unpaid claim approvals or a pending custody account.
 
 ## Frozen reserve
 
