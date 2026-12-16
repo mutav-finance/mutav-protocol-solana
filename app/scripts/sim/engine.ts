@@ -16,13 +16,13 @@ import {
   appendTransactionMessageInstructions, compileTransaction, createDefaultRpcTransport, createSolanaRpcFromTransport, createTransactionMessage,
   getBase64EncodedWireTransaction, getSignatureFromTransaction, isSignerRole, isSolanaError, isWritableRole, pipe, setTransactionMessageFeePayer, setTransactionMessageFeePayerSigner,
   setTransactionMessageLifetimeUsingBlockhash, signTransactionMessageWithSigners, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
-  type AccountRole, type Address, type Commitment, type Instruction, type KeyPairSigner, type Rpc, type Signature, type SolanaRpcApi,
+  type AccountRole, type Address, type Commitment, type Instruction, type KeyPairSigner, type Rpc, type RpcTransport, type Signature, type SolanaRpcApi,
 } from "@solana/kit";
 import * as client from "@mutav-finance/mutav-protocol-solana";
 import { identifyMutavInstruction, MUTAV_PROGRAM_ADDRESS, MutavInstruction } from "@mutav-finance/mutav-protocol-solana";
 import { setComputeUnitLimitInstruction } from "../../../scripts/devnet/lib/compute";
 import { redactUrls } from "../../lib/cluster";
-import { retryingTransport, schedulerFor } from "../../lib/server/rpc-retry";
+import { isRateLimited, isUpstreamError, retryingTransport, schedulerFor } from "../../lib/server/rpc-retry";
 import { amounts, type Amounts } from "./amounts";
 import type { SigningSession } from "./guard";
 import { MATRIX, type InstructionName } from "./matrix";
@@ -74,6 +74,28 @@ export const instructionName = (ix: Instruction): InstructionName | null =>
 /** The 35 instructions that refuse a durable nonce are the ones that read the instructions sysvar. */
 export const takesInstructionsSysvar = (ix: Instruction) => ix.accounts?.some((m) => m.address === INSTRUCTIONS_SYSVAR) ?? false;
 
+/** Bun's own network errors: some carry the reason in `code` only. */
+const isDropped = (e: unknown) => /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EPIPE|ConnectionClosed|ConnectionRefused|FailedToOpenSocket|closed unexpectedly|unable to connect|timed out/i.test(`${(e as { code?: unknown }).code ?? ""} ${(e as Error).message ?? ""}`);
+
+/**
+ * `transport` that outlives a dropped connection: a run takes hours, and one
+ * blip must not end a phase. Safe for every call the engine makes: a
+ * transaction sent twice has one signature and lands once. Rate limits have
+ * their own retry inside it.
+ */
+export function steadyTransport(transport: RpcTransport, sleep: (ms: number) => Promise<void>, attempts = 8): RpcTransport {
+  return (async (request: Parameters<RpcTransport>[0]) => {
+    for (let i = 1; ; i++) {
+      try {
+        return await transport(request);
+      } catch (e) {
+        if (i >= attempts || isRateLimited(e) || !(isUpstreamError(e) || isDropped(e))) throw e;
+        await sleep(Math.min(15_000, 500 * 2 ** i));
+      }
+    }
+  }) as RpcTransport;
+}
+
 /**
  * `ix` with `from`'s signatures moved to `to`. For simulations only: the result
  * holds no signer. When `from` signs twice, as the role (read-only) and as the
@@ -106,8 +128,9 @@ export class Sim {
     }
     // Phases run one call at a time, so a long rate-limit wait is better than a failed step.
     const patient = { retries: 8, baseMs: 500, maxDelayMs: 12_000, budgetMs: 60_000 };
-    this.rpc = o.rpc ?? (createSolanaRpcFromTransport(retryingTransport(createDefaultRpcTransport({ url: session.url }), { ...patient, scheduler: schedulerFor(session.url) })) as SimRpc);
     this.clock = o.clock ?? { now: Date.now, sleep: (ms) => new Promise((r) => setTimeout(r, ms)) };
+    const transport = retryingTransport(createDefaultRpcTransport({ url: session.url }), { ...patient, scheduler: schedulerFor(session.url) });
+    this.rpc = o.rpc ?? (createSolanaRpcFromTransport(steadyTransport(transport, this.clock.sleep)) as SimRpc);
     this.amounts = amounts(run.config.scale);
   }
   readonly clock: Clock;

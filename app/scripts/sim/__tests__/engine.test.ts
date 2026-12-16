@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { AccountRole, generateKeyPairSigner, type Address } from "@solana/kit";
 import { findReserveAddresses, getPauseInstruction, getUnpauseInstruction, MUTAV_ERROR__DURABLE_NONCE_REFUSED, MUTAV_ERROR__REFRESH_REQUIRED, MUTAV_PROGRAM_ADDRESS } from "@mutav-finance/mutav-protocol-solana";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { errorName, resign, Sim, StepFailed, takesInstructionsSysvar, type Keys, type SimRpc } from "../engine";
+import { errorName, resign, Sim, steadyTransport, StepFailed, takesInstructionsSysvar, type Keys, type SimRpc } from "../engine";
 import type { SigningSession } from "../guard";
 import { KEY_NAMES, Run } from "../run";
 import { transferSol } from "../token-ix";
@@ -173,5 +173,32 @@ describe("error names", () => {
     expect(errorName(custom(4), failed("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"))).toBe("TokenOwnerMismatch");
     expect(errorName(custom(99))).toBe("Custom(99)");
     expect(errorName({ InsufficientFundsForRent: { account_index: 1n } })).toContain("InsufficientFundsForRent");
+  });
+});
+
+describe("the RPC connection", () => {
+  const failing = (times: number, error: Error) => {
+    let calls = 0;
+    const transport = steadyTransport((async () => {
+      if (++calls <= times) throw error;
+      return "ok";
+    }) as never, async () => {});
+    return { call: () => transport({ payload: {} }), calls: () => calls };
+  };
+  const reset = Object.assign(new Error("The socket connection was closed unexpectedly."), { code: "ECONNRESET" });
+
+  it("is tried again when it drops, and not for ever", async () => {
+    const blip = failing(2, reset);
+    expect(await blip.call()).toBe("ok");
+    expect(blip.calls()).toBe(3);
+    const down = failing(99, reset);
+    await expect(down.call()).rejects.toThrow("closed unexpectedly");
+    expect(down.calls()).toBe(8);
+  });
+
+  it("does not hide any other error", async () => {
+    const wrong = failing(99, new Error("invalid params"));
+    await expect(wrong.call()).rejects.toThrow("invalid params");
+    expect(wrong.calls()).toBe(1);
   });
 });
