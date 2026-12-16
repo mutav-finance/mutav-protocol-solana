@@ -16,7 +16,7 @@ The operator key files and pays claims within the claim caps, and only to `payme
    - `init_reserve` still sets a reserve's first operator directly, without the delay ([`init.rs:352`](../../programs/mutav/src/instructions/admin/init.rs#L352)); the delay applies to every later handover.
 5. **Founders' answers to the remaining #106 and #108 items, recorded here:**
    - `amend_claim`, `refile_claim` and `reinstate_guarantee` are **not in v1**: deferred to a later upgrade (none planned soon); corrections today: withdraw the filing and file again under a new notice reference. The protocol admin withdraws with `withdraw_filing` (ADR 0038 decision 5); `file_claim` creates the filing with `init` on seeds that include `notice_ref_hash` ([`file_claim.rs:107-119`](../../programs/mutav/src/instructions/operator/file_claim.rs#L107-L119)), so the same notice reference cannot be filed twice. A close is final.
-   - The check that a new protocol admin is a Squads v4 vault with a time lock at or above the floor (#108 item 4, the `propose_admin` half) **will be** enforced off-chain by `verify-proposal` and the governance watch (not built yet; tracked in #108), not in the program, so the program does not depend on Squads' account layout.
+   - The check that a new protocol admin is a Squads v4 vault with a time lock at or above the floor (#108 item 4, the `propose_admin` half) is enforced off-chain by `verify-proposal` and the governance watch (built 2026-12-15, [Verify a proposal](../security/verify-proposal.md#run-the-check)), not in the program, so the program does not depend on Squads' account layout.
 
 ## Consequences
 

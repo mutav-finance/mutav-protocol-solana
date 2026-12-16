@@ -5,7 +5,7 @@ import { cachedRead, HEAVY_TTL_MS, isFresh } from "@/lib/server/read-cache";
 import { jsonResponse } from "@/lib/serde";
 import { mockEnabled, mockOperator } from "@/lib/server/mock";
 
-/** The operator key's recent MUTAV transactions and the last accept_role found in VaultConfig's history. */
+/** The operator key's recent MUTAV transactions and the last accept_operator found in the reserve config's history. */
 export async function GET(req: Request) {
   try {
     if (mockEnabled()) return jsonResponse(await mockOperator());

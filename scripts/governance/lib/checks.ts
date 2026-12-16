@@ -31,7 +31,7 @@ import {
 } from '../../../clients/js/src';
 import { programDataAddress } from '../../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, checkBuildFlavour, programDataHash } from '../../devnet/lib/hash';
-import { decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
+import { checkTimeLockedVault, decodeSquadsMultisig, DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM, type SquadsMultisig } from '../../devnet/lib/squads';
 import { heldAboveCap, independentVetoersAfter, MIN_INDEPENDENT_VETOERS } from '../../release/lib/decode';
 import { decodeProposal, squadsProposalAddress, squadsTransactionAddress } from '../../release/lib/squads-tx';
 import { intentPath, type ExpectedMultisig, type ExpectedState } from './expected';
@@ -240,7 +240,15 @@ export async function checkProtocol(src: WatchSource, e: ExpectedState, nowSecs:
     if (marker?.owner === e.program.id) out.push(crit(`${k} holds a protocol role (or a pending one) but was used as an operator key (OperatorKey marker): the program refuses this; check the chain and the program`));
   }
   if (p.pendingAdmin !== DEFAULT_PUBKEY) {
-    out.push(pending(check, 'admin handover', p.pendingAdmin, { readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt }, nowSecs, 'the pauser or a guardian cancels it with cancel_pending(ROLE_ADMIN) before ready_at'));
+    // ADR 0040: the program accepts any key, so the watch says whether this one is a time-locked Squads vault.
+    const next = pe.pendingAdminMultisig;
+    const problems = next
+      ? (await checkTimeLockedVault(p.pendingAdmin, next, e.multisigs.admin.timeLockSecs, (a) => src.account(a))).problems
+      : ['set protocol.pendingAdminMultisig in expected-state to the multisig it belongs to'];
+    const squads = problems.length
+      ? `the key is NOT shown to be the vault of a time-locked Squads multisig: ${problems.join('; ')}`
+      : `the key is vault 0 of the Squads multisig ${next}, time lock at or above ${e.multisigs.admin.timeLockSecs}s`;
+    out.push(pending(check, 'admin handover', p.pendingAdmin, { readyAt: p.pendingAdminReadyAt, expiresAt: p.pendingAdminExpiresAt }, nowSecs, `the pauser or a guardian cancels it with cancel_pending(ROLE_ADMIN) before ready_at; ${squads}`));
   }
   if (p.pendingPauser !== DEFAULT_PUBKEY) {
     out.push(pending(check, 'pauser handover', p.pendingPauser, { expiresAt: p.pendingPauserExpiresAt }, nowSecs, 'the admin cancels it with cancel_pending(ROLE_PAUSER)'));

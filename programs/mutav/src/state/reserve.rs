@@ -122,9 +122,9 @@ impl ReserveConfig {
     /// every asset slot (ADR 0041). This binary cannot read a slot's mint, so
     /// while any slot exists every mint counts: fail closed.
     pub fn is_reserve_asset_mint(&self, mint: &Pubkey) -> bool {
-        // TODO(spec: ADR 0041 level 2) replace the slot clause with "the mint
-        // of a slot whose bit is set"; never delete it. A slot counts while its
-        // bit is set, even with inputs disabled or impaired.
+        // Returning foreign tokens while a slot exists is left to ADR 0042: it
+        // replaces the slot clause with "the mint of a slot whose bit is set"
+        // (inputs disabled or impaired included) and never just deletes it.
         self.adapter_count != 0
             || self.adapter_bitmap != 0
             || *mint == self.reserve_mint

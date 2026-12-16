@@ -124,8 +124,8 @@ pub struct FileClaim<'info> {
 
 pub fn handle_file_claim(ctx: Context<FileClaim>, args: FileClaimArgs) -> Result<()> {
     // Never paused, never coverage-gated.
-    // TODO(spec: §5.4, PC-2 — an on-chain check of the 15-day filing window
-    // is TBD). The window is enforced in the platform.
+    // The 15-day filing window is not checked here: the platform checks it,
+    // and it is decided off chain (spec §5.4, PC-2).
     let now = Clock::get()?.unix_timestamp;
     let product = &ctx.accounts.product;
     let g = &mut ctx.accounts.guarantee;
