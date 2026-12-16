@@ -186,7 +186,9 @@ async function upgrade(sim: Sim, r: Reserve, ms: Multisig, dir: string) {
     );
   }
   await sim.check("0.upgrade-authority", "the upgrade vault holds the upgrade authority", () => true);
-  const before = await sim.once("hash-before-the-upgrade", async () => programDataHash(await programData()));
+  // What P1 to P9 ran, recorded at build time: a hash read here could already be the new binary's.
+  const before = sim.run.state.values["build/hash"];
+  if (!before) throw new Error("the run has no build hash: build it with `sim build`");
   if (!sim.isDone("0.upgraded") && programDataHash(await programData()) === before) {
     throw new WaitingForSigners(
       `P10 runs one upgrade of ${program} through the upgrade multisig ${ms.address} (its time lock is at least ${SIM_TIME_LOCKS.upgrade} s). Build the next short-delays binary in ${REPO_ROOT} (the fix under test, or a rebuild with a harmless change), then, with RPC_URL set:\n` +
