@@ -12,7 +12,7 @@ What was re-checked against that commit:
 - **34 of the Fixed rows of High or Medium severity**, read against the code: PD-E-1, PD-NEW-A, PD-F2, PD-F3, PD-F4, PD-F6, PD-NEW-B, PD-S1, PD-S2, PD-A1, PD-A4, PD-A6, PD-AV-2, A2-F-R1-2, A2-NEW-R1-3, A2-S9, DR-H2, DR-M1, DR-P3, A3-NEW-R1-1, A3-NEW-R3-6, OR-139, OR-145, OR-146, OR-150, OR-152, A4-A-1, A4-S-1, A4-L-1, A5-AV-P2-1, A5-L-P1-1, A5-A-R3-1, A5-NEW-P2-1 and A5F-R5-1. 33 hold. A2-NEW-R1-3 did not; it was fixed after that commit (below).
 - **Four statuses changed:** A2-F-R1-6 and A2-A-R3-4 (Open to Partly fixed), PD-AV-6 (Partly fixed to Fixed) and PD-Q-6 (Accepted to Fixed). Each row says why.
 - **Sixteen rows were added:** the reviews of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) (EH), the local simulation and the review of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) (SF), and two findings of this re-check (RF).
-- **Fixed after `9a2282f`, before the freeze, with no change to the program:** A2-NEW-R1-3. Its row names the files.
+- **Fixed after `9a2282f`, before the freeze, with no change to the program:** A2-NEW-R1-3 and RF-2. Their rows name the files.
 
 The other Fixed rows were not re-read. They stand as of 2026-12-14.
 
@@ -36,8 +36,8 @@ The other Fixed rows were not re-read. They stand as of 2026-12-14.
 | Audit #5 delta re-review (2026-12-10, `..79de31a`) | 4 | 0 | 0 | 0 | 0 | 4 |
 | Reviews of #211, the external slot (2026-12-15) | 4 | 0 | 0 | 5 | 0 | 9 |
 | Local simulation and review of #215 (2026-12-15) | 4 | 0 | 0 | 1 | 0 | 5 |
-| Package refresh (2026-12-15, `9a2282f`) | 0 | 0 | 2 | 0 | 0 | 2 |
-| **Total** | **166** | **15** | **41** | **20** | **4** | **246** |
+| Package refresh (2026-12-15, `9a2282f`) | 1 | 0 | 1 | 0 | 0 | 2 |
+| **Total** | **167** | **15** | **40** | **20** | **4** | **246** |
 
 The "Accepted" column includes the three rows whose status is "Deferred, none planned" (PD-F1, PD-NEW-E, A1-#56).
 
@@ -217,7 +217,7 @@ No Critical finding is known. What is left at High and Medium:
 | A4-A-2 | mutav-app has no automated operator | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open | mutav-app. Not re-checked: that repository is not part of this one |
 | A4-A-3 | Anyone can force a heavy read every second with `?fresh` | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Partly fixed | Step 4.4 [`c96d208`](https://github.com/mutav-finance/mutav-protocol-solana/commit/c96d208); per-IP rate limit before mainnet (decided 2026-12-08) |
 | A4-A-4 | History read asks one block time per receipt; cache thrashes | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Fixed | [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187); Step 4.4 [`c96d208`](https://github.com/mutav-finance/mutav-protocol-solana/commit/c96d208) |
-| A4-A-5 | "Last operator change" pages a hot address | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open | Re-checked at `9a2282f`: the read is bounded to 50 transactions of the reserve config, but it now looks for the wrong instruction: see RF-2 |
+| A4-A-5 | "Last operator change" pages a hot address | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open | Re-checked at `9a2282f`: the read is bounded to 50 transactions of the reserve config. It looks for `accept_operator` since RF-2 was fixed. Still open: almost every transaction lists that account, so on a busy reserve a handover soon falls outside the 50 and the page says it found none. Reading `RoleAccepted` from an event indexer would fix it |
 | A4-A-6 | `/admin` view misses proposals older than 256 indexes | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open | See [#153](https://github.com/mutav-finance/mutav-protocol-solana/issues/153) |
 | A4-A-7 | Page never reconciles its lists with on-chain totals | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Fixed | [#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187); Step 4.4 [`36d596b`](https://github.com/mutav-finance/mutav-protocol-solana/commit/36d596b) |
 | A4-A-8 | mutav-app state timeline reads the whole `guarantees` table | [audit #4](../../reviews/2026-12-internal-audit-4-scale.md) ([#175](https://github.com/mutav-finance/mutav-protocol-solana/pull/175)) | Low | Open | mutav-app. Not re-checked: that repository is not part of this one |
@@ -310,7 +310,7 @@ No Critical finding is known. What is left at High and Medium:
 | SF-4 | The program accepts a `max_held_bps` above the slot's cap, so a fill could leave the slot over its cap | local simulation ([#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)) | Not rated | Accepted | ADR 0045 decision 5: the program must never refuse an emergency cap cut. `verify-proposal` refuses such a proposal and the watch reports such a reserve ([`03af02a`](https://github.com/mutav-finance/mutav-protocol-solana/commit/03af02a)) |
 | SF-5 | `verify-proposal` compared `max_held_bps` with the cap on one merged end state, so a proposal could break the rule in between or later | review of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) | Not rated | Fixed | [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) [`fd8f17c`](https://github.com/mutav-finance/mutav-protocol-solana/commit/fd8f17c), before the merge: both the state after the message and the state after the pending change are checked |
 | RF-1 | `cancel_config_change` has no durable-nonce check when the protocol admin signs it, unlike the other cancels it signs | package refresh (2026-12-15) | Info | Open | `config_change.rs:610-622`. It can only drop a pending change ([threat model](threat-model.md#open-questions-on-authority)) |
-| RF-2 | The pilot app's operator page looks for the last operator change in `accept_role`, which operators no longer use, and leaves out of the activity list every operator instruction its table does not name, such as `adjust_cover` and `record_liability_end` | package refresh (2026-12-15) | Not rated | Open | `app/lib/server/operator.ts:28-52`. App only, not an audit target. The governance watch does not use this code |
+| RF-2 | The pilot app's operator page looks for the last operator change in `accept_role`, which operators no longer use, and leaves out of the activity list every operator instruction its table does not name, such as `adjust_cover` and `record_liability_end` | package refresh (2026-12-15) | Not rated | Fixed | `app/lib/server/operator.ts`: the last change is `accept_operator`, and the activity list names every program instruction from the generated client, with no table of its own. App only, not an audit target. The governance watch does not use this code |
 
 ## Sources
 

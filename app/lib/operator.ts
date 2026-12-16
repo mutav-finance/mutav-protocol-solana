@@ -179,15 +179,9 @@ export type OperatorActivity = {
   signature: string;
   blockTime: bigint | null;
   ok: boolean;
-  /** MUTAV instructions in the transaction, by name ("unknown" if not decodable). */
+  /** MUTAV instructions in the transaction, by name. */
   instructions: string[];
 };
-
-/** Name an instruction from its 8-byte Anchor discriminator. */
-export function instructionName(data: Uint8Array, table: readonly (readonly [string, ArrayLike<number>])[]): string {
-  for (const [name, d] of table) if (d.length <= data.length && Array.from(d).every((x, i) => data[i] === x)) return name;
-  return "unknown";
-}
 
 // ── Operator activity, last 24 h (early detection of a misused key) ─────────
 
