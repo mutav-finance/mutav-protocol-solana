@@ -4,7 +4,7 @@ This page lists every finding we know of, from every review of this repository, 
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
-**Status on 2026-12-15, against `main` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f)** (the merge of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)). The audit target is a freeze commit that is not tagged yet; this page is checked again there. Features we have chosen not to build are not repeated here: they are in [Known limitations](../known-limitations.md), with the deviations the layout pass accepts.
+**Status on 2026-12-15, against `main` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f)** (the merge of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)). The audit target is the tag `audit-2026-12`: between the two commits only comments in the program changed. Features we have chosen not to build are not repeated here: they are in [Known limitations](../known-limitations.md), with the deviations the layout pass accepts.
 
 What was re-checked against that commit:
 

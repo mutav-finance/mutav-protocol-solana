@@ -4,11 +4,11 @@ This page sets what the external audit covers, how big it is, how to build and t
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
-**Target: `main`, at a freeze commit still to be tagged.** Every count on this page was taken on `main` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291) (2026-12-15), with the commands under [Size](#size). They are taken again at the freeze commit.
+**Target: the tag `audit-2026-12`.** The counts on this page were taken again for it on 2026-12-17, with the commands under [Size](#size). The [threat model](threat-model.md) and the [known issues](known-issues.md) quote lines at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291) (2026-12-15). Since then only comments in the program changed, with no line moved, so the same lines hold at the tag.
 
 ## Since internal audit #5
 
-Internal audit #5 (2026-12-09 and 2026-12-10) is the last internal audit with a published report. It covered the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), `d30b1e8`). From `d30b1e8` to `9a2282f` the program source changed by 2,701 added and 253 removed lines in 41 files. Every merge from #202 on:
+Internal audit #5 (2026-12-09 and 2026-12-10) is the last internal audit with a published report. It covered the layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), `d30b1e8`). From `d30b1e8` to the tag the program source changed by 2,704 added and 256 removed lines in 41 files. Every merge from #202 on:
 
 | PR | What changed | Program code |
 |---|---|---|
@@ -26,10 +26,15 @@ Internal audit #5 (2026-12-09 and 2026-12-10) is the last internal audit with a 
 | [#213](https://github.com/mutav-finance/mutav-protocol-solana/pull/213) | Guardians may revoke the operator ([ADR 0044](../../decisions/0044-guardians-may-revoke-the-operator.md)) | Yes |
 | [#214](https://github.com/mutav-finance/mutav-protocol-solana/pull/214) | Program and test cleanup, meant to change no behaviour | Yes |
 | [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) | The settlement floor is checked after each redemption fill ([ADR 0045](../../decisions/0045-settlement-floor-after-each-fill.md)); `withdraw_excess_rent` takes two more account types | Yes |
+| [#216](https://github.com/mutav-finance/mutav-protocol-solana/pull/216) | Documentation: this package checked again at `9a2282f` | No |
+| [#217](https://github.com/mutav-finance/mutav-protocol-solana/pull/217) | `verify-proposal` and the governance watch check that a proposed protocol admin is a time-locked Squads vault; a runbook for a protocol-admin handover | Comments only |
+| [#218](https://github.com/mutav-finance/mutav-protocol-solana/pull/218) | Security updates of JavaScript packages, lock files only | No |
+| [#219](https://github.com/mutav-finance/mutav-protocol-solana/pull/219) | The release builds and verifies sBPF v3, which the tests use | No |
+| [#220](https://github.com/mutav-finance/mutav-protocol-solana/pull/220) | The release compiles with platform-tools v1.57, which the tests use | No |
 
 ADR 0042 (BRL stablecoins held directly) is accepted and not built. It is not in this audit.
 
-**What may still change before the freeze.** Fixes for what the devnet simulation finds, dependency updates, and documentation. No new feature is planned, and no layout question is open: a hash chain per agency book was considered and is not built (founder decision, 2026-12-15). The compiler setting stays `opt-level = "z"` for the audit; it may be revisited after it. If the program changes, this page, the [threat model](threat-model.md) and the [known issues](known-issues.md) are checked again.
+**After the freeze.** The tag does not move. What we find while the audit runs goes to the auditor and is fixed together with the audit findings; a serious one is reported at once. No layout question is open: a hash chain per agency book was considered and is not built (founder decision, 2026-12-15). The compiler setting stays `opt-level = "z"` for the audit; it may be revisited after it.
 
 ## In scope
 
@@ -57,7 +62,7 @@ Undecided: whether [`sdk-release.yml`](../../../.github/workflows/sdk-release.ym
 
 ## Size
 
-How we counted, on a checkout of `9a2282f`:
+How we counted, on a checkout of the target:
 
 | What | Command |
 |---|---|
@@ -70,7 +75,7 @@ How we counted, on a checkout of `9a2282f`:
 
 The generated client has one instruction builder per instruction (`ls clients/js/src/generated/instructions`, 70 besides the index).
 
-| Item | Count at `9a2282f` |
+| Item | Count |
 |---|---|
 | `programs/mutav/src` | 70 Rust files, 17,839 non-blank lines, of which 3,140 are comment-only, so 14,699 lines of code. 22 files also carry in-file `#[cfg(test)]` modules, counted in that total. |
 | Instructions | 70 |
@@ -79,9 +84,9 @@ The generated client has one instruction builder per instruction (`ls clients/js
 | Error variants | 106 (codes 6000 to 6105) |
 | SDK, hand-written (`clients/js/src/*.ts`) | 13 files, 2,142 non-blank lines |
 | SDK, generated (`clients/js/src/generated/`) | 207 files, 64,815 non-blank lines (Codama output; CI fails if it differs from a fresh generation) |
-| `scripts/release/` | 8 files, 2,132 non-blank lines |
-| `scripts/governance/` | 5 files, 1,808 non-blank lines |
-| `.github/workflows/` | 5 files, 737 non-blank lines |
+| `scripts/release/` | 8 files, 2,158 non-blank lines |
+| `scripts/governance/` | 5 files, 1,819 non-blank lines |
+| `.github/workflows/` | 5 files, 758 non-blank lines |
 
 The request accounts use the 187-byte layout, which stores `reserve_config` ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187)).
 
@@ -124,21 +129,21 @@ Release builds keep overflow checks on and optimise for size (`opt-level = "z"`,
 
 ### Test results
 
-Our own runs, not an audit. They are run again at the freeze commit.
+Our own runs, not an audit.
 
-| Suite | Result, recorded 2026-12-15 |
+| Suite | Result, recorded 2026-12-16 |
 |---|---|
-| LiteSVM (`mutav-tests`) | 738 passed, 0 failed, 2 ignored |
+| LiteSVM (`mutav-tests`), on the verified Docker build | 738 passed, 0 failed, 2 ignored |
 | Program unit tests | 108 passed |
 | Client | 1,289 passed |
 | Scripts | 551 passed |
 | Pilot app (out of scope) | 568 passed |
 
-They were run on the branch of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215), whose tree is the one merged as `9a2282f`. The suites are described in [Reviews and audits](../reviews-and-audits.md#test-suites).
+**Verified build.** Two clean Docker builds of the program as it is at the tag, from different folders, were identical: executable hash `dbb3b7bc838f802a2924416e4a2e78abdacc92a3903cdeb69950fcce28f9cda8`, sBPF v3, platform-tools v1.57. The command is in [Verify a proposal](../verify-proposal.md#run-the-check). The LiteSVM suite above ran against that file. The suites are described in [Reviews and audits](../reviews-and-audits.md#test-suites).
 
-**Rehearsal on a local validator.** The same day, a rehearsal of the full operation passed every phase. It ran the same program source as a `short-delays` build. 67 of the 70 instructions succeeded at least once in it. The other three were not reached, because they need 24 hours or 30 days to pass.
+**Rehearsal on a local validator.** On 2026-12-15, a rehearsal of the full operation passed every phase. It ran the same program source as a `short-delays` build. 67 of the 70 instructions succeeded at least once in it. The other three were not reached, because they need 24 hours or 30 days to pass.
 
-**Devnet simulation.** The same operation is being simulated on devnet, on the same test build, under a throwaway program ID. It is in progress, and no result is claimed here.
+**Devnet simulation.** On 2026-12-15 and 2026-12-16 the same operation ran on devnet, on the same test build, under a throwaway program ID: 1,435 checks, of which 688 are refusals of a wrong call, and no unexpected result from the program. 66 of the 70 instructions succeeded at least once, some through Squads multisigs, and the program was upgraded once through its upgrade multisig with its accounts still readable. Not shown on devnet yet: `finalize_cover_adjustment`, which needs 24 hours, the expiry of a proposal after 72 hours, and `close_claim_filing`, `close_guarantee_account` and `withdraw_excess_rent`, which belong to the 30-day wait and the wind-down. The LiteSVM suite covers all of them by moving the clock. The run goes on during the audit.
 
 ## Deployment model
 
