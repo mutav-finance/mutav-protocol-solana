@@ -59,7 +59,7 @@ Notes on the table:
 
 The protocol admin cannot register or close a guarantee, file or pay a claim, or send reserve money anywhere outside the program's fixed destinations.
 
-Protocol-admin instructions refuse a transaction that uses a durable nonce (`DurableNonceRefused`, [ADR 0034](../decisions/0034-role-split-hardening.md) decision 3). The exact list is the **N** list in [spec section 5](../spec.md#5-instructions). `pause` and `revoke_operator` are not on it.
+Protocol-admin instructions refuse a transaction that uses a durable nonce (`DurableNonceRefused`, [ADR 0034](../decisions/0034-role-split-hardening.md) decision 3). The exact list is the **N** list in [spec section 5](../spec.md#5-instructions). Four instructions that only reduce risk or drop a pending change are not on it: `pause`, `revoke_operator`, `mark_down_external` and `cancel_config_change`.
 
 ## The two multisigs
 
@@ -115,7 +115,7 @@ Details:
 - **Configuration** ([ADR 0038](../decisions/0038-pre-audit-gate-hardening-in-the-layout-pass.md) decision 7). `set_protocol_config` and `set_reserve_config` apply a tightening at once and refuse a loosening (`LooseningNeedsDelay`). One change may be pending per target, with at most 8 parameters. A change that removes or replaces a vetoer must stand alone in its proposal (`VetoerChangeMustStandAlone`). Which direction is a loosening for each setting is in [Configuration and reference](../technical-resources/configuration-and-reference.md).
 - **Claim approvals** ([ADR 0039](../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md)). A payment above `max_claim_per_call` needs the protocol admin's `approve_claim` of the exact amount. So does any claim filed within 60 days of the guarantee's registration or of a cover adjustment. An approved payment that fits the 31-day claim window pays as soon as the approval exists. One that would not fit pays only after the delay in the table. Nobody raises a cap to pay a large claim.
 - **Operator handover** ([ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)). The pauser cannot cancel a pending operator with `cancel_pending_operator`, because it already clears one with `revoke_operator`.
-- **Protocol-admin handover.** `accept_admin` clears a pending pauser proposal of the old protocol admin. A reserve's pending operator stays until it expires or is cancelled.
+- **Protocol-admin handover.** `accept_admin` clears a pending pauser proposal of the old protocol admin. Its other pending items stay: operators, config changes, destinations, product drafts and claim approvals. Cancel them right after the handover ([runbook](incident-response.md#after-a-protocol-admin-handover)).
 - **Pauser.** `propose_role` and `accept_role` accept `ROLE_PAUSER` only, and `propose_role` is refused while a pauser is set. Replacing a pauser is the delayed removal in the first row (`RevokePauser`), then a new appointment. `revoke_pauser` only clears a pending pauser.
 - **Guardians.** `set_guardians` fills empty slots at once. Removing or replacing a set guardian is a delayed config change. The default key marks an empty slot.
 - **Not delayed by the program:** `promote_reserve`, `set_allowlist_root` and `unpause` take effect at once, after the Squads time lock only. This is accepted and watched ([Known limitations](known-limitations.md)).

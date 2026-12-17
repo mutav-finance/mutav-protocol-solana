@@ -67,13 +67,16 @@ For an upgrade, first reproduce the build at the signed release tag, as the rele
 
 ```
 git checkout <tag>
-solana-verify build --library-name mutav --base-image <VERIFY_BASE_IMAGE from release.yml>
+solana-verify build --arch v3 --cargo-build-sbf-args="--tools-version v1.57" \
+  --library-name mutav --base-image <VERIFY_BASE_IMAGE from release.yml>
 solana-verify get-executable-hash target/deploy/mutav.so
 ```
 
-For a devnet release built with the `short-delays` features (the release summary's `features` line), append `-- --features short-delays` to the build command, as the workflow does; without it the hash never matches. Then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
+For a devnet release built with the `short-delays` features (the release summary's `features` line), append `-- --features short-delays` to the build command, as the workflow does; without it the hash never matches. `--arch v3` and the platform-tools version matter too: the tool defaults to v0 and to the image's compiler (v1.54), while Anchor and the tests use v3 and v1.57. Then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
 For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The program pays only the compliance account (design B), so this is a record check: the tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the transfer brought at least the amount into the reserve, and it is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
+
+For a `propose_admin`, add `--new-admin-multisig <the new multisig>` ([ADR 0040](../decisions/0040-accept-operator-waits-the-config-delay.md)). The program accepts any key as the next protocol admin, and a vault address does not name its multisig, so you must. The tool fails unless the proposed key is vault 0 of that multisig, the multisig is a Squads v4 account with no config authority, and its time lock is at or above the floor of the current protocol admin multisig. It prints the new multisig's threshold, members and time lock: compare them with what the intent PR agreed. Without the flag a `propose_admin` always fails.
 
 ## What it checks
 

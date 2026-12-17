@@ -1,7 +1,7 @@
 //! Operator instructions (spec §5.2–§5.4, §5.3a), signed by the mutav-app KMS key.
 //! Every one checks `ReserveConfig::is_operator`, so a revoked operator
 //! (`revoke_operator`) is refused until a new operator accepts its role
-//! (`propose_role` / `accept_role`, ADR 0020). The exceptions sit with
+//! (`propose_operator` / `accept_operator`, ADR 0040). The exceptions sit with
 //! `adjust_cover`: `finalize_cover_adjustment` is permissionless and
 //! `cancel_cover_adjustment` also takes the pauser or a guardian (ADR 0032).
 

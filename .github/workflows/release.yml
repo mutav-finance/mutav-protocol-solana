@@ -58,6 +58,10 @@ env:
   # Cargo predates edition 2024 and cannot parse cpufeatures 0.3.1 (#66).
   # Anyone reproducing the hash must pass the same --base-image.
   VERIFY_BASE_IMAGE: "solanafoundation/solana-verifiable-build:4.1.2@sha256:2e0b78f44ee76612e9260c7c988570c5e14de6fbd93e0ab07115ec7054473b4f"
+  # The compiler `anchor build` passes to cargo build-sbf (Anchor 1.2.2's
+  # default), so what the tests run. The image alone would use v1.54. Anyone
+  # reproducing the hash must pass the same version.
+  PLATFORM_TOOLS: "v1.57"
   PROGRAM_ID: "8scC79jkU7SPM9v6M4nB833R8EeqKknfwdRdjn73Qqv9"
   NO_DNA: "1"
 
@@ -97,7 +101,17 @@ jobs:
             exit 1
           fi
 
-      # 1. Verified build (Docker) and executable hash.
+      # An Anchor upgrade can move its default compiler: then the release would
+      # no longer be the build the tests run.
+      - name: The release compiler is the one anchor build uses
+        run: |
+          if ! anchor build --help | grep -A2 -- '--tools-version' | grep -qF "[default: ${PLATFORM_TOOLS}]"; then
+            echo "::error::anchor build does not default to platform-tools ${PLATFORM_TOOLS}"
+            exit 1
+          fi
+
+      # 1. Verified build (Docker) and executable hash. `--arch v3`: Anchor builds
+      # sBPF v3, so that is what the tests run; solana-verify defaults to v0.
       - name: solana-verify build
         # The container writes target/ as root; hand it back to the runner
         # user so the IDL build below can write target/debug.
@@ -105,9 +119,9 @@ jobs:
           FEATURES: ${{ inputs.features }}
         run: |
           if [ "$FEATURES" = "default" ]; then
-            solana-verify build --library-name mutav --base-image "${VERIFY_BASE_IMAGE}"
+            solana-verify build --arch v3 --cargo-build-sbf-args="--tools-version ${PLATFORM_TOOLS}" --library-name mutav --base-image "${VERIFY_BASE_IMAGE}"
           else
-            solana-verify build --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" -- --features "$FEATURES"
+            solana-verify build --arch v3 --cargo-build-sbf-args="--tools-version ${PLATFORM_TOOLS}" --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" -- --features "$FEATURES"
           fi
           sudo chown -R "$(id -u):$(id -g)" target
 
@@ -142,6 +156,15 @@ jobs:
           fi
           if [ -n "$markers" ] && [ "${REF%-devnet}" = "$REF" ]; then
             echo "::error::a '$built' build is refused for ref '$REF': it does not end in -devnet, and its mutav.so must never be attached to another release"
+            exit 1
+          fi
+
+      # The ELF header's e_flags (u32 at byte 48) is the sBPF version.
+      - name: sBPF version
+        run: |
+          got="$(od -An -tu4 -j48 -N4 target/deploy/mutav.so | tr -d ' ')"
+          if [ "$got" != "3" ]; then
+            echo "::error::target/deploy/mutav.so is sBPF v${got}; the tested build is v3"
             exit 1
           fi
 
@@ -290,7 +313,7 @@ jobs:
           if [ "$FEATURES" != "default" ]; then args=(-- --features "$FEATURES"); fi
           solana-verify export-pda-tx "https://github.com/${{ github.repository }}" \
             --program-id "$PROGRAM_ID" --uploader "${{ steps.vault.outputs.vault }}" \
-            --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" \
+            --arch v3 --cargo-build-sbf-args="--tools-version ${PLATFORM_TOOLS}" --library-name mutav --base-image "${VERIFY_BASE_IMAGE}" \
             --commit-hash "$(git rev-parse HEAD)" --encoding base58 \
             --url "$RELEASE_RPC" "${args[@]}" > verify-pda-tx.b58
 
@@ -316,7 +339,7 @@ jobs:
             echo "- executable hash: \`${{ needs.build.outputs.hash }}\`"
             echo "- buffer: \`${{ steps.buffer.outputs.buffer }}\` (authority: vault \`${{ steps.vault.outputs.vault }}\`)"
             echo "- ref: \`${{ inputs.ref }}\`, commit \`$(git rev-parse HEAD)\`"
-            echo "- features: \`$FEATURES\` (not default: reproduce with \`solana-verify build ... -- --features $FEATURES\`)"
+            echo "- features: \`$FEATURES\` (not default: reproduce with \`solana-verify build --arch v3 --cargo-build-sbf-args=\"--tools-version ${PLATFORM_TOOLS}\" ... -- --features $FEATURES\`)"
             echo
             echo "Next (spec §14.5 steps 6–10): the Upgrade proposal holds upgrade-proposal.json only (plus one"
             echo "ExtendProgramChecked if the program grows); verify-proposal refuses anything else beside an Upgrade."

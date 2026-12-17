@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { getBase58Decoder } from "@solana/kit";
-import { approvalReadyAt, claimCap, claimCapRefusal, claimWork, DUTIES, instructionName } from "../operator";
+import { approvalReadyAt, claimCap, claimCapRefusal, claimWork, DUTIES } from "../operator";
 import { instructionsBy } from "../roles";
 import type { ClaimRow } from "../view";
 import { BRL, config } from "./fixtures";
@@ -87,43 +87,43 @@ describe("duties and activity", () => {
   it("documents every operator instruction, in the role map's order", () => {
     expect(DUTIES.map((d) => d.ix)).toEqual(instructionsBy("operator"));
   });
-
-  it("names an instruction by its discriminator", () => {
-    const table = [["a", [1, 2]], ["b", [3, 4]]] as const;
-    expect(instructionName(new Uint8Array([3, 4, 9]), table)).toBe("b");
-    expect(instructionName(new Uint8Array([7]), table)).toBe("unknown");
-  });
-});
-
-describe("operator history counts operator acceptances only", async () => {
-  const { isOperatorAccept } = await import("../server/operator");
-  const { ACCEPT_ROLE_DISCRIMINATOR, PROPOSE_ROLE_DISCRIMINATOR } = await import("@mutav-finance/mutav-protocol-solana");
-  const ix = (disc: ArrayLike<number>, role: number) => Uint8Array.from([...Array.from(disc), role]);
-  it("accept_role(1) is an operator change; accept_role(2) and others are not", () => {
-    expect(isOperatorAccept(ix(ACCEPT_ROLE_DISCRIMINATOR, 1))).toBe(true);
-    expect(isOperatorAccept(ix(ACCEPT_ROLE_DISCRIMINATOR, 2))).toBe(false);
-    expect(isOperatorAccept(ix(PROPOSE_ROLE_DISCRIMINATOR, 1))).toBe(false);
-  });
 });
 
 describe("operator activity lists only transactions the operator signed (#154)", async () => {
   const { readOperatorHistory } = await import("../server/operator");
-  const { REGISTER_GUARANTEE_DISCRIMINATOR } = await import("@mutav-finance/mutav-protocol-solana");
+  const client = (await import("@mutav-finance/mutav-protocol-solana")) as unknown as Record<string, ArrayLike<number>>;
   const [OP, OTHER, PROG, CFG] = ["Operator1111111111111111111111111111111111", "Other11111111111111111111111111111111111111", "Prog111111111111111111111111111111111111111", "Config1111111111111111111111111111111111111"];
-  const data = getBase58Decoder().decode(Uint8Array.from(REGISTER_GUARANTEE_DISCRIMINATOR));
-  const tx = (signer: string) => ({
+  const data = (ix: string, ...args: number[]) => getBase58Decoder().decode(Uint8Array.from([...Array.from(client[`${ix.toUpperCase()}_DISCRIMINATOR`]!), ...args]));
+  const tx = (signer: string, ...ixs: string[]) => ({
     blockTime: 1n,
-    transaction: { message: { header: { numRequiredSignatures: 1 }, accountKeys: [signer, signer === OP ? OTHER : OP, PROG], instructions: [{ programIdIndex: 2, data }] } },
+    transaction: { message: { header: { numRequiredSignatures: 1 }, accountKeys: [signer, signer === OP ? OTHER : OP, PROG], instructions: ixs.map((d) => ({ programIdIndex: 2, data: d })) } },
     meta: { err: null },
   });
 
+  const env = { programId: PROG } as never;
+  const r = { config: { operator: OP }, addresses: { config: CFG } } as never;
+
   it("drops a transaction that only names the operator key", async () => {
     rpc.sigs = { [OP]: ["byOperator", "byOther"] };
-    rpc.txs = { byOperator: tx(OP), byOther: tx(OTHER) };
-    const env = { programId: PROG } as never;
-    const r = { config: { operator: OP }, addresses: { config: CFG } } as never;
+    rpc.txs = { byOperator: tx(OP, data("register_guarantee")), byOther: tx(OTHER, data("register_guarantee")) };
     const h = await readOperatorHistory(env, r);
     expect(h.activity.map((a) => a.signature)).toEqual(["byOperator"]);
     expect(h.activity[0].instructions).toEqual(["register_guarantee"]);
+  });
+
+  it("names every operator instruction, and drops what is not one (RF-2)", async () => {
+    const ixs = instructionsBy("operator");
+    rpc.sigs = { [OP]: ["everyIx", "eventOnly"] };
+    rpc.txs = { everyIx: tx(OP, ...ixs.map((ix) => data(ix))), eventOnly: tx(OP, getBase58Decoder().decode(new Uint8Array(8).fill(9))) };
+    const h = await readOperatorHistory(env, r);
+    expect(h.activity.map((a) => a.instructions)).toEqual([ixs]);
+  });
+
+  it("the last operator change is accept_operator, not a pauser's accept_role (RF-2)", async () => {
+    rpc.sigs = { [CFG]: ["pauserAccept", "operatorAccept", "older"] };
+    rpc.txs = { pauserAccept: tx(OTHER, data("accept_role", 2)), operatorAccept: tx(OP, data("accept_operator")), older: tx(OP, data("accept_operator")) };
+    const h = await readOperatorHistory(env, r);
+    expect(h.rolesChanged?.signature).toBe("operatorAccept");
+    expect(h.rolesScanned).toBe(3);
   });
 });

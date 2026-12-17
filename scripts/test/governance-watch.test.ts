@@ -43,7 +43,7 @@ import {
 import { blankConfig } from '../../clients/js/test/fakes';
 import { programDataAddress } from '../devnet/lib/compose';
 import { BPF_LOADER_UPGRADEABLE_ID, executableHash, SHORT_DELAYS_MARKER } from '../devnet/lib/hash';
-import { DEFAULT_PUBKEY, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
+import { DEFAULT_PUBKEY, squadsVaultAddress, SQUADS_V4_PROGRAM } from '../devnet/lib/squads';
 import {
   balanceDelta,
   checkBeneficiaryChanges,
@@ -659,6 +659,31 @@ describe('checkProtocol', () => {
     expect(m).toContain('cancel_pending(ROLE_ADMIN)');
     expect((await run(o, NOW + 6))[0]!.message).toContain('READY NOW');
     expect((await run(o, NOW + 11))[0]!.severity).toBe('HIGH');
+  });
+
+  test('a pending admin is checked as the vault of a time-locked Squads multisig (ADR 0040, A2-NEW-R1-3)', async () => {
+    const NEXT = C;
+    const pendingAdmin = await squadsVaultAddress(NEXT, 0);
+    const message = async (o: { key?: Address; multisig?: Address; timeLock?: number }) => {
+      const e = expected();
+      const floor = e.multisigs.admin.timeLockSecs;
+      if (o.multisig) e.protocol.pendingAdminMultisig = o.multisig;
+      const f = await matching(e);
+      f.accounts.set(NEXT, { owner: SQUADS_V4_PROGRAM, data: multisigBytes({ timeLock: o.timeLock ?? floor }) });
+      f.accounts.set(e.protocol.address, { owner: e.program.id, data: protocolBytes(e, { pendingAdmin: o.key ?? pendingAdmin, pendingAdminReadyAt: BigInt(NOW + 5), pendingAdminExpiresAt: BigInt(NOW + 10) }) });
+      const out = await checkProtocol(source(f), e, NOW);
+      expect(out).toHaveLength(1);
+      expect(out[0]!.severity).toBe('CRITICAL');
+      return out[0]!.message;
+    };
+    const bad = 'NOT shown to be the vault of a time-locked Squads multisig';
+    const ok = await message({ multisig: NEXT });
+    expect(ok).toContain(`vault 0 of the Squads multisig ${NEXT}`);
+    expect(ok).not.toContain(bad);
+    expect(await message({})).toContain(`${bad}: set protocol.pendingAdminMultisig`);
+    expect(await message({ multisig: NEXT, timeLock: 1 })).toContain(`${bad}: time_lock 1s is below the floor`);
+    expect(await message({ multisig: NEXT, key: A })).toContain(`${bad}: vault 0 of multisig ${NEXT} is ${pendingAdmin}`);
+    expect(await message({ multisig: B })).toContain(bad);
   });
 
   test('the pause flag, fee take, floor and ceiling are HIGH', async () => {

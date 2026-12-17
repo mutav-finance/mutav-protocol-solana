@@ -94,6 +94,8 @@ export async function P10(sim: Sim) {
         `  2. Each member checks it, in ${REPO_ROOT}:\n` +
         `     bun run verify-proposal --cluster devnet --rpc "$RPC_URL" --multisig ${adminMs.address} --index ${index} --intent ${intent} --expected ${expected}\n` +
         (s.id === "8.via-squads" ? `     The same command with another proposal's intent must end without a MATCH: try it once, and write the result down.\n` : "") +
+        // ADR 0040: verify-proposal refuses a protocol admin that is not a time-locked Squads vault, and this key is not one.
+        (s.id === "20.back" ? `     It must end with exactly one difference: the new protocol admin is not the vault of a Squads multisig. That is true here, and allowed only for this throwaway program; any other difference means do not approve.\n` : "") +
         `  3. Approve twice, wait for the time lock, execute.\n` +
         `  4. Run this phase again: it checks the result on chain and goes on.`,
     );

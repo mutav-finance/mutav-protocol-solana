@@ -190,7 +190,7 @@ Placement under ADR 0033: guardians and the pauser sit at the protocol level and
 - [ ] Founders: new-cover budget at about R$1.35M per 31 days (2× plan), via an ADR 0028 amendment?
 - [ ] Founders: destination delay at 48 h with fast-role veto; `accept_admin` delay at 24 h; delay `accept_role(OPERATOR)` too or not? *Yes: [ADR 0040](0040-accept-operator-waits-the-config-delay.md).*
 - [ ] Founders: confirm no scoped delegates for the pilot.
-- [ ] Founders: should `propose_admin` also check that the new key is a Squads v4 vault with `time_lock ≥` the floor (#108 item 4)? It means decoding a Squads account in the program. *No: will be enforced off-chain by `verify-proposal` and the governance watch (not built yet; tracked in #108) ([ADR 0040](0040-accept-operator-waits-the-config-delay.md)).*
+- [ ] Founders: should `propose_admin` also check that the new key is a Squads v4 vault with `time_lock ≥` the floor (#108 item 4)? It means decoding a Squads account in the program. *No: enforced off-chain by `verify-proposal` and the governance watch ([ADR 0040](0040-accept-operator-waits-the-config-delay.md)).*
 - [ ] Verify the Squads v4 details used here: that the time lock counts from approval, that execute needs a member with Execute permission, that an Approved proposal can be cancelled, how `SpendingLimit` accounts are found, and that a spending limit cannot CPI.
 - [ ] Verify Kamino's `check_no_advance_nonce_ix_within_tx` (all instructions or only the first; CPI behaviour).
 - [ ] Verify the items taken from memory in the research: Jupiter Perps custody permissions, Marinade's role split and per-epoch cap, the marginfi bank seeds.

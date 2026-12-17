@@ -65,10 +65,10 @@ function KeyDetails({ r, history }: { r: ReserveView; history: OperatorHistory |
         {history === null
           ? "reading role-handover history…"
           : history.rolesChanged
-            ? <>last accept_role <Explorer value={history.rolesChanged.signature} kind="tx" label={history.rolesChanged.blockTime !== null ? fmtTime(history.rolesChanged.blockTime) : "tx"} /></>
+            ? <>last accept_operator <Explorer value={history.rolesChanged.signature} kind="tx" label={history.rolesChanged.blockTime !== null ? fmtTime(history.rolesChanged.blockTime) : "tx"} /></>
             : history.rolesScanned === 0
-              ? "this RPC keeps no VaultConfig history, so the last accept_role cannot be read"
-              : `no accept_role in VaultConfig's last ${history.rolesScanned} transactions`}
+              ? "this RPC keeps no reserve config history, so the last accept_operator cannot be read"
+              : `no accept_operator in the reserve config's last ${history.rolesScanned} transactions`}
       </Mono>
     </details>
   );
@@ -322,7 +322,7 @@ function Safety({ r }: { r: ReserveView }) {
       {item("Issuer income only moves into the reserve", <>The operator key can move income-inbox BRS only into the reserve (there is no take on issuer income). At worst a stolen key books a stray transfer as income. No instruction lets anyone take BRS out of the inbox elsewhere.</>)}
       {item("Caps bound every outflow", <>A stolen operator key can pay claims only to the fixed payments account, at most {fmtBrs(c.maxClaimPerCall)} per call and {fmtBrs(c.maxClaimPerPeriod)} in any 31 days without the Reserve Admin&rsquo;s approval of the exact amount (ADR 0039), and only against filed claims within remaining cover. New guarantees stay inside the per-guarantee cap and the coverage gate.</>)}
       {item("The operator cannot touch config or capital", <>Config, caps, roles, the allowlist and the capital queue are Reserve Admin instructions (a time-locked Squads multisig). The operator never signs them.</>)}
-      {item("The pauser or a guardian can revoke it at once", <><Mono>revoke_operator</Mono>, signed by the pauser key, a guardian or the admin with no time lock, clears the operator key. Every operator instruction then fails, claim payments included, until the Reserve Admin proposes a new key with <Mono>propose_role</Mono> and that key takes the role with <Mono>accept_operator</Mono>, after the config delay (ADR 0040). The pilot binary has no admin-only claim-payment path.</>)}
+      {item("The pauser or a guardian can revoke it at once", <><Mono>revoke_operator</Mono>, signed by the pauser key, a guardian or the admin with no time lock, clears the operator key. Every operator instruction then fails, claim payments included, until the Reserve Admin proposes a new key with <Mono>propose_operator</Mono> and that key takes the role with <Mono>accept_operator</Mono>, after the config delay (ADR 0040). The pilot binary has no admin-only claim-payment path.</>)}
       {item("Everything it does is public", <>Every guarantee, fee, claim, payment and settlement is an account on <Link href="/reserve" className="ext-link">/reserve</Link>, with its on-chain timestamps.</>)}
     </ul>
   );
@@ -361,7 +361,7 @@ export function OperatorPage() {
             {d && address && address === d.reserve.config.pendingOperator && (
               <>
                 <Note tone="ok">This wallet is the proposed operator key: take the role with accept_operator from {fmtTime(operatorReadyAt(d.reserve.config.pendingOperatorExpiresAt))} until {fmtTime(d.reserve.config.pendingOperatorExpiresAt)} (the config delay, ADR 0040).</Note>
-                <Action label="Accept the operator role" ix="accept_role" request={d.reserve.now >= operatorReadyAt(d.reserve.config.pendingOperatorExpiresAt) && d.reserve.now <= d.reserve.config.pendingOperatorExpiresAt ? { kind: "accept_role", role: 1 } : null} />
+                <Action label="Accept the operator role" ix="accept_operator" request={d.reserve.now >= operatorReadyAt(d.reserve.config.pendingOperatorExpiresAt) && d.reserve.now <= d.reserve.config.pendingOperatorExpiresAt ? { kind: "accept_role", role: 1 } : null} />
               </>
             )}
             <Console locked={locked} />

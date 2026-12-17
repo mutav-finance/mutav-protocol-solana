@@ -8,6 +8,7 @@ This page lists findings from other protocols' audits and incidents, mapped to M
 - **Links.** Links to the current program are pinned to `9bdc985`. Relative code links open the file on the current branch; the line numbers in their text are those of `5ed7769` and no longer match.
 - **Statuses** were updated on 2026-12-10 and corrected on 2026-12-15 where later merges overtook them (#168 to #171, #183, #184, #187 and ADR 0039 in #202). The maintained status of every MUTAV finding is in [known issues](audit-package/known-issues.md); if the two disagree, that page wins.
 - **Words.** "Premium", "policy" and "Yield Vault" appear only in the quoted titles of other protocols' findings. MUTAV's own terms are guarantee fee, guarantee and reserve.
+- **Not updated for the code merged after #202** (the external slot of #211, the guardians' revocation of #213, the settlement floor of #215). Read it as a list of bug classes to try, with the [threat model](audit-package/threat-model.md) for the current code lines.
 - Internal material, not an independent audit.
 - **Severities** are the source's own. They say how bad the bug was there, not here.
 

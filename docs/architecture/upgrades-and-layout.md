@@ -52,6 +52,8 @@ Until the `v2.0.0-devnet` tag, the current program's account layout, events and 
 
 The tag goes with the devnet redeploy of the current program, which is pending ([Status](../status.md#what-runs-where)).
 
+No layout question is open in the [register](../meta/open-questions.md#lean-guarantee-registry-adr-0036-proposed) before that tag. The last one, a hash chain per agency book, is decided: it is not built (founder decision, 2026-12-15). The reserve-wide event sequence and hash on `VaultState` stay the check. A per-book chain can be carved later from the reserved bytes of `AgencyBook`, and would cover only the events after that upgrade.
+
 Three accounts depart from the general layout rules. An auditor should read them with that in mind:
 
 - `PendingConfigChange` holds a variable-length list of parameters, each an enum with data, and has no reserved bytes. It is transient: it is created by a proposal and closed when the change is applied or dropped.

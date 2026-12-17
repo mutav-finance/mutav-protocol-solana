@@ -1,44 +1,47 @@
 # Audit package
 
-This is the entry page for an external auditor of the MUTAV reserve program. It says what the audit target is, which pages to read and in which order.
+This is the entry page for an external auditor of the MUTAV reserve program. It says what the target is, what to read and in which order, how to build and test, how to report, and what we ask for.
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
-## Target
+**Target:** the tag `audit-2026-12`. Audit that commit only. The threat model and the known issues quote lines at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291); only comments in the program changed between it and the tag, with no line moved. [Scope](scope.md#since-internal-audit-5) lists what changed, and what happens with findings after the freeze.
 
-The target is the program on `main`, at a freeze commit that is not chosen yet. The scope page was recounted on the program of [#211](https://github.com/mutav-finance/mutav-protocol-solana/pull/211) at `4014cfb` (2026-12-15). The known-issues page was checked at `c02bc72`; the threat model's line references are still those of `d30b1e8`. All three are refreshed at the freeze.
+**Size:** one Anchor program, 70 instructions, 14 account types, 14,699 lines of Rust without blank and comment lines, in-file unit tests included ([how we counted](scope.md#size)). The program is unaudited: its [reviews so far](../reviews-and-audits.md) are internal, plus one outside review that was not a full audit.
 
-What `main` holds:
+## What to read, in order
 
-- The layout pass ([#187](https://github.com/mutav-finance/mutav-protocol-solana/pull/187), merged 2026-12-10): ADRs 0033 to 0036, with ADR 0038 and the full ADR 0024 set. Internal audit #5 reviewed it.
-- Built after internal audit #5: [ADR 0039](../../decisions/0039-approved-claim-payments-skip-the-automatic-claim-cap.md) (approved claim payments and `veto_approval`), [ADR 0040](../../decisions/0040-accept-operator-waits-the-config-delay.md) (a new operator waits the config delay), [ADR 0041](../../decisions/0041-multi-asset-reserves-by-default.md) (a settlement asset plus asset slots) and [ADR 0043](../../decisions/0043-external-holdings-slot.md) (the external holdings slot, built and inert until its parameters are set). ADR 0039 and ADR 0040 merged in #202. ADR 0041 merged in #205, after the fixes of the last internal audit (#203); its valuation rules and ADR 0043 are #211. [ADR 0044](../../decisions/0044-guardians-may-revoke-the-operator.md) (guardians may revoke the operator) is #213.
-- Accepted and not built: [ADR 0042](../../decisions/0042-brl-stablecoins-held-directly.md) (BRL stablecoins held directly).
+| | Page | Why |
+|---|---|---|
+| 1 | [Scope](scope.md) | What is in and out, sizes, what changed since the last internal audit, where we want you to look hardest |
+| 2 | [Specification](../../spec.md) | The source of truth for accounts, instructions, invariants and caps |
+| 3 | [Threat model](threat-model.md) | Per actor, what it can and cannot do, with the line of code that enforces it |
+| 4 | [Known issues](known-issues.md) and [Known limitations](../known-limitations.md) | What we already know, and what is left out or accepted on purpose |
+| 5 | [Invariants](../invariants.md) and [Upgrades and layout](../../architecture/upgrades-and-layout.md) | The numbered rules the tests assert; what freezes at the tag |
 
-Every pull request that changed the program since the v1 devnet program, including those after internal audit #5, is listed in [Status: what changed since v1](../../status.md#what-changed-since-v1).
+For reference while you read: [Program reference](../../technical-resources/program-reference.md), [Accounts](../../architecture/accounts.md), [Governance and keys](../governance-and-keys.md), the [security baseline](../baseline.md) (Proposed), the [decisions](../../meta/decisions.md) behind each rule, the [glossary](../../introduction/glossary.md), and the [prior-audit checklist](../prior-audit-checklist.md), a dated list of other protocols' findings mapped to this code.
 
-## Files
+## Not in scope
 
-| File | What it is |
-|---|---|
-| [Scope](scope.md) | What is in and out of scope, sizes and how they were counted, build and test commands, and where we want the auditor to look hardest. |
-| [Threat model](threat-model.md) | Actors, assets and trust assumptions; per actor what it can and cannot do, mapped to program constraints (`file:line`); the off-chain trust boundary. |
-| [Known issues](known-issues.md) | One table of every known finding, with source, severity, status and link. |
+The pilot web app, mutav-app, the test-only mock adapter, the devnet deploy scripts, and third-party programs (Squads v4, the token programs, the BRS issuer). Our use of third-party programs is in scope. The reasons are in [Out of scope](scope.md#out-of-scope).
 
-## Reading order
+## Build and test
 
-1. [Status](../../status.md), for which program runs where and the two program names these docs use.
-2. [Scope](scope.md), for the size and the focus areas.
-3. [Specification](../../spec.md), the source of truth for accounts, instructions, invariants and caps.
-4. [Program reference](../../technical-resources/program-reference.md) and [Accounts](../../architecture/accounts.md), for every instruction with its signer, and every account with its seeds and size.
-5. [Known limitations](../known-limitations.md), for what is deliberately not built and the accepted deviations.
-6. [Authority model and security baseline](../baseline.md), then [Governance and keys](../governance-and-keys.md) and the [Threat model](threat-model.md). The baseline is still Proposed ([ADR 0031](../../decisions/0031-chain-neutral-authority-model-and-security-levels.md)); its first lines say which parts this package relies on.
-7. [Invariants](../invariants.md) and [Upgrades and layout](../../architecture/upgrades-and-layout.md).
-8. [Known issues](known-issues.md), so known findings are not reported twice.
-9. [Prior-audit checklist](../prior-audit-checklist.md), a dated input: findings from other protocols' audits mapped to MUTAV code paths.
-10. The [glossary](../../introduction/glossary.md) whenever a term is unclear, and the [decisions](../../meta/decisions.md) behind any rule.
+```sh
+bun install --frozen-lockfile
+anchor build --ignore-keys
+RUST_TEST_THREADS=4 CARGO_BUILD_JOBS=4 cargo test -p mutav-tests
+```
 
-Supporting pages: [Verify a proposal](../verify-proposal.md), [Signing ceremony](../signing-ceremony.md), [Governance watch](../governance-watch.md), [Incident response](../incident-response.md), [Compute units](../../technical-resources/compute-units.md).
+Toolchain versions, the other suites and our last results are in [Build and test](scope.md#build-and-test). No key or secret is needed.
 
-## Reviews so far
+## How to report
 
-None is an independent audit. The dated reports, with the commit each covered, are indexed in [`docs/reviews/`](../../reviews/README.md). The review cycle, and the steps that index does not list (an outside review, the pre-audit triage and a whole-repo audit), are in [Reviews and audits](../reviews-and-audits.md).
+Report a vulnerability privately, as [SECURITY.md](../../../SECURITY.md) says. Do not open a public issue. Give the commit, the impact, and a way to reproduce it on a local validator or in LiteSVM.
+
+## What we ask for
+
+1. An independent review of the program against the specification, starting with the code no internal audit report covers: the external slot, the approved claim payments, the guardians' revocation and the settlement floor.
+2. An attempt to break the two rules that matter most: the coverage gate never blocks a claim payment, and reserve money leaves only to the fixed destinations.
+3. A check of the client and the proposal tooling in scope, at lower priority.
+4. Each finding with a severity, its impact and a reproduction, and a second look at our fixes.
+5. A report we can publish. Tell us if a row of [known issues](known-issues.md) marked Fixed is not.

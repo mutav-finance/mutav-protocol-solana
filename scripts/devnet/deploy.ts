@@ -35,7 +35,7 @@
  * *paths* go to the CLI; this script never opens them.
  *
  * For the real devnet deploy, build with
- * `solana-verify build -- --features short-delays` first (devnet runs the
+ * `solana-verify build --arch v3 --cargo-build-sbf-args="--tools-version v1.57" -- --features short-delays` first (devnet runs the
  * short-delays build; see .github/workflows/release.yml) so the deployed hash
  * is reproducible and matches expected-state.devnet.json.
  */
