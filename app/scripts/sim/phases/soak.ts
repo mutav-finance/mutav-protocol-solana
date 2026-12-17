@@ -93,13 +93,29 @@ export async function P11(sim: Sim) {
     await sim.ok("25.soak", "guardian1", () => pause(sim, "guardian1"));
     await sim.refused("34.paused", "outsider", () => finalizeAdjustment(r, B), "Paused");
     await sim.ok("26.soak", "admin", () => unpause(sim));
-    // After 30 h this refuses AdjustmentExpired: the window was missed, and P11-start needs a fresh run.
-    await sim.ok("34.a", "outsider", () => finalizeAdjustment(r, A));
-    await sim.check("34.cover-raised", "the new cover is in force", async () => (await r.guarantee(A)).legs[0]!.cover === at(2_100));
-    await sim.refused("33.too-soon", "operator", () => adjust(r, A, [at(2_100) + 1n]), "CoverAdjustTooSoon");
-    // The second window opens 30 h after the first proposal.
-    sim.timer("second-window", BigInt((await r.guarantee(A)).coverAnniversaryAt) + 30n * HOUR, "the second adjustment window of a opens");
   });
+  // A missed window is checked as the expiry it is, then A is proposed again: one more day, not a fresh run.
+  const raiseA = (missed: number): Promise<void> => {
+    const timer = missed ? `P11/adjustment-a-${missed}` : "P11-start/adjustment-a";
+    return when(timer, async () => {
+      if (!sim.isDone("34.a") && (sim.isDone(`34.a-missed-${missed}`) || due(`${timer}-expires`))) {
+        const next = missed + 1;
+        await sim.refused(`34.a-missed-${missed}`, "outsider", () => finalizeAdjustment(r, A), "AdjustmentExpired");
+        await sim.ok(`35.a-missed-${missed}`, "operator", () => cancelAdjustment(r, A, "operator"));
+        await sim.ok(`33.a-again-${next}`, "operator", () => adjust(r, A, [at(2_100)]));
+        const from = BigInt(await sim.once(`proposed-a-${next}`, () => sim.chainNow()));
+        sim.timer(`adjustment-a-${next}`, from + 24n * HOUR, "the cover adjustment of a, proposed again, can be finalized");
+        sim.timer(`adjustment-a-${next}-expires`, from + 30n * HOUR, "it expires: run P11 before this");
+        return raiseA(next);
+      }
+      await sim.ok("34.a", "outsider", () => finalizeAdjustment(r, A));
+      await sim.check("34.cover-raised", "the new cover is in force", async () => (await r.guarantee(A)).legs[0]!.cover === at(2_100));
+      await sim.refused("33.too-soon", "operator", () => adjust(r, A, [at(2_100) + 1n]), "CoverAdjustTooSoon");
+      // The second window opens 30 h after the first proposal.
+      sim.timer("second-window", BigInt((await r.guarantee(A)).coverAnniversaryAt) + 30n * HOUR, "the second adjustment window of a opens");
+    });
+  };
+  await raiseA(0);
   await when("P11-start/adjustment-b-expires", async () => {
     await sim.refused("34.expired", "outsider", () => finalizeAdjustment(r, B), "AdjustmentExpired");
     await sim.ok("35.expired", "operator", () => cancelAdjustment(r, B, "operator"));

@@ -103,7 +103,7 @@ The runner never signs for a member. P10 writes one proposal at a time under `p1
 
 P11-start runs right after P1. Run `bun run sim run d1 P11 --confirm-cluster devnet` whenever `status` shows a timer as due; it checks what is due and leaves the rest.
 
-- The first adjustment must be finalized between 24 and 30 hours after P11-start, and the second one between 24 and 30 hours after its own proposal. A missed window needs P11-start and P11 again with `--fresh`.
+- The first adjustment must be finalized between 24 and 30 hours after P11-start, and the second one between 24 and 30 hours after its own proposal. A missed first window costs a day: P11 checks the expiry, proposes the adjustment again and waits another 24 hours. A missed second one needs P11-start and P11 again with `--fresh`.
 - P11 refuses to run while P10 holds the protocol admin role. Run the 24-hour check before P10 starts, or finish P10 inside the window.
 - The last timers start at the end of P10 and take 72 hours.
 

@@ -185,6 +185,21 @@ describe("every phase builds", { timeout: 60_000 }, async () => {
     landed.push(...sim.seen.filter((s) => s.kind === "ok").flatMap((s) => s.names.filter((n) => n !== null)));
   });
 
+  it("P11 after a missed 24 h window records the expiry, proposes again and waits", async () => {
+    const sim = await canned("devnet");
+    sim.phase = "P11";
+    sim.run.state.values["P11-start/reserve"] = "1";
+    for (const t of ["P11-start/adjustment-a", "P11-start/adjustment-a-expires"]) sim.run.state.timers[t] = { due: 1, what: t };
+    chain.pending = LEFT_BY_P11_START;
+    await expect(PHASES.find(([n]) => n === "P11")![2](sim)).rejects.toThrow("timers running");
+    expect(sim.problems).toEqual([]);
+    const ids = sim.seen.map((s) => s.id);
+    expect(ids).toEqual(expect.arrayContaining(["P11/34.a-missed-0", "P11/35.a-missed-0", "P11/33.a-again-1"]));
+    expect(ids).not.toContain("P11/34.a");
+    const { timers } = sim.run.state;
+    expect(timers["P11/adjustment-a-1-expires"]!.due - timers["P11/adjustment-a-1"]!.due).toBe(6 * 3_600);
+  });
+
   it("together they land every instruction apart from the listed ones", async () => {
     const { MATRIX, NO_SUCCESSFUL_STEP } = await import("../matrix");
     expect(Object.keys(MATRIX).filter((n) => !landed.includes(n)).sort()).toEqual(Object.keys(NO_SUCCESSFUL_STEP).sort());
