@@ -1,6 +1,6 @@
 /** Read-only RPC helpers shared by the CLIs. */
 import { createSolanaRpc, fetchEncodedAccount, type Address, type Commitment } from '@solana/kit';
-import { fetchProtocolConfig, fetchReserve, pendingConfigPda, type ProtocolConfig, type ReserveConfig, type VaultState } from '../../../clients/js/src';
+import { externalSlotPda, fetchExternalSlot, fetchProtocolConfig, fetchReserve, pendingConfigPda, type ExternalSlot, type ProtocolConfig, type ReserveConfig, type VaultState } from '../../../clients/js/src';
 
 export const rpcFor = (url: string) => createSolanaRpc(url);
 export type ReadRpc = ReturnType<typeof rpcFor>;
@@ -22,11 +22,11 @@ export async function accountInfo(
   return acc.exists ? { owner: acc.programAddress, data: acc.data as Uint8Array } : null;
 }
 
-/** The protocol, the deploy file's reserve and its state, decoded (both must exist). */
+/** The protocol, the deploy file's reserve, its state and, when it has one, its external slot, decoded. */
 export async function fetchChain(
   rpc: ReadRpc,
   cfg: { programId: Address; reserveIndex: number },
-): Promise<{ protocol: ProtocolConfig; reserve: ReserveConfig; state: VaultState; pendingConfig: { protocol: boolean; reserve: boolean }; notes: string[] }> {
+): Promise<{ protocol: ProtocolConfig; reserve: ReserveConfig; state: VaultState; external?: ExternalSlot; pendingConfig: { protocol: boolean; reserve: boolean }; notes: string[] }> {
   const o = { programAddress: cfg.programId };
   const r = await fetchReserve(rpc, cfg.reserveIndex, o);
   const p = await fetchProtocolConfig(rpc, r.addresses.protocol);
@@ -40,5 +40,6 @@ export async function fetchChain(
     return a.exists && a.programAddress === o.programAddress;
   };
   const pendingConfig = { protocol: await pending(r.addresses.protocol, 'protocol'), reserve: await pending(r.addresses.config, 'reserve') };
-  return { protocol: p.data, reserve: r.config.data, state: r.state.data, pendingConfig, notes };
+  const external = r.config.data.adapterCount > 0 ? (await fetchExternalSlot(rpc, await externalSlotPda(r.addresses.config, o))).data : undefined;
+  return { protocol: p.data, reserve: r.config.data, state: r.state.data, ...(external && { external }), pendingConfig, notes };
 }

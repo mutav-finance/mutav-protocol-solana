@@ -67,6 +67,8 @@ export type DeployConfig = {
    * after init through `propose_destination(DEST_COMPLIANCE)`; required on devnet, optional locally.
    */
   complianceAccount?: Address;
+  /** Optional: the external slot's custody token account (ADR 0043), set through `propose_destination(DEST_CUSTODY)` once the slot exists. */
+  custodyAccount?: Address;
   /** `ProtocolConfig.config_delay_secs` (ADR 0038 d7); verify.ts compares it (audit #5 S-R4-4). */
   configDelaySecs: bigint;
   /** `ReserveConfig.settle_grace_secs` (plan D8; 30 days). */
@@ -182,6 +184,7 @@ export function parseConfig(raw: any): DeployConfig {
     maxCoverAdjustBpsCeiling: int(raw.maxCoverAdjustBpsCeiling, 'maxCoverAdjustBpsCeiling', 65_535),
     rentCollector: addr(raw.rentCollector, 'rentCollector'),
     ...(raw.complianceAccount === undefined || raw.complianceAccount === null ? {} : { complianceAccount: addr(raw.complianceAccount, 'complianceAccount') }),
+    ...(raw.custodyAccount === undefined || raw.custodyAccount === null ? {} : { custodyAccount: addr(raw.custodyAccount, 'custodyAccount') }),
     configDelaySecs: big(raw.configDelaySecs, 'configDelaySecs'),
     settleGraceSecs: big(raw.settleGraceSecs, 'settleGraceSecs'),
     caps: {

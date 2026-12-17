@@ -20,6 +20,7 @@ The program is unaudited. The client matches the program on `main` and cannot re
 | 8 | [App README](../../app/README.md) and [app specification](../../app/docs/spec.md) | The pilot web app: its routes, setup and behaviour. |
 | 9 | [Deployment and operations](deployment-and-operations.md) | How the program is deployed, verified, upgraded and run. |
 | 10 | [Compute units](compute-units.md) | What each instruction costs and the compute limits the composers set. |
+| 11 | [Simulation](simulation.md) | How to run every instruction of the program, its refusals and its limits on a local validator or on devnet. |
 
 ## What an integration looks like
 

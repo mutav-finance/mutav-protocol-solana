@@ -276,7 +276,7 @@ export async function activatePending(url: string, target: Address, payer: KeyPa
   const readyAt = BigInt(pending.data.readyAt);
   log(`waiting for the pending config change to be ready at ${new Date(Number(readyAt) * 1000).toISOString()}`);
   await (await localHarness(p.dir)).waitUntil(rpc, readyAt);
-  await p.send(rpc, payer, await p.composeActivateConfigChange({ programId: MUTAV_PROGRAM_ADDRESS, reserveIndex: 0 }, { reserve }, target, pending.data.payer));
+  await p.send(rpc, payer, await p.composeActivateConfigChange({ programId: MUTAV_PROGRAM_ADDRESS, reserveIndex: 0 }, { reserve }, target, pending.data.payer, pending.data.params));
   log("activate_config_change (permissionless; after refresh)");
 }
 

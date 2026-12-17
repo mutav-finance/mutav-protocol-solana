@@ -9,6 +9,7 @@
  * refusal, ADR 0034 §3): the Codama client fills it in by default.
  */
 import {
+  AccountRole,
   address,
   getAddressEncoder,
   getProgramDerivedAddress,
@@ -17,17 +18,33 @@ import {
   type TransactionSigner,
 } from '@solana/kit';
 import {
+  adjustmentPda,
   configParamsDiff,
   configParamsNeedRefresh,
+  externalSlotPda,
   findIncomeInboxAddress,
   findProgramDataAddress,
   findOwnerTokenAddress,
   bookPda,
   filingPda,
   getActivateConfigChangeInstruction,
+  getAddExternalSlotInstruction,
+  getAdjustCoverInstruction,
   getCancelConfigChangeInstruction,
+  getCloseClaimFilingInstruction,
+  getCloseGuaranteeAccountInstruction,
+  getFinalizeCoverAdjustmentInstruction,
+  getMarkDownExternalInstruction,
+  getMoveToCustodyInstruction,
+  getPostExternalValueInstruction,
   getProposeConfigChangeInstruction,
+  getRecordLateSettlementInstruction,
+  getReturnFromCustodyInstruction,
+  getRevokePauserInstruction,
   getSetAgencyExposureLimitInstruction,
+  getSetExternalBoundsInstruction,
+  getVetoApprovalInstruction,
+  getWithdrawExcessRentInstruction,
   getWithdrawFilingInstruction,
   guaranteePda,
   MAX_PENDING_PARAMS,
@@ -61,9 +78,12 @@ import {
   operatorKeyPda,
   withExternalSlot,
   withOperatorKeyMarkers,
+  withPendingExternalSlot,
   expectBytes32,
   type CapsInput,
   type CreateProductArgs,
+  type ExternalBounds,
+  type ExternalSlot,
   type ProtocolConfig,
   type ProtocolParam,
   type ReserveConfig,
@@ -81,6 +101,8 @@ export const DEST_PAYMENTS = 1;
 export const DEST_TREASURY = 2;
 export const DEST_RENT_COLLECTOR = 3;
 export const DEST_COMPLIANCE = 4;
+/** The external slot's custody account (ADR 0043 d5); the slot is the remaining account. */
+export const DEST_CUSTODY = 5;
 
 export const BPF_LOADER_UPGRADEABLE = address('BPFLoaderUpgradeab1e11111111111111111111111');
 export const SYSTEM_PROGRAM = address('11111111111111111111111111111111');
@@ -106,11 +128,13 @@ export async function associatedTokenAddress(owner: Address, mint: Address, toke
 export const programDataAddress = (programId: Address): Promise<Address> =>
   findProgramDataAddress({ programAddress: programId });
 
-const opts = (cfg: DeployConfig) => ({ programAddress: cfg.programId });
-const reserveOf = (cfg: DeployConfig) => findReserveAddresses(cfg.reserveIndex, opts(cfg));
+/** The program and the reserve an instruction is for. */
+export type Target = Pick<DeployConfig, 'programId' | 'reserveIndex'>;
+const opts = (cfg: Target) => ({ programAddress: cfg.programId });
+const reserveOf = (cfg: Target) => findReserveAddresses(cfg.reserveIndex, opts(cfg));
 
-/** The chain as the composers read it: the protocol and the deploy file's reserve. */
-export type Chain = { protocol: ProtocolConfig; reserve: ReserveConfig };
+/** The chain as the composers read it: the protocol, the deploy file's reserve and its external slot when it has one (ADR 0043). */
+export type Chain = { protocol: ProtocolConfig; reserve: ReserveConfig; external?: ExternalSlot };
 
 // ---------------------------------------------------------------- the init sequence (plan §7.2)
 
@@ -552,7 +576,7 @@ export async function composeAcceptAdmin(cfg: DeployConfig, newAdmin: Transactio
 
 export type DestinationState = {
   kind: number;
-  name: 'payments' | 'treasury' | 'rent collector' | 'compliance account';
+  name: 'payments' | 'treasury' | 'rent collector' | 'compliance account' | 'custody account';
   current: Address;
   want: Address;
   pending: Address;
@@ -563,18 +587,32 @@ export type DestinationState = {
   other: Address;
 };
 
-/** The destinations, chain against file (the compliance account only when the file names one). */
+/** The destinations, chain against file (the compliance and custody accounts only when the file names them). */
 export function destinations(cfg: DeployConfig, chain: Chain): DestinationState[] {
   const { protocol: p, reserve: r } = chain;
   const compliance: DestinationState[] = cfg.complianceAccount
     ? [{ kind: DEST_COMPLIANCE, name: 'compliance account', current: p.complianceAccount, want: cfg.complianceAccount, pending: p.pendingComplianceAccount, readyAt: p.pendingComplianceAt, expiresAt: p.pendingComplianceExpiresAt, other: cfg.programId }]
     : [];
+  const x = chain.external;
+  if (cfg.custodyAccount && !x) throw new Error('the config names a custody account, but the reserve has no external slot (add_external_slot)');
+  const custody: DestinationState[] =
+    cfg.custodyAccount && x
+      ? [{ kind: DEST_CUSTODY, name: 'custody account', current: x.custodyAccount, want: cfg.custodyAccount, pending: x.pendingCustodyAccount, readyAt: x.pendingCustodyAt, expiresAt: x.pendingCustodyExpiresAt, other: cfg.programId }]
+      : [];
   return [
     { kind: DEST_PAYMENTS, name: 'payments', current: r.paymentsAccount, want: cfg.paymentsAccount, pending: r.pendingPaymentsAccount, readyAt: r.pendingPaymentsAt, expiresAt: r.pendingPaymentsExpiresAt, other: r.treasuryAccount },
     { kind: DEST_TREASURY, name: 'treasury', current: r.treasuryAccount, want: cfg.treasuryAccount, pending: r.pendingTreasuryAccount, readyAt: r.pendingTreasuryAt, expiresAt: r.pendingTreasuryExpiresAt, other: r.paymentsAccount },
     { kind: DEST_RENT_COLLECTOR, name: 'rent collector', current: p.rentCollector, want: cfg.rentCollector, pending: p.pendingRentCollector, readyAt: p.pendingRentCollectorAt, expiresAt: p.pendingRentCollectorExpiresAt, other: cfg.programId },
     ...compliance,
+    ...custody,
   ];
+}
+
+/** Appends the external slot, writable, to a destination instruction of kind 5: its remaining account (ADR 0043). */
+export async function withCustodySlot<T extends Instruction>(cfg: Target, kind: number, ix: T): Promise<T> {
+  if (kind !== DEST_CUSTODY) return ix;
+  const a = await reserveOf(cfg);
+  return { ...ix, accounts: [...(ix.accounts ?? []), { address: await externalSlotPda(a.config, opts(cfg)), role: AccountRole.WRITABLE }] };
 }
 
 /**
@@ -594,18 +632,20 @@ export async function composeDestinationChanges(
   const base = { protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId };
   const out: Instruction[] = [];
   const waiting: DestinationState[] = [];
+  const cancel = (kind: number) => withCustodySlot(cfg, kind, getCancelPendingDestinationInstruction({ ...base, authority: admin, kind }, opts(cfg)));
   for (const d of destinations(cfg, chain)) {
     const live = d.readyAt !== 0n && nowSecs <= d.expiresAt;
     if (d.current === d.want) {
-      if (live) out.push(getCancelPendingDestinationInstruction({ ...base, authority: admin, kind: d.kind }, opts(cfg)));
+      if (live) out.push(await cancel(d.kind));
       continue;
     }
     if (live && d.pending === d.want) {
       waiting.push(d);
       continue;
     }
-    if (live) out.push(getCancelPendingDestinationInstruction({ ...base, authority: admin, kind: d.kind }, opts(cfg)));
-    out.push(getProposeDestinationInstruction({ ...base, admin, newAccount: d.want, otherAccount: await destinationOther(cfg, d, d.want), kind: d.kind }, opts(cfg)));
+    if (live) out.push(await cancel(d.kind));
+    const propose = getProposeDestinationInstruction({ ...base, admin, newAccount: d.want, otherAccount: await destinationOther(cfg, d, d.want), kind: d.kind }, opts(cfg));
+    out.push(await withCustodySlot(cfg, d.kind, propose));
   }
   return { instructions: out, waiting };
 }
@@ -615,7 +655,11 @@ export async function composeActivateDestinations(cfg: DeployConfig, chain: Chai
   const a = await reserveOf(cfg);
   const base = { protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId };
   const ready = destinations(cfg, chain).filter((d) => d.readyAt !== 0n && d.pending === d.want && nowSecs >= d.readyAt && nowSecs <= d.expiresAt);
-  return Promise.all(ready.map(async (d) => getActivatePendingDestinationInstruction({ ...base, newAccount: d.pending, otherAccount: await destinationOther(cfg, d, d.pending), kind: d.kind }, opts(cfg))));
+  return Promise.all(
+    ready.map(async (d) =>
+      withCustodySlot(cfg, d.kind, getActivatePendingDestinationInstruction({ ...base, newAccount: d.pending, otherAccount: await destinationOther(cfg, d, d.pending), kind: d.kind }, opts(cfg))),
+    ),
+  );
 }
 
 /** `other_account` for `key`: `d.other`, or for the compliance account the key's `OperatorKey` marker (the program refuses a key whose marker exists). */
@@ -693,7 +737,7 @@ export async function composeSetCaps(cfg: DeployConfig, chain: Chain, admin: Tra
 }
 
 /** `refresh`, with the reserve's external slot as its remaining account when it has one (ADR 0043). */
-async function composeRefresh(cfg: DeployConfig, reserve: Pick<ReserveConfig, 'adapterCount'>): Promise<Instruction> {
+async function composeRefresh(cfg: Target, reserve: Pick<ReserveConfig, 'adapterCount'>): Promise<Instruction> {
   const a = await reserveOf(cfg);
   const ix = getRefreshInstruction(
     { protocol: a.protocol, reserveConfig: a.config, state: a.state, reserve: a.reserve, pendingDeposits: a.pendingDeposits, pendingRedemptions: a.pendingRedemptions, claims: a.claims, eventAuthority: a.eventAuthority, program: cfg.programId },
@@ -755,15 +799,16 @@ export async function composeConfigLoosenings(cfg: DeployConfig, chain: Chain, a
 
 /**
  * `refresh` + `activate_config_change` of `target`'s pending change. Permissionless; the rent goes back to `payer`.
- * A `Guardian` change carries the new keys' operator markers (`guardianKeys`, from the pending params; audit #5 AV-P2-2).
+ * `params` are the pending change's: a `Guardian` one adds the new key's operator marker (audit #5 AV-P2-2), an
+ * external-slot one the slot (ADR 0043). `book` goes with an `AgencyExposureLimit`.
  */
 export async function composeActivateConfigChange(
-  cfg: DeployConfig,
-  chain: Chain,
+  cfg: Target,
+  chain: Pick<Chain, 'reserve'>,
   target: Address,
   payer: Address,
+  params: readonly PendingParam[],
   book?: Address,
-  guardianKeys: readonly Address[] = [],
 ): Promise<Instruction[]> {
   const a = await reserveOf(cfg);
   const refresh = await composeRefresh(cfg, chain.reserve);
@@ -782,16 +827,27 @@ export async function composeActivateConfigChange(
     },
     opts(cfg),
   );
-  return [refresh, guardianKeys.length ? await withOperatorKeyMarkers(activate, guardianKeys, opts(cfg)) : activate];
+  const guardians = params.flatMap((p) => (p.__kind === 'Guardian' ? [p.key] : []));
+  return [refresh, await withPendingExternalSlot(await withOperatorKeyMarkers(activate, guardians, opts(cfg)), a.config, params, opts(cfg))];
 }
 
-/** `cancel_config_change` of `target`: the veto (admin, pauser or a guardian). */
-export async function composeCancelConfigChange(cfg: DeployConfig, target: Address, authority: TransactionSigner, payer: Address): Promise<Instruction> {
+/**
+ * `cancel_config_change` of `target`: the veto (admin, pauser or a guardian). `params` are the pending change's: an
+ * external-slot one adds the slot (ADR 0043).
+ */
+export async function composeCancelConfigChange(
+  cfg: Target,
+  target: Address,
+  authority: TransactionSigner,
+  payer: Address,
+  params: readonly PendingParam[],
+): Promise<Instruction> {
   const a = await reserveOf(cfg);
-  return getCancelConfigChangeInstruction(
+  const ix = getCancelConfigChangeInstruction(
     { authority, protocol: a.protocol, reserveConfig: a.config, state: a.state, pendingConfig: await pendingConfigPda(target, opts(cfg)), payer, eventAuthority: a.eventAuthority, program: cfg.programId },
     opts(cfg),
   );
+  return withPendingExternalSlot(ix, a.config, params, opts(cfg));
 }
 
 /** `withdraw_filing` (ADR 0038 d5): the protocol admin releases a filed claim's provision exactly. */
@@ -826,4 +882,121 @@ export async function composeSetAllowlistRoot(cfg: DeployConfig, root: Uint8Arra
     { admin, protocol: a.protocol, reserveConfig: a.config, state: a.state, eventAuthority: a.eventAuthority, program: cfg.programId, root: expectBytes32(root, 'root') },
     opts(cfg),
   );
+}
+
+// ---------------------------------------------------------------- composed only by the simulation so far (app/scripts/simulate.ts)
+
+/** The accounts every reserve instruction shares, under the generated builders' names. */
+async function baseAccounts(cfg: Target) {
+  const { config, ...a } = await reserveOf(cfg);
+  return { ...a, reserveConfig: config, program: cfg.programId };
+}
+
+/** A guarantee of an agency's book, by its seeds. */
+export type GuaranteeRef = { agencyKey: Uint8Array; agencySeq: number };
+/** A guarantee with the product it was registered on. */
+export type ProductGuaranteeRef = GuaranteeRef & { productId: number; productVersion: number };
+/** A claim filing, by its seeds. */
+export type FilingRef = GuaranteeRef & { noticeRefHash: Uint8Array };
+
+async function guaranteeAccounts(cfg: Target, { agencyKey, agencySeq }: GuaranteeRef) {
+  const b = await baseAccounts(cfg);
+  return {
+    ...b,
+    agencyKey,
+    agencySeq,
+    book: await bookPda(b.reserveConfig, agencyKey, opts(cfg)),
+    guarantee: await guaranteePda(b.reserveConfig, agencyKey, agencySeq, opts(cfg)),
+  };
+}
+async function adjustmentAccounts(cfg: Target, g: ProductGuaranteeRef) {
+  const a = await guaranteeAccounts(cfg, g);
+  return { ...a, product: await productPda(g.productId, g.productVersion, opts(cfg)), pending: await adjustmentPda(a.guarantee, opts(cfg)) };
+}
+async function filingAccounts(cfg: Target, f: FilingRef) {
+  const g = await guaranteeAccounts(cfg, f);
+  return { ...g, noticeRefHash: f.noticeRefHash, claimFiling: await filingPda({ ...g, noticeRefHash: f.noticeRefHash }, opts(cfg)) };
+}
+async function slotAccounts(cfg: Target) {
+  const b = await baseAccounts(cfg);
+  return { ...b, external: await externalSlotPda(b.reserveConfig, opts(cfg)) };
+}
+
+/** `revoke_pauser`: clears a pending pauser; refused while a pauser is set. Admin. */
+export async function composeRevokePauser(cfg: Target, admin: TransactionSigner): Promise<Instruction> {
+  return getRevokePauserInstruction({ ...(await baseAccounts(cfg)), admin }, opts(cfg));
+}
+
+/** `adjust_cover`: proposes new covers per leg. Operator, with a separate rent payer. */
+export async function composeAdjustCover(
+  cfg: Target,
+  s: { operator: TransactionSigner; payer: TransactionSigner },
+  g: ProductGuaranteeRef,
+  covers: bigint[],
+  refsRoot: Uint8Array,
+): Promise<Instruction> {
+  return getAdjustCoverInstruction({ ...(await adjustmentAccounts(cfg, g)), ...s, covers, refsRoot: expectBytes32(refsRoot, 'refsRoot') }, opts(cfg));
+}
+
+/** `finalize_cover_adjustment`, after the product's delay. Permissionless; the rent goes back to `payer`. */
+export async function composeFinalizeCoverAdjustment(cfg: Target, g: ProductGuaranteeRef, payer: Address): Promise<Instruction> {
+  return getFinalizeCoverAdjustmentInstruction({ ...(await adjustmentAccounts(cfg, g)), payer }, opts(cfg));
+}
+
+/** `record_late_settlement`, for a notice with no filing account. Operator. */
+export async function composeRecordLateSettlement(cfg: Target, operator: TransactionSigner, f: FilingRef, settlementHash: Uint8Array): Promise<Instruction> {
+  return getRecordLateSettlementInstruction({ ...(await filingAccounts(cfg, f)), operator, settlementHash: expectBytes32(settlementHash, 'settlementHash') }, opts(cfg));
+}
+
+/** `veto_approval`: the pauser or a guardian clears a claim's approval. */
+export async function composeVetoApproval(cfg: Target, vetoer: TransactionSigner, f: FilingRef): Promise<Instruction> {
+  return getVetoApprovalInstruction({ ...(await filingAccounts(cfg, f)), vetoer }, opts(cfg));
+}
+
+/** `close_claim_filing`: reclaims a closed guarantee's filing. Permissionless; the rent goes to the collector. */
+export async function composeCloseClaimFiling(cfg: Target, rentCollector: Address, f: FilingRef): Promise<Instruction> {
+  return getCloseClaimFilingInstruction({ ...(await filingAccounts(cfg, f)), rentCollector }, opts(cfg));
+}
+
+/** `close_guarantee_account`: reclaims a closed guarantee's record. Permissionless; the rent goes to the collector. */
+export async function composeCloseGuaranteeAccount(cfg: Target, rentCollector: Address, g: GuaranteeRef): Promise<Instruction> {
+  return getCloseGuaranteeAccountInstruction({ ...(await guaranteeAccounts(cfg, g)), rentCollector }, opts(cfg));
+}
+
+/** `withdraw_excess_rent`: the lamports above rent of a program account, to the collector. Permissionless. */
+export async function composeWithdrawExcessRent(cfg: Target, rentCollector: Address, target: Address): Promise<Instruction> {
+  return getWithdrawExcessRentInstruction({ ...(await baseAccounts(cfg)), rentCollector, target }, opts(cfg));
+}
+
+/** `add_external_slot` (ADR 0043): inert until its bounds and custody account are set; never removed. Admin, who pays the rent. */
+export async function composeAddExternalSlot(cfg: Target, admin: TransactionSigner): Promise<Instruction> {
+  return getAddExternalSlotInstruction({ ...(await slotAccounts(cfg)), admin, payer: admin }, opts(cfg));
+}
+
+/** `set_external_bounds`: tightenings only; a loosening is an `ExternalBounds` param of `propose_config_change`. Admin. */
+export async function composeSetExternalBounds(cfg: Target, admin: TransactionSigner, bounds: ExternalBounds): Promise<Instruction> {
+  return getSetExternalBoundsInstruction({ ...(await slotAccounts(cfg)), admin, bounds }, opts(cfg));
+}
+
+/** `post_external_value`: a loss, or `0n` to confirm the value, on a new attestation. Admin. */
+export async function composePostExternalValue(cfg: Target, admin: TransactionSigner, loss: bigint, attestationHash: Uint8Array): Promise<Instruction> {
+  return getPostExternalValueInstruction({ ...(await slotAccounts(cfg)), admin, loss, attestationHash: expectBytes32(attestationHash, 'attestationHash') }, opts(cfg));
+}
+
+/** `mark_down_external`: raises the emergency markdown. Admin, pauser or a guardian. */
+export async function composeMarkDownExternal(cfg: Target, signer: TransactionSigner, markdownBps: number): Promise<Instruction> {
+  return getMarkDownExternalInstruction({ ...(await slotAccounts(cfg)), signer, markdownBps }, opts(cfg));
+}
+
+type CustodyMove = Pick<ReserveConfig, 'reserveMint' | 'reserveTokenProgram'> & { custodyAccount: Address; amount: bigint };
+const moveAccounts = async (cfg: Target, m: CustodyMove) => ({ ...(await slotAccounts(cfg)), custodyAccount: m.custodyAccount, reserveMint: m.reserveMint, tokenProgram: m.reserveTokenProgram, amount: m.amount });
+
+/** `move_to_custody`: the settlement asset to the slot's pinned custody account. Admin. */
+export async function composeMoveToCustody(cfg: Target, admin: TransactionSigner, m: CustodyMove): Promise<Instruction> {
+  return getMoveToCustodyInstruction({ ...(await moveAccounts(cfg, m)), admin }, opts(cfg));
+}
+
+/** `return_from_custody`, signed by the custody account's token authority. */
+export async function composeReturnFromCustody(cfg: Target, authority: TransactionSigner, m: CustodyMove): Promise<Instruction> {
+  return getReturnFromCustodyInstruction({ ...(await moveAccounts(cfg, m)), authority }, opts(cfg));
 }
