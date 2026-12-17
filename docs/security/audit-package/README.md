@@ -4,7 +4,7 @@ This is the entry page for an external auditor of the MUTAV reserve program. It 
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
-**Target:** `main`, at a freeze commit still to be tagged. Until the tag, quote and read from [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291) (2026-12-15): the three pages below were checked against it. After the tag, audit the tagged commit only. [Scope](scope.md#since-internal-audit-5) says what may still change before it.
+**Target:** the tag `audit-2026-12`. Audit that commit only. The threat model and the known issues quote lines at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291); only comments in the program changed between it and the tag, with no line moved. [Scope](scope.md#since-internal-audit-5) lists what changed, and what happens with findings after the freeze.
 
 **Size:** one Anchor program, 70 instructions, 14 account types, 14,699 lines of Rust without blank and comment lines, in-file unit tests included ([how we counted](scope.md#size)). The program is unaudited: its [reviews so far](../reviews-and-audits.md) are internal, plus one outside review that was not a full audit.
 

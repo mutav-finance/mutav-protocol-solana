@@ -4,7 +4,7 @@ This page applies the chain-neutral authority model and the security levels of t
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 >
-> **Code references** are `file:line` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291) on `main` (2026-12-15, the merge of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)), linked through GitHub at that commit. Each was re-read against that commit on 2026-12-15. They are refreshed at the freeze commit, which is not tagged yet. Paths are under `programs/mutav/src/`. Terms (protocol admin, operator, pauser, guardians, MUTAV staff, admin app) are defined in the [baseline](../baseline.md#roles) and the [glossary](../../introduction/glossary.md#authority).
+> **Code references** are `file:line` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f8408eb106e038dcd4a09594d19f62e291) on `main` (2026-12-15, the merge of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)), linked through GitHub at that commit. Each was re-read against that commit on 2026-12-15. They hold at the tag `audit-2026-12` too: only comments in the program changed since, with no line moved. Paths are under `programs/mutav/src/`. Terms (protocol admin, operator, pauser, guardians, MUTAV staff, admin app) are defined in the [baseline](../baseline.md#roles) and the [glossary](../../introduction/glossary.md#authority).
 
 ## Assets
 
