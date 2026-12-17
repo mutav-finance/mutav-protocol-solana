@@ -31,7 +31,7 @@ export type Account = { owner: Address; data: Uint8Array } | null;
 
 export const BUILD_HELP =
   'build the release locally and pass it with --so: check out the signed tag, run ' +
-  '`solana-verify build --arch v3 --library-name mutav --base-image <VERIFY_BASE_IMAGE from .github/workflows/release.yml>` ' +
+  '`solana-verify build --arch v3 --cargo-build-sbf-args="--tools-version v1.57" --library-name mutav --base-image <VERIFY_BASE_IMAGE from .github/workflows/release.yml>` ' +
   '(for a devnet release whose summary says features short-delays, append `-- --features short-delays`; ' +
   'docs/security/verify-proposal.md), then `solana-verify get-executable-hash target/deploy/mutav.so` must print the intent\'s expectedHash';
 

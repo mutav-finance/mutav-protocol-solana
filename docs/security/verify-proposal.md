@@ -67,11 +67,12 @@ For an upgrade, first reproduce the build at the signed release tag, as the rele
 
 ```
 git checkout <tag>
-solana-verify build --arch v3 --library-name mutav --base-image <VERIFY_BASE_IMAGE from release.yml>
+solana-verify build --arch v3 --cargo-build-sbf-args="--tools-version v1.57" \
+  --library-name mutav --base-image <VERIFY_BASE_IMAGE from release.yml>
 solana-verify get-executable-hash target/deploy/mutav.so
 ```
 
-For a devnet release built with the `short-delays` features (the release summary's `features` line), append `-- --features short-delays` to the build command, as the workflow does; without it the hash never matches. `--arch v3` matters too: the tool defaults to v0, and Anchor and the tests use v3. Then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
+For a devnet release built with the `short-delays` features (the release summary's `features` line), append `-- --features short-delays` to the build command, as the workflow does; without it the hash never matches. `--arch v3` and the platform-tools version matter too: the tool defaults to v0 and to the image's compiler (v1.54), while Anchor and the tests use v3 and v1.57. Then add `--so target/deploy/mutav.so`. Without `--so` an upgrade always fails.
 
 For a `return_unsolicited`, add `--transfer-sig <signature of the original transfer>` (audit #5 R5T-2). The program pays only the compliance account (design B), so this is a record check: the tool reads that transaction and fails unless `ref_hash = sha256(signature bytes)`, the transfer brought at least the amount into the reserve, and it is at most 30 days old (a burn of surplus shares: at most the shares it brought in). Without the flag a return always fails.
 
