@@ -88,13 +88,7 @@ export async function P11(sim: Sim) {
   const { admin } = await protocolConfig(sim);
   if (admin !== k.admin.address) throw new Error(`the protocol admin is ${admin}: finish P10, which hands the role back, before P11`);
 
-  // +24 h. The pause is checked after the delay, so only now does it show.
-  await when("P11-start/adjustment-a", async () => {
-    await sim.ok("25.soak", "guardian1", () => pause(sim, "guardian1"));
-    await sim.refused("34.paused", "outsider", () => finalizeAdjustment(r, B), "Paused");
-    await sim.ok("26.soak", "admin", () => unpause(sim));
-  });
-  // A missed window is checked as the expiry it is, then A is proposed again: one more day, not a fresh run.
+  // +24 h. A missed window is checked as the expiry it is, then A is proposed again: one more day, not a fresh run.
   const raiseA = (missed: number): Promise<void> => {
     const timer = missed ? `P11/adjustment-a-${missed}` : "P11-start/adjustment-a";
     return when(timer, async () => {
@@ -108,6 +102,11 @@ export async function P11(sim: Sim) {
         sim.timer(`adjustment-a-${next}-expires`, from + 30n * HOUR, "it expires: run P11 before this");
         return raiseA(next);
       }
+      // The pause is checked after the delay and before the expiry has passed, so only now does it show.
+      const n = missed ? `-${missed}` : "";
+      await sim.ok(`25.soak${n}`, "guardian1", () => pause(sim, "guardian1"));
+      await sim.refused(`34.paused${n}`, "outsider", () => finalizeAdjustment(r, A), "Paused");
+      await sim.ok(`26.soak${n}`, "admin", () => unpause(sim));
       await sim.ok("34.a", "outsider", () => finalizeAdjustment(r, A));
       await sim.check("34.cover-raised", "the new cover is in force", async () => (await r.guarantee(A)).legs[0]!.cover === at(2_100));
       await sim.refused("33.too-soon", "operator", () => adjust(r, A, [at(2_100) + 1n]), "CoverAdjustTooSoon");
