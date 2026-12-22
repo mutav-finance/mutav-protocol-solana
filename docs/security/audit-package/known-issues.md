@@ -37,7 +37,8 @@ The other Fixed rows were not re-read. They stand as of 2026-12-14.
 | Reviews of #211, the external slot (2026-12-15) | 4 | 0 | 0 | 5 | 0 | 9 |
 | Local simulation and review of #215 (2026-12-15) | 4 | 0 | 0 | 1 | 0 | 5 |
 | Package refresh (2026-12-15, `9a2282f`) | 1 | 0 | 1 | 0 | 0 | 2 |
-| **Total** | **167** | **15** | **40** | **20** | **4** | **246** |
+| Dependency advisories (2026-12-22) | 0 | 0 | 0 | 1 | 0 | 1 |
+| **Total** | **167** | **15** | **40** | **21** | **4** | **247** |
 
 The "Accepted" column includes the three rows whose status is "Deferred, none planned" (PD-F1, PD-NEW-E, A1-#56).
 
@@ -311,6 +312,7 @@ No Critical finding is known. What is left at High and Medium:
 | SF-5 | `verify-proposal` compared `max_held_bps` with the cap on one merged end state, so a proposal could break the rule in between or later | review of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) | Not rated | Fixed | [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215) [`fd8f17c`](https://github.com/mutav-finance/mutav-protocol-solana/commit/fd8f17c), before the merge: both the state after the message and the state after the pending change are checked |
 | RF-1 | `cancel_config_change` has no durable-nonce check when the protocol admin signs it, unlike the other cancels it signs | package refresh (2026-12-15) | Info | Open | `config_change.rs:610-622`. It can only drop a pending change ([threat model](threat-model.md#open-questions-on-authority)) |
 | RF-2 | The pilot app's operator page looks for the last operator change in `accept_role`, which operators no longer use, and leaves out of the activity list every operator instruction its table does not name, such as `adjust_cover` and `record_liability_end` | package refresh (2026-12-15) | Not rated | Fixed | `app/lib/server/operator.ts`: the last change is `accept_operator`, and the activity list names every program instruction from the generated client, with no table of its own. App only, not an audit target. The governance watch does not use this code |
+| DA-1 | `bigint-buffer` 1.1.5 in the pilot app has a high advisory, buffer overflow in the native `toBigIntLE()` ([GHSA-3gc7-fjrx-p6mg](https://github.com/advisories/GHSA-3gc7-fjrx-p6mg)), with no patched release | dependency advisories (2026-12-22) | Not rated | Accepted | `app/bun.lock`, through `@sqds/multisig` 2.1.4 > `@solana/spl-token` 0.3.x > `@solana/buffer-layout-utils` > `bigint-buffer`. 1.1.5 is the latest release, `@sqds/multisig` 2.1.4 is its latest and pins `@solana/spl-token` ^0.3.6, and `@solana/spl-token` 0.4.x still pulls in the same package. No fork has been verified, so none is used. Not reachable: the native binding is never built, because `bigint-buffer` is not in `trustedDependencies` and bun skips its install script, so the pure-JS fallback loads; `@sqds/multisig` is imported only by `app/lib/server/squads.ts` (server-only, in `serverExternalPackages`); the one Squads path that uses the SPL Token program client, `spendingLimitUse`, is never called. Never add `bigint-buffer` to `trustedDependencies`. Re-check when `@sqds/multisig` publishes a new release, or when the app stops depending on it. App only, not an audit target |
 
 ## Sources
 
