@@ -2,7 +2,9 @@
 
 Everything needed to tweak and re-render the submitted Colosseum demo, [`../mutav-demo-final.mp4`](../mutav-demo-final.mp4) (2:20.6, 1080p30, −14 LUFS). The folder layout mirrors the working folder the cut was made in, because the build reads its siblings by relative path (`../captions.en.srt`, `../vo-script.final.md`, `../intro/out/…`, `../music/…`).
 
-The cut is built with [HyperFrames](https://hyperframes.heygen.com) (`hyperframes@0.8.150`, pinned in `procut/package.json`). It also needs Node and ffmpeg. The first `npx` run downloads HyperFrames and its headless Chrome.
+The cut is built with [HyperFrames](https://hyperframes.heygen.com) (`hyperframes@0.8.150`, pinned in each `npx` command and in `tools/final.sh`). It also needs Node and ffmpeg. The first `npx` run downloads HyperFrames and its headless Chrome.
+
+The `package.json` files in `ch3-flows/`, `hyperframes-agency/`, `intro/` and `procut/` were removed: they had no lockfile and only held `npx` script shortcuts. To get them back, run `git checkout c0a9e07 -- docs/demo/production/source/{ch3-flows,hyperframes-agency,intro,procut}/package.json` from the repo root.
 
 ## Re-render the final
 
