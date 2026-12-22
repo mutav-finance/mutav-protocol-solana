@@ -66,6 +66,7 @@ No independent audit has been completed. The internal reviews, the outside revie
 | [Governance watch](governance-watch.md) | What the read-only watcher checks, and its limits. |
 | [Incident response](incident-response.md) | Pause scope and the runbooks: operator or pauser compromise, a frozen reserve, unsolicited money, vetoes. |
 | [Reviews and audits](reviews-and-audits.md) | Test suites, CI gates and the review cycle. |
+| [Forced dependency versions](overrides.md) | Every `overrides` entry in a `package.json`: the advisory it clears and when to drop it. |
 | [Known limitations](known-limitations.md) | Deferred and not-built features, and accepted constraints. |
 | [Prior-audit checklist](prior-audit-checklist.md) | Findings from other protocols' audits and incidents, mapped to MUTAV code paths. A dated input for the auditor. |
 
