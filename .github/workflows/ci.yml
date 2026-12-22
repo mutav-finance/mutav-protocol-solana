@@ -112,13 +112,13 @@ jobs:
       # build-flavour marker. Each is checked by name, so a renamed or
       # filtered-out test fails the step instead of passing with 0 run.
       - name: cargo test (program unit tests, default build)
-        run: cargo test -p mutav --lib
+        run: cargo test --locked -p mutav --lib
 
       - name: cargo test (short-delays build, its flavour-specific tests)
         run: |
           set -o pipefail
           # Plain output (CARGO_TERM_COLOR is always): the names are grepped below.
-          cargo test -p mutav --lib --features short-delays short_delays_ -- --color never | tee "$RUNNER_TEMP/short-delays-tests.txt"
+          cargo test --locked -p mutav --lib --features short-delays short_delays_ -- --color never | tee "$RUNNER_TEMP/short-delays-tests.txt"
           for t in \
             short_delays_drops_the_config_delay_floor_to_60s \
             short_delays_drops_the_destination_and_admin_handover_delays_to_60s \
@@ -146,12 +146,12 @@ jobs:
           fi
 
       - name: cargo test (LiteSVM)
-        run: cargo test -p mutav-tests
+        run: cargo test --locked -p mutav-tests
 
       # The adjust_cover model on a second fixed seed: every required
       # outcome must be reached on both.
       - name: cargo test (adjust_cover model, seed 2)
-        run: cargo test -p mutav-tests --test adjust_cover_props
+        run: cargo test --locked -p mutav-tests --test adjust_cover_props
         env:
           MUTAV_MODEL_SEED: "11"
 
