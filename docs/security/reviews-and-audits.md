@@ -49,6 +49,8 @@ Every pull request to `main` runs [`ci.yml`](../../.github/workflows/ci.yml). A 
 | No-keys check | [`scripts/check-no-keys.sh`](../../scripts/check-no-keys.sh) finds a secret-key or signing API in `clients/js/src`, `app` or `scripts`, outside its allowlist. |
 | Script tests and typecheck | A deploy or release script check fails. |
 | App lint, typecheck, unit tests and build | The pilot app fails any of them. |
+| `bun audit` (both `bun.lock` files, [`deps-audit.yml`](../../.github/workflows/deps-audit.yml), also weekly) | A lockfile is out of date, or a package has a known advisory that is not accepted in [Known issues](audit-package/known-issues.md). Forced versions are in [Forced dependency versions](overrides.md). |
+| `cargo deny check advisories bans sources` ([`deny.toml`](../../deny.toml), also weekly) | A crate has a RustSec advisory, is yanked, or comes from anywhere but crates.io. |
 | `idl-compat` | From the first release tag, the IDL changes in a way that is not allowed (reordered, retyped or removed fields; changed instruction arguments or accounts; changed events). |
 
 Release builds keep overflow checks on ([`Cargo.toml`](../../Cargo.toml)). Releases use a verified build: the [`release.yml`](../../.github/workflows/release.yml) workflow builds with `solana-verify`, records the executable hash, writes a buffer and prepares a Squads upgrade proposal. It never executes an upgrade. Squads members review, reproduce the hash, decode every instruction in the proposal, and execute after the time lock. See [specification §14.5](../spec.md#145-upgrade-runbook).

@@ -1,0 +1,43 @@
+# cargo-deny (.github/workflows/deps-audit.yml): `cargo deny check advisories bans sources`.
+# Licences are not checked here. Every ignored advisory names why it is accepted
+# and when to drop it; together they are row DA-2 in docs/security/audit-package/known-issues.md.
+
+[advisories]
+# Unmaintained and unsound notices fail too, like vulnerabilities.
+unmaintained = "all"
+yanked = "deny"
+ignore = [
+    # Recorded 2026-12-22 (DA-2). This PR does not touch Cargo.lock, so the program bytes stay those
+    # CI already builds. "Lock refresh" below means a Cargo.lock update PR that rebuilds the program
+    # and compares its verified-build hash; drop the entry there.
+
+    # In the program crate's host dependency graph (anchor-lang, solana-* and spl-* crates).
+    { id = "RUSTSEC-2026-0649", reason = "serde_json 1.0.151 RawValue from Map skips validation. No JSON is parsed on chain; host tooling reads only our own IDL and fixtures. Drop at the lock refresh to >= 1.0.157" },
+    { id = "RUSTSEC-2026-0650", reason = "serde_json 1.0.151 stack overflow on deep untrusted input. Same reach as above. Drop at the lock refresh to >= 1.0.157" },
+    { id = "RUSTSEC-2026-0659", reason = "serde_json 1.0.151 non-UTF-8 error message for a bool map key. Same reach as above. Drop at the lock refresh to >= 1.0.156" },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 backend bug. The SBF target has no AVX-512; host builds are tests and IDL generation. Fixed only in 5.x: drop when the solana-* crates move to curve25519-dalek >= 5.1.0" },
+    { id = "RUSTSEC-2025-0141", reason = "bincode 1.3.3 unmaintained, no vulnerability. Pinned by anchor-lang 1.2.2 and solana-* crates. Drop when Anchor moves off bincode 1.x" },
+    { crate = "serde@1.0.229", reason = "Yanked, no advisory. Drop at the lock refresh" },
+    { crate = "serde_core@1.0.229", reason = "Yanked, no advisory. Drop at the lock refresh" },
+    { crate = "serde_derive@1.0.229", reason = "Yanked, no advisory. Drop at the lock refresh" },
+
+    # Only in the test harness (mutav-tests, LiteSVM, the SVM runtime crates): never in the program.
+    { id = "RUSTSEC-2026-0385", reason = "ctutils 0.4.2 non-constant-time ops, test-only (no secrets in tests). Drop at the lock refresh to >= 0.4.4" },
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing variability, test-only via k256. Fixed only in 0.7.6: drop when litesvm's tree moves to it" },
+    { id = "RUSTSEC-2025-0161", reason = "libsecp256k1 0.7.2 unmaintained, test-only via solana-bpf-loader-program. Drop when LiteSVM drops it" },
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained, test-only via ark-* / light-poseidon. Drop when upstream replaces it" },
+    { id = "RUSTSEC-2024-0388", reason = "derivative unmaintained, test-only via ark-* 0.4. Drop when upstream replaces it" },
+    { id = "RUSTSEC-2021-0139", reason = "ansi_term unmaintained, test-only via litesvm-token / mutav-tests. Drop when upstream replaces it" },
+    { crate = "pin-project-lite@0.2.17", reason = "Yanked, no advisory, test-only. Drop at the lock refresh" },
+]
+
+[bans]
+# The Solana and Anchor tree carries many duplicate versions; report, do not fail.
+multiple-versions = "warn"
+
+[sources]
+# Only crates.io: no git dependencies, no other registry.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

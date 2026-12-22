@@ -4,7 +4,7 @@ This page lists every finding we know of, from every review of this repository, 
 
 > This page describes the program on `main`. What is deployed may differ. See [Status](../../status.md).
 
-**Status on 2026-12-15, against `main` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f)** (the merge of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)). The audit target is the tag `audit-2026-12`: between the two commits only comments in the program changed. Features we have chosen not to build are not repeated here: they are in [Known limitations](../known-limitations.md), with the deviations the layout pass accepts.
+**Status on 2026-12-22.** Re-checked on 2026-12-15 against `main` at [`9a2282f`](https://github.com/mutav-finance/mutav-protocol-solana/commit/9a2282f) (the merge of [#215](https://github.com/mutav-finance/mutav-protocol-solana/pull/215)). The audit target is the tag `audit-2026-12`: between the two commits only comments in the program changed. Features we have chosen not to build are not repeated here: they are in [Known limitations](../known-limitations.md), with the deviations the layout pass accepts.
 
 What was re-checked against that commit:
 
@@ -37,8 +37,8 @@ The other Fixed rows were not re-read. They stand as of 2026-12-14.
 | Reviews of #211, the external slot (2026-12-15) | 4 | 0 | 0 | 5 | 0 | 9 |
 | Local simulation and review of #215 (2026-12-15) | 4 | 0 | 0 | 1 | 0 | 5 |
 | Package refresh (2026-12-15, `9a2282f`) | 1 | 0 | 1 | 0 | 0 | 2 |
-| Dependency advisories (2026-12-22) | 0 | 0 | 0 | 1 | 0 | 1 |
-| **Total** | **167** | **15** | **40** | **21** | **4** | **247** |
+| Dependency advisories (2026-12-22) | 0 | 0 | 0 | 2 | 0 | 2 |
+| **Total** | **167** | **15** | **40** | **22** | **4** | **248** |
 
 The "Accepted" column includes the three rows whose status is "Deferred, none planned" (PD-F1, PD-NEW-E, A1-#56).
 
@@ -313,6 +313,7 @@ No Critical finding is known. What is left at High and Medium:
 | RF-1 | `cancel_config_change` has no durable-nonce check when the protocol admin signs it, unlike the other cancels it signs | package refresh (2026-12-15) | Info | Open | `config_change.rs:610-622`. It can only drop a pending change ([threat model](threat-model.md#open-questions-on-authority)) |
 | RF-2 | The pilot app's operator page looks for the last operator change in `accept_role`, which operators no longer use, and leaves out of the activity list every operator instruction its table does not name, such as `adjust_cover` and `record_liability_end` | package refresh (2026-12-15) | Not rated | Fixed | `app/lib/server/operator.ts`: the last change is `accept_operator`, and the activity list names every program instruction from the generated client, with no table of its own. App only, not an audit target. The governance watch does not use this code |
 | DA-1 | `bigint-buffer` 1.1.5 in the pilot app has a high advisory, buffer overflow in the native `toBigIntLE()` ([GHSA-3gc7-fjrx-p6mg](https://github.com/advisories/GHSA-3gc7-fjrx-p6mg)), with no patched release | dependency advisories (2026-12-22) | Not rated | Accepted | `app/bun.lock`, through `@sqds/multisig` 2.1.4 > `@solana/spl-token` 0.3.x > `@solana/buffer-layout-utils` > `bigint-buffer`. 1.1.5 is the latest release, `@sqds/multisig` 2.1.4 is its latest and pins `@solana/spl-token` ^0.3.6, and `@solana/spl-token` 0.4.x still pulls in the same package. No fork has been verified, so none is used. Not reachable: the native binding is never built, because `bigint-buffer` is not in `trustedDependencies` and bun skips its install script, so the pure-JS fallback loads; `@sqds/multisig` is imported only by `app/lib/server/squads.ts` (server-only, in `serverExternalPackages`); the one Squads path that uses the SPL Token program client, `spendingLimitUse`, is never called. Never add `bigint-buffer` to `trustedDependencies`. Re-check when `@sqds/multisig` publishes a new release, or when the app stops depending on it. App only, not an audit target |
+| DA-2 | Rust crates in `Cargo.lock` with RustSec advisories, unmaintained notices or yanked releases, found by the new `cargo deny` gate: `serde_json` 1.0.151 (RUSTSEC-2026-0649, -0650, -0659), `curve25519-dalek` 4.1.3 (RUSTSEC-2026-0620), `bincode` 1.3.3 (RUSTSEC-2025-0141), yanked `serde`/`serde_core`/`serde_derive` 1.0.229; test harness only: `ctutils` 0.4.2 (RUSTSEC-2026-0385), `crypto-bigint` 0.5.5 (RUSTSEC-2026-0387), `libsecp256k1`, `paste`, `derivative`, `ansi_term` (unmaintained), yanked `pin-project-lite` 0.2.17 | dependency advisories (2026-12-22) | Not rated | Accepted | Each is an `ignore` entry in [`deny.toml`](../../../deny.toml) with its reason and when to drop it. None is parsed or run on chain in a way the advisory needs: the program parses no JSON, the SBF target has no AVX-512, and the timing advisories touch only test-harness crates that hold no secrets. They were not fixed here because a `Cargo.lock` change can change the program bytes before the verified build: the semver-compatible ones (`serde_json` 1.0.157, `ctutils` 0.4.4, the yanked releases) go in a lock refresh PR that rebuilds and compares the verified-build hash; the others wait for Anchor, the `solana-*` crates or LiteSVM to move |
 
 ## Sources
 
