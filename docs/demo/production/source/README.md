@@ -2,7 +2,9 @@
 
 Everything needed to tweak and re-render the submitted Colosseum demo, [`../mutav-demo-final.mp4`](../mutav-demo-final.mp4) (2:20.6, 1080p30, −14 LUFS). The folder layout mirrors the working folder the cut was made in, because the build reads its siblings by relative path (`../captions.en.srt`, `../vo-script.final.md`, `../intro/out/…`, `../music/…`).
 
-The cut is built with [HyperFrames](https://hyperframes.heygen.com) (`hyperframes@0.8.150`, pinned in `procut/package.json`). It also needs Node and ffmpeg. The first `npx` run downloads HyperFrames and its headless Chrome.
+The cut is built with [HyperFrames](https://hyperframes.heygen.com) (`hyperframes@0.8.150`, pinned in each `npx` command and in `procut/tools/final.sh`). It also needs Node and ffmpeg. The first `npx` run downloads HyperFrames and its headless Chrome.
+
+The `package.json` files in `ch3-flows/`, `hyperframes-agency/`, `intro/` and `procut/` were removed: they had no lockfile and only held `npx` script shortcuts. To get them back, run `git checkout c0a9e07 -- docs/demo/production/source/{ch3-flows,hyperframes-agency,intro,procut}/package.json` from the repo root.
 
 ## Re-render the final
 
@@ -29,9 +31,9 @@ To check a frame without rendering: `npx hyperframes@0.8.150 preview` in `procut
 | Burned-in captions | `captions.en.srt` (pt-BR in `captions.pt-BR.srt`, for upload) |
 | Close card | `procut/compositions/close.html` |
 | Live diagram (register / refusal / claim) | `procut/compositions/diagram.html`; its standalone source is in `diagram/` |
-| Intro (cold open, agency mockup) | `intro/index.html`, then re-render `intro/out/intro.mp4` and copy it to `procut/assets/clips/intro.mp4` |
+| Intro (cold open, agency mockup) | `intro/index.html`, then re-render `intro/out/intro.mp4` (in `intro/`: `npx --yes hyperframes@0.8.150 render --workers 2 --fps 30 --output out/intro.mp4`) and copy it to `procut/assets/clips/intro.mp4` |
 | Logo sting | `intro/logo-sting/`; the output is `intro/out/logo-sting.mp4` |
-| Chapter 3 simulation | `ch3-flows/` (reads `ch3-ledger.json`), then re-render and copy to `procut/assets/clips/ch3.mp4` |
+| Chapter 3 simulation | `ch3-flows/` (reads `ch3-ledger.json`): `node tools/build.mjs`, then `npx --yes hyperframes@0.8.150 render --workers 2 --fps 30 --output out/ch3.mp4`, and copy `out/ch3.mp4` to `procut/assets/clips/ch3.mp4` |
 | Music / SFX | `music/` (Pixabay licence, see `music/SOURCES.md`) and the volume automation in `procut/tools/assemble.sh` |
 
 ## Notes
