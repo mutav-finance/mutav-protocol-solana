@@ -54,7 +54,7 @@
     "eslint-config-next": "16.5.2",
     "tailwindcss": "^4",
     "typescript": "^5.9.0",
-    "vitest": "^4.1.9"
+    "vitest": "^5.1.2"
   },
   "overrides": {
     "jayson": "^5.1.0"
