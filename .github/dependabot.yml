@@ -1,6 +1,6 @@
 # Weekly version updates. Security alerts come from the deps-audit workflow
 # (bun audit + cargo-deny), which reads the lockfiles directly.
-# bunfig.toml's minimumReleaseAge (3 days) still applies when these lockfiles are resolved.
+# The bun entries wait 3 days after a release before proposing it (cooldown).
 version: 2
 updates:
   - package-ecosystem: "bun"
@@ -8,6 +8,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
@@ -17,6 +19,8 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 3
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
